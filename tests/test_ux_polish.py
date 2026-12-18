@@ -314,3 +314,23 @@ async def test_highlighting_text_in_transcript_or_composer_auto_copies_to_clipbo
         await pilot.mouse_up(composer, offset=(17, 0))
         await pilot.pause()
         assert "Selected composer" in app.clipboard
+
+
+@pytest.mark.tui
+async def test_double_ctrl_c_returns_active_session_id_for_resume_hint(tmp_path: Path) -> None:
+    """Exiting via quick double Ctrl+C returns the active session ID for the CLI resume hint."""
+    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "exit_resume.db")
+
+    async def stream_fn(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        _ = (messages, info)
+        yield "ok"
+
+    runtime = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
+    app = PyApp(runtime, settings, thread_id="py-resume-me-99")
+
+    async with app.run_test(size=(100, 24)) as pilot:
+        await pilot.press("ctrl+c")
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+
+    assert app.return_value == "py-resume-me-99"

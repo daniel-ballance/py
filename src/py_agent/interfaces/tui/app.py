@@ -54,7 +54,7 @@ from py_agent.protocol import (
 CTRL_C_EXIT_WINDOW_SECONDS = 1.0
 
 
-class PyApp(App[None]):
+class PyApp(App[str | None]):
     """Interactive Textual TUI driven strictly by AG-UI 1.0 events."""
 
     TITLE = "Py"
@@ -75,6 +75,7 @@ class PyApp(App[None]):
         *,
         plugins: PluginRegistry | None = None,
         thread_id: str | None = None,
+        open_session_picker: bool = False,
     ) -> None:
         super().__init__()
         self.theme = "tokyo-night"
@@ -92,14 +93,14 @@ class PyApp(App[None]):
         self._queued_prompts = self._state.queued_prompts
         self._bang = BangShellBuffer()
         self._initial_thread_requested = thread_id is not None and len(thread_id.strip()) > 0
+        self._open_session_picker = open_session_picker
         self._runtime_entered = False
         self._active_task: asyncio.Task[None] | None = None
         self._last_ctrl_c_at: float | None = None
         self._contributions = resolve_tui_contributions(plugins, settings)
         self._state.prompt_hooks = collect_prompt_hooks(self._contributions)
-        self._stream = TranscriptStreamController(
-            tool_renderers=collect_tool_renderers(self._contributions)
-        )
+        renderers = collect_tool_renderers(self._contributions)
+        self._stream = TranscriptStreamController(tool_renderers=renderers)
         self._commands = SlashCommandRouter(self._contributions)
         self._slash_menu = SlashCommandMenu()
         self._slash_menu.set_commands(build_slash_command_specs(self._contributions))
@@ -148,6 +149,8 @@ class PyApp(App[None]):
         await hydrate_mounted_session(ctx)
         self._refresh_status()
         self.query_one("#composer", Composer).focus()
+        if self._open_session_picker:
+            self.call_later(self._handle_slash_command, "/tree")
 
     def on_mouse_up(self, event: events.MouseUp) -> None:
         """Auto-copy highlighted text and keep the composer focused on terminal clicks."""
@@ -170,7 +173,7 @@ class PyApp(App[None]):
             self._last_ctrl_c_at is not None
             and (now - self._last_ctrl_c_at) <= CTRL_C_EXIT_WINDOW_SECONDS
         ):
-            self.exit()
+            self.exit(self._state.turn_state.session_id or None)
             return
         self._last_ctrl_c_at = now
         self.query_one("#composer", Composer).clear_input()
@@ -293,7 +296,7 @@ class PyApp(App[None]):
             state=self._state,
             get_theme=lambda: (self.theme, list(self.available_themes)),
             set_theme=_set_theme,
-            exit_app=self.exit,
+            exit_app=lambda: self.exit(self._state.turn_state.session_id or None),
             append_notice=self._append_notice,
             append_error=lambda txt: self._append_notice(txt, is_error=True),
             refresh_status=self._refresh_status,

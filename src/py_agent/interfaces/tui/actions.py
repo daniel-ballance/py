@@ -244,7 +244,7 @@ async def hydrate_mounted_session(ctx: MountContext) -> None:
         await ctx.stream.hydrate_thread(ctx.runtime, st.turn_state.session_id, ctx.transcript)
 
 
-def handle_mouse_release(app: App[None], widget: Widget | None) -> str | None:
+def handle_mouse_release(app: App[str | None], widget: Widget | None) -> str | None:
     """Auto-copy highlighted text and return focus to the composer after terminal clicks."""
     selected = app.screen.get_selected_text()
     if (selected is None or len(selected) == 0) and isinstance(widget, Composer):

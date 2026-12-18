@@ -13,12 +13,14 @@ lazy import uvicorn
 lazy from pydantic import ValidationError
 
 lazy from py_agent.bootstrap.commands import (
+    format_resume_hint,
     print_local_agents,
     print_local_sessions,
     print_local_skills,
     print_plugins,
     print_sessions,
     print_skills,
+    resolve_session_target,
     run_headless_command,
     run_plugins_subcommand,
 )
@@ -57,6 +59,9 @@ def _add_execution_options(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="Emit AG-UI 1.0 JSONL events when running in headless mode.",
     )
+
+
+def _add_session_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "-s",
         "--session",
@@ -65,20 +70,25 @@ def _add_execution_options(parser: argparse.ArgumentParser) -> None:
         help="Resume or target a specific session thread ID.",
     )
     parser.add_argument(
-        "--sessions",
-        action="store_true",
-        help="List persisted sessions and exit.",
+        "-r",
+        "--resume",
+        dest="resume_thread_id",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="SESSION_ID",
+        help="Resume a session by ID, or open the interactive session picker if omitted.",
     )
     parser.add_argument(
-        "--skills",
+        "-c",
+        "--continue",
+        dest="continue_latest",
         action="store_true",
-        help="List discovered skills and exit.",
+        help="Continue the most recent persisted session.",
     )
-    parser.add_argument(
-        "--plugins",
-        action="store_true",
-        help="List enabled plugins and exit.",
-    )
+    parser.add_argument("--sessions", action="store_true", help="List persisted sessions and exit.")
+    parser.add_argument("--skills", action="store_true", help="List discovered skills and exit.")
+    parser.add_argument("--plugins", action="store_true", help="List enabled plugins and exit.")
     parser.add_argument(
         "--agents",
         action="store_true",
@@ -124,6 +134,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Py: Textual TUI-based, AG-UI-powered Pydantic AI coding agent.",
     )
     _add_execution_options(parser)
+    _add_session_options(parser)
     _add_network_options(parser)
     parser.add_argument(
         "-m",
@@ -190,14 +201,34 @@ def build_settings_from_args(args: argparse.Namespace) -> PySettings:
 
 
 def _validate_args(args: argparse.Namespace) -> str | None:
-    if args.serve and args.connect_url is not None:
-        return "Cannot combine --serve and --connect."
-    if args.connect_url is not None and not args.connect_url.startswith(("http://", "https://")):
-        return "--connect URL must start with http:// or https://."
-    if args.prompt is not None and len(args.prompt.strip()) == 0:
-        return "Prompt (-p/--print) must not be empty."
-    if args.json_events and args.prompt is None:
-        return "--json requires -p/--print."
+    session_flags = sum(
+        (
+            args.thread_id is not None,
+            args.resume_thread_id is not None,
+            bool(args.continue_latest),
+        )
+    )
+    checks = (
+        (args.serve and args.connect_url is not None, "Cannot combine --serve and --connect."),
+        (
+            args.connect_url is not None
+            and not args.connect_url.startswith(("http://", "https://")),
+            "--connect URL must start with http:// or https://.",
+        ),
+        (session_flags > 1, "Cannot combine --session, --resume, and --continue."),
+        (
+            args.resume_thread_id == "" and args.prompt is not None,
+            "--resume without a session ID requires TUI mode (pass an ID or use --continue).",
+        ),
+        (
+            args.prompt is not None and len(args.prompt.strip()) == 0,
+            "Prompt (-p/--print) must not be empty.",
+        ),
+        (args.json_events and args.prompt is None, "--json requires -p/--print."),
+    )
+    for failed, message in checks:
+        if failed:
+            return message
     return None
 
 
@@ -227,17 +258,26 @@ def _dispatch_runtime_command(
         return asyncio.run(print_sessions(runtime))
     if args.skills:
         return asyncio.run(print_skills(runtime))
+    target_thread, open_picker = asyncio.run(resolve_session_target(args, runtime, settings))
     if args.prompt is not None:
         return asyncio.run(
             run_headless_command(
                 runtime,
                 prompt=args.prompt,
-                thread_id=args.thread_id,
+                thread_id=target_thread,
                 json_events=bool(args.json_events),
             )
         )
-    app = PyApp(runtime, settings, plugins=plugins, thread_id=args.thread_id)
-    app.run()
+    app = PyApp(
+        runtime,
+        settings,
+        plugins=plugins,
+        thread_id=target_thread,
+        open_session_picker=open_picker,
+    )
+    resumed_id = app.run()
+    if isinstance(resumed_id, str) and len(resumed_id) > 0:
+        print(f"\n{format_resume_hint(resumed_id, connect_url=args.connect_url)}")
     return 0
 
 

@@ -88,6 +88,49 @@ def print_local_agents(settings: PySettings) -> int:
     return 0
 
 
+async def resolve_latest_session_id(
+    runtime: AgentRuntime,
+    settings: PySettings,
+    *,
+    is_remote: bool,
+) -> str | None:
+    """Return the most recent persisted session thread ID, or None if no sessions exist."""
+    if not is_remote:
+        sessions = await list_persisted_sessions_readonly(settings)
+    else:
+        async with runtime:
+            sessions = await runtime.list_sessions()
+    return sessions[0].thread_id if len(sessions) > 0 else None
+
+
+async def resolve_session_target(
+    args: argparse.Namespace,
+    runtime: AgentRuntime,
+    settings: PySettings,
+) -> tuple[str | None, bool]:
+    """Resolve CLI session flags (-s, -r/--resume, -c/--continue) into (thread_id, open_picker)."""
+    if args.thread_id is not None:
+        return str(args.thread_id), False
+    if args.resume_thread_id is not None:
+        cleaned = str(args.resume_thread_id).strip()
+        return (cleaned, False) if len(cleaned) > 0 else (None, True)
+    if args.continue_latest:
+        latest = await resolve_latest_session_id(
+            runtime,
+            settings,
+            is_remote=args.connect_url is not None,
+        )
+        return latest, False
+    return None, False
+
+
+def format_resume_hint(session_id: str, *, connect_url: str | None = None) -> str:
+    """Format the copy-pasteable CLI command to resume a session after exiting the TUI."""
+    if connect_url is not None:
+        return f"Resume this session with:\n  py --connect {connect_url} --resume {session_id}"
+    return f"Resume this session with:\n  py --resume {session_id}"
+
+
 async def run_headless_command(
     runtime: AgentRuntime,
     *,
