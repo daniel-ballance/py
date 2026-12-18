@@ -233,7 +233,12 @@ async def test_streaming_scroll_does_not_hijack_and_resyncs_at_bottom(tmp_path: 
 
     async with app.run_test(size=(100, 24)) as pilot:
         transcript = app.query_one("#transcript", VerticalScroll)
+        banner = app.query_one("#welcome-banner")
         composer = app.query_one("#composer", Composer)
+        await pilot.pause()
+        assert transcript.scroll_y == 0
+        assert banner.region.y <= 1
+
         composer.load_text("Stream a long answer")
         await pilot.press("enter")
 

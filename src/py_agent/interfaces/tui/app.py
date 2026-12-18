@@ -13,6 +13,7 @@ from py_agent.config import PySettings
 from py_agent.interfaces.tui.actions import (
     CommandCallbacks,
     MountContext,
+    TranscriptScroll,
     TuiSessionState,
     TurnRunner,
     apply_command_action,
@@ -121,7 +122,7 @@ class PyApp(App[str | None]):
 
     def compose(self) -> ComposeResult:
         """Build the main Pi-inspired TUI layout."""
-        with VerticalScroll(id="transcript"):
+        with TranscriptScroll():
             yield WelcomeBanner(str(self._settings.resolved_workspace))
         yield self._slash_menu
         yield Composer(slash_menu=self._slash_menu)
@@ -131,9 +132,8 @@ class PyApp(App[str | None]):
         """Acquire runtime resources, hydrate resumed threads, and focus the composer."""
         await self._runtime.__aenter__()
         self._runtime_entered = True
-        transcript = self.query_one("#transcript", VerticalScroll)
+        transcript = self.query_one("#transcript", TranscriptScroll)
         transcript.can_focus = False
-        transcript.anchor()
         banner = self.query_one("#welcome-banner", WelcomeBanner)
         ctx = MountContext(
             runtime=self._runtime,
@@ -251,9 +251,9 @@ class PyApp(App[str | None]):
             self._append_notice(f"Queued follow-up (#{idx}): {display_text}")
             self._refresh_status()
             return
-        transcript = self.query_one("#transcript", VerticalScroll)
+        transcript = self.query_one("#transcript", TranscriptScroll)
         await transcript.mount(UserMessageCard(display_text))
-        transcript.scroll_end(animate=False)
+        transcript.snap_to_bottom()
         self._state.turn_state = start_turn(self._state.turn_state)
         self._refresh_status()
         self._active_task = asyncio.create_task(self._execute_turn(prompt))
