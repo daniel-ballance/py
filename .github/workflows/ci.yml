@@ -1,0 +1,72 @@
+name: py-ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tier-2-and-live:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.11.17"
+
+      - name: Install tmux for PTY live verification
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tmux
+
+      - name: Sync locked environment
+        run: uv sync --locked
+
+      - name: Run Tier 2 verification suite (static + coverage + live proof bundle)
+        run: uv run --locked python scripts/check.py --tier 2
+
+      - name: Upload live proof bundle
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e2b4886f43607fa02
+        with:
+          name: py-live-proof-${{ github.sha }}
+          path: artifacts/live/
+          if-no-files-found: error
+          retention-days: 14
+
+  formal-verification:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.11.17"
+
+      - name: Set up Java 21 for SHA-256-pinned TLC model checker
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Sync locked formal environment
+        run: uv sync --locked --group formal
+
+      - name: Run formal verification suite (TLA+, Z3 proofs, CrossHair, manifest drift)
+        run: uv run --locked --group formal python scripts/check.py --formal

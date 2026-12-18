@@ -21,7 +21,7 @@ from py_agent.interfaces.tui.slash_menu import (
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.tree_modal import SessionTreeModal
 from py_agent.interfaces.tui.widgets import WelcomeBanner
-from py_agent.plugins import TuiContribution
+from py_agent.plugins import PromptHook, TuiContribution
 from py_agent.protocol import (
     AgentRuntime,
     LifecycleError,
@@ -44,6 +44,7 @@ class TuiSessionState:
     base_reasoning_label: str
     reasoning_levels: tuple[str, ...] = ("off", "low", "medium", "high")
     queued_prompts: deque[tuple[str, str]] = field(default_factory=deque)
+    prompt_hooks: tuple[PromptHook, ...] = ()
 
 
 @dataclass(slots=True)
@@ -141,7 +142,10 @@ async def apply_command_action(cb: CommandCallbacks, action: CommandAction) -> N
 
 
 def build_run_request(state: TuiSessionState, prompt: str) -> RunRequest:
-    """Build a RunRequest with model and reasoning overrides when diverged from base."""
+    """Build a RunRequest applying plugin prompt hooks plus model/reasoning overrides."""
+    final_prompt = prompt
+    for hook in state.prompt_hooks:
+        final_prompt = hook(final_prompt)
     reasoning_override = (
         reasoning_label_to_level(state.reasoning_label)
         if state.reasoning_label != state.base_reasoning_label
@@ -149,7 +153,7 @@ def build_run_request(state: TuiSessionState, prompt: str) -> RunRequest:
     )
     return RunRequest(
         thread_id=state.turn_state.session_id,
-        prompt=prompt,
+        prompt=final_prompt,
         model_override=state.model if state.model != state.base_model else None,
         reasoning_effort=reasoning_override,
     )

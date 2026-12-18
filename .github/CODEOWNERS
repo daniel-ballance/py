@@ -1,0 +1,9 @@
+/pyproject.toml @daniel-ballance
+/tach.toml @daniel-ballance
+/sgconfig.yml @daniel-ballance
+/rules/ @daniel-ballance
+/rule-tests/ @daniel-ballance
+/scripts/check.py @daniel-ballance
+/scripts/verify_live.py @daniel-ballance
+/verification/ @daniel-ballance
+/.github/ @daniel-ballance

@@ -1,6 +1,6 @@
 """Plugin contracts separating core capabilities from per-interface contributions."""
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
@@ -15,6 +15,8 @@ else:
 
 type SlashCommandResult = str | None
 type SlashCommandHandler = Callable[[str], Awaitable[SlashCommandResult] | SlashCommandResult]
+type PromptHook = Callable[[str], str]
+type ToolHeaderRenderer = Callable[[str, Mapping[str, object]], str | None]
 
 
 @dataclass(slots=True, frozen=True)
@@ -34,11 +36,21 @@ class SlashCommand:
 
 
 @dataclass(slots=True, frozen=True)
+class ToolRenderer:
+    """Custom single- or multi-line tool card header renderer supplied by a plugin."""
+
+    tool_name: str
+    render_header: ToolHeaderRenderer
+
+
+@dataclass(slots=True, frozen=True)
 class TuiContribution:
     """Textual TUI extensions supplied lazily by a plugin."""
 
     commands: tuple[SlashCommand, ...] = ()
     status_items: tuple[Callable[[], str], ...] = ()
+    prompt_hooks: tuple[PromptHook, ...] = ()
+    tool_renderers: tuple[ToolRenderer, ...] = ()
 
 
 class PyPlugin(Protocol):

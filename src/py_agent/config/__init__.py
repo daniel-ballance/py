@@ -12,6 +12,11 @@ from py_agent.config.settings import (
     PySettings,
     ReasoningEffort,
 )
+from py_agent.config.writer import (
+    format_toml_document,
+    resolve_config_target,
+    update_enabled_plugins,
+)
 
 __all__ = [
     "DEFAULT_GLOBAL_CONFIG_PATH",
@@ -19,7 +24,10 @@ __all__ = [
     "McpServerConfig",
     "PySettings",
     "ReasoningEffort",
+    "format_toml_document",
     "is_ssh_session",
     "load_settings",
+    "resolve_config_target",
     "suppress_pydantic_ai_banner",
+    "update_enabled_plugins",
 ]

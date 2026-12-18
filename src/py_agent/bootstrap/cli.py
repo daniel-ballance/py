@@ -20,6 +20,7 @@ lazy from py_agent.bootstrap.commands import (
     print_sessions,
     print_skills,
     run_headless_command,
+    run_plugins_subcommand,
 )
 lazy from py_agent.bootstrap.plugins import load_installed_plugins
 lazy from py_agent.config import PySettings, ReasoningEffort, load_settings
@@ -267,7 +268,14 @@ def _execute_cli(args: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point for the `py` command."""
-    args = build_parser().parse_args(list(argv) if argv is not None else None)
+    raw_argv = list(argv) if argv is not None else sys.argv[1:]
+    if len(raw_argv) > 0 and raw_argv[0] == "plugins":
+        try:
+            return run_plugins_subcommand(raw_argv[1:])
+        except (tomllib.TOMLDecodeError, ValidationError, OSError, ValueError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    args = build_parser().parse_args(raw_argv)
     if args.version:
         print(f"py {PY_VERSION}")
         return 0

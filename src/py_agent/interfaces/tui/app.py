@@ -27,7 +27,9 @@ from py_agent.interfaces.tui.shell_exec import BangShellBuffer, parse_bang_input
 from py_agent.interfaces.tui.slash_menu import (
     SlashCommandMenu,
     build_slash_command_specs,
+    collect_prompt_hooks,
     collect_status_items,
+    collect_tool_renderers,
     resolve_tui_contributions,
 )
 from py_agent.interfaces.tui.stream import TranscriptStreamController
@@ -92,9 +94,10 @@ class PyApp(App[None]):
         self._runtime_entered = False
         self._active_task: asyncio.Task[None] | None = None
         self._last_ctrl_c_at: float | None = None
-        self._stream = TranscriptStreamController()
-
         self._contributions = resolve_tui_contributions(plugins, settings)
+        self._state.prompt_hooks = collect_prompt_hooks(self._contributions)
+        renderers = collect_tool_renderers(self._contributions)
+        self._stream = TranscriptStreamController(tool_renderers=renderers)
         self._commands = SlashCommandRouter(self._contributions)
         self._slash_menu = SlashCommandMenu()
         self._slash_menu.set_commands(build_slash_command_specs(self._contributions))
@@ -127,19 +130,19 @@ class PyApp(App[None]):
         self._runtime_entered = True
         transcript = self.query_one("#transcript", VerticalScroll)
         transcript.can_focus = False
-        await hydrate_mounted_session(
-            MountContext(
-                runtime=self._runtime,
-                state=self._state,
-                stream=self._stream,
-                transcript=transcript,
-                banner=self.query_one("#welcome-banner", WelcomeBanner),
-                slash_menu=self._slash_menu,
-                contributions=self._contributions,
-                plugin_names=self._plugin_names,
-                initial_thread_requested=self._initial_thread_requested,
-            )
+        banner = self.query_one("#welcome-banner", WelcomeBanner)
+        ctx = MountContext(
+            runtime=self._runtime,
+            state=self._state,
+            stream=self._stream,
+            transcript=transcript,
+            banner=banner,
+            slash_menu=self._slash_menu,
+            contributions=self._contributions,
+            plugin_names=self._plugin_names,
+            initial_thread_requested=self._initial_thread_requested,
         )
+        await hydrate_mounted_session(ctx)
         self._refresh_status()
         self.query_one("#composer", Composer).focus()
 

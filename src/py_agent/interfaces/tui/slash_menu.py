@@ -8,7 +8,13 @@ from textual.content import Content, Span
 from textual.widgets import Static
 
 from py_agent.config import PySettings
-from py_agent.plugins import PluginContext, PluginRegistry, TuiContribution
+from py_agent.plugins import (
+    PluginContext,
+    PluginRegistry,
+    PromptHook,
+    ToolHeaderRenderer,
+    TuiContribution,
+)
 from py_agent.protocol import SkillSummary
 
 MAX_VISIBLE_SLASH_ITEMS = 8
@@ -93,6 +99,27 @@ def collect_status_items(
     for contrib in contributions:
         items.extend(contrib.status_items)
     return tuple(items)
+
+
+def collect_prompt_hooks(
+    contributions: Sequence[TuiContribution],
+) -> tuple[PromptHook, ...]:
+    """Flatten prompt preprocessor hooks across all TUI plugin contributions."""
+    hooks: list[PromptHook] = []
+    for contrib in contributions:
+        hooks.extend(contrib.prompt_hooks)
+    return tuple(hooks)
+
+
+def collect_tool_renderers(
+    contributions: Sequence[TuiContribution],
+) -> dict[str, ToolHeaderRenderer]:
+    """Build a tool_name -> header renderer map across all TUI plugin contributions."""
+    renderers: dict[str, ToolHeaderRenderer] = {}
+    for contrib in contributions:
+        for entry in contrib.tool_renderers:
+            renderers[entry.tool_name] = entry.render_header
+    return renderers
 
 
 def build_slash_command_specs(

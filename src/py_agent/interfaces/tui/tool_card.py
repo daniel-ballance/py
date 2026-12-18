@@ -14,6 +14,8 @@ from textual.containers import Vertical
 from textual.content import Content, Span
 from textual.widgets import Static
 
+from py_agent.plugins import ToolHeaderRenderer
+
 MAX_RESULT_PREVIEW_CHARS = 2400
 MAX_RESULT_PREVIEW_LINES = 12
 MAX_ACTIVITY_LINES = 8
@@ -126,6 +128,17 @@ def highlight_python_code(code: str) -> Content:
     return Content(code, spans)
 
 
+def _parse_json_mapping(raw: str) -> dict[str, object]:
+    stripped = raw.strip()
+    if len(stripped) == 0:
+        return {}
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
 def _format_inline_args(parsed: dict[str, object]) -> str:
     items = [f"{key}={json.dumps(val)}" for key, val in list(parsed.items())[:4]]
     return " ".join(items)
@@ -147,37 +160,26 @@ def _build_subagent_header(parsed: dict[str, object]) -> Content:
 
 
 def _build_header_content(tool_name: str, raw_args: str) -> Content:
-    stripped = raw_args.strip()
-    parsed: object = None
-    if len(stripped) > 0:
-        try:
-            parsed = json.loads(stripped)
-        except json.JSONDecodeError:
-            parsed = None
-
+    parsed = _parse_json_mapping(raw_args)
     if tool_name == "run_code":
         title = Content("codemode", [Span(0, 8, "bold #c0caf5")])
-        if isinstance(parsed, dict) and isinstance(parsed.get("code"), str):
-            code = parsed["code"].strip()
+        if isinstance(parsed.get("code"), str):
+            code = str(parsed["code"]).strip()
             return Content.assemble(title, Content("\n"), highlight_python_code(code))
         return title
 
-    if tool_name == "shell" and isinstance(parsed, dict) and isinstance(parsed.get("command"), str):
-        cmd = parsed["command"].strip()
+    if tool_name == "shell" and isinstance(parsed.get("command"), str):
+        cmd = str(parsed["command"]).strip()
         return Content.assemble(
             Content("$ ", [Span(0, 2, "bold #c0caf5")]),
             Content(cmd, [Span(0, len(cmd), "bold #c0caf5")]),
         )
 
-    if (
-        tool_name == "delegate_task"
-        and isinstance(parsed, dict)
-        and isinstance(parsed.get("agent_name"), str)
-    ):
+    if tool_name == "delegate_task" and isinstance(parsed.get("agent_name"), str):
         return _build_subagent_header(parsed)
 
     title = Content(tool_name, [Span(0, len(tool_name), "bold #c0caf5")])
-    if isinstance(parsed, dict) and len(parsed) > 0:
+    if len(parsed) > 0:
         inline = f" {_format_inline_args(parsed)}"
         return Content.assemble(title, Content(inline, [Span(0, len(inline), "#a9b1d6")]))
     return title
@@ -188,11 +190,19 @@ class ToolCallCard(Vertical):
 
     can_focus = False
 
-    def __init__(self, tool_name: str, tool_call_id: str, *, collapsed: bool = False) -> None:
+    def __init__(
+        self,
+        tool_name: str,
+        tool_call_id: str,
+        *,
+        collapsed: bool = False,
+        custom_renderer: ToolHeaderRenderer | None = None,
+    ) -> None:
         super().__init__(classes="tool-card")
         self.tool_name = tool_name
         self.tool_call_id = tool_call_id
         self._collapsed = collapsed
+        self._custom_renderer = custom_renderer
         self._started_at = time.monotonic()
         self._done = False
         self._args_chunks: list[str] = []
@@ -236,6 +246,12 @@ class ToolCallCard(Vertical):
     async def finalize_args(self) -> None:
         """Render the formatted tool header once argument streaming completes."""
         raw = "".join(self._args_chunks)
+        if self._custom_renderer is not None:
+            parsed = _parse_json_mapping(raw)
+            custom = self._custom_renderer(self.tool_name, parsed)
+            if custom is not None and len(custom) > 0:
+                self._header_view.update(Content(custom, [Span(0, len(custom), "bold #7aa2f7")]))
+                return
         self._header_view.update(_build_header_content(self.tool_name, raw))
 
     def record_nested_activity(self, summary: str, status: str) -> None:

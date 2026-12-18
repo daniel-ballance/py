@@ -1,6 +1,6 @@
 """AG-UI 1.0 event stream projection and MessagesSnapshot hydration for Textual."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from ag_ui.core import (
     ActivitySnapshotEvent,
@@ -35,6 +35,7 @@ from py_agent.interfaces.tui.widgets import (
     UserMessageCard,
     format_tool_result_content,
 )
+from py_agent.plugins import ToolHeaderRenderer
 from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL,
     ACTIVITY_CONTEXT_USAGE,
@@ -48,7 +49,7 @@ from py_agent.protocol import (
 class TranscriptStreamController:
     """Projects AG-UI 1.0 streams and MessagesSnapshotEvents onto Textual transcript widgets."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, tool_renderers: Mapping[str, ToolHeaderRenderer] | None = None) -> None:
         self.input_tokens = 0
         self.output_tokens = 0
         self.cached_input_tokens = 0
@@ -56,6 +57,7 @@ class TranscriptStreamController:
         self.context_percent: int | None = None
         self.context_fraction: float | None = None
         self.context_window_tokens: int | None = None
+        self._tool_renderers: dict[str, ToolHeaderRenderer] = dict(tool_renderers or {})
         self._active_assistant: AssistantMessageView | None = None
         self._active_reasoning: ReasoningCard | None = None
         self._tool_cards: dict[str, ToolCallCard] = {}
@@ -296,7 +298,7 @@ class TranscriptStreamController:
         call_id: str,
         name: str,
     ) -> None:
-        card = ToolCallCard(name, call_id)
+        card = ToolCallCard(name, call_id, custom_renderer=self._tool_renderers.get(name))
         self._tool_cards[call_id] = card
         if name == "run_code":
             self._active_code_mode_call_id = call_id
