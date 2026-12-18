@@ -10,7 +10,8 @@ A Textual TUI-based, AG-UI 1.0-powered Pydantic AI coding agent system inspired 
 - [`src/py_agent/core/agent`](src/py_agent/core/agent) — Pydantic AI agent builder composing `LocalWorkspace`, `FileSystem`, `Shell`, `RepoContext`, `Skills`, `CodeMode` (with read-only speculative execution), `Caching`, `Thinking`, and `StepPersistence`.
 - [`src/py_agent/core/session`](src/py_agent/core/session) — In-process `LocalRuntime` bridging `AGUIAdapter` (AG-UI 1.0 + usage) with SQLite `StepPersistence` history continuity and cancellation.
 - [`src/py_agent/interfaces/cli`](src/py_agent/interfaces/cli) — Headless print (`-p`) and AG-UI JSONL (`--json`) runner.
-- [`src/py_agent/interfaces/tui`](src/py_agent/interfaces/tui) — Textual 8 TUI (`PyApp`) with `MarkdownStream`, collapsible reasoning/tool cards, multi-line composer, slash commands, and plugin status/command hooks.
+- [`src/py_agent/interfaces/http`](src/py_agent/interfaces/http) — Starlette AG-UI 1.0 HTTP/SSE server (`--serve`) and `RemoteHttpRuntime` over `httpx2` (`--connect`).
+- [`src/py_agent/interfaces/tui`](src/py_agent/interfaces/tui) — Textual 8 TUI (`PyApp`) with `MarkdownStream`, collapsible reasoning/tool cards, nested `CodeMode` activity, live context gauge, `/resume` hydration, `/compact`, `/skill:<name>`, Command Palette (`Ctrl+P`), and plugin hooks.
 - [`src/py_agent/bootstrap`](src/py_agent/bootstrap) — Composition root (`py` entrypoint) and `py.plugins` entry-point discovery.
 
 ## Usage
@@ -24,6 +25,11 @@ uv run py
 # Headless print mode or AG-UI 1.0 JSONL event stream
 uv run py -p "Summarize this repository"
 uv run py -p "Summarize this repository" --json
+
+# Serve Py over AG-UI 1.0 HTTP/SSE and connect the TUI or CLI remotely
+uv run py --serve --host 127.0.0.1 --port 8765
+uv run py --connect http://127.0.0.1:8765
+uv run py --connect http://127.0.0.1:8765 -p "Summarize this repository"
 
 # Inspect discovered skills or persisted sessions
 uv run py --skills

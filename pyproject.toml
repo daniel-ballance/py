@@ -13,13 +13,16 @@ authors = [
 requires-python = ">=3.15,<3.16"
 dependencies = [
     "ag-ui-protocol>=1.0.0",
+    "httpx2>=0.28.0",
     "logfire-sdk>=6.0.0",
     "pydantic>=2.12.0",
     "pydantic-ai-harness[codemode,skills]>=0.80.0",
     "pydantic-ai-slim[ag-ui,logfire,openai]>=2.80.0",
     "pydantic-settings>=2.8.0",
     "ripgrep>=14.1.0",
+    "starlette>=1.0.0",
     "textual>=8.2.0",
+    "uvicorn>=0.34.0",
 ]
 
 [project.scripts]

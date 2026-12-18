@@ -1,0 +1,190 @@
+"""Starlette HTTP/SSE server exposing any AgentRuntime over AG-UI 1.0."""
+
+import json
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+
+from ag_ui.core import ContentPart, RunAgentInput, TextPart, UserMessage
+from ag_ui.encoder import EventEncoder
+from pydantic import BaseModel, ValidationError
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.routing import Route
+
+from py_agent.protocol import AgentRuntime, JsonValue, RunRequest
+
+HTTP_CREATED = 201
+HTTP_BAD_REQUEST = 400
+HTTP_NOT_FOUND = 404
+
+
+class _RenderSkillBody(BaseModel):
+    arguments: str = ""
+
+
+class _CompactBody(BaseModel):
+    keep_recent_messages: int = 6
+
+
+def _extract_user_content(content: str | Sequence[ContentPart]) -> str:
+    if isinstance(content, str):
+        return content
+    parts = [part.text for part in content if isinstance(part, TextPart)]
+    return "\n".join(parts)
+
+
+def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
+    prompt = ""
+    for message in reversed(run_input.messages):
+        if isinstance(message, UserMessage):
+            prompt = _extract_user_content(message.content)
+            break
+    if len(prompt.strip()) == 0:
+        msg = "AG-UI RunAgentInput must include a non-empty user message."
+        raise ValueError(msg)
+
+    model_override: str | None = None
+    if isinstance(run_input.forwarded_props, dict):
+        raw_override = run_input.forwarded_props.get("modelOverride")
+        if isinstance(raw_override, str) and len(raw_override.strip()) > 0:
+            model_override = raw_override
+
+    state: dict[str, JsonValue] = run_input.state if isinstance(run_input.state, dict) else {}
+    return RunRequest(
+        thread_id=run_input.thread_id,
+        run_id=run_input.run_id,
+        prompt=prompt,
+        model_override=model_override,
+        state=state,
+    )
+
+
+def parse_agent_payload(raw_body: bytes) -> RunRequest:
+    """Parse either a standard AG-UI 1.0 RunAgentInput or a Py RunRequest payload."""
+    try:
+        parsed_json = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        msg = f"Invalid JSON payload: {exc}"
+        raise ValueError(msg) from exc
+
+    if isinstance(parsed_json, dict) and "prompt" in parsed_json:
+        return RunRequest.model_validate(parsed_json)
+    run_input = RunAgentInput.model_validate(parsed_json)
+    return _run_request_from_ag_ui_input(run_input)
+
+
+def _build_agent_routes(runtime: AgentRuntime) -> list[Route]:
+    async def health(_request: Request) -> JSONResponse:
+        return JSONResponse({"ok": True, "service": "py", "protocol": "ag-ui/1.0"})
+
+    async def info(request: Request) -> JSONResponse:
+        thread_id = request.query_params.get("thread_id", "")
+        payload = runtime.session_info(thread_id).model_dump(mode="json")
+        return JSONResponse(payload)
+
+    async def run_agent(request: Request) -> Response:
+        raw_body = await request.body()
+        try:
+            run_req = parse_agent_payload(raw_body)
+        except (ValueError, ValidationError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
+
+        accept_header = request.headers.get("accept") or "text/event-stream"
+        encoder = EventEncoder(accept=accept_header)
+
+        async def event_generator() -> AsyncIterator[str]:
+            async for event in runtime.run_stream(run_req):
+                yield encoder.encode(event)
+
+        return StreamingResponse(
+            event_generator(),
+            media_type=encoder.get_content_type(),
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    return [
+        Route("/health", health, methods=["GET"]),
+        Route("/info", info, methods=["GET"]),
+        Route("/agent", run_agent, methods=["POST"]),
+    ]
+
+
+def _build_session_routes(runtime: AgentRuntime) -> list[Route]:
+    async def list_sessions(_request: Request) -> JSONResponse:
+        sessions = await runtime.list_sessions()
+        return JSONResponse([item.model_dump(mode="json") for item in sessions])
+
+    async def create_session(_request: Request) -> JSONResponse:
+        thread_id = await runtime.new_session()
+        return JSONResponse({"threadId": thread_id}, status_code=HTTP_CREATED)
+
+    async def get_messages(request: Request) -> JSONResponse:
+        thread_id = request.path_params["thread_id"]
+        snapshot = await runtime.load_messages_snapshot(thread_id)
+        return JSONResponse(snapshot.model_dump(by_alias=True, mode="json"))
+
+    async def compact_session(request: Request) -> JSONResponse:
+        thread_id = request.path_params["thread_id"]
+        raw = await request.body()
+        body = _CompactBody.model_validate_json(raw) if len(raw.strip()) > 0 else _CompactBody()
+        summary = await runtime.compact_session(
+            thread_id,
+            keep_recent_messages=body.keep_recent_messages,
+        )
+        return JSONResponse(summary.model_dump(mode="json"))
+
+    async def cancel_session(request: Request) -> JSONResponse:
+        thread_id = request.path_params["thread_id"]
+        return JSONResponse({"cancelled": runtime.cancel(thread_id)})
+
+    return [
+        Route("/sessions", list_sessions, methods=["GET"]),
+        Route("/sessions", create_session, methods=["POST"]),
+        Route("/sessions/{thread_id}/messages", get_messages, methods=["GET"]),
+        Route("/sessions/{thread_id}/compact", compact_session, methods=["POST"]),
+        Route("/sessions/{thread_id}/cancel", cancel_session, methods=["POST"]),
+    ]
+
+
+def _build_skill_routes(runtime: AgentRuntime) -> list[Route]:
+    async def list_skills(_request: Request) -> JSONResponse:
+        summaries = await runtime.list_skill_summaries()
+        return JSONResponse([item.model_dump(mode="json") for item in summaries])
+
+    async def render_skill(request: Request) -> JSONResponse:
+        skill_name = request.path_params["skill_name"]
+        raw = await request.body()
+        body = (
+            _RenderSkillBody.model_validate_json(raw)
+            if len(raw.strip()) > 0
+            else _RenderSkillBody()
+        )
+        try:
+            rendered = await runtime.render_skill_prompt(skill_name, body.arguments)
+        except LookupError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_NOT_FOUND)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
+        return JSONResponse({"prompt": rendered})
+
+    return [
+        Route("/skills", list_skills, methods=["GET"]),
+        Route("/skills/{skill_name}/render", render_skill, methods=["POST"]),
+    ]
+
+
+def create_http_app(runtime: AgentRuntime) -> Starlette:
+    """Create the AG-UI 1.0 Starlette ASGI app wrapping the given AgentRuntime."""
+
+    @asynccontextmanager
+    async def lifespan(_app: Starlette) -> AsyncGenerator[None]:
+        async with runtime:
+            yield
+
+    routes = [
+        *_build_agent_routes(runtime),
+        *_build_session_routes(runtime),
+        *_build_skill_routes(runtime),
+    ]
+    return Starlette(routes=routes, lifespan=lifespan)

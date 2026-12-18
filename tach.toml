@@ -34,6 +34,10 @@ path = "py_agent.interfaces.cli"
 depends_on = ["py_agent.config", "py_agent.plugins", "py_agent.protocol"]
 
 [[modules]]
+path = "py_agent.interfaces.http"
+depends_on = ["py_agent.config", "py_agent.plugins", "py_agent.protocol"]
+
+[[modules]]
 path = "py_agent.interfaces.tui"
 depends_on = ["py_agent.config", "py_agent.plugins", "py_agent.protocol"]
 
@@ -44,6 +48,7 @@ depends_on = [
     "py_agent.core.agent",
     "py_agent.core.session",
     "py_agent.interfaces.cli",
+    "py_agent.interfaces.http",
     "py_agent.interfaces.tui",
     "py_agent.plugins",
     "py_agent.protocol",

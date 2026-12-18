@@ -5,16 +5,21 @@ import asyncio
 from collections.abc import Sequence
 from pathlib import Path
 
+lazy import uvicorn
+
 lazy from py_agent.bootstrap.plugins import load_installed_plugins
 lazy from py_agent.config import PySettings, ReasoningEffort
 lazy from py_agent.core.session import LocalRuntime
 lazy from py_agent.interfaces.cli import run_headless
+lazy from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 lazy from py_agent.interfaces.tui import PyApp
 lazy from py_agent.plugins import PluginRegistry
-lazy from py_agent.protocol import RunRequest
+lazy from py_agent.protocol import AgentRuntime, RunRequest
 lazy from py_agent.telemetry import configure_telemetry
 
 PY_VERSION = "0.1.0"
+DEFAULT_SERVE_HOST = "127.0.0.1"
+DEFAULT_SERVE_PORT = 8765
 
 
 def _add_execution_options(parser: argparse.ArgumentParser) -> None:
@@ -55,6 +60,31 @@ def _add_execution_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_network_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--serve",
+        action="store_true",
+        help="Serve Py over HTTP/SSE using the AG-UI 1.0 protocol.",
+    )
+    parser.add_argument(
+        "--host",
+        default=DEFAULT_SERVE_HOST,
+        help=f"Bind host for --serve (default: {DEFAULT_SERVE_HOST}).",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=DEFAULT_SERVE_PORT,
+        help=f"Bind port for --serve (default: {DEFAULT_SERVE_PORT}).",
+    )
+    parser.add_argument(
+        "--connect",
+        dest="connect_url",
+        default=None,
+        help="Connect the TUI or CLI to a remote Py AG-UI 1.0 HTTP server URL.",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the argument parser for the `py` CLI."""
     parser = argparse.ArgumentParser(
@@ -62,6 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Py: Textual TUI-based, AG-UI-powered Pydantic AI coding agent.",
     )
     _add_execution_options(parser)
+    _add_network_options(parser)
     parser.add_argument(
         "-m",
         "--model",
@@ -117,8 +148,9 @@ def build_settings_from_args(args: argparse.Namespace) -> PySettings:
     return base.model_copy(update=updates)
 
 
-async def _print_sessions(runtime: LocalRuntime) -> int:
-    sessions = await runtime.list_sessions()
+async def _print_sessions(runtime: AgentRuntime) -> int:
+    async with runtime:
+        sessions = await runtime.list_sessions()
     if len(sessions) == 0:
         print("No persisted sessions.")
         return 0
@@ -127,14 +159,30 @@ async def _print_sessions(runtime: LocalRuntime) -> int:
     return 0
 
 
-def _print_skills(runtime: LocalRuntime) -> int:
-    skills = runtime.list_skills()
+async def _print_skills(runtime: AgentRuntime) -> int:
+    async with runtime:
+        skills = await runtime.list_skill_summaries()
     if len(skills) == 0:
         print("No skills discovered.")
         return 0
     for skill in skills:
-        print(skill)
+        print(skill.name)
     return 0
+
+
+async def _run_headless_command(
+    runtime: AgentRuntime,
+    *,
+    prompt: str,
+    thread_id: str | None,
+    json_events: bool,
+) -> int:
+    resolved_thread = thread_id
+    if resolved_thread is None:
+        async with runtime:
+            resolved_thread = await runtime.new_session()
+    request = RunRequest(thread_id=resolved_thread, prompt=prompt)
+    return await run_headless(runtime, request, json_events=json_events)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -148,18 +196,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_telemetry(settings)
     plugins = PluginRegistry()
     load_installed_plugins(plugins)
-    runtime = LocalRuntime(settings, plugins=plugins)
+
+    if args.serve:
+        local_runtime = LocalRuntime(settings, plugins=plugins)
+        http_app = create_http_app(local_runtime)
+        uvicorn.run(http_app, host=args.host, port=args.port)
+        return 0
+
+    runtime: AgentRuntime = (
+        RemoteHttpRuntime(args.connect_url)
+        if args.connect_url is not None
+        else LocalRuntime(settings, plugins=plugins)
+    )
 
     if args.sessions:
         return asyncio.run(_print_sessions(runtime))
     if args.skills:
-        return _print_skills(runtime)
+        return asyncio.run(_print_skills(runtime))
     if args.prompt is not None:
-        thread_id = (
-            args.thread_id if args.thread_id is not None else asyncio.run(runtime.new_session())
+        return asyncio.run(
+            _run_headless_command(
+                runtime,
+                prompt=args.prompt,
+                thread_id=args.thread_id,
+                json_events=bool(args.json_events),
+            )
         )
-        request = RunRequest(thread_id=thread_id, prompt=args.prompt)
-        return asyncio.run(run_headless(runtime, request, json_events=bool(args.json_events)))
 
     app = PyApp(runtime, settings, plugins=plugins, thread_id=args.thread_id)
     app.run()

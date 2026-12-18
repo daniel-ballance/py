@@ -53,3 +53,14 @@ def test_load_installed_plugins_returns_list() -> None:
     registry = PluginRegistry()
     loaded = load_installed_plugins(registry)
     assert isinstance(loaded, list)
+
+
+def test_cli_network_flags_parse_serve_and_connect() -> None:
+    parser = build_parser()
+    serve_args = parser.parse_args(["--serve", "--host", "127.0.0.1", "--port", "9001"])
+    assert serve_args.serve is True
+    assert serve_args.host == "127.0.0.1"
+    assert serve_args.port == 9001
+
+    connect_args = parser.parse_args(["--connect", "http://127.0.0.1:9001"])
+    assert connect_args.connect_url == "http://127.0.0.1:9001"

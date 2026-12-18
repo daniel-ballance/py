@@ -35,7 +35,8 @@ def test_cli_startup_keeps_heavy_dependencies_lazy_and_within_importtime_budget(
                 "import py_agent.bootstrap.cli as cli; "
                 "assert cli.main(['--version']) == 0; "
                 "loaded = set(sys.modules); "
-                "forbidden = {'textual', 'pydantic_ai', 'openai', 'logfire', 'pydantic_monty'} "
+                "forbidden = {'textual', 'pydantic_ai', 'openai', 'logfire', 'pydantic_monty', "
+                "'uvicorn', 'starlette'} "
                 "& loaded; "
                 "assert not forbidden, f'Eagerly imported: {forbidden}'"
             ),
