@@ -1,11 +1,44 @@
 """Slash-command routing for the Textual TUI, including /fork, /tree, /queue, /compact, /skill."""
 
 import inspect
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
-from py_agent.plugins import SlashCommand, TuiContribution
+from py_agent.config import PySettings
+from py_agent.plugins import PluginContext, PluginRegistry, SlashCommand, TuiContribution
 from py_agent.protocol import AgentRuntime
+
+
+def resolve_tui_contributions(
+    plugins: PluginRegistry | None,
+    settings: PySettings,
+) -> list[TuiContribution]:
+    """Collect typed TUI plugin contributions for the active settings."""
+    if plugins is None:
+        return []
+    raw = plugins.interface_contributions("tui", PluginContext(settings=settings))
+    return [item for item in raw if isinstance(item, TuiContribution)]
+
+
+def collect_status_items(
+    contributions: Sequence[TuiContribution],
+) -> tuple[Callable[[], str], ...]:
+    """Flatten status-bar providers across all TUI plugin contributions."""
+    items: list[Callable[[], str]] = []
+    for contrib in contributions:
+        items.extend(contrib.status_items)
+    return tuple(items)
+
+
+def format_queue_notice(queued_prompts: Iterable[tuple[str, str]]) -> str:
+    """Format queued follow-up prompts for `/queue` inspection."""
+    items = list(queued_prompts)
+    if len(items) == 0:
+        return "Follow-up queue is empty."
+    lines = ["Queued follow-up prompts:"]
+    lines.extend(f"  {idx}. {display}" for idx, (_prompt, display) in enumerate(items, start=1))
+    return "\n".join(lines)
+
 
 ACTIVE_TURN_BLOCKED_COMMANDS: frozenset[str] = frozenset({"new", "fork", "resume", "tree", "clear"})
 

@@ -1,8 +1,8 @@
 """Textual 8 TUI application consuming Py's AG-UI 1.0 event stream."""
 
 import asyncio
+import time
 from collections import deque
-from collections.abc import Callable
 from typing import ClassVar
 
 from textual.app import App, ComposeResult
@@ -11,18 +11,24 @@ from textual.containers import VerticalScroll
 from textual.widgets import Header, Static
 
 from py_agent.config import PySettings
-from py_agent.interfaces.tui.commands import CommandAction, SlashCommandRouter
+from py_agent.interfaces.tui.commands import (
+    CommandAction,
+    SlashCommandRouter,
+    collect_status_items,
+    format_queue_notice,
+    resolve_tui_contributions,
+)
+from py_agent.interfaces.tui.composer import Composer
 from py_agent.interfaces.tui.palette import PyCommandProvider
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.tree_modal import SessionTreeModal
 from py_agent.interfaces.tui.widgets import (
-    Composer,
     StatusBar,
     StatusSnapshot,
     SystemNoticeCard,
     UserMessageCard,
 )
-from py_agent.plugins import PluginContext, PluginRegistry, TuiContribution
+from py_agent.plugins import PluginRegistry
 from py_agent.protocol import (
     AgentRuntime,
     LifecycleError,
@@ -35,6 +41,8 @@ from py_agent.protocol import (
     switch_session,
 )
 
+CTRL_C_EXIT_WINDOW_SECONDS = 1.0
+
 
 class PyApp(App[None]):
     """Interactive Textual TUI driven strictly by AG-UI 1.0 events."""
@@ -43,7 +51,7 @@ class PyApp(App[None]):
     CSS_PATH = "styles.tcss"
     COMMANDS = App.COMMANDS | {PyCommandProvider}
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("ctrl+q", "quit", "Quit"),
+        Binding("ctrl+c", "ctrl_c", "Quit (2x)"),
         Binding("escape", "cancel_run", "Cancel"),
         Binding("ctrl+n", "new_session", "New Session"),
         Binding("ctrl+l", "clear_transcript", "Clear"),
@@ -67,14 +75,12 @@ class PyApp(App[None]):
         self._runtime_entered = False
         self._active_task: asyncio.Task[None] | None = None
         self._queued_prompts: deque[tuple[str, str]] = deque()
+        self._last_ctrl_c_at: float | None = None
         self._stream = TranscriptStreamController()
 
-        contributions = self._resolve_tui_contributions(plugins)
+        contributions = resolve_tui_contributions(plugins, settings)
         self._commands = SlashCommandRouter(contributions)
-        status_items: list[Callable[[], str]] = []
-        for contrib in contributions:
-            status_items.extend(contrib.status_items)
-        self._status_bar = StatusBar(tuple(status_items))
+        self._status_bar = StatusBar(collect_status_items(contributions))
 
     @property
     def runtime(self) -> AgentRuntime:
@@ -84,16 +90,6 @@ class PyApp(App[None]):
     def run_palette_command(self, raw_command: str) -> None:
         """Dispatch a slash command chosen from the Textual Command Palette."""
         self.call_later(self._handle_slash_command, raw_command)
-
-    def _resolve_tui_contributions(
-        self,
-        plugins: PluginRegistry | None,
-    ) -> list[TuiContribution]:
-        if plugins is None:
-            return []
-        ctx = PluginContext(settings=self._settings)
-        raw = plugins.interface_contributions("tui", ctx)
-        return [item for item in raw if isinstance(item, TuiContribution)]
 
     def compose(self) -> ComposeResult:
         """Build the main TUI layout."""
@@ -135,6 +131,23 @@ class PyApp(App[None]):
             await self._runtime.__aexit__(None, None, None)
             self._runtime_entered = False
 
+    def action_ctrl_c(self) -> None:
+        """Exit Py on two Ctrl+C presses in quick succession."""
+        now = time.monotonic()
+        if (
+            self._last_ctrl_c_at is not None
+            and (now - self._last_ctrl_c_at) <= CTRL_C_EXIT_WINDOW_SECONDS
+        ):
+            self.exit()
+            return
+        self._last_ctrl_c_at = now
+        hint = (
+            "Press Ctrl+C again to exit (Esc cancels run)"
+            if self._turn_state.is_active
+            else "Press Ctrl+C again to exit"
+        )
+        self.notify(hint, timeout=1.5)
+
     def action_cancel_run(self) -> None:
         """Cancel the currently running agent turn and clear any queued follow-ups."""
         if self._turn_state.phase != TurnPhase.RUNNING:
@@ -172,7 +185,7 @@ class PyApp(App[None]):
         if prompt.startswith("/"):
             await self._handle_slash_command(prompt)
             return
-        await self._start_prompt_turn(prompt, display_text=prompt)
+        await self._start_prompt_turn(prompt, display_text=message.display)
 
     async def _start_prompt_turn(self, prompt: str, *, display_text: str) -> None:
         if self._turn_state.is_active:
@@ -242,15 +255,7 @@ class PyApp(App[None]):
             self._append_notice(f"Cleared {count} queued follow-up prompt(s).")
             self._refresh_status()
             return
-        if len(self._queued_prompts) == 0:
-            self._append_notice("Follow-up queue is empty.")
-            return
-        lines = ["Queued follow-up prompts:"]
-        lines.extend(
-            f"  {idx}. {display}"
-            for idx, (_prompt, display) in enumerate(self._queued_prompts, start=1)
-        )
-        self._append_notice("\n".join(lines))
+        self._append_notice(format_queue_notice(self._queued_prompts))
 
     async def _open_session_tree(self) -> None:
         sessions = await self._runtime.list_sessions()

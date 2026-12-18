@@ -19,6 +19,7 @@ from ag_ui.core import (
 )
 from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from textual import events
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
@@ -65,6 +66,7 @@ class _FaultyRuntime:
         self._workspace = "/remote/workspace"
         self.started = asyncio.Event()
         self.new_session_calls = 0
+        self.received_prompts: list[str] = []
 
     async def __aenter__(self) -> Self:
         return self
@@ -81,7 +83,8 @@ class _FaultyRuntime:
             tool_names=["run_code"],
         )
 
-    async def run_stream(self, _request: RunRequest, /) -> AsyncIterator[BaseEvent]:
+    async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
+        self.received_prompts.append(request.prompt)
         self.started.set()
         if self._gate is not None:
             await self._gate.wait()
@@ -347,3 +350,75 @@ async def test_composer_expands_on_shift_enter_without_overlapping_status_bar(
         await pilot.pause()
         assert composer.region.height == initial_height
         assert not composer.region.overlaps(status_bar.region)
+
+
+@pytest.mark.tui
+async def test_double_ctrl_c_exits_tui_while_single_ctrl_c_stays_open(tmp_path: Path) -> None:
+    runtime = _FaultyRuntime()
+    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "ctrlc.db")
+    app = PyApp(runtime, settings)
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        composer = app.query_one("#composer", Composer)
+        composer.focus()
+        composer.load_text("selected text")
+        composer.select_all()
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+        assert app.is_running
+        assert app.clipboard == "selected text"
+
+        composer.load_text("")
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+        assert app.is_running
+
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+        assert not app.is_running
+
+
+@pytest.mark.tui
+async def test_composer_collapses_large_paste_and_expands_on_double_ctrl_v(
+    tmp_path: Path,
+) -> None:
+    runtime = _FaultyRuntime(
+        events=[
+            RunStartedEvent(thread_id="s-new-1", run_id="r1"),
+            RunFinishedEvent(thread_id="s-new-1", run_id="r1"),
+        ]
+    )
+    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "paste.db")
+    app = PyApp(runtime, settings)
+    multi_line = "\n".join(f"log line {idx}" for idx in range(1, 7))
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        composer = app.query_one("#composer", Composer)
+        status_bar = app.query_one("#status-bar", StatusBar)
+        composer.focus()
+
+        app.copy_to_clipboard(multi_line)
+        await pilot.press("ctrl+v")
+        await pilot.pause()
+        assert composer.text == "[paste #1 +6 lines]"
+
+        await pilot.press("ctrl+v")
+        await pilot.pause()
+        assert composer.text == multi_line
+        assert composer.region.height > 3
+        assert not composer.region.overlaps(status_bar.region)
+
+        composer.load_text("Analyze: ")
+        composer.move_cursor((0, len("Analyze: ")))
+        composer.post_message(events.Paste(multi_line))
+        await pilot.pause()
+        assert composer.text == "Analyze: [paste #2 +6 lines]"
+
+        await pilot.press("enter")
+        await pilot.pause()
+        await _wait_until_idle(app)
+        await pilot.pause()
+
+        assert runtime.received_prompts == [f"Analyze: {multi_line}"]
+        user_cards = [str(card.render()) for card in app.query(UserMessageCard)]
+        assert any("[paste #2 +6 lines]" in text for text in user_cards)

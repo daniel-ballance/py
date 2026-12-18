@@ -5,13 +5,30 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from ag_ui.core import ContentPart, TextPart
-from textual import events
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.markup import escape as escape_markup
-from textual.message import Message
-from textual.widgets import Collapsible, Markdown, Static, TextArea
+from textual.widgets import Collapsible, Markdown, Static
 from textual.widgets.markdown import MarkdownStream
+
+from py_agent.interfaces.tui.composer import Composer, format_paste_marker
+
+__all__ = [
+    "MAX_ACTIVITY_LINES",
+    "MAX_RESULT_PREVIEW_CHARS",
+    "AssistantMessageView",
+    "Composer",
+    "ReasoningCard",
+    "StatusBar",
+    "StatusSnapshot",
+    "SystemNoticeCard",
+    "ToolCallCard",
+    "UserMessageCard",
+    "format_paste_marker",
+    "format_tool_args_markdown",
+    "format_tool_result_content",
+    "truncate_preview",
+]
 
 MAX_RESULT_PREVIEW_CHARS = 2400
 MAX_ACTIVITY_LINES = 8
@@ -201,42 +218,6 @@ class ToolCallCard(Collapsible):
         preview = truncate_preview(rendered)
         self._result_view.update(f"Result:\n{preview}")
         self.title = f"Tool: {escape_markup(self.tool_name)} (done)"
-
-
-class Composer(TextArea):
-    """Multi-line prompt composer submitting on Enter and inserting newline on Shift+Enter."""
-
-    class Submitted(Message):
-        """Posted when the user submits a non-empty prompt."""
-
-        def __init__(self, value: str) -> None:
-            super().__init__()
-            self.value = value
-
-    def __init__(self) -> None:
-        super().__init__(
-            "",
-            id="composer",
-            placeholder=(
-                "Message Py… (Enter send, Shift+Enter newline, Ctrl+P palette, /help commands)"
-            ),
-        )
-
-    async def _on_key(self, event: events.Key) -> None:
-        if event.key == "enter":
-            event.prevent_default()
-            event.stop()
-            content = self.text.strip()
-            self.load_text("")
-            if len(content) > 0:
-                self.post_message(self.Submitted(content))
-            return
-        if event.key in {"shift+enter", "ctrl+j"}:
-            event.prevent_default()
-            event.stop()
-            self.insert("\n")
-            return
-        await super()._on_key(event)
 
 
 COMPACT_THOUSAND = 1_000
