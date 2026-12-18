@@ -842,7 +842,7 @@ dependencies = [
     { name = "logfire-sdk" },
     { name = "pydantic" },
     { name = "pydantic-ai-harness", extra = ["codemode", "skills"] },
-    { name = "pydantic-ai-slim", extra = ["ag-ui", "logfire", "openai"] },
+    { name = "pydantic-ai-slim", extra = ["ag-ui", "logfire", "openai", "spec"] },
     { name = "pydantic-settings" },
     { name = "ripgrep" },
     { name = "starlette" },
@@ -878,7 +878,7 @@ requires-dist = [
     { name = "logfire-sdk", specifier = ">=6.0.0" },
     { name = "pydantic", specifier = ">=2.12.0" },
     { name = "pydantic-ai-harness", extras = ["codemode", "skills"], specifier = ">=0.80.0" },
-    { name = "pydantic-ai-slim", extras = ["ag-ui", "logfire", "openai"], specifier = ">=2.80.0" },
+    { name = "pydantic-ai-slim", extras = ["ag-ui", "logfire", "openai", "spec"], specifier = ">=2.80.0" },
     { name = "pydantic-settings", specifier = ">=2.8.0" },
     { name = "ripgrep", specifier = ">=14.1.0" },
     { name = "starlette", specifier = ">=1.0.0" },
@@ -978,6 +978,10 @@ openai = [
     { name = "openai" },
     { name = "tiktoken" },
 ]
+spec = [
+    { name = "pydantic-handlebars" },
+    { name = "pyyaml" },
+]
 
 [[package]]
 name = "pydantic-core"
@@ -1033,6 +1037,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/2b/47/8d7d966bf91a081040929e628d4d81738eba392c3ee036ec668d5829ba2f/pydantic_graph-2.82.0.tar.gz", hash = "sha256:6da1233719e07bb2c37f522a3602cc5524d6c7f88d9b4e451b769ece475a8204", size = 49645, upload-time = "2026-12-16T22:56:34.297Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a4/3f/c04882f1f0d4198259d9226225d89ae498837ae1ef53092fab095aa6bd4a/pydantic_graph-2.82.0-py3-none-any.whl", hash = "sha256:43e3ce7ac122bce5e32448a28f4846a344a51d7cab9eba8cfa991db499712a7b", size = 56777, upload-time = "2026-12-16T22:56:21.598Z" },
+]
+
+[[package]]
+name = "pydantic-handlebars"
+version = "0.2.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/96/73/e55a1fe1a8788a5fa82d9209e796f4111e28f2d2fecab7173aa6d80516ad/pydantic_handlebars-0.2.1.tar.gz", hash = "sha256:d4124cfbf7d6e3bded9331a08ccccf6f29f3e3a93665b35b5d6061650aeeb49f", size = 176949, upload-time = "2026-05-25T01:24:38.354Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/55/11/364bc401f1d8fdb3947079fc43ffdfbfc9132d065981a03a95d2e87440c4/pydantic_handlebars-0.2.1-py3-none-any.whl", hash = "sha256:c713427d6498cf4b66814447d54753a2748f8a8d3a9f00c194192ddb3df61e52", size = 50476, upload-time = "2026-05-25T01:24:37.104Z" },
 ]
 
 [[package]]

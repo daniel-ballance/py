@@ -1,3 +1,4 @@
+/.pre-commit-config.yaml @daniel-ballance
 /pyproject.toml @daniel-ballance
 /tach.toml @daniel-ballance
 /sgconfig.yml @daniel-ballance

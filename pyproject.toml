@@ -17,7 +17,7 @@ dependencies = [
     "logfire-sdk>=6.0.0",
     "pydantic>=2.12.0",
     "pydantic-ai-harness[codemode,skills]>=0.80.0",
-    "pydantic-ai-slim[ag-ui,logfire,openai]>=2.80.0",
+    "pydantic-ai-slim[ag-ui,logfire,openai,spec]>=2.80.0",
     "pydantic-settings>=2.8.0",
     "ripgrep>=14.1.0",
     "starlette>=1.0.0",
@@ -186,6 +186,7 @@ source_roots = ["src"]
 test_roots = ["tests"]
 bootstrap_paths = ["src/py_agent/bootstrap"]
 allowed_tool_configs = [
+    ".pre-commit-config.yaml",
     "pyproject.toml",
     "sgconfig.yml",
     "tach.toml",

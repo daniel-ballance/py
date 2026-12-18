@@ -1,0 +1,46 @@
+default_install_hook_types: [pre-commit]
+
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --locked ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --locked ruff format
+        language: system
+        types: [python]
+      - id: ty
+        name: ty check
+        entry: uv run --locked ty check
+        language: system
+        pass_filenames: false
+      - id: tach
+        name: tach check
+        entry: uv run --locked tach check
+        language: system
+        pass_filenames: false
+      - id: tach-external
+        name: tach check-external
+        entry: uv run --locked tach check-external
+        language: system
+        pass_filenames: false
+      - id: ast-grep
+        name: ast-grep scan
+        entry: uv run --locked ast-grep scan
+        language: system
+        pass_filenames: false
+      - id: rumdl
+        name: rumdl check
+        entry: uv run --locked rumdl check README.md AGENTS.md
+        language: system
+        types: [markdown]
+        pass_filenames: false
+      - id: slop-guard
+        name: slop-guard isolated structural checks
+        entry: uv run --project ../slop-guard slop-guard check .
+        language: system
+        pass_filenames: false
