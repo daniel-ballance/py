@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from types import TracebackType
 from typing import Self
+from urllib.parse import quote
 from uuid import uuid4
 
 import httpx2
@@ -18,6 +19,7 @@ from pydantic import TypeAdapter
 
 from py_agent.protocol import (
     CompactionSummary,
+    ConcurrentRunError,
     ForkResult,
     RunRequest,
     SessionInfo,
@@ -32,6 +34,22 @@ SKILL_LIST_ADAPTER: TypeAdapter[list[SkillSummary]] = TypeAdapter(list[SkillSumm
 DEFAULT_HTTP_TIMEOUT_SECONDS = 120.0
 HTTP_BAD_REQUEST = 400
 HTTP_NOT_FOUND = 404
+HTTP_CONFLICT = 409
+
+
+def _quote_segment(segment: str) -> str:
+    return quote(segment, safe="")
+
+
+def _error_detail(resp: httpx2.Response, fallback: str) -> str:
+    try:
+        parsed = resp.json()
+    except ValueError:
+        text = resp.text.strip()
+        return text if len(text) > 0 else fallback
+    if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
+        return parsed["error"]
+    return fallback
 
 
 class RemoteHttpRuntime:
@@ -61,12 +79,18 @@ class RemoteHttpRuntime:
 
     async def __aenter__(self) -> Self:
         """Open the httpx2 client and hydrate initial remote server metadata."""
-        self._client = httpx2.AsyncClient(
+        client = httpx2.AsyncClient(
             base_url=self._base_url,
             timeout=self._timeout,
             transport=self._transport,
         )
-        await self._refresh_metadata()
+        self._client = client
+        try:
+            await self._refresh_metadata()
+        except BaseException:
+            await client.aclose()
+            self._client = None
+            raise
         return self
 
     async def __aexit__(
@@ -96,7 +120,7 @@ class RemoteHttpRuntime:
         info_resp.raise_for_status()
         self._cached_info = SessionInfo.model_validate(info_resp.json())
         skills = await self.list_skill_summaries()
-        self._cached_skills = [item.name for item in skills]
+        self._cached_skills = [item.name for item in skills if item.user_invocable]
 
     def session_info(self, thread_id: str) -> SessionInfo:
         """Return cached remote session info scoped to the given thread ID."""
@@ -130,6 +154,11 @@ class RemoteHttpRuntime:
                 json=payload,
                 headers={"Accept": "text/event-stream"},
             ) as response:
+                if response.status_code == HTTP_CONFLICT:
+                    await response.aread()
+                    raise ConcurrentRunError(
+                        _error_detail(response, f"Active run conflict on '{request.thread_id}'.")
+                    )
                 response.raise_for_status()
                 async for line in response.aiter_lines():
                     if cancel_event.is_set():
@@ -140,11 +169,14 @@ class RemoteHttpRuntime:
                     if len(data) == 0:
                         continue
                     yield EVENT_ADAPTER.validate_json(data)
+        except httpx2.HTTPError as exc:
+            msg = f"Remote server request failed: {exc}"
+            raise RuntimeError(msg) from exc
         finally:
             self._cancel_flags.pop(request.thread_id, None)
 
     def cancel(self, thread_id: str) -> bool:
-        """Signal local stream abort and fire an async cancel request to the server."""
+        """Signal local stream abort and fire a safe async cancel request to the server."""
         flag = self._cancel_flags.get(thread_id)
         if flag is None:
             return False
@@ -158,7 +190,10 @@ class RemoteHttpRuntime:
     async def _post_cancel(self, thread_id: str) -> None:
         if self._client is None:
             return
-        await self._client.post(f"/sessions/{thread_id}/cancel")
+        try:
+            await self._client.post(f"/sessions/{_quote_segment(thread_id)}/cancel")
+        except httpx2.HTTPError:
+            return
 
     async def list_sessions(self) -> list[SessionSummary]:
         """Fetch persisted session summaries from the remote server."""
@@ -178,7 +213,7 @@ class RemoteHttpRuntime:
     async def load_messages_snapshot(self, thread_id: str) -> MessagesSnapshotEvent:
         """Fetch a persisted thread's AG-UI 1.0 MessagesSnapshotEvent."""
         client = self._require_client()
-        resp = await client.get(f"/sessions/{thread_id}/messages")
+        resp = await client.get(f"/sessions/{_quote_segment(thread_id)}/messages")
         resp.raise_for_status()
         return MessagesSnapshotEvent.model_validate(resp.json())
 
@@ -191,7 +226,7 @@ class RemoteHttpRuntime:
         """Request explicit history compaction on the remote server."""
         client = self._require_client()
         resp = await client.post(
-            f"/sessions/{thread_id}/compact",
+            f"/sessions/{_quote_segment(thread_id)}/compact",
             json={"keep_recent_messages": keep_recent_messages},
         )
         resp.raise_for_status()
@@ -207,17 +242,16 @@ class RemoteHttpRuntime:
         """Fork a remote session branch from a persisted checkpoint."""
         client = self._require_client()
         resp = await client.post(
-            f"/sessions/{thread_id}/fork",
+            f"/sessions/{_quote_segment(thread_id)}/fork",
             json={"run_id": run_id, "label": label},
         )
         if resp.status_code == HTTP_NOT_FOUND:
-            detail = resp.json().get("error", f"No checkpoint found for '{thread_id}'")
-            raise LookupError(str(detail))
+            raise LookupError(_error_detail(resp, f"No checkpoint found for '{thread_id}'."))
         resp.raise_for_status()
         return ForkResult.model_validate(resp.json())
 
     def list_skills(self) -> list[str]:
-        """Return cached skill names fetched from the remote server."""
+        """Return cached user-invocable skill names fetched from the remote server."""
         return list(self._cached_skills)
 
     async def list_skill_summaries(self) -> list[SkillSummary]:
@@ -226,20 +260,21 @@ class RemoteHttpRuntime:
         resp = await client.get("/skills")
         resp.raise_for_status()
         summaries = SKILL_LIST_ADAPTER.validate_python(resp.json())
-        self._cached_skills = [item.name for item in summaries]
+        self._cached_skills = [item.name for item in summaries if item.user_invocable]
         return summaries
 
     async def render_skill_prompt(self, skill_name: str, arguments: str = "") -> str:
         """Render a remote user-invocable skill with optional arguments."""
+        if len(skill_name.strip()) == 0:
+            msg = "Unknown skill: "
+            raise LookupError(msg)
         client = self._require_client()
         resp = await client.post(
-            f"/skills/{skill_name}/render",
+            f"/skills/{_quote_segment(skill_name)}/render",
             json={"arguments": arguments},
         )
         if resp.status_code == HTTP_NOT_FOUND:
-            detail = resp.json().get("error", f"Unknown skill: {skill_name}")
-            raise LookupError(str(detail))
+            raise LookupError(_error_detail(resp, f"Unknown skill: {skill_name}"))
         if resp.status_code >= HTTP_BAD_REQUEST:
-            detail = resp.json().get("error", resp.text)
-            raise ValueError(str(detail))
+            raise ValueError(_error_detail(resp, f"Failed to render skill '{skill_name}'."))
         return str(resp.json()["prompt"])

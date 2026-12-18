@@ -1,0 +1,24 @@
+id: require-sqlite-closing
+language: python
+severity: error
+files:
+  - src/**/*.py
+message: "sqlite3.connect(...) context managers must be wrapped in contextlib.closing(...)."
+note: |
+  ### Why this is blocked
+  In Python, `with sqlite3.connect(...)` commits or rolls back transactions but
+  does NOT close the underlying connection, leaking file descriptors and raising
+  `ResourceWarning: unclosed database` under `-Werror`.
+
+  ### How to fix
+  Wrap the connection with `from contextlib import closing`:
+  `with closing(sqlite3.connect(db_path)) as conn:`.
+rule:
+  kind: with_clause
+  has:
+    stopBy: end
+    pattern: sqlite3.connect($$$)
+  not:
+    has:
+      stopBy: end
+      pattern: closing($$$)

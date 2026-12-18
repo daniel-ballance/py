@@ -7,6 +7,7 @@ from py_agent.core.session.store import (
     compact_thread_history,
     create_step_store,
     fork_thread_history,
+    list_persisted_sessions_readonly,
     load_thread_history,
     summarize_sessions,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "compact_thread_history",
     "create_step_store",
     "fork_thread_history",
+    "list_persisted_sessions_readonly",
     "load_thread_history",
     "summarize_sessions",
 ]

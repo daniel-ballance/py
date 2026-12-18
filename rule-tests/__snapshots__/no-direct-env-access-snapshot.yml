@@ -1,0 +1,28 @@
+id: no-direct-env-access
+snapshots:
+  "from os import environ\nvalue = environ.get(\"PY_MODEL\")\n":
+    labels:
+    - source: from os import environ
+      style: primary
+      start: 0
+      end: 22
+    - source: os
+      style: secondary
+      start: 5
+      end: 7
+    - source: environ
+      style: secondary
+      start: 15
+      end: 22
+  "import os\nvalue = os.environ[\"PY_MODEL\"]\n":
+    labels:
+    - source: os.environ
+      style: primary
+      start: 18
+      end: 28
+  "import os\nvalue = os.getenv(\"PY_WORKSPACE\")\n":
+    labels:
+    - source: os.getenv("PY_WORKSPACE")
+      style: primary
+      start: 18
+      end: 43

@@ -2,15 +2,19 @@
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import Protocol
-
-from pydantic_ai.capabilities import AbstractCapability
+from typing import TYPE_CHECKING, Protocol
 
 from py_agent.config import PySettings
 
+if TYPE_CHECKING:
+    from pydantic_ai.capabilities import AbstractCapability
+
+    type CoreCapability = AbstractCapability[None]
+else:
+    type CoreCapability = object
+
 type SlashCommandResult = str | None
 type SlashCommandHandler = Callable[[str], Awaitable[SlashCommandResult] | SlashCommandResult]
-type CoreCapability = AbstractCapability[None]
 
 
 @dataclass(slots=True, frozen=True)

@@ -204,6 +204,33 @@ def _run_cli_smoke(env: BuiltWheelEnv) -> dict[str, Any]:
         msg = f"Built-wheel cold start {startup_ms}ms exceeded {MAX_COLD_START_MS}ms"
         raise AssertionError(msg)
 
+    clean_ws = env.tmp_dir / "clean-readonly-ws"
+    clean_ws.mkdir(parents=True, exist_ok=True)
+    for flag in ("--plugins", "--skills", "--sessions"):
+        subprocess.run(
+            [str(env.py_bin), flag, "-w", str(clean_ws)],
+            cwd=env.tmp_dir,
+            env=clean,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    if (clean_ws / ".py").exists():
+        msg = f"Read-only CLI commands created unexpected .py/ directory in {clean_ws}"
+        raise AssertionError(msg)
+
+    conflict = subprocess.run(
+        [str(env.py_bin), "--serve", "--connect", "http://127.0.0.1:9"],
+        cwd=env.tmp_dir,
+        env=clean,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if conflict.returncode == 0 or "Traceback" in conflict.stderr:
+        msg = f"Expected clean validation error for --serve --connect: {conflict.stderr!r}"
+        raise AssertionError(msg)
+
     skills = subprocess.run(
         [str(env.py_bin), "--skills", "-w", str(ROOT)],
         cwd=env.tmp_dir,
@@ -228,8 +255,10 @@ def _run_cli_smoke(env: BuiltWheelEnv) -> dict[str, Any]:
         "passed": True,
         "version_output": ver.stdout.strip(),
         "cold_start_ms": startup_ms,
+        "readonly_zero_side_effects": True,
         "skills_found": [line for line in skills.stdout.splitlines() if len(line.strip()) > 0],
         "bad_flag_exit_code": bad.returncode,
+        "conflict_flag_exit_code": conflict.returncode,
     }
 
 
@@ -295,6 +324,16 @@ def _run_tmux_tui_live(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]
         subprocess.run(["tmux", "send-keys", "-t", session, "/model", "Enter"], check=True)
         pane_model = _wait_for_pane_text(session, "Current model:")
         captures.append("=== AFTER /model ===\n" + pane_model)
+
+        subprocess.run(
+            ["tmux", "resize-window", "-t", session, "-x", "60", "-y", "18"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        time.sleep(0.3)
+        pane_compact = _wait_for_pane_text(session, "idle")
+        captures.append("=== AFTER COMPACT RESIZE (60x18) ===\n" + pane_compact)
 
         subprocess.run(["tmux", "send-keys", "-t", session, "/quit", "Enter"], check=True)
         deadline = time.monotonic() + TMUX_POLL_TIMEOUT_SECONDS

@@ -1,0 +1,32 @@
+id: require-httpx2-timeout
+language: python
+severity: error
+files:
+  - src/**/*.py
+message: "httpx2 clients must configure an explicit non-None timeout."
+note: |
+  ### Why this is blocked
+  Unbounded outbound HTTP calls (`timeout` omitted or `timeout=None`) hang async
+  workers and TUI turns against unreachable remote servers.
+
+  ### How to fix
+  Pass an explicit numeric or `httpx2.Timeout(...)` `timeout=` argument.
+rule:
+  all:
+    - any:
+        - pattern: httpx2.AsyncClient($$$)
+        - pattern: httpx2.Client($$$)
+        - pattern: AsyncClient($$$)
+        - pattern: Client($$$)
+    - not:
+        has:
+          stopBy: end
+          all:
+            - kind: keyword_argument
+            - has:
+                field: name
+                regex: "^timeout$"
+            - not:
+                has:
+                  field: value
+                  regex: "^None$"

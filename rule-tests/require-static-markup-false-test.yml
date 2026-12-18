@@ -1,0 +1,11 @@
+id: require-static-markup-false
+valid:
+  - |
+    widget = Static(user_text, markup=False)
+  - |
+    yield Static("Header", classes="title", markup=False)
+invalid:
+  - |
+    widget = Static(user_text)
+  - |
+    yield Static("Header", markup=True)

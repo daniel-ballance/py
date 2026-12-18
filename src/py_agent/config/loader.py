@@ -10,6 +10,11 @@ from py_agent.config.settings import PySettings
 DEFAULT_GLOBAL_CONFIG_PATH = Path.home() / ".config" / "py" / "config.toml"
 
 
+def suppress_pydantic_ai_banner() -> None:
+    """Suppress Pydantic AI's startup telemetry banner via the centralized config layer."""
+    os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
+
+
 def _read_toml_file(path: Path) -> dict[str, object]:
     if not path.is_file():
         return {}
@@ -42,6 +47,21 @@ def _strip_env_overridden_keys(data: dict[str, object]) -> dict[str, object]:
     return filtered
 
 
+def _resolve_initial_workspace(
+    workspace: Path | None,
+    global_data: Mapping[str, object],
+) -> Path:
+    if workspace is not None:
+        return workspace.expanduser().resolve()
+    env_workspace = os.environ.get("PY_WORKSPACE")
+    if env_workspace is not None and len(env_workspace.strip()) > 0:
+        return Path(env_workspace).expanduser().resolve()
+    global_workspace = global_data.get("workspace")
+    if isinstance(global_workspace, str) and len(global_workspace.strip()) > 0:
+        return Path(global_workspace).expanduser().resolve()
+    return Path.cwd().resolve()
+
+
 def load_settings(
     *,
     workspace: Path | None = None,
@@ -49,22 +69,21 @@ def load_settings(
     cli_overrides: Mapping[str, object] | None = None,
 ) -> PySettings:
     """Load PySettings merging global TOML, project TOML, PY_* env vars, and CLI overrides."""
-    resolved_workspace = (
-        workspace.expanduser().resolve() if workspace is not None else Path.cwd().resolve()
-    )
     global_path = (
         global_config.expanduser().resolve()
         if global_config is not None
         else DEFAULT_GLOBAL_CONFIG_PATH
     )
+    global_data = _read_toml_file(global_path)
+    resolved_workspace = _resolve_initial_workspace(workspace, global_data)
     project_path = resolved_workspace / ".py" / "config.toml"
 
     merged_toml = _merge_config_layers(
-        _read_toml_file(global_path),
+        global_data,
         _read_toml_file(project_path),
     )
     toml_for_init = _strip_env_overridden_keys(merged_toml)
-    if "workspace" not in toml_for_init:
+    if "workspace" not in toml_for_init and "PY_WORKSPACE" not in os.environ:
         toml_for_init["workspace"] = resolved_workspace
     if cli_overrides is not None:
         toml_for_init.update(cli_overrides)

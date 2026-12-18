@@ -35,8 +35,8 @@ def test_cli_startup_keeps_heavy_dependencies_lazy_and_within_importtime_budget(
                 "import py_agent.bootstrap.cli as cli; "
                 "assert cli.main(['--version']) == 0; "
                 "loaded = set(sys.modules); "
-                "forbidden = {'textual', 'pydantic_ai', 'openai', 'logfire', 'pydantic_monty', "
-                "'uvicorn', 'starlette'} "
+                "forbidden = {'asyncio', 'httpx2', 'textual', 'pydantic_ai', 'openai', "
+                "'logfire', 'pydantic_monty', 'uvicorn', 'starlette'} "
                 "& loaded; "
                 "assert not forbidden, f'Eagerly imported: {forbidden}'"
             ),
@@ -55,6 +55,31 @@ def test_cli_startup_keeps_heavy_dependencies_lazy_and_within_importtime_budget(
     assert cumulative_us < MAX_CLI_IMPORTTIME_US, (
         f"CLI importtime {cumulative_us}us exceeded budget {MAX_CLI_IMPORTTIME_US}us"
     )
+
+
+@pytest.mark.perf
+def test_plugins_tui_and_telemetry_do_not_eagerly_import_agent_core_or_server() -> None:
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; "
+                "import py_agent.plugins; "
+                "import py_agent.plugins.builtin; "
+                "import py_agent.interfaces.tui; "
+                "import py_agent.telemetry; "
+                "loaded = set(sys.modules); "
+                "forbidden = {'pydantic_ai', 'pydantic_ai_harness', 'openai', "
+                "'pydantic_monty', 'uvicorn', 'starlette'} & loaded; "
+                "assert not forbidden, f'Leaked heavy imports: {forbidden}'"
+            ),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0
 
 
 @pytest.mark.perf

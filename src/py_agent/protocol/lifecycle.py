@@ -16,6 +16,10 @@ class LifecycleError(ValueError):
     """Raised when an invalid session/turn lifecycle transition or negative usage occurs."""
 
 
+class ConcurrentRunError(RuntimeError):
+    """Raised when a run is requested for a thread that already has an active run."""
+
+
 @dataclass(frozen=True, slots=True)
 class TokenTotals:
     """Cumulative non-negative token counts for the active session."""

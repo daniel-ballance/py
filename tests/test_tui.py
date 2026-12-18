@@ -110,7 +110,7 @@ class _ScriptedRuntime:
         return True
 
     async def list_sessions(self) -> list[SessionSummary]:
-        return []
+        return [SessionSummary(thread_id="custom-thread-42", run_count=1)]
 
     async def new_session(self) -> str:
         return "scripted-session"

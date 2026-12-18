@@ -38,6 +38,7 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
                 activity_type=ACTIVITY_CODE_MODE_TOOL,
                 content={
                     "toolName": event.nested_tool_name,
+                    "toolCallId": event.nested_tool_call_id,
                     "status": event.status,
                     "summary": event.summary,
                 },

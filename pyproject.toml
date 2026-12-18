@@ -30,6 +30,7 @@ py = "py_agent.bootstrap.cli:main"
 
 [dependency-groups]
 dev = [
+    "ast-grep-cli>=0.38.0",
     "hypothesis>=6.130.0",
     "pytest>=8.3.0",
     "pytest-asyncio>=1.0.0",
@@ -186,6 +187,7 @@ test_roots = ["tests"]
 bootstrap_paths = ["src/py_agent/bootstrap"]
 allowed_tool_configs = [
     "pyproject.toml",
+    "sgconfig.yml",
     "tach.toml",
 ]
 exclude_paths = ["artifacts", "mutants"]

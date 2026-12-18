@@ -1,0 +1,9 @@
+id: require-safe-logfire-configure
+valid:
+  - |
+    logfire.configure(service_name="py", console=False, send_to_logfire="if-token-present")
+invalid:
+  - |
+    logfire.configure(service_name="py")
+  - |
+    logfire.configure(service_name="py", console=True)

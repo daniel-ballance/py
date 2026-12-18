@@ -1,0 +1,29 @@
+id: no-direct-env-access
+language: python
+severity: error
+files:
+  - src/**/*.py
+ignores:
+  - src/py_agent/config/**/*.py
+message: "Direct environment access is forbidden outside py_agent.config."
+note: |
+  ### Why this is blocked
+  Reading `os.environ` or `os.getenv` outside `py_agent.config` creates hidden
+  ambient state and caused `PY_WORKSPACE` precedence bugs.
+
+  ### How to fix
+  Add a typed field to `PySettings` in `src/py_agent/config/settings.py` and
+  resolve it through `load_settings()`.
+rule:
+  any:
+    - pattern: os.environ
+    - pattern: os.getenv($$$)
+    - all:
+        - kind: import_from_statement
+        - has:
+            field: module_name
+            regex: "^os$"
+        - has:
+            stopBy: end
+            kind: identifier
+            regex: "^(environ|getenv)$"

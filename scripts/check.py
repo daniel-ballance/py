@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SLOP_GUARD = str(Path.home() / "Code" / "slop-guard")
 SLOP_GUARD_FROM = os.environ.get("SLOP_GUARD_FROM", DEFAULT_SLOP_GUARD)
-MIN_TIER2_TESTS = "22"
+MIN_TIER2_TESTS = "50"
 TIER_FAST = 1
 TIER_PR = 2
 
@@ -50,6 +50,7 @@ def run_tier_1() -> None:
     _run(["uv", "run", "--locked", "ty", "check"])
     _run(["uv", "run", "--locked", "tach", "check"])
     _run(["uv", "run", "--locked", "tach", "check-external"])
+    _run(["uv", "run", "--locked", "ast-grep", "scan"])
     _run(["uv", "run", "--locked", "rumdl", "check", "README.md", "AGENTS.md"])
     _run(_slop_guard_cmd("check", str(ROOT)))
     _run(
@@ -74,6 +75,8 @@ def run_tier_2() -> None:
     _run(["uv", "run", "--locked", "ty", "check"])
     _run(["uv", "run", "--locked", "tach", "check"])
     _run(["uv", "run", "--locked", "tach", "check-external"])
+    _run(["uv", "run", "--locked", "ast-grep", "scan"])
+    _run(["uv", "run", "--locked", "ast-grep", "test"])
     _run(["uv", "run", "--locked", "rumdl", "check", "README.md", "AGENTS.md"])
     _run(["uv", "run", "--locked", "python", "verification/check_sync.py"])
     _run(

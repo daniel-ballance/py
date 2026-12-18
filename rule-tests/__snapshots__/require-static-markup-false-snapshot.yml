@@ -1,0 +1,14 @@
+id: require-static-markup-false
+snapshots:
+  "widget = Static(user_text)\n":
+    labels:
+    - source: Static(user_text)
+      style: primary
+      start: 9
+      end: 26
+  "yield Static(\"Header\", markup=True)\n":
+    labels:
+    - source: Static("Header", markup=True)
+      style: primary
+      start: 6
+      end: 35

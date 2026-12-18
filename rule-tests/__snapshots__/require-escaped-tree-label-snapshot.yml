@@ -1,0 +1,14 @@
+id: require-escaped-tree-label
+snapshots:
+  "parent_node.add(raw_label, data=session.thread_id, expand=True)\n":
+    labels:
+    - source: parent_node.add(raw_label, data=session.thread_id, expand=True)
+      style: primary
+      start: 0
+      end: 63
+  "parent_node.add_leaf(raw_label, data=session.thread_id)\n":
+    labels:
+    - source: parent_node.add_leaf(raw_label, data=session.thread_id)
+      style: primary
+      start: 0
+      end: 55

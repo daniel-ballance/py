@@ -1,6 +1,7 @@
 """Protocol package exports."""
 
 from py_agent.protocol.lifecycle import (
+    ConcurrentRunError,
     LifecycleError,
     TokenTotals,
     TurnPhase,
@@ -29,6 +30,7 @@ __all__ = [
     "ACTIVITY_CONTEXT_USAGE",
     "AgentRuntime",
     "CompactionSummary",
+    "ConcurrentRunError",
     "ForkResult",
     "JsonValue",
     "LifecycleError",

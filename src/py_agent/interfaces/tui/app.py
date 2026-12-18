@@ -61,6 +61,7 @@ class PyApp(App[None]):
         self._runtime = runtime
         self._settings = settings
         self._model = settings.model
+        self._base_model = settings.model
         self._initial_thread_requested = thread_id is not None and len(thread_id.strip()) > 0
         self._turn_state = TurnState(session_id=thread_id if thread_id is not None else "")
         self._runtime_entered = False
@@ -100,6 +101,7 @@ class PyApp(App[None]):
         with VerticalScroll(id="transcript"):
             yield Static(
                 f"Py — workspace: {self._settings.resolved_workspace}",
+                id="welcome-banner",
                 classes="welcome-banner",
                 markup=False,
             )
@@ -110,6 +112,11 @@ class PyApp(App[None]):
         """Acquire runtime resources, hydrate resumed threads, and focus the composer."""
         await self._runtime.__aenter__()
         self._runtime_entered = True
+        info = self._runtime.session_info(self._turn_state.session_id)
+        if len(info.model) > 0:
+            self._model = info.model
+            self._base_model = info.model
+        self.query_one("#welcome-banner", Static).update(f"Py — workspace: {info.workspace}")
         if len(self._turn_state.session_id) == 0:
             session_id = await self._runtime.new_session()
             self._turn_state = switch_session(self._turn_state, session_id)
@@ -132,9 +139,9 @@ class PyApp(App[None]):
         """Cancel the currently running agent turn and clear any queued follow-ups."""
         if self._turn_state.phase != TurnPhase.RUNNING:
             return
-        dropped = len(self._queued_prompts)
-        self._queued_prompts.clear()
         if self._runtime.cancel(self._turn_state.session_id):
+            dropped = len(self._queued_prompts)
+            self._queued_prompts.clear()
             self._turn_state = request_cancel(self._turn_state)
             suffix = f" (cleared {dropped} queued)" if dropped > 0 else ""
             self._append_notice(f"Cancelling active run…{suffix}")
@@ -154,6 +161,9 @@ class PyApp(App[None]):
 
     async def action_clear_transcript(self) -> None:
         """Clear displayed transcript widgets while keeping session history."""
+        if self._turn_state.is_active:
+            self._append_notice("Wait for or cancel the active run first.", is_error=True)
+            return
         await self._clear_transcript()
 
     async def on_composer_submitted(self, message: Composer.Submitted) -> None:
@@ -184,6 +194,7 @@ class PyApp(App[None]):
             runtime=self._runtime,
             current_model=self._model,
             current_thread_id=self._turn_state.session_id,
+            is_active=self._turn_state.is_active,
         )
         await self._apply_command_action(action)
 
@@ -264,13 +275,14 @@ class PyApp(App[None]):
     async def _execute_turn(self, prompt: str) -> None:
         self._stream.reset()
         transcript = self.query_one("#transcript", VerticalScroll)
-        model_override = self._model if self._model != self._settings.model else None
+        model_override = self._model if self._model != self._base_model else None
         request = RunRequest(
             thread_id=self._turn_state.session_id,
             prompt=prompt,
             model_override=model_override,
         )
         was_cancelled = False
+        failed = False
         try:
             async for event in self._runtime.run_stream(request):
                 previous_ctx = self._stream.context_percent
@@ -281,19 +293,24 @@ class PyApp(App[None]):
         except asyncio.CancelledError:
             was_cancelled = True
             self._append_notice("Run cancelled.")
+        except (RuntimeError, OSError, ValueError, LookupError) as exc:
+            failed = True
+            self._append_notice(f"Run failed: {exc}", is_error=True)
         finally:
-            await self._stream.finalize()
-            if self._turn_state.phase == TurnPhase.CANCELLING:
-                was_cancelled = True
-            if self._turn_state.is_active:
-                self._turn_state = finish_turn(
-                    self._turn_state,
-                    input_delta=self._stream.input_tokens,
-                    output_delta=self._stream.output_tokens,
-                )
-            self._refresh_status()
-            if not was_cancelled and len(self._queued_prompts) > 0:
-                self.call_later(self._drain_next_queued_prompt)
+            await self._finalize_turn(was_cancelled=was_cancelled, failed=failed)
+
+    async def _finalize_turn(self, *, was_cancelled: bool, failed: bool) -> None:
+        await self._stream.finalize()
+        cancelled = was_cancelled or self._turn_state.phase == TurnPhase.CANCELLING
+        if self._turn_state.is_active:
+            self._turn_state = finish_turn(
+                self._turn_state,
+                input_delta=self._stream.input_tokens,
+                output_delta=self._stream.output_tokens,
+            )
+        self._refresh_status()
+        if not cancelled and not failed and len(self._queued_prompts) > 0:
+            self.call_later(self._drain_next_queued_prompt)
 
     async def _drain_next_queued_prompt(self) -> None:
         if self._turn_state.is_active or len(self._queued_prompts) == 0:

@@ -1,0 +1,9 @@
+id: require-sqlite-closing
+valid:
+  - |
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute("SELECT 1")
+invalid:
+  - |
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("SELECT 1")

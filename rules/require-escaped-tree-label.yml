@@ -1,0 +1,25 @@
+id: require-escaped-tree-label
+language: python
+severity: error
+files:
+  - src/py_agent/interfaces/tui/**/*.py
+message: "Tree node labels must be wrapped in escape_markup(...) to prevent MarkupError on bracketed branch names."
+note: |
+  ### Why this is blocked
+  Textual `TreeNode.add(...)` and `TreeNode.add_leaf(...)` parse Rich markup in
+  string labels. Branch labels like `[demo]` are stripped and `[/red]` crashes
+  the modal with `MarkupError`.
+
+  ### How to fix
+  Import `from textual.markup import escape as escape_markup` and wrap the label:
+  `parent_node.add_leaf(escape_markup(raw_label), data=...)`.
+rule:
+  any:
+    - all:
+        - pattern: $NODE.add_leaf($LABEL, $$$)
+        - not:
+            pattern: $NODE.add_leaf(escape_markup($$$), $$$)
+    - all:
+        - pattern: $NODE.add($LABEL, data=$DATA, $$$)
+        - not:
+            pattern: $NODE.add(escape_markup($$$), data=$DATA, $$$)

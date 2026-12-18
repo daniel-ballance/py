@@ -8,6 +8,7 @@ from ag_ui.core import ContentPart, TextPart
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import Vertical
+from textual.markup import escape as escape_markup
 from textual.message import Message
 from textual.widgets import Collapsible, Markdown, Static, TextArea
 from textual.widgets.markdown import MarkdownStream
@@ -100,6 +101,8 @@ class AssistantMessageView(Vertical):
     async def append_delta(self, delta: str) -> None:
         """Append a streamed text chunk to the Markdown view."""
         self._buffer.append(delta)
+        if not self._markdown.is_mounted:
+            return
         if self._stream is None:
             self._stream = Markdown.get_stream(self._markdown)
         await self._stream.write(delta)
@@ -107,7 +110,8 @@ class AssistantMessageView(Vertical):
     async def finish(self) -> None:
         """Finalize the MarkdownStream cleanly."""
         if self._stream is not None:
-            await self._stream.stop()
+            if self._markdown.is_mounted:
+                await self._stream.stop()
             self._stream = None
 
     @property
@@ -161,7 +165,7 @@ class ToolCallCard(Collapsible):
             self._args_view,
             self._activity_view,
             self._result_view,
-            title=f"Tool: {tool_name} (running…)",
+            title=f"Tool: {escape_markup(tool_name)} (running…)",
             collapsed=collapsed,
             classes="tool-card",
         )
@@ -189,14 +193,14 @@ class ToolCallCard(Collapsible):
         self._activity_view.display = True
         self._activity_view.update("\n".join(recent))
         if status == "started":
-            self.title = f"Tool: {self.tool_name} ({summary}…)"
+            self.title = f"Tool: {escape_markup(self.tool_name)} ({escape_markup(summary)}…)"
 
     def set_result(self, content: str | Sequence[ContentPart]) -> None:
         """Display the tool result and mark the card complete."""
         rendered = format_tool_result_content(content)
         preview = truncate_preview(rendered)
         self._result_view.update(f"Result:\n{preview}")
-        self.title = f"Tool: {self.tool_name} (done)"
+        self.title = f"Tool: {escape_markup(self.tool_name)} (done)"
 
 
 class Composer(TextArea):
@@ -223,8 +227,8 @@ class Composer(TextArea):
             event.prevent_default()
             event.stop()
             content = self.text.strip()
+            self.load_text("")
             if len(content) > 0:
-                self.load_text("")
                 self.post_message(self.Submitted(content))
             return
         if event.key in {"shift+enter", "ctrl+j"}:
@@ -235,8 +239,20 @@ class Composer(TextArea):
         await super()._on_key(event)
 
 
+COMPACT_THOUSAND = 1_000
+COMPACT_MILLION = 1_000_000
+
+
+def _format_token_count(count: int) -> str:
+    if count >= COMPACT_MILLION:
+        return f"{count / COMPACT_MILLION:.1f}m"
+    if count >= COMPACT_THOUSAND:
+        return f"{count / COMPACT_THOUSAND:.1f}k"
+    return str(count)
+
+
 class StatusBar(Static):
-    """Bottom status strip displaying model, thread, context gauge, tokens, and plugin items."""
+    """Bottom status strip displaying state, context, model, plugin badges, tokens, and thread."""
 
     def __init__(self, plugin_items: tuple[Callable[[], str], ...] = ()) -> None:
         super().__init__("", id="status-bar", markup=False)
@@ -245,23 +261,24 @@ class StatusBar(Static):
     def refresh_status(self, snapshot: StatusSnapshot) -> None:
         """Render current runtime state into the single-line status bar."""
         state_label = "running…" if snapshot.running else "idle"
-        parts = [
-            f"model:{snapshot.model}",
-            f"thread:{snapshot.thread_id}",
-            f"skills:{snapshot.skills_count}",
-        ]
+        short_model = snapshot.model.rsplit(":", maxsplit=1)[-1]
+        parts = [state_label]
         if snapshot.context_percent is not None:
             parts.append(f"ctx:{snapshot.context_percent}%")
         if snapshot.queued_count > 0:
             parts.append(f"queued:{snapshot.queued_count}")
-        parts.extend(
-            [
-                f"tokens:{snapshot.input_tokens}in/{snapshot.output_tokens}out",
-                state_label,
-            ]
-        )
+        parts.append(f"model:{short_model}")
         for provider in self._plugin_items:
             extra = provider().strip()
             if len(extra) > 0:
                 parts.append(extra)
-        self.update("  |  ".join(parts))
+        in_str = _format_token_count(snapshot.input_tokens)
+        out_str = _format_token_count(snapshot.output_tokens)
+        parts.extend(
+            [
+                f"tok:{in_str}/{out_str}",
+                f"skills:{snapshot.skills_count}",
+                snapshot.thread_id,
+            ]
+        )
+        self.update(" | ".join(parts))

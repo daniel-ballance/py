@@ -1,0 +1,299 @@
+"""Regression tests for battle-tested TUI markup safety, error handling, guards, and layout."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Self
+
+import pytest
+from ag_ui.core import (
+    ActivitySnapshotEvent,
+    BaseEvent,
+    MessagesSnapshotEvent,
+    RunFinishedEvent,
+    RunStartedEvent,
+    ToolCallArgsEvent,
+    ToolCallEndEvent,
+    ToolCallResultEvent,
+    ToolCallStartEvent,
+)
+from pydantic_ai import ModelMessage
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+from py_agent.config import PySettings
+from py_agent.core.session import LocalRuntime
+from py_agent.interfaces.tui import PyApp, SessionTreeModal
+from py_agent.interfaces.tui.widgets import (
+    Composer,
+    StatusBar,
+    SystemNoticeCard,
+    ToolCallCard,
+    UserMessageCard,
+)
+from py_agent.protocol import (
+    ACTIVITY_CODE_MODE_TOOL,
+    CompactionSummary,
+    ForkResult,
+    RunRequest,
+    SessionInfo,
+    SessionSummary,
+    SkillSummary,
+)
+
+
+async def _wait_until_idle(app: PyApp) -> None:
+    if app._active_task is not None:
+        await app._active_task
+
+
+class _FaultyRuntime:
+    """Runtime stub supporting controlled failures, slow turns, and cancel() return toggles."""
+
+    def __init__(
+        self,
+        *,
+        events: list[BaseEvent] | None = None,
+        raise_on_stream: Exception | None = None,
+        cancel_succeeds: bool = True,
+        gate: asyncio.Event | None = None,
+    ) -> None:
+        self._events = events if events is not None else []
+        self._raise_on_stream = raise_on_stream
+        self._cancel_succeeds = cancel_succeeds
+        self._gate = gate
+        self._model = "remote:gpt-6.3-astra"
+        self._workspace = "/remote/workspace"
+        self.started = asyncio.Event()
+        self.new_session_calls = 0
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, _exc_type, _exc_val, _exc_tb, /) -> None:
+        return None
+
+    def session_info(self, thread_id: str) -> SessionInfo:
+        return SessionInfo(
+            thread_id=thread_id,
+            model=self._model,
+            workspace=self._workspace,
+            skills_count=2,
+            tool_names=["run_code"],
+        )
+
+    async def run_stream(self, _request: RunRequest, /) -> AsyncIterator[BaseEvent]:
+        self.started.set()
+        if self._gate is not None:
+            await self._gate.wait()
+        if self._raise_on_stream is not None:
+            raise self._raise_on_stream
+        for ev in self._events:
+            yield ev
+
+    def cancel(self, thread_id: str) -> bool:
+        _ = thread_id
+        return self._cancel_succeeds
+
+    async def list_sessions(self) -> list[SessionSummary]:
+        return [SessionSummary(thread_id="s-existing", run_count=1)]
+
+    async def new_session(self) -> str:
+        self.new_session_calls += 1
+        return f"s-new-{self.new_session_calls}"
+
+    async def load_messages_snapshot(self, thread_id: str) -> MessagesSnapshotEvent:
+        _ = thread_id
+        return MessagesSnapshotEvent(messages=[])
+
+    async def compact_session(
+        self,
+        thread_id: str,
+        *,
+        keep_recent_messages: int = 6,
+    ) -> CompactionSummary:
+        _ = keep_recent_messages
+        return CompactionSummary(
+            thread_id=thread_id,
+            messages_before=0,
+            messages_after=0,
+            cleared_tool_returns=0,
+            compacted=False,
+        )
+
+    async def fork_session(
+        self,
+        thread_id: str,
+        *,
+        run_id: str | None = None,
+        label: str | None = None,
+    ) -> ForkResult:
+        _ = (run_id, label)
+        msg = f"No checkpoint for {thread_id}"
+        raise LookupError(msg)
+
+    def list_skills(self) -> list[str]:
+        return []
+
+    async def list_skill_summaries(self) -> list[SkillSummary]:
+        return []
+
+    async def render_skill_prompt(self, skill_name: str, arguments: str = "") -> str:
+        _ = arguments
+        msg = f"Unknown skill: {skill_name}"
+        raise LookupError(msg)
+
+
+@pytest.mark.tui
+async def test_tui_escapes_markup_in_tool_activity_and_session_tree(tmp_path: Path) -> None:
+    events: list[BaseEvent] = [
+        RunStartedEvent(thread_id="s1", run_id="r1"),
+        ToolCallStartEvent(tool_call_id="tc1", tool_call_name="run_code"),
+        ToolCallArgsEvent(tool_call_id="tc1", delta='{"code": "read_file(\'[/]evil.txt\')"}'),
+        ToolCallEndEvent(tool_call_id="tc1"),
+        ActivitySnapshotEvent(
+            message_id="act-1",
+            activity_type=ACTIVITY_CODE_MODE_TOOL,
+            content={
+                "tool": "read_file",
+                "summary": "read_file([/]evil.txt)",
+                "status": "started",
+            },
+        ),
+        ActivitySnapshotEvent(
+            message_id="act-1",
+            activity_type=ACTIVITY_CODE_MODE_TOOL,
+            content={
+                "tool": "read_file",
+                "summary": "read_file([/]evil.txt)",
+                "status": "finished",
+            },
+        ),
+        ToolCallResultEvent(message_id="tr1", tool_call_id="tc1", content="ok [/]"),
+        RunFinishedEvent(thread_id="s1", run_id="r1"),
+    ]
+    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "markup.db")
+    app = PyApp(_FaultyRuntime(events=events), settings)
+
+    async with app.run_test(size=(120, 36)) as pilot:
+        composer = app.query_one("#composer", Composer)
+        composer.load_text("Read evil file")
+        await pilot.press("enter")
+        await pilot.pause()
+        await _wait_until_idle(app)
+        await pilot.pause()
+
+        cards = list(app.query(ToolCallCard))
+        assert len(cards) == 1
+        assert "(done)" in str(cards[0].title)
+        assert not any("Run failed:" in str(n.render()) for n in app.query(SystemNoticeCard))
+
+    async def ok_stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        yield "saved"
+
+    local_runtime = LocalRuntime(settings, model=FunctionModel(stream_function=ok_stream))
+    local_app = PyApp(local_runtime, settings)
+    async with local_app.run_test(size=(120, 36)) as pilot:
+        composer = local_app.query_one("#composer", Composer)
+        composer.load_text("Seed")
+        await pilot.press("enter")
+        await pilot.pause()
+        await _wait_until_idle(local_app)
+        await pilot.pause()
+
+        composer.load_text("/fork [/red] demo-branch")
+        await pilot.press("enter")
+        await pilot.pause()
+
+        composer.load_text("/tree")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(local_app.screen, SessionTreeModal)
+        await pilot.press("escape")
+        await pilot.pause()
+
+
+@pytest.mark.tui
+async def test_tui_surfaces_runtime_errors_and_halts_queue_drain(tmp_path: Path) -> None:
+    runtime = _FaultyRuntime(raise_on_stream=RuntimeError("Remote server unreachable"))
+    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "err.db")
+    app = PyApp(runtime, settings)
+
+    async with app.run_test(size=(120, 36)) as pilot:
+        banner = str(app.query_one("#welcome-banner").render())
+        assert "/remote/workspace" in banner
+        status = str(app.query_one("#status-bar", StatusBar).render())
+        assert "model:gpt-6.3-astra" in status
+
+        app._queued_prompts.append(("Queued follow-up", "Queued follow-up"))
+        composer = app.query_one("#composer", Composer)
+        composer.load_text("Trigger failure")
+        await pilot.press("enter")
+        await pilot.pause()
+        await _wait_until_idle(app)
+        await pilot.pause()
+
+        notices = [str(card.render()) for card in app.query(SystemNoticeCard)]
+        assert any("Run failed: Remote server unreachable" in text for text in notices)
+        assert not app._turn_state.is_active
+        assert len(app._queued_prompts) == 1
+
+
+@pytest.mark.tui
+async def test_tui_guards_active_turn_commands_cancel_failure_and_resume_validation(
+    tmp_path: Path,
+) -> None:
+    gate = asyncio.Event()
+    runtime = _FaultyRuntime(
+        events=[
+            RunStartedEvent(thread_id="s-new-1", run_id="r1"),
+            RunFinishedEvent(thread_id="s-new-1", run_id="r1"),
+        ],
+        cancel_succeeds=False,
+        gate=gate,
+    )
+    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "guard.db")
+    app = PyApp(runtime, settings)
+
+    async with app.run_test(size=(60, 18)) as pilot:
+        composer = app.query_one("#composer", Composer)
+
+        composer.load_text("   \n  ")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert composer.text == ""
+        assert len(list(app.query(UserMessageCard))) == 0
+
+        composer.load_text("/resume does-not-exist")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app._turn_state.session_id == "s-new-1"
+        assert any("Unknown session:" in str(n.render()) for n in app.query(SystemNoticeCard))
+
+        composer.load_text("Long turn")
+        await pilot.press("enter")
+        await pilot.pause()
+        await runtime.started.wait()
+
+        composer.load_text("Queued item")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(app._queued_prompts) == 1
+
+        app.action_cancel_run()
+        await pilot.pause()
+        assert len(app._queued_prompts) == 1
+
+        initial_new_calls = runtime.new_session_calls
+        for blocked_cmd in ("/new", "/fork test", "/resume s-existing", "/tree", "/clear"):
+            composer.load_text(blocked_cmd)
+            await pilot.press("enter")
+            await pilot.pause()
+        assert runtime.new_session_calls == initial_new_calls
+        assert len(list(app.query(UserMessageCard))) == 1
+
+        gate.set()
+        await _wait_until_idle(app)
+        await pilot.pause()
+        await _wait_until_idle(app)
+        await pilot.pause()
+        assert len(list(app.query(UserMessageCard))) == 2

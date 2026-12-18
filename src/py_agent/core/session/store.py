@@ -18,12 +18,16 @@ from py_agent.config import PySettings
 from py_agent.protocol import CompactionSummary, ForkResult, SessionSummary
 
 COMPACTED_TOOL_PLACEHOLDER = "[compacted tool result]"
+PY_GITIGNORE_CONTENT = "sessions.db*\nplans.db*\n*.db-wal\n*.db-shm\n"
 
 
 def create_step_store(settings: PySettings) -> SqliteStepStore:
-    """Create the SQLite StepPersistence store, creating parent directories if needed."""
+    """Create the SQLite StepPersistence store, ensuring .py/.gitignore ignores DB files."""
     db_path = settings.resolved_session_db
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    gitignore = db_path.parent / ".gitignore"
+    if db_path.parent.name == ".py" and not gitignore.exists():
+        gitignore.write_text(PY_GITIGNORE_CONTENT, encoding="utf-8")
     return SqliteStepStore(database=db_path)
 
 
@@ -240,3 +244,12 @@ async def summarize_sessions(store: StepStore) -> list[SessionSummary]:
         reverse=True,
     )
     return summaries
+
+
+async def list_persisted_sessions_readonly(settings: PySettings) -> list[SessionSummary]:
+    """List persisted sessions without creating .py/ or initializing a new SQLite file."""
+    db_path = settings.resolved_session_db
+    if not db_path.is_file():
+        return []
+    store = SqliteStepStore(database=db_path)
+    return await summarize_sessions(store)

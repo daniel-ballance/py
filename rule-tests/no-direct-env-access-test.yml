@@ -1,0 +1,15 @@
+id: no-direct-env-access
+valid:
+  - |
+    from py_agent.config import PySettings
+    settings = PySettings()
+invalid:
+  - |
+    import os
+    value = os.environ["PY_MODEL"]
+  - |
+    import os
+    value = os.getenv("PY_WORKSPACE")
+  - |
+    from os import environ
+    value = environ.get("PY_MODEL")

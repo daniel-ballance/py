@@ -1,25 +1,32 @@
 """CLI composition root using PEP 810 explicit lazy imports for fast startup."""
 
 import argparse
-import asyncio
+import sys
 from collections.abc import Sequence
 from pathlib import Path
+lazy import asyncio
+lazy import sqlite3
+lazy import tomllib
 
+lazy import httpx2
 lazy import uvicorn
+lazy from pydantic import ValidationError
 
 lazy from py_agent.bootstrap.plugins import load_installed_plugins
 lazy from py_agent.config import PySettings, ReasoningEffort, load_settings
-lazy from py_agent.core.session import LocalRuntime
-lazy from py_agent.interfaces.cli import run_headless
+lazy from py_agent.core.agent import load_skill_catalog
+lazy from py_agent.core.session import LocalRuntime, list_persisted_sessions_readonly
+lazy from py_agent.interfaces.cli import run_headless_stream
 lazy from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 lazy from py_agent.interfaces.tui import PyApp
 lazy from py_agent.plugins import PluginRegistry, register_builtin_plugins
-lazy from py_agent.protocol import AgentRuntime, RunRequest
+lazy from py_agent.protocol import AgentRuntime, RunRequest, SessionSummary
 lazy from py_agent.telemetry import configure_telemetry
 
 PY_VERSION = "0.1.0"
 DEFAULT_SERVE_HOST = "127.0.0.1"
 DEFAULT_SERVE_PORT = 8765
+CLI_USAGE_ERROR = 2
 
 
 def _add_execution_options(parser: argparse.ArgumentParser) -> None:
@@ -150,15 +157,37 @@ def build_settings_from_args(args: argparse.Namespace) -> PySettings:
     return load_settings(workspace=args.workspace, cli_overrides=updates)
 
 
-async def _print_sessions(runtime: AgentRuntime) -> int:
-    async with runtime:
-        sessions = await runtime.list_sessions()
+def _validate_args(args: argparse.Namespace) -> str | None:
+    if args.serve and args.connect_url is not None:
+        return "Cannot combine --serve and --connect."
+    if args.connect_url is not None and not args.connect_url.startswith(("http://", "https://")):
+        return "--connect URL must start with http:// or https://."
+    if args.prompt is not None and len(args.prompt.strip()) == 0:
+        return "Prompt (-p/--print) must not be empty."
+    if args.json_events and args.prompt is None:
+        return "--json requires -p/--print."
+    return None
+
+
+def _print_session_rows(sessions: Sequence[SessionSummary]) -> int:
     if len(sessions) == 0:
         print("No persisted sessions.")
         return 0
     for item in sessions:
-        print(f"{item.thread_id}\t{item.run_count} runs")
+        run_word = "run" if item.run_count == 1 else "runs"
+        print(f"{item.thread_id}\t{item.run_count} {run_word}")
     return 0
+
+
+async def _print_sessions(runtime: AgentRuntime) -> int:
+    async with runtime:
+        sessions = await runtime.list_sessions()
+    return _print_session_rows(sessions)
+
+
+async def _print_local_sessions(settings: PySettings) -> int:
+    sessions = await list_persisted_sessions_readonly(settings)
+    return _print_session_rows(sessions)
 
 
 async def _print_skills(runtime: AgentRuntime) -> int:
@@ -172,6 +201,16 @@ async def _print_skills(runtime: AgentRuntime) -> int:
     return 0
 
 
+async def _print_local_skills(settings: PySettings) -> int:
+    catalog = await load_skill_catalog(settings)
+    if len(catalog.skills) == 0:
+        print("No skills discovered.")
+        return 0
+    for skill in catalog.skills:
+        print(skill.name)
+    return 0
+
+
 async def _run_headless_command(
     runtime: AgentRuntime,
     *,
@@ -179,12 +218,14 @@ async def _run_headless_command(
     thread_id: str | None,
     json_events: bool,
 ) -> int:
-    resolved_thread = thread_id
-    if resolved_thread is None:
-        async with runtime:
-            resolved_thread = await runtime.new_session()
-    request = RunRequest(thread_id=resolved_thread, prompt=prompt)
-    return await run_headless(runtime, request, json_events=json_events)
+    async with runtime:
+        resolved_thread = thread_id if thread_id is not None else await runtime.new_session()
+        request = RunRequest(thread_id=resolved_thread, prompt=prompt)
+        return await run_headless_stream(
+            runtime,
+            request,
+            json_events=json_events,
+        )
 
 
 def _dispatch_runtime_command(
@@ -211,13 +252,7 @@ def _dispatch_runtime_command(
     return 0
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Entry point for the `py` command."""
-    args = build_parser().parse_args(list(argv) if argv is not None else None)
-    if args.version:
-        print(f"py {PY_VERSION}")
-        return 0
-
+def _execute_cli(args: argparse.Namespace) -> int:
     settings = build_settings_from_args(args)
     configure_telemetry(settings)
     plugins = PluginRegistry()
@@ -228,6 +263,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         for plugin_name in plugins.names:
             print(plugin_name)
         return 0
+
+    if args.connect_url is None and args.sessions:
+        return asyncio.run(_print_local_sessions(settings))
+    if args.connect_url is None and args.skills:
+        return asyncio.run(_print_local_skills(settings))
 
     if args.serve:
         local_runtime = LocalRuntime(settings, plugins=plugins)
@@ -241,3 +281,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         else LocalRuntime(settings, plugins=plugins)
     )
     return _dispatch_runtime_command(args, runtime, settings, plugins)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Entry point for the `py` command."""
+    args = build_parser().parse_args(list(argv) if argv is not None else None)
+    if args.version:
+        print(f"py {PY_VERSION}")
+        return 0
+    error = _validate_args(args)
+    if error is not None:
+        print(f"Error: {error}", file=sys.stderr)
+        return CLI_USAGE_ERROR
+    try:
+        return _execute_cli(args)
+    except (
+        tomllib.TOMLDecodeError,
+        ValidationError,
+        httpx2.HTTPError,
+        OSError,
+        sqlite3.Error,
+        ValueError,
+        RuntimeError,
+    ) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1

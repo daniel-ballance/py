@@ -23,6 +23,7 @@ from py_agent.core.session.store import (
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import (
     CompactionSummary,
+    ConcurrentRunError,
     ForkResult,
     RunRequest,
     SessionInfo,
@@ -86,26 +87,29 @@ class LocalRuntime:
 
     async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
         """Run one agent turn on the thread and yield AG-UI 1.0 events."""
-        history = await load_thread_history(self._step_store, request.thread_id)
-        run_id = request.run_id if request.run_id is not None else f"run-{uuid4().hex[:12]}"
-        run_input = RunAgentInput(
-            thread_id=request.thread_id,
-            run_id=run_id,
-            state=request.state,
-            messages=[UserMessage(id=f"user-{uuid4().hex[:12]}", content=request.prompt)],
-            tools=[],
-            context=[],
-            forwarded_props={},
-        )
+        if request.thread_id in self._active_tokens:
+            msg = f"Thread '{request.thread_id}' already has an active run."
+            raise ConcurrentRunError(msg)
         token = CancellationToken()
         self._active_tokens[request.thread_id] = token
-        adapter = PyAGUIAdapter(
-            agent=self._agent,
-            run_input=run_input,
-            ag_ui_version=AG_UI_PROTOCOL_VERSION,
-            include_usage=True,
-        )
         try:
+            history = await load_thread_history(self._step_store, request.thread_id)
+            run_id = request.run_id if request.run_id is not None else f"run-{uuid4().hex[:12]}"
+            run_input = RunAgentInput(
+                thread_id=request.thread_id,
+                run_id=run_id,
+                state=request.state,
+                messages=[UserMessage(id=f"user-{uuid4().hex[:12]}", content=request.prompt)],
+                tools=[],
+                context=[],
+                forwarded_props={},
+            )
+            adapter = PyAGUIAdapter(
+                agent=self._agent,
+                run_input=run_input,
+                ag_ui_version=AG_UI_PROTOCOL_VERSION,
+                include_usage=True,
+            )
             async for event in adapter.run_stream(
                 conversation_id=request.thread_id,
                 message_history=history,
@@ -114,7 +118,8 @@ class LocalRuntime:
             ):
                 yield event
         finally:
-            self._active_tokens.pop(request.thread_id, None)
+            if self._active_tokens.get(request.thread_id) is token:
+                self._active_tokens.pop(request.thread_id, None)
 
     def cancel(self, thread_id: str) -> bool:
         """Cancel the active run on the thread if one is running."""
@@ -175,7 +180,7 @@ class LocalRuntime:
     async def list_skill_summaries(self) -> list[SkillSummary]:
         """Load skill definitions and return summary metadata for UI surfaces."""
         catalog = await load_skill_catalog(self._settings)
-        return [
+        summaries = [
             SkillSummary(
                 name=skill.name,
                 description=skill.description,
@@ -183,6 +188,8 @@ class LocalRuntime:
             )
             for skill in catalog.skills
         ]
+        self._skill_names = [item.name for item in summaries if item.user_invocable]
+        return summaries
 
     async def render_skill_prompt(self, skill_name: str, arguments: str = "") -> str:
         """Render a user-invocable skill body with optional user arguments."""

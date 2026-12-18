@@ -4,7 +4,7 @@ import json
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 
-from ag_ui.core import ContentPart, RunAgentInput, TextPart, UserMessage
+from ag_ui.core import BaseEvent, ContentPart, RunAgentInput, TextPart, UserMessage
 from ag_ui.encoder import EventEncoder
 from pydantic import BaseModel, ValidationError
 from starlette.applications import Starlette
@@ -12,11 +12,12 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from py_agent.protocol import AgentRuntime, JsonValue, RunRequest
+from py_agent.protocol import AgentRuntime, ConcurrentRunError, JsonValue, RunRequest
 
 HTTP_CREATED = 201
 HTTP_BAD_REQUEST = 400
 HTTP_NOT_FOUND = 404
+HTTP_CONFLICT = 409
 
 
 class _RenderSkillBody(BaseModel):
@@ -48,6 +49,9 @@ def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
     if len(prompt.strip()) == 0:
         msg = "AG-UI RunAgentInput must include a non-empty user message."
         raise ValueError(msg)
+    if len(run_input.thread_id.strip()) == 0:
+        msg = "threadId must be non-empty."
+        raise ValueError(msg)
 
     model_override: str | None = None
     if isinstance(run_input.forwarded_props, dict):
@@ -57,7 +61,7 @@ def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
 
     state: dict[str, JsonValue] = run_input.state if isinstance(run_input.state, dict) else {}
     return RunRequest(
-        thread_id=run_input.thread_id,
+        thread_id=run_input.thread_id.strip(),
         run_id=run_input.run_id,
         prompt=prompt,
         model_override=model_override,
@@ -74,7 +78,11 @@ def parse_agent_payload(raw_body: bytes) -> RunRequest:
         raise ValueError(msg) from exc
 
     if isinstance(parsed_json, dict) and "prompt" in parsed_json:
-        return RunRequest.model_validate(parsed_json)
+        req = RunRequest.model_validate(parsed_json)
+        if len(req.thread_id.strip()) == 0 or len(req.prompt.strip()) == 0:
+            msg = "thread_id and prompt must be non-empty."
+            raise ValueError(msg)
+        return req.model_copy(update={"thread_id": req.thread_id.strip()})
     run_input = RunAgentInput.model_validate(parsed_json)
     return _run_request_from_ag_ui_input(run_input)
 
@@ -95,11 +103,22 @@ def _build_agent_routes(runtime: AgentRuntime) -> list[Route]:
         except (ValueError, ValidationError) as exc:
             return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
 
+        stream = runtime.run_stream(run_req)
+        first_event: BaseEvent | None = None
+        try:
+            first_event = await anext(stream)
+        except StopAsyncIteration:
+            first_event = None
+        except ConcurrentRunError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_CONFLICT)
+
         accept_header = request.headers.get("accept") or "text/event-stream"
         encoder = EventEncoder(accept=accept_header)
 
         async def event_generator() -> AsyncIterator[str]:
-            async for event in runtime.run_stream(run_req):
+            if first_event is not None:
+                yield encoder.encode(first_event)
+            async for event in stream:
                 yield encoder.encode(event)
 
         return StreamingResponse(
@@ -132,7 +151,10 @@ def _build_session_routes(runtime: AgentRuntime) -> list[Route]:
     async def compact_session(request: Request) -> JSONResponse:
         thread_id = request.path_params["thread_id"]
         raw = await request.body()
-        body = _CompactBody.model_validate_json(raw) if len(raw.strip()) > 0 else _CompactBody()
+        try:
+            body = _CompactBody.model_validate_json(raw) if len(raw.strip()) > 0 else _CompactBody()
+        except ValidationError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
         summary = await runtime.compact_session(
             thread_id,
             keep_recent_messages=body.keep_recent_messages,
@@ -142,7 +164,10 @@ def _build_session_routes(runtime: AgentRuntime) -> list[Route]:
     async def fork_session(request: Request) -> JSONResponse:
         thread_id = request.path_params["thread_id"]
         raw = await request.body()
-        body = _ForkBody.model_validate_json(raw) if len(raw.strip()) > 0 else _ForkBody()
+        try:
+            body = _ForkBody.model_validate_json(raw) if len(raw.strip()) > 0 else _ForkBody()
+        except ValidationError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
         try:
             result = await runtime.fork_session(
                 thread_id,
@@ -175,11 +200,14 @@ def _build_skill_routes(runtime: AgentRuntime) -> list[Route]:
     async def render_skill(request: Request) -> JSONResponse:
         skill_name = request.path_params["skill_name"]
         raw = await request.body()
-        body = (
-            _RenderSkillBody.model_validate_json(raw)
-            if len(raw.strip()) > 0
-            else _RenderSkillBody()
-        )
+        try:
+            body = (
+                _RenderSkillBody.model_validate_json(raw)
+                if len(raw.strip()) > 0
+                else _RenderSkillBody()
+            )
+        except ValidationError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
         try:
             rendered = await runtime.render_skill_prompt(skill_name, body.arguments)
         except LookupError as exc:

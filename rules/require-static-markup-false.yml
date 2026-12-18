@@ -1,0 +1,27 @@
+id: require-static-markup-false
+language: python
+severity: error
+files:
+  - src/py_agent/interfaces/tui/**/*.py
+message: "Static(...) widgets in TUI must pass markup=False to prevent Rich/Textual MarkupError crashes."
+note: |
+  ### Why this is blocked
+  Unescaped brackets in user prompts, tool outputs, or branch names (such as
+  `[demo]` or `[/]`) are silently stripped or raise `MarkupError` when `markup=True`.
+
+  ### How to fix
+  Pass `markup=False` explicitly to `Static(...)`.
+rule:
+  all:
+    - pattern: Static($$$)
+    - not:
+        has:
+          stopBy: end
+          all:
+            - kind: keyword_argument
+            - has:
+                field: name
+                regex: "^markup$"
+            - has:
+                field: value
+                regex: "^False$"

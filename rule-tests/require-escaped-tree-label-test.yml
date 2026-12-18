@@ -1,0 +1,11 @@
+id: require-escaped-tree-label
+valid:
+  - |
+    parent_node.add_leaf(escape_markup(raw_label), data=session.thread_id)
+  - |
+    parent_node.add(escape_markup(raw_label), data=session.thread_id, expand=True)
+invalid:
+  - |
+    parent_node.add_leaf(raw_label, data=session.thread_id)
+  - |
+    parent_node.add(raw_label, data=session.thread_id, expand=True)

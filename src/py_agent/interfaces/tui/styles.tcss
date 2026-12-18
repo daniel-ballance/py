@@ -61,6 +61,7 @@ Screen {
     height: 4;
     min-height: 3;
     max-height: 10;
+    border: none;
     border-top: solid $accent;
     margin: 0 1;
 }
@@ -71,6 +72,9 @@ Screen {
     background: $panel;
     color: $text-muted;
     padding: 0 2;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+    overflow-x: hidden;
 }
 
 SessionTreeModal {

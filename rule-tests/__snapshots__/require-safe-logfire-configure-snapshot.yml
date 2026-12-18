@@ -1,0 +1,14 @@
+id: require-safe-logfire-configure
+snapshots:
+  "logfire.configure(service_name=\"py\")\n":
+    labels:
+    - source: logfire.configure(service_name="py")
+      style: primary
+      start: 0
+      end: 36
+  "logfire.configure(service_name=\"py\", console=True)\n":
+    labels:
+    - source: logfire.configure(service_name="py", console=True)
+      style: primary
+      start: 0
+      end: 50

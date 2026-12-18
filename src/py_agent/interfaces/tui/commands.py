@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from py_agent.plugins import SlashCommand, TuiContribution
 from py_agent.protocol import AgentRuntime
 
+ACTIVE_TURN_BLOCKED_COMMANDS: frozenset[str] = frozenset({"new", "fork", "resume", "tree", "clear"})
+
 
 @dataclass(slots=True)
 class CommandAction:
@@ -66,6 +68,7 @@ class SlashCommandRouter:
         runtime: AgentRuntime,
         current_model: str,
         current_thread_id: str = "",
+        is_active: bool = False,
     ) -> CommandAction:
         """Parse and execute a slash command starting with '/'."""
         body = raw_input[1:].strip()
@@ -80,6 +83,11 @@ class SlashCommandRouter:
             return await self._invoke_skill(runtime, skill_name, arg)
 
         name = head.lower()
+        if is_active and name in ACTIVE_TURN_BLOCKED_COMMANDS:
+            return CommandAction(
+                notice="Wait for or cancel the active run first.",
+                is_error=True,
+            )
         if name in self._plugin_commands:
             return await self._run_plugin_command(self._plugin_commands[name], arg)
         return await self._run_builtin(
@@ -105,25 +113,35 @@ class SlashCommandRouter:
         current_model: str,
         current_thread_id: str,
     ) -> CommandAction:
-        if name == "new":
-            thread_id = await runtime.new_session()
-            return CommandAction(
-                notice=f"Started new session: {thread_id}",
-                new_thread_id=thread_id,
-                clear_transcript=True,
-            )
-        if name == "sessions":
-            return await self._format_sessions(runtime)
-        if name == "compact":
-            return await self._handle_compact(runtime, current_thread_id)
-        if name == "fork":
-            return await self._handle_fork(runtime, current_thread_id, arg)
-        if name == "skill":
-            skill_parts = arg.split(maxsplit=1)
-            skill_name = skill_parts[0] if len(skill_parts) > 0 else ""
-            skill_arg = skill_parts[1].strip() if len(skill_parts) > 1 else ""
-            return await self._invoke_skill(runtime, skill_name, skill_arg)
-        return self._run_sync_builtin(name, arg, runtime=runtime, current_model=current_model)
+        match name:
+            case "new":
+                thread_id = await runtime.new_session()
+                action = CommandAction(
+                    notice=f"Started new session: {thread_id}",
+                    new_thread_id=thread_id,
+                    clear_transcript=True,
+                )
+            case "sessions":
+                action = await self._format_sessions(runtime)
+            case "compact":
+                action = await self._handle_compact(runtime, current_thread_id)
+            case "fork":
+                action = await self._handle_fork(runtime, current_thread_id, arg)
+            case "resume":
+                action = await self._handle_resume(runtime, arg)
+            case "skill":
+                skill_parts = arg.split(maxsplit=1)
+                skill_name = skill_parts[0] if len(skill_parts) > 0 else ""
+                skill_arg = skill_parts[1].strip() if len(skill_parts) > 1 else ""
+                action = await self._invoke_skill(runtime, skill_name, skill_arg)
+            case _:
+                action = self._run_sync_builtin(
+                    name,
+                    arg,
+                    runtime=runtime,
+                    current_model=current_model,
+                )
+        return action
 
     def _run_sync_builtin(
         self,
@@ -144,8 +162,6 @@ class SlashCommandRouter:
             return static_actions[name]
         if name == "queue":
             return CommandAction(clear_queue=arg.lower() == "clear", show_queue=True)
-        if name == "resume":
-            return self._handle_resume(arg)
         if name == "skills":
             skills = runtime.list_skills()
             summary = ", ".join(skills) if len(skills) > 0 else "None discovered."
@@ -224,12 +240,16 @@ class SlashCommandRouter:
                 f"  ↳ fork of {item.parent_thread_id}" if item.parent_thread_id is not None else ""
             )
             tag = f" [{item.label}]" if item.label is not None else ""
-            lines.append(f"  {item.thread_id}{tag} ({item.run_count} runs){lineage}")
+            run_word = "run" if item.run_count == 1 else "runs"
+            lines.append(f"  {item.thread_id}{tag} ({item.run_count} {run_word}){lineage}")
         return CommandAction(notice="\n".join(lines))
 
-    def _handle_resume(self, arg: str) -> CommandAction:
-        if len(arg) == 0:
+    async def _handle_resume(self, runtime: AgentRuntime, arg: str) -> CommandAction:
+        if len(arg) == 0 or any(ch.isspace() for ch in arg):
             return CommandAction(notice="Usage: /resume <thread_id>", is_error=True)
+        sessions = await runtime.list_sessions()
+        if arg not in {item.thread_id for item in sessions}:
+            return CommandAction(notice=f"Unknown session: {arg}", is_error=True)
         return CommandAction(
             notice=f"Resumed session: {arg}",
             new_thread_id=arg,

@@ -1,0 +1,28 @@
+id: require-safe-logfire-configure
+language: python
+severity: error
+files:
+  - src/**/*.py
+message: "logfire.configure(...) must pass console=False so telemetry never corrupts TUI or --json stdout."
+note: |
+  ### Why this is blocked
+  Logfire's default console exporter writes formatted span lines directly to stdout,
+  which corrupts `--json` JSONL output and breaks Textual TUI rendering.
+
+  ### How to fix
+  Pass `console=False` (and `send_to_logfire="if-token-present"` or `False`) to
+  `logfire.configure(...)`.
+rule:
+  all:
+    - pattern: logfire.configure($$$)
+    - not:
+        has:
+          stopBy: end
+          all:
+            - kind: keyword_argument
+            - has:
+                field: name
+                regex: "^console$"
+            - has:
+                field: value
+                regex: "^False$"

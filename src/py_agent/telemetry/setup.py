@@ -1,17 +1,19 @@
 """Opt-in Logfire and OpenTelemetry instrumentation setup."""
 
-import os
+lazy import logfire
 
-import logfire
-
-from py_agent.config import PySettings
+from py_agent.config import PySettings, suppress_pydantic_ai_banner
 
 
 def configure_telemetry(settings: PySettings) -> bool:
-    """Enable Logfire instrumentation when opted in via configuration."""
+    """Enable silent, non-crashing Logfire instrumentation when opted in via configuration."""
     if not settings.telemetry_enabled:
-        os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
+        suppress_pydantic_ai_banner()
         return False
-    logfire.configure(service_name=settings.logfire_service_name)
+    logfire.configure(
+        service_name=settings.logfire_service_name,
+        console=False,
+        send_to_logfire="if-token-present",
+    )
     logfire.instrument_pydantic_ai()
     return True

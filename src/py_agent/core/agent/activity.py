@@ -18,19 +18,24 @@ class CodeModeToolActivityEvent(CapabilityEvent, namespace="py_code_mode"):
     """Internal capability event announcing nested CodeMode tool lifecycle steps."""
 
     nested_tool_name: str
+    nested_tool_call_id: str
     status: Literal["started", "finished"]
     summary: str
 
 
 def summarize_tool_call(tool_name: str, args: Mapping[str, object]) -> str:
     """Build a compact single-line summary of a nested tool invocation."""
-    for key in ("path", "pattern", "command", "query"):
+    for key in ("path", "pattern", "command", "query", "task_id", "content"):
         raw = args.get(key)
         if isinstance(raw, str) and len(raw) > 0:
             clipped = (
                 raw if len(raw) <= MAX_SUMMARY_ARG_CHARS else f"{raw[:MAX_SUMMARY_ARG_CHARS]}…"
             )
             return f"{tool_name}({clipped})"
+    items = args.get("items")
+    if isinstance(items, list):
+        noun = "item" if len(items) == 1 else "items"
+        return f"{tool_name}({len(items)} {noun})"
     return f"{tool_name}()"
 
 
@@ -54,6 +59,7 @@ class CodeModeActivityCapability(AbstractCapability[None]):
             await ctx.emit(
                 CodeModeToolActivityEvent(
                     nested_tool_name=call.tool_name,
+                    nested_tool_call_id=call.tool_call_id,
                     status="started",
                     summary=summarize_tool_call(call.tool_name, args),
                 )
@@ -75,6 +81,7 @@ class CodeModeActivityCapability(AbstractCapability[None]):
             await ctx.emit(
                 CodeModeToolActivityEvent(
                     nested_tool_name=call.tool_name,
+                    nested_tool_call_id=call.tool_call_id,
                     status="finished",
                     summary=summarize_tool_call(call.tool_name, args),
                 )

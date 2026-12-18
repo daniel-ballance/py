@@ -1,0 +1,12 @@
+id: require-sqlite-closing
+snapshots:
+  "with sqlite3.connect(db_path) as conn:\n    conn.execute(\"SELECT 1\")\n":
+    labels:
+    - source: sqlite3.connect(db_path) as conn
+      style: primary
+      start: 5
+      end: 37
+    - source: sqlite3.connect(db_path)
+      style: secondary
+      start: 5
+      end: 29

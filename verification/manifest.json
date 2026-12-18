@@ -10,8 +10,8 @@
         "uv run --locked --group formal pytest tests/properties/test_lifecycle_properties.py -k usage --hypothesis-profile=crosshair"
       ],
       "covered_sha256": {
-        "src/py_agent/interfaces/tui/widgets.py": "39a75b777fe66e872515975bb55c07e5a6fe68b6e1b02f5382ce2448faeb72a4",
-        "src/py_agent/protocol/lifecycle.py": "cb9b6a82ae2ed2dd770394d307afc570808c285b6907c00fe0ce3381b215dbaa"
+        "src/py_agent/interfaces/tui/widgets.py": "6b9b222608c2ae677750f5805610d2c0ea135d1e56099b37e0289281769f598c",
+        "src/py_agent/protocol/lifecycle.py": "d2c224413f7c6d30a96df6425d48239ca21626253a56be952784a82dcd870ff6"
       }
     }
   ]
