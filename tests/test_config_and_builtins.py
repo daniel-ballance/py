@@ -159,7 +159,7 @@ async def test_git_and_plan_builtin_plugins_integrate_with_core_and_tui(tmp_path
 
     async with app.run_test(size=(120, 36)) as pilot:
         status_text = str(app.query_one("#status-bar", StatusBar).render())
-        assert "git:main" in status_text
+        assert "(main)" in status_text
         assert "plan:1/2" in status_text
 
         composer = app.query_one("#composer", Composer)

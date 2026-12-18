@@ -225,7 +225,7 @@ async def test_tui_surfaces_runtime_errors_and_halts_queue_drain(tmp_path: Path)
         banner = str(app.query_one("#welcome-banner").render())
         assert "/remote/workspace" in banner
         status = str(app.query_one("#status-bar", StatusBar).render())
-        assert "model:gpt-6.3-astra" in status
+        assert "(remote) gpt-6.3-astra" in status
 
         app._queued_prompts.append(("Queued follow-up", "Queued follow-up"))
         composer = app.query_one("#composer", Composer)
@@ -420,5 +420,17 @@ async def test_composer_collapses_large_paste_and_expands_on_double_ctrl_v(
         await pilot.pause()
 
         assert runtime.received_prompts == [f"Analyze: {multi_line}"]
-        user_cards = [str(card.render()) for card in app.query(UserMessageCard)]
-        assert any("[paste #2 +6 lines]" in text for text in user_cards)
+        user_cards = list(app.query(UserMessageCard))
+        assert any("[paste #2 +6 lines]" in card.prompt for card in user_cards)
+
+        markdown_prompt = "Test:\n\n```\ncode\n```\n\n*Italics* **Bold** `mono` [/]"
+        composer.load_text(markdown_prompt)
+        await pilot.press("enter")
+        await pilot.pause()
+        await _wait_until_idle(app)
+        await pilot.pause()
+
+        latest_card = list(app.query(UserMessageCard))[-1]
+        child_types = {type(child).__name__ for child in latest_card.children}
+        assert "MarkdownFence" in child_types
+        assert "MarkdownParagraph" in child_types

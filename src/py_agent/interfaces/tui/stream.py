@@ -27,12 +27,18 @@ from textual.containers import VerticalScroll
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
     ReasoningCard,
+    StatusSnapshot,
     SystemNoticeCard,
     ToolCallCard,
     UserMessageCard,
     format_tool_result_content,
 )
-from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, ACTIVITY_CONTEXT_USAGE
+from py_agent.protocol import (
+    ACTIVITY_CODE_MODE_TOOL,
+    ACTIVITY_CONTEXT_USAGE,
+    SessionInfo,
+    TurnState,
+)
 
 
 class TranscriptStreamController:
@@ -41,17 +47,55 @@ class TranscriptStreamController:
     def __init__(self) -> None:
         self.input_tokens = 0
         self.output_tokens = 0
+        self.cached_input_tokens = 0
+        self.session_cached_input_tokens = 0
         self.context_percent: int | None = None
+        self.context_fraction: float | None = None
+        self.context_window_tokens: int | None = None
         self._active_assistant: AssistantMessageView | None = None
         self._active_reasoning: ReasoningCard | None = None
         self._tool_cards: dict[str, ToolCallCard] = {}
         self._active_code_mode_call_id: str | None = None
         self._pending_nested_activities: list[tuple[str, str]] = []
 
+    def reset_session(self) -> None:
+        """Reset session-scoped context and cache usage indicators."""
+        self.session_cached_input_tokens = 0
+        self.context_percent = None
+        self.context_fraction = None
+        self.context_window_tokens = None
+
+    def snapshot_status(
+        self,
+        *,
+        turn_state: TurnState,
+        info: SessionInfo,
+        model: str,
+        reasoning: str,
+        queued_count: int,
+    ) -> StatusSnapshot:
+        """Build a StatusSnapshot combining TurnState, SessionInfo, and stream telemetry."""
+        return StatusSnapshot(
+            model=model,
+            thread_id=turn_state.session_id,
+            running=turn_state.is_active,
+            input_tokens=turn_state.tokens.input_tokens,
+            output_tokens=turn_state.tokens.output_tokens,
+            skills_count=info.skills_count,
+            context_percent=self.context_percent,
+            context_fraction=self.context_fraction,
+            context_window_tokens=self.context_window_tokens,
+            cached_input_tokens=self.session_cached_input_tokens,
+            queued_count=queued_count,
+            workspace=info.workspace,
+            reasoning=reasoning,
+        )
+
     def reset(self) -> None:
         """Reset per-turn widget pointers and token delta accumulators."""
         self.input_tokens = 0
         self.output_tokens = 0
+        self.cached_input_tokens = 0
         self._active_assistant = None
         self._active_reasoning = None
         self._tool_cards.clear()
@@ -145,8 +189,12 @@ class TranscriptStreamController:
             return False
         if event.activity_type == ACTIVITY_CONTEXT_USAGE:
             fraction = event.content.get("fraction")
+            window = event.content.get("windowTokens")
+            if isinstance(window, int) and window > 0:
+                self.context_window_tokens = window
             if isinstance(fraction, (int, float)):
                 clamped = max(0.0, min(1.0, float(fraction)))
+                self.context_fraction = clamped
                 self.context_percent = round(clamped * 100)
                 return True
         if event.activity_type == ACTIVITY_CODE_MODE_TOOL:
@@ -257,3 +305,6 @@ class TranscriptStreamController:
                 self.input_tokens += entry.input_tokens
             if entry.output_tokens is not None and entry.output_tokens >= 0:
                 self.output_tokens += entry.output_tokens
+            if entry.cached_input_tokens is not None and entry.cached_input_tokens >= 0:
+                self.cached_input_tokens += entry.cached_input_tokens
+                self.session_cached_input_tokens += entry.cached_input_tokens

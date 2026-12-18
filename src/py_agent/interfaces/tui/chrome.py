@@ -1,0 +1,234 @@
+"""Pi-inspired minimal TUI chrome: startup banner and two-line split footer formatting."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from textual.content import Content, Span
+from textual.widgets import Static
+
+PY_BANNER_VERSION = "v0.1.0"
+CONTEXT_WARN_PERCENT = 65
+CONTEXT_CRIT_PERCENT = 85
+COMPACT_THOUSAND = 1_000
+COMPACT_TEN_THOUSAND = 10_000
+COMPACT_MILLION = 1_000_000
+MIN_FOOTER_GAP = 2
+
+
+@dataclass(slots=True, frozen=True)
+class FooterRenderData:
+    """Data rendered across Py's two-line Pi-style status footer."""
+
+    workspace: str
+    model: str
+    reasoning: str
+    thread_id: str
+    running: bool
+    input_tokens: int
+    output_tokens: int
+    cached_input_tokens: int
+    context_fraction: float | None
+    context_window_tokens: int | None
+    queued_count: int
+    plugin_badges: tuple[str, ...] = ()
+
+
+def shorten_workspace_path(raw_path: str) -> str:
+    """Collapse the user's home directory prefix to `~` when applicable."""
+    home = str(Path.home())
+    if raw_path == home:
+        return "~"
+    prefix = f"{home}/"
+    if raw_path.startswith(prefix):
+        return f"~/{raw_path[len(prefix) :]}"
+    return raw_path
+
+
+def format_token_count(count: int) -> str:
+    """Format integer token counts compactly (e.g. 5120 -> '5.1k', 200000 -> '200k')."""
+    if count >= COMPACT_MILLION:
+        return f"{count / COMPACT_MILLION:.1f}M"
+    if count >= COMPACT_TEN_THOUSAND:
+        return f"{round(count / COMPACT_THOUSAND)}k"
+    if count >= COMPACT_THOUSAND:
+        return f"{count / COMPACT_THOUSAND:.1f}k"
+    return str(count)
+
+
+def _join_spans(parts: Sequence[Content], sep: Content) -> Content:
+    if len(parts) == 0:
+        return Content("")
+    pieces: list[Content] = [parts[0]]
+    for part in parts[1:]:
+        pieces.append(sep)
+        pieces.append(part)
+    return Content.assemble(*pieces)
+
+
+def _align_row(left: Content, right: Content, width: int) -> Content:
+    if len(right) == 0:
+        return left
+    avail = max(width, len(left) + len(right) + MIN_FOOTER_GAP)
+    gap = avail - len(left) - len(right)
+    if gap < MIN_FOOTER_GAP:
+        return Content.assemble(left, Content("  "), right)
+    return Content.assemble(left, Content(" " * gap), right)
+
+
+def _format_model_right(model: str, reasoning: str) -> Content:
+    if ":" in model:
+        provider, short_name = model.split(":", maxsplit=1)
+        pieces = [
+            Content(f"({provider}) ", [Span(0, len(provider) + 3, "#565f89")]),
+            Content(short_name, [Span(0, len(short_name), "#7aa2f7")]),
+        ]
+    else:
+        pieces = [Content(model, [Span(0, len(model), "#7aa2f7")])]
+    if len(reasoning) > 0:
+        suffix = f" • {reasoning}"
+        pieces.append(Content(suffix, [Span(0, len(suffix), "#565f89")]))
+    return Content.assemble(*pieces)
+
+
+def _format_context_usage(fraction: float, window_tokens: int | None) -> Content:
+    pct = fraction * 100.0
+    pct_str = f"{pct:.1f}%" if window_tokens is not None else f"{round(pct)}%"
+    text = (
+        f"{pct_str}/{format_token_count(window_tokens)} (auto)"
+        if window_tokens is not None
+        else f"{pct_str} (auto)"
+    )
+    if pct >= CONTEXT_CRIT_PERCENT:
+        color = "#f7768e"
+    elif pct >= CONTEXT_WARN_PERCENT:
+        color = "#e0af68"
+    else:
+        color = "#565f89"
+    return Content(text, [Span(0, len(text), color)])
+
+
+def _format_footer_top_row(data: FooterRenderData, *, width: int) -> Content:
+    branch: str | None = None
+    extras: list[str] = []
+    for badge in data.plugin_badges:
+        if badge.startswith("git:") and branch is None:
+            branch = badge[len("git:") :]
+        else:
+            extras.append(badge)
+
+    left_parts: list[Content] = []
+    if len(data.workspace) > 0:
+        short_ws = shorten_workspace_path(data.workspace)
+        ws_label = f"{short_ws} ({branch})" if branch is not None else short_ws
+        left_parts.append(Content(ws_label, [Span(0, len(ws_label), "#565f89")]))
+    elif branch is not None:
+        b_label = f"({branch})"
+        left_parts.append(Content(b_label, [Span(0, len(b_label), "#565f89")]))
+    left_parts.extend(Content(extra, [Span(0, len(extra), "#e0af68")]) for extra in extras)
+    top_left = _join_spans(left_parts, Content("  ", []))
+
+    right_parts: list[Content] = []
+    state_text = "● running…" if data.running else "idle"
+    state_color = "#e0af68" if data.running else "#565f89"
+    right_parts.append(Content(state_text, [Span(0, len(state_text), state_color)]))
+    if data.queued_count > 0:
+        q_text = f"queued:{data.queued_count}"
+        right_parts.append(Content(q_text, [Span(0, len(q_text), "#bb9af7")]))
+    if len(data.thread_id) > 0:
+        right_parts.append(Content(data.thread_id, [Span(0, len(data.thread_id), "#565f89")]))
+    top_right = _join_spans(right_parts, Content(" · ", [Span(0, 3, "#414868")]))
+    return _align_row(top_left, top_right, width)
+
+
+def build_footer_content(data: FooterRenderData, *, width: int) -> Content:
+    """Build Pi's two-line footer: workspace (branch) above token/cache/context + model."""
+    line_one = _format_footer_top_row(data, width=width)
+    tok_text = f"↑{format_token_count(data.input_tokens)} ↓{format_token_count(data.output_tokens)}"
+    bot_left_parts: list[Content] = [Content(tok_text, [Span(0, len(tok_text), "#565f89")])]
+    if data.cached_input_tokens > 0:
+        read_str = f"R{format_token_count(data.cached_input_tokens)}"
+        bot_left_parts.append(Content(read_str, [Span(0, len(read_str), "#565f89")]))
+        if data.input_tokens > 0:
+            hit_pct = min(100.0, (data.cached_input_tokens / data.input_tokens) * 100.0)
+            hit_str = f"CH{hit_pct:.1f}%"
+            bot_left_parts.append(Content(hit_str, [Span(0, len(hit_str), "#565f89")]))
+    if data.context_fraction is not None:
+        bot_left_parts.append(
+            _format_context_usage(data.context_fraction, data.context_window_tokens)
+        )
+
+    bot_left = _join_spans(bot_left_parts, Content(" ", []))
+    bot_right = _format_model_right(data.model, data.reasoning)
+    line_two = _align_row(bot_left, bot_right, width)
+    return Content.assemble(line_one, Content("\n"), line_two)
+
+
+def _discover_context_files(workspace: str) -> list[str]:
+    root = Path(workspace)
+    if not root.is_dir():
+        return []
+    candidates = ("AGENTS.md", "CLAUDE.md", "README.md")
+    return [name for name in candidates if (root / name).is_file()]
+
+
+def build_welcome_content(
+    *,
+    workspace: str,
+    skills: Sequence[str],
+    plugins: Sequence[str],
+) -> Content:
+    """Build the compact Pi-style startup block with emblem, keybinds, and resources."""
+    ws_display = shorten_workspace_path(workspace)
+    row1 = Content.assemble(
+        Content("▛▀▜ ", [Span(0, 4, "#7aa2f7")]),
+        Content("py", [Span(0, 2, "bold #c0caf5")]),
+        Content(f" {PY_BANNER_VERSION}", [Span(0, len(PY_BANNER_VERSION) + 1, "#565f89")]),
+        Content(f"  ·  workspace: {ws_display}", [Span(0, len(ws_display) + 16, "#565f89")]),
+    )
+    row2 = Content.assemble(
+        Content("▙▄▘ ", [Span(0, 4, "#e0af68")]),
+        Content(
+            "esc cancel · ctrl+cx2 quit · ctrl+vx2 expand paste · / commands · ctrl+p palette",
+            [Span(0, 80, "#565f89")],
+        ),
+    )
+    lines: list[Content] = [row1, row2]
+
+    sections: list[tuple[str, Sequence[str]]] = [
+        ("Context", _discover_context_files(workspace)),
+        ("Skills", skills),
+        ("Plugins", plugins),
+    ]
+    for title, items in sections:
+        if len(items) == 0:
+            continue
+        header = f"[{title}]"
+        body = f"  {', '.join(items)}"
+        lines.append(Content(""))
+        lines.append(Content(header, [Span(0, len(header), "#e0af68")]))
+        lines.append(Content(body, [Span(0, len(body), "#a9b1d6")]))
+
+    return _join_spans(lines, Content("\n"))
+
+
+class WelcomeBanner(Static):
+    """Scrollable Pi-style startup summary mounted at the top of the transcript."""
+
+    def __init__(self, workspace: str) -> None:
+        super().__init__(
+            build_welcome_content(workspace=workspace, skills=(), plugins=()),
+            id="welcome-banner",
+            classes="welcome-banner",
+            markup=False,
+        )
+
+    def refresh_banner(
+        self,
+        *,
+        workspace: str,
+        skills: Sequence[str],
+        plugins: Sequence[str],
+    ) -> None:
+        """Update the startup block with resolved runtime workspace, skills, and plugins."""
+        self.update(build_welcome_content(workspace=workspace, skills=skills, plugins=plugins))

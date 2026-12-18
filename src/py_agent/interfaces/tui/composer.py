@@ -88,10 +88,9 @@ class Composer(TextArea):
         super().__init__(
             "",
             id="composer",
-            placeholder=(
-                "Message Py… (Enter send, Shift+Enter newline, Ctrl+Vx2 expand paste, "
-                "Ctrl+Cx2 quit)"
-            ),
+            placeholder="Ask Py… (Shift+Enter newline, Ctrl+Vx2 expand paste, /help)",
+            show_line_numbers=False,
+            highlight_cursor_line=False,
         )
         self._pastes: dict[str, str] = {}
         self._paste_counter = 0

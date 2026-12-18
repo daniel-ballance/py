@@ -1,6 +1,7 @@
 """Textual widgets for Py's AG-UI 1.0 transcript, composer, and status bar."""
 
 import json
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -11,6 +12,11 @@ from textual.markup import escape as escape_markup
 from textual.widgets import Collapsible, Markdown, Static
 from textual.widgets.markdown import MarkdownStream
 
+from py_agent.interfaces.tui.chrome import (
+    FooterRenderData,
+    WelcomeBanner,
+    build_footer_content,
+)
 from py_agent.interfaces.tui.composer import Composer, format_paste_marker
 
 __all__ = [
@@ -24,6 +30,7 @@ __all__ = [
     "SystemNoticeCard",
     "ToolCallCard",
     "UserMessageCard",
+    "WelcomeBanner",
     "format_paste_marker",
     "format_tool_args_markdown",
     "format_tool_result_content",
@@ -45,7 +52,12 @@ class StatusSnapshot:
     output_tokens: int
     skills_count: int
     context_percent: int | None = None
+    context_fraction: float | None = None
+    context_window_tokens: int | None = None
+    cached_input_tokens: int = 0
     queued_count: int = 0
+    workspace: str = ""
+    reasoning: str = ""
 
 
 def format_tool_result_content(content: str | Sequence[ContentPart]) -> str:
@@ -87,11 +99,17 @@ def truncate_preview(content: str, limit: int = MAX_RESULT_PREVIEW_CHARS) -> str
     return f"{content[:limit]}\n… ({omitted} chars omitted)"
 
 
-class UserMessageCard(Static):
-    """Displays a user prompt in the transcript."""
+class UserMessageCard(Markdown):
+    """Displays a user prompt rendered as Markdown in the transcript."""
 
     def __init__(self, prompt: str) -> None:
-        super().__init__(f"> {prompt}", classes="user-card", markup=False)
+        self._prompt = prompt
+        super().__init__(prompt, classes="user-card")
+
+    @property
+    def prompt(self) -> str:
+        """Return the raw user prompt string rendered by this card."""
+        return self._prompt
 
 
 class SystemNoticeCard(Static):
@@ -172,6 +190,7 @@ class ToolCallCard(Collapsible):
     def __init__(self, tool_name: str, tool_call_id: str, *, collapsed: bool = False) -> None:
         self.tool_name = tool_name
         self.tool_call_id = tool_call_id
+        self._started_at = time.monotonic()
         self._args_chunks: list[str] = []
         self._activity_lines: list[str] = []
         self._args_view = Markdown("_Streaming arguments…_")
@@ -213,53 +232,58 @@ class ToolCallCard(Collapsible):
             self.title = f"Tool: {escape_markup(self.tool_name)} ({escape_markup(summary)}…)"
 
     def set_result(self, content: str | Sequence[ContentPart]) -> None:
-        """Display the tool result and mark the card complete."""
+        """Display the tool result, elapsed time, and completed state styling."""
         rendered = format_tool_result_content(content)
         preview = truncate_preview(rendered)
-        self._result_view.update(f"Result:\n{preview}")
+        elapsed = time.monotonic() - self._started_at
+        self._result_view.update(f"{preview}\nTook {elapsed:.1f}s")
+        self.add_class("tool-done")
         self.title = f"Tool: {escape_markup(self.tool_name)} (done)"
 
 
-COMPACT_THOUSAND = 1_000
-COMPACT_MILLION = 1_000_000
-
-
-def _format_token_count(count: int) -> str:
-    if count >= COMPACT_MILLION:
-        return f"{count / COMPACT_MILLION:.1f}m"
-    if count >= COMPACT_THOUSAND:
-        return f"{count / COMPACT_THOUSAND:.1f}k"
-    return str(count)
-
-
 class StatusBar(Static):
-    """Bottom status strip displaying state, context, model, plugin badges, tokens, and thread."""
+    """Two-line Pi-style status footer with workspace, badges, tokens, and model."""
 
     def __init__(self, plugin_items: tuple[Callable[[], str], ...] = ()) -> None:
         super().__init__("", id="status-bar", markup=False)
         self._plugin_items = plugin_items
+        self._last_snapshot: StatusSnapshot | None = None
+
+    def on_resize(self) -> None:
+        """Re-align the left and right footer columns when terminal width changes."""
+        if self._last_snapshot is not None:
+            self.refresh_status(self._last_snapshot)
 
     def refresh_status(self, snapshot: StatusSnapshot) -> None:
-        """Render current runtime state into the single-line status bar."""
-        state_label = "running…" if snapshot.running else "idle"
-        short_model = snapshot.model.rsplit(":", maxsplit=1)[-1]
-        parts = [state_label]
-        if snapshot.context_percent is not None:
-            parts.append(f"ctx:{snapshot.context_percent}%")
-        if snapshot.queued_count > 0:
-            parts.append(f"queued:{snapshot.queued_count}")
-        parts.append(f"model:{short_model}")
-        for provider in self._plugin_items:
-            extra = provider().strip()
-            if len(extra) > 0:
-                parts.append(extra)
-        in_str = _format_token_count(snapshot.input_tokens)
-        out_str = _format_token_count(snapshot.output_tokens)
-        parts.extend(
-            [
-                f"tok:{in_str}/{out_str}",
-                f"skills:{snapshot.skills_count}",
-                snapshot.thread_id,
-            ]
+        """Render current runtime state into the two-line status footer."""
+        self._last_snapshot = snapshot
+        badges = tuple(
+            extra for provider in self._plugin_items if len(extra := provider().strip()) > 0
         )
-        self.update(" | ".join(parts))
+        width = max(self.content_size.width, self.size.width - 4, 40)
+        fallback_fraction = (
+            snapshot.context_percent / 100.0 if snapshot.context_percent is not None else None
+        )
+        fraction = (
+            snapshot.context_fraction
+            if snapshot.context_fraction is not None
+            else fallback_fraction
+        )
+        footer = build_footer_content(
+            FooterRenderData(
+                workspace=snapshot.workspace,
+                model=snapshot.model,
+                reasoning=snapshot.reasoning,
+                thread_id=snapshot.thread_id,
+                running=snapshot.running,
+                input_tokens=snapshot.input_tokens,
+                output_tokens=snapshot.output_tokens,
+                cached_input_tokens=snapshot.cached_input_tokens,
+                context_fraction=fraction,
+                context_window_tokens=snapshot.context_window_tokens,
+                queued_count=snapshot.queued_count,
+                plugin_badges=badges,
+            ),
+            width=width,
+        )
+        self.update(footer)

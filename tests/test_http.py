@@ -190,7 +190,7 @@ async def test_textual_tui_drives_remote_http_runtime_end_to_end(tmp_path: Path)
             views = list(tui.query(AssistantMessageView))
             assert len(views) == 1
             assert views[0].full_text == "Streamed through HTTP SSE."
-            assert "ctx:" in str(tui.query_one("#status-bar", StatusBar).render())
+            assert "(auto)" in str(tui.query_one("#status-bar", StatusBar).render())
 
             composer.load_text("/new")
             await pilot.press("enter")

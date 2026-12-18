@@ -1,58 +1,118 @@
 Screen {
     layout: vertical;
-    background: $surface;
+    background: #1a1b26;
+    color: #c0caf5;
 }
 
 #transcript {
     height: 1fr;
-    padding: 1 2;
+    padding: 1 2 0 2;
     overflow-y: auto;
+    background: #1a1b26;
+    scrollbar-size: 1 1;
+    scrollbar-background: #1a1b26;
+    scrollbar-color: #3b4261;
+    scrollbar-color-hover: #7aa2f7;
+    scrollbar-color-active: #bb9af7;
 }
 
 .welcome-banner {
-    color: $text-muted;
-    padding: 0 1 1 1;
-    border-bottom: solid $panel;
-    margin-bottom: 1;
+    color: #a9b1d6;
+    padding: 0 0 1 0;
+    margin: 0 0 1 0;
+    border-bottom: solid #292e42;
 }
 
 .user-card {
-    background: $panel;
-    border-left: thick $accent;
-    padding: 0 1;
-    margin: 1 0 0 0;
+    background: #242d4c;
+    color: #c0caf5;
+    padding: 1 2 0 2;
+    margin: 1 0 1 0;
+    height: auto;
+}
+
+.user-card MarkdownFence {
+    background: #1f2335;
+    border-left: solid #7aa2f7;
 }
 
 .assistant-view {
     padding: 0 1;
     margin: 0 0 1 0;
     height: auto;
+    background: transparent;
+}
+
+.assistant-view Markdown {
+    background: transparent;
+    padding: 0;
+    margin: 0;
+}
+
+.assistant-view MarkdownFence {
+    background: #1f2335;
+    border-left: solid #3b4261;
+    padding: 1 2;
+}
+
+.assistant-view MarkdownBlockQuote {
+    border-left: solid #e0af68;
+    color: #a9b1d6;
+    background: transparent;
 }
 
 .reasoning-card {
     margin: 0 0 1 0;
-    border-left: solid $warning;
-    background: $surface;
+    padding: 0 1;
+    border: none;
+    border-left: solid #565f89;
+    background: #1f2335;
+    color: #787c99;
+}
+
+.reasoning-card CollapsibleTitle {
+    color: #787c99;
+    padding: 0 1;
 }
 
 .tool-card {
     margin: 0 0 1 0;
-    border-left: solid $primary;
-    background: $boost;
+    padding: 0 1;
+    border: none;
+    background: #222436;
+    color: #c0caf5;
+}
+
+.tool-card.tool-done {
+    background: #243118;
+    color: #c0caf5;
+}
+
+.tool-card CollapsibleTitle {
+    color: #c0caf5;
+    padding: 0 1;
+}
+
+.tool-card.tool-done CollapsibleTitle {
+    color: #c0caf5;
+}
+
+.tool-card MarkdownFence {
+    background: #1a1b26;
+    padding: 0 1;
 }
 
 .notice-card {
-    color: $text-muted;
-    border-left: solid $secondary;
+    color: #787c99;
+    background: transparent;
     padding: 0 1;
     margin: 0 0 1 0;
 }
 
 .error-card {
-    color: $error;
-    border-left: thick $error;
-    background: $panel;
-    padding: 0 1;
+    color: #f7768e;
+    background: #2d1b24;
+    padding: 1 2;
     margin: 0 0 1 0;
 }
 
@@ -60,16 +120,34 @@ Screen {
     height: auto;
     min-height: 3;
     max-height: 10;
+    background: #1a1b26;
+    color: #c0caf5;
     border: none;
-    border-top: solid $accent;
-    margin: 0 1;
+    border-top: solid #565f89;
+    border-bottom: solid #565f89;
+    padding: 0 2;
+    margin: 0 2;
+    scrollbar-size: 1 1;
+    scrollbar-background: #1a1b26;
+    scrollbar-color: #3b4261;
+}
+
+#composer:focus {
+    border-top: solid #7aa2f7;
+    border-bottom: solid #7aa2f7;
+}
+
+#composer.running {
+    border-top: solid #e0af68;
+    border-bottom: solid #e0af68;
 }
 
 #status-bar {
-    height: 1;
-    background: $panel;
-    color: $text-muted;
+    height: 2;
+    background: #1a1b26;
+    color: #565f89;
     padding: 0 2;
+    margin: 0;
     text-wrap: nowrap;
     text-overflow: ellipsis;
     overflow-x: hidden;
@@ -77,22 +155,24 @@ Screen {
 
 SessionTreeModal {
     align: center middle;
+    background: rgba(15, 16, 23, 0.75);
 }
 
 #tree-dialog {
     width: 80%;
     max-width: 96;
     height: 70%;
-    background: $surface;
-    border: heavy $accent;
+    background: #1f2335;
+    border: solid #7aa2f7;
     padding: 1 2;
 }
 
 .tree-title {
-    color: $accent;
+    color: #e0af68;
     padding-bottom: 1;
 }
 
 #session-tree {
     height: 1fr;
+    background: #1f2335;
 }

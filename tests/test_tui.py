@@ -230,7 +230,7 @@ async def test_tui_streams_code_mode_nested_activity_and_context_gauge(tmp_path:
         assert len(assistant_views) == 1
         assert assistant_views[0].full_text == "Found note: textual pilot ok."
         assert "plugin:active" in status_text
-        assert "ctx:" in status_text
+        assert "(auto)" in status_text
 
 
 @pytest.mark.tui
@@ -408,7 +408,7 @@ async def test_tui_renders_reasoning_drawer_error_card_and_context_activity(tmp_
         assert "Reasoning (" in str(reasoning_cards[0].title)
         notices = [str(card.render()) for card in app.query(SystemNoticeCard)]
         assert any("Synthetic failure [code]" in text for text in notices)
-        assert "ctx:42%" in str(app.query_one("#status-bar", StatusBar).render())
+        assert "42.0%/100k (auto)" in str(app.query_one("#status-bar", StatusBar).render())
 
         composer.load_text("/resume custom-thread-42")
         await pilot.press("enter")

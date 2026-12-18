@@ -8,7 +8,6 @@ from typing import ClassVar
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import VerticalScroll
-from textual.widgets import Header, Static
 
 from py_agent.config import PySettings
 from py_agent.interfaces.tui.commands import (
@@ -24,9 +23,9 @@ from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.tree_modal import SessionTreeModal
 from py_agent.interfaces.tui.widgets import (
     StatusBar,
-    StatusSnapshot,
     SystemNoticeCard,
     UserMessageCard,
+    WelcomeBanner,
 )
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import (
@@ -66,10 +65,15 @@ class PyApp(App[None]):
         thread_id: str | None = None,
     ) -> None:
         super().__init__()
+        self.theme = "tokyo-night"
         self._runtime = runtime
         self._settings = settings
         self._model = settings.model
         self._base_model = settings.model
+        self._plugin_names: tuple[str, ...] = plugins.names if plugins is not None else ()
+        self._reasoning_label = (
+            "off" if settings.reasoning_effort is False else str(settings.reasoning_effort)
+        )
         self._initial_thread_requested = thread_id is not None and len(thread_id.strip()) > 0
         self._turn_state = TurnState(session_id=thread_id if thread_id is not None else "")
         self._runtime_entered = False
@@ -92,15 +96,9 @@ class PyApp(App[None]):
         self.call_later(self._handle_slash_command, raw_command)
 
     def compose(self) -> ComposeResult:
-        """Build the main TUI layout."""
-        yield Header(show_clock=False)
+        """Build the main Pi-inspired TUI layout."""
         with VerticalScroll(id="transcript"):
-            yield Static(
-                f"Py — workspace: {self._settings.resolved_workspace}",
-                id="welcome-banner",
-                classes="welcome-banner",
-                markup=False,
-            )
+            yield WelcomeBanner(str(self._settings.resolved_workspace))
         yield Composer()
         yield self._status_bar
 
@@ -112,7 +110,11 @@ class PyApp(App[None]):
         if len(info.model) > 0:
             self._model = info.model
             self._base_model = info.model
-        self.query_one("#welcome-banner", Static).update(f"Py — workspace: {info.workspace}")
+        self.query_one("#welcome-banner", WelcomeBanner).refresh_banner(
+            workspace=info.workspace,
+            skills=self._runtime.list_skills(),
+            plugins=self._plugin_names,
+        )
         if len(self._turn_state.session_id) == 0:
             session_id = await self._runtime.new_session()
             self._turn_state = switch_session(self._turn_state, session_id)
@@ -167,7 +169,7 @@ class PyApp(App[None]):
             return
         session_id = await self._runtime.new_session()
         self._turn_state = switch_session(self._turn_state, session_id)
-        self._stream.context_percent = None
+        self._stream.reset_session()
         await self._clear_transcript()
         self._append_notice(f"Started new session: {self._turn_state.session_id}")
         self._refresh_status()
@@ -240,7 +242,7 @@ class PyApp(App[None]):
         if action.new_thread_id is not None:
             try:
                 self._turn_state = switch_session(self._turn_state, action.new_thread_id)
-                self._stream.context_percent = None
+                self._stream.reset_session()
             except LifecycleError as exc:
                 self._append_notice(str(exc), is_error=True)
                 return False
@@ -324,8 +326,7 @@ class PyApp(App[None]):
         await self._start_prompt_turn(next_prompt, display_text=next_display)
 
     async def _clear_transcript(self) -> None:
-        transcript = self.query_one("#transcript", VerticalScroll)
-        await transcript.remove_children()
+        await self.query_one("#transcript", VerticalScroll).remove_children()
 
     def _append_notice(self, text: str, *, is_error: bool = False) -> None:
         transcript = self.query_one("#transcript", VerticalScroll)
@@ -334,15 +335,12 @@ class PyApp(App[None]):
 
     def _refresh_status(self) -> None:
         info = self._runtime.session_info(self._turn_state.session_id)
-        self._status_bar.refresh_status(
-            StatusSnapshot(
-                model=self._model,
-                thread_id=self._turn_state.session_id,
-                running=self._turn_state.is_active,
-                input_tokens=self._turn_state.tokens.input_tokens,
-                output_tokens=self._turn_state.tokens.output_tokens,
-                skills_count=info.skills_count,
-                context_percent=self._stream.context_percent,
-                queued_count=len(self._queued_prompts),
-            )
+        self.query_one("#composer", Composer).set_class(self._turn_state.is_active, "running")
+        snapshot = self._stream.snapshot_status(
+            turn_state=self._turn_state,
+            info=info,
+            model=self._model,
+            reasoning=self._reasoning_label,
+            queued_count=len(self._queued_prompts),
         )
+        self._status_bar.refresh_status(snapshot)
