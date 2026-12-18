@@ -1,23 +1,27 @@
-"""Integration tests for LocalRuntime, CodeMode, Skills, and SQLite StepPersistence."""
+"""Integration tests for LocalRuntime, CodeMode activity, compaction, Skills, and snapshots."""
 
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 from ag_ui.core import (
+    ActivitySnapshotEvent,
+    AssistantMessage,
     BaseEvent,
     RunFinishedEvent,
     RunStartedEvent,
     TextMessageContentEvent,
     ToolCallResultEvent,
     ToolCallStartEvent,
+    ToolMessage,
+    UserMessage,
 )
 from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from py_agent.config import PySettings
-from py_agent.core.session import LocalRuntime
-from py_agent.protocol import RunRequest
+from py_agent.core.session import COMPACTED_TOOL_PLACEHOLDER, LocalRuntime
+from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, ACTIVITY_CONTEXT_USAGE, RunRequest
 
 
 async def _collect_events(stream: AsyncIterator[BaseEvent]) -> list[BaseEvent]:
@@ -25,17 +29,15 @@ async def _collect_events(stream: AsyncIterator[BaseEvent]) -> list[BaseEvent]:
 
 
 @pytest.mark.integration
-async def test_local_runtime_executes_code_mode_and_persists_multi_turn_history(
+async def test_local_runtime_executes_code_mode_emits_activities_and_compacts(
     tmp_path: Path,
 ) -> None:
     (tmp_path / "hello.txt").write_text("hello from py workspace\n", encoding="utf-8")
-    seen_message_counts: list[int] = []
 
     async def stream_fn(
         messages: list[ModelMessage],
         info: AgentInfo,
     ) -> AsyncIterator[str | DeltaToolCalls]:
-        seen_message_counts.append(len(messages))
         if len(messages) == 1:
             yield {
                 0: DeltaToolCall(
@@ -68,6 +70,16 @@ async def test_local_runtime_executes_code_mode_and_persists_multi_turn_history(
         tool_results = [ev for ev in turn1 if isinstance(ev, ToolCallResultEvent)]
         assert len(tool_results) == 1
         assert "hello from py workspace" in tool_results[0].content
+
+        activities = [ev for ev in turn1 if isinstance(ev, ActivitySnapshotEvent)]
+        assert any(ev.activity_type == ACTIVITY_CONTEXT_USAGE for ev in activities)
+        assert any(
+            ev.activity_type == ACTIVITY_CODE_MODE_TOOL
+            and isinstance(ev.content, dict)
+            and ev.content.get("toolName") == "read_file"
+            for ev in activities
+        )
+
         text_chunks = [ev.delta for ev in turn1 if isinstance(ev, TextMessageContentEvent)]
         assert "".join(text_chunks) == "Read hello.txt successfully."
         assert any(isinstance(ev, RunFinishedEvent) for ev in turn1)
@@ -78,18 +90,34 @@ async def test_local_runtime_executes_code_mode_and_persists_multi_turn_history(
         turn2_text = "".join(ev.delta for ev in turn2 if isinstance(ev, TextMessageContentEvent))
         assert turn2_text == "Follow-up saw 5 messages."
 
+        snapshot = await runtime.load_messages_snapshot(thread_id)
+        assert any(isinstance(m, UserMessage) for m in snapshot.messages)
+        assert any(isinstance(m, AssistantMessage) for m in snapshot.messages)
+        assert any(isinstance(m, ToolMessage) for m in snapshot.messages)
+
+        compacted = await runtime.compact_session(thread_id, keep_recent_messages=2)
+        assert compacted.compacted is True
+        assert compacted.cleared_tool_returns >= 1
+
+        snapshot_after = await runtime.load_messages_snapshot(thread_id)
+        tool_msgs = [m for m in snapshot_after.messages if isinstance(m, ToolMessage)]
+        assert any(m.content == COMPACTED_TOOL_PLACEHOLDER for m in tool_msgs)
+
+        second_compact = await runtime.compact_session(thread_id, keep_recent_messages=2)
+        assert second_compact.compacted is False
+
         sessions = await runtime.list_sessions()
         assert len(sessions) == 1
         assert sessions[0].thread_id == thread_id
-        assert sessions[0].run_count == 2
+        assert sessions[0].run_count == 3
 
 
 @pytest.mark.integration
-async def test_local_runtime_discovers_workspace_skills(tmp_path: Path) -> None:
+async def test_local_runtime_discovers_and_renders_workspace_skills(tmp_path: Path) -> None:
     skill_dir = tmp_path / ".py" / "skills" / "demo-skill"
     skill_dir.mkdir(parents=True)
     (skill_dir / "SKILL.md").write_text(
-        "---\nname: demo-skill\ndescription: Demo skill for tests.\n---\n\nUse demo steps.\n",
+        "---\nname: demo-skill\ndescription: Demo skill for tests.\n---\n\nRun for $ARGUMENTS.\n",
         encoding="utf-8",
     )
 
@@ -106,6 +134,14 @@ async def test_local_runtime_discovers_workspace_skills(tmp_path: Path) -> None:
     )
     runtime = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
     assert "demo-skill" in runtime.list_skills()
+
+    summaries = await runtime.list_skill_summaries()
+    assert any(item.name == "demo-skill" and item.user_invocable for item in summaries)
+    rendered = await runtime.render_skill_prompt("demo-skill", "src/app.py")
+    assert "Run for src/app.py." in rendered
+
+    with pytest.raises(LookupError, match="Unknown skill"):
+        await runtime.render_skill_prompt("missing-skill")
 
     async with runtime:
         thread_id = await runtime.new_session()

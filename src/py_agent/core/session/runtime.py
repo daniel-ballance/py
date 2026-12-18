@@ -5,21 +5,28 @@ from types import TracebackType
 from typing import Self
 from uuid import uuid4
 
-from ag_ui.core import BaseEvent, RunAgentInput, UserMessage
+from ag_ui.core import BaseEvent, MessagesSnapshotEvent, RunAgentInput, UserMessage
 from pydantic_ai import Agent, CancellationToken
 from pydantic_ai.models import Model
-from pydantic_ai.ui.ag_ui import AGUIAdapter
 from pydantic_ai_harness.step_persistence import StepStore
 
 from py_agent.config import PySettings
-from py_agent.core.agent import build_agent, discover_skill_names
+from py_agent.core.agent import build_agent, discover_skill_names, load_skill_catalog
+from py_agent.core.session.agui import PyAGUIAdapter
 from py_agent.core.session.store import (
+    compact_thread_history,
     create_step_store,
     load_thread_history,
     summarize_sessions,
 )
 from py_agent.plugins import PluginRegistry
-from py_agent.protocol import RunRequest, SessionInfo, SessionSummary
+from py_agent.protocol import (
+    CompactionSummary,
+    RunRequest,
+    SessionInfo,
+    SessionSummary,
+    SkillSummary,
+)
 
 AG_UI_PROTOCOL_VERSION = "1.0.0"
 
@@ -59,6 +66,7 @@ class LocalRuntime:
         exc_type: type[BaseException] | None,
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
+        /,
     ) -> None:
         """Exit the underlying Pydantic AI agent and close owned clients."""
         await self._agent.__aexit__(exc_type, exc_val, exc_tb)
@@ -74,7 +82,7 @@ class LocalRuntime:
             tool_names=tool_names,
         )
 
-    async def run_stream(self, request: RunRequest) -> AsyncIterator[BaseEvent]:
+    async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
         """Run one agent turn on the thread and yield AG-UI 1.0 events."""
         history = await load_thread_history(self._step_store, request.thread_id)
         run_id = request.run_id if request.run_id is not None else f"run-{uuid4().hex[:12]}"
@@ -89,7 +97,7 @@ class LocalRuntime:
         )
         token = CancellationToken()
         self._active_tokens[request.thread_id] = token
-        adapter = AGUIAdapter(
+        adapter = PyAGUIAdapter(
             agent=self._agent,
             run_input=run_input,
             ag_ui_version=AG_UI_PROTOCOL_VERSION,
@@ -122,6 +130,51 @@ class LocalRuntime:
         """Generate a new unique thread identifier."""
         return f"py-{uuid4().hex[:12]}"
 
+    async def load_messages_snapshot(self, thread_id: str) -> MessagesSnapshotEvent:
+        """Convert persisted thread history into an AG-UI 1.0 MessagesSnapshotEvent."""
+        history = await load_thread_history(self._step_store, thread_id)
+        if history is None or len(history) == 0:
+            return MessagesSnapshotEvent(messages=[])
+        dumped = PyAGUIAdapter.dump_messages(history, ag_ui_version=AG_UI_PROTOCOL_VERSION)
+        return MessagesSnapshotEvent(messages=dumped)
+
+    async def compact_session(
+        self,
+        thread_id: str,
+        *,
+        keep_recent_messages: int = 6,
+    ) -> CompactionSummary:
+        """Compact older tool returns in persisted session history."""
+        return await compact_thread_history(
+            self._step_store,
+            thread_id,
+            keep_recent_messages=keep_recent_messages,
+        )
+
     def list_skills(self) -> list[str]:
         """Return discovered skill names available to the agent."""
         return list(self._skill_names)
+
+    async def list_skill_summaries(self) -> list[SkillSummary]:
+        """Load skill definitions and return summary metadata for UI surfaces."""
+        catalog = await load_skill_catalog(self._settings)
+        return [
+            SkillSummary(
+                name=skill.name,
+                description=skill.description,
+                user_invocable=skill.user_invocable,
+            )
+            for skill in catalog.skills
+        ]
+
+    async def render_skill_prompt(self, skill_name: str, arguments: str = "") -> str:
+        """Render a user-invocable skill body with optional user arguments."""
+        catalog = await load_skill_catalog(self._settings)
+        for skill in catalog.skills:
+            if skill.name == skill_name:
+                if not skill.user_invocable:
+                    msg = f"Skill '{skill_name}' is not user-invocable."
+                    raise ValueError(msg)
+                return skill.render(arguments)
+        msg = f"Unknown skill: {skill_name}"
+        raise LookupError(msg)

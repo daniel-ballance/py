@@ -4,9 +4,15 @@ from collections.abc import AsyncIterator
 from types import TracebackType
 from typing import Protocol, Self
 
-from ag_ui.core import BaseEvent
+from ag_ui.core import BaseEvent, MessagesSnapshotEvent
 
-from py_agent.protocol.models import RunRequest, SessionInfo, SessionSummary
+from py_agent.protocol.models import (
+    CompactionSummary,
+    RunRequest,
+    SessionInfo,
+    SessionSummary,
+    SkillSummary,
+)
 
 
 class AgentRuntime(Protocol):
@@ -46,6 +52,27 @@ class AgentRuntime(Protocol):
         """Allocate and return a new thread identifier."""
         ...
 
+    async def load_messages_snapshot(self, thread_id: str) -> MessagesSnapshotEvent:
+        """Load persisted thread messages as an AG-UI 1.0 MessagesSnapshotEvent."""
+        ...
+
+    async def compact_session(
+        self,
+        thread_id: str,
+        *,
+        keep_recent_messages: int = 6,
+    ) -> CompactionSummary:
+        """Compact older tool returns in persisted session history."""
+        ...
+
     def list_skills(self) -> list[str]:
         """Return discovered skill names available to the runtime."""
+        ...
+
+    async def list_skill_summaries(self) -> list[SkillSummary]:
+        """Return metadata for all discovered skills."""
+        ...
+
+    async def render_skill_prompt(self, skill_name: str, arguments: str = "") -> str:
+        """Render a user-invocable skill body with optional arguments."""
         ...

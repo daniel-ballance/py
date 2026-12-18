@@ -1,12 +1,22 @@
-"""SQLite StepPersistence helpers for Py sessions."""
+"""SQLite StepPersistence helpers, history hydration, and manual compaction for Py sessions."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
+from uuid import uuid4
 
-from pydantic_ai.messages import ModelMessage
-from pydantic_ai_harness.step_persistence import SqliteStepStore, StepStore, continue_run
+from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
+from pydantic_ai_harness.step_persistence import (
+    ContinuableSnapshot,
+    RunRecord,
+    SqliteStepStore,
+    StepStore,
+    continue_run,
+)
 
 from py_agent.config import PySettings
-from py_agent.protocol import SessionSummary
+from py_agent.protocol import CompactionSummary, SessionSummary
+
+COMPACTED_TOOL_PLACEHOLDER = "[compacted tool result]"
 
 
 def create_step_store(settings: PySettings) -> SqliteStepStore:
@@ -30,6 +40,95 @@ async def load_thread_history(
         except LookupError:
             continue
     return None
+
+
+def _compact_message_tool_returns(message: ModelMessage) -> tuple[ModelMessage, int]:
+    if not isinstance(message, ModelRequest):
+        return message, 0
+    cleared = 0
+    new_parts = []
+    for part in message.parts:
+        if isinstance(part, ToolReturnPart) and part.content != COMPACTED_TOOL_PLACEHOLDER:
+            new_parts.append(replace(part, content=COMPACTED_TOOL_PLACEHOLDER))
+            cleared += 1
+        else:
+            new_parts.append(part)
+    if cleared == 0:
+        return message, 0
+    return replace(message, parts=new_parts), cleared
+
+
+async def _persist_compacted_snapshot(
+    store: StepStore,
+    thread_id: str,
+    messages: list[ModelMessage],
+) -> None:
+    run_id = f"py-compact-{uuid4().hex[:12]}"
+    await store.register_run(
+        RunRecord(
+            run_id=run_id,
+            conversation_id=thread_id,
+            agent_name="py",
+            metadata={"kind": "manual_compaction"},
+        )
+    )
+    await store.save_snapshot(
+        ContinuableSnapshot(
+            run_id=run_id,
+            step_index=0,
+            messages=messages,
+            conversation_id=thread_id,
+            agent_name="py",
+            state="complete",
+        )
+    )
+
+
+async def compact_thread_history(
+    store: StepStore,
+    thread_id: str,
+    *,
+    keep_recent_messages: int = 6,
+) -> CompactionSummary:
+    """Clear older tool return payloads while preserving recent messages and call/return pairs."""
+    history = await load_thread_history(store, thread_id)
+    if history is None or len(history) == 0:
+        return CompactionSummary(
+            thread_id=thread_id,
+            messages_before=0,
+            messages_after=0,
+            cleared_tool_returns=0,
+            compacted=False,
+        )
+
+    cutoff = max(0, len(history) - max(0, keep_recent_messages))
+    cleared_total = 0
+    compacted_messages: list[ModelMessage] = []
+    for idx, msg in enumerate(history):
+        if idx < cutoff:
+            updated, cleared = _compact_message_tool_returns(msg)
+            cleared_total += cleared
+            compacted_messages.append(updated)
+        else:
+            compacted_messages.append(msg)
+
+    if cleared_total == 0:
+        return CompactionSummary(
+            thread_id=thread_id,
+            messages_before=len(history),
+            messages_after=len(history),
+            cleared_tool_returns=0,
+            compacted=False,
+        )
+
+    await _persist_compacted_snapshot(store, thread_id, compacted_messages)
+    return CompactionSummary(
+        thread_id=thread_id,
+        messages_before=len(history),
+        messages_after=len(compacted_messages),
+        cleared_tool_returns=cleared_total,
+        compacted=True,
+    )
 
 
 async def summarize_sessions(store: StepStore) -> list[SessionSummary]:

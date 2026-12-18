@@ -1,4 +1,4 @@
-"""Slash-command routing for the Textual TUI, including plugin contributions."""
+"""Slash-command routing for the Textual TUI, including /compact, /skill, and plugins."""
 
 import inspect
 from collections.abc import Sequence
@@ -15,7 +15,10 @@ class CommandAction:
     notice: str | None = None
     is_error: bool = False
     new_thread_id: str | None = None
+    hydrate_thread: bool = False
     new_model: str | None = None
+    submit_prompt: str | None = None
+    submit_display: str | None = None
     clear_transcript: bool = False
     should_quit: bool = False
 
@@ -33,17 +36,19 @@ class SlashCommandRouter:
         """Return formatted help for all built-in and plugin slash commands."""
         lines = [
             "Commands:",
-            "  /help              Show this help message",
-            "  /new               Start a fresh session thread",
-            "  /sessions          List persisted sessions",
-            "  /resume <thread>   Resume a persisted session thread",
-            "  /skills            List discovered skills",
-            "  /model [spec]      Show or switch the active model",
-            "  /clear             Clear the transcript view",
-            "  /quit              Exit Py",
+            "  /help                     Show this help message",
+            "  /new                      Start a fresh session thread",
+            "  /sessions                 List persisted sessions",
+            "  /resume <thread>          Resume and hydrate a persisted session",
+            "  /compact                  Compact older tool results in this session",
+            "  /skills                   List discovered skills",
+            "  /skill:<name> [args]      Invoke a skill with optional arguments",
+            "  /model [spec]             Show or switch the active model",
+            "  /clear                    Clear the transcript view",
+            "  /quit                     Exit Py",
         ]
         lines.extend(
-            f"  /{name:<17} {cmd.description}"
+            f"  /{name:<24} {cmd.description}"
             for name, cmd in sorted(self._plugin_commands.items())
         )
         return "\n".join(lines)
@@ -54,18 +59,30 @@ class SlashCommandRouter:
         *,
         runtime: AgentRuntime,
         current_model: str,
+        current_thread_id: str = "",
     ) -> CommandAction:
         """Parse and execute a slash command starting with '/'."""
         body = raw_input[1:].strip()
         if len(body) == 0:
             return CommandAction(notice=self.help_text())
         parts = body.split(maxsplit=1)
-        name = parts[0].lower()
+        head = parts[0]
         arg = parts[1].strip() if len(parts) > 1 else ""
 
+        if head.lower().startswith("skill:"):
+            skill_name = head[len("skill:") :].strip()
+            return await self._invoke_skill(runtime, skill_name, arg)
+
+        name = head.lower()
         if name in self._plugin_commands:
             return await self._run_plugin_command(self._plugin_commands[name], arg)
-        return await self._run_builtin(name, arg, runtime=runtime, current_model=current_model)
+        return await self._run_builtin(
+            name,
+            arg,
+            runtime=runtime,
+            current_model=current_model,
+            current_thread_id=current_thread_id,
+        )
 
     async def _run_plugin_command(self, cmd: SlashCommand, arg: str) -> CommandAction:
         result = cmd.handler(arg)
@@ -80,6 +97,7 @@ class SlashCommandRouter:
         *,
         runtime: AgentRuntime,
         current_model: str,
+        current_thread_id: str,
     ) -> CommandAction:
         if name == "new":
             thread_id = await runtime.new_session()
@@ -90,6 +108,13 @@ class SlashCommandRouter:
             )
         if name == "sessions":
             return await self._format_sessions(runtime)
+        if name == "compact":
+            return await self._handle_compact(runtime, current_thread_id)
+        if name == "skill":
+            skill_parts = arg.split(maxsplit=1)
+            skill_name = skill_parts[0] if len(skill_parts) > 0 else ""
+            skill_arg = skill_parts[1].strip() if len(skill_parts) > 1 else ""
+            return await self._invoke_skill(runtime, skill_name, skill_arg)
         return self._run_sync_builtin(name, arg, runtime=runtime, current_model=current_model)
 
     def _run_sync_builtin(
@@ -118,6 +143,40 @@ class SlashCommandRouter:
             return self._handle_model(arg, current_model)
         return CommandAction(notice=f"Unknown command: /{name}. Try /help.", is_error=True)
 
+    async def _invoke_skill(
+        self,
+        runtime: AgentRuntime,
+        skill_name: str,
+        arguments: str,
+    ) -> CommandAction:
+        if len(skill_name) == 0:
+            return CommandAction(notice="Usage: /skill:<name> [arguments]", is_error=True)
+        try:
+            rendered = await runtime.render_skill_prompt(skill_name, arguments)
+        except (LookupError, ValueError) as exc:
+            return CommandAction(notice=str(exc), is_error=True)
+        label = (
+            f"/skill:{skill_name}" if len(arguments) == 0 else f"/skill:{skill_name} {arguments}"
+        )
+        return CommandAction(submit_prompt=rendered, submit_display=label)
+
+    async def _handle_compact(self, runtime: AgentRuntime, thread_id: str) -> CommandAction:
+        if len(thread_id) == 0:
+            return CommandAction(notice="No active session to compact.", is_error=True)
+        summary = await runtime.compact_session(thread_id)
+        if not summary.compacted:
+            return CommandAction(
+                notice=(
+                    f"Session {thread_id} is already compact ({summary.messages_before} messages)."
+                )
+            )
+        return CommandAction(
+            notice=(
+                f"Compacted {thread_id}: cleared {summary.cleared_tool_returns} older tool "
+                f"return(s) across {summary.messages_after} messages."
+            )
+        )
+
     async def _format_sessions(self, runtime: AgentRuntime) -> CommandAction:
         sessions = await runtime.list_sessions()
         if len(sessions) == 0:
@@ -130,8 +189,9 @@ class SlashCommandRouter:
         if len(arg) == 0:
             return CommandAction(notice="Usage: /resume <thread_id>", is_error=True)
         return CommandAction(
-            notice=f"Switched to session: {arg}",
+            notice=f"Resumed session: {arg}",
             new_thread_id=arg,
+            hydrate_thread=True,
             clear_transcript=True,
         )
 

@@ -10,7 +10,8 @@ from textual.containers import VerticalScroll
 from textual.widgets import Header, Static
 
 from py_agent.config import PySettings
-from py_agent.interfaces.tui.commands import SlashCommandRouter
+from py_agent.interfaces.tui.commands import CommandAction, SlashCommandRouter
+from py_agent.interfaces.tui.palette import PyCommandProvider
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.widgets import (
     Composer,
@@ -38,6 +39,7 @@ class PyApp(App[None]):
 
     TITLE = "Py"
     CSS_PATH = "styles.tcss"
+    COMMANDS = App.COMMANDS | {PyCommandProvider}
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+q", "quit", "Quit"),
         Binding("escape", "cancel_run", "Cancel"),
@@ -57,6 +59,7 @@ class PyApp(App[None]):
         self._runtime = runtime
         self._settings = settings
         self._model = settings.model
+        self._initial_thread_requested = thread_id is not None and len(thread_id.strip()) > 0
         self._turn_state = TurnState(session_id=thread_id if thread_id is not None else "")
         self._runtime_entered = False
         self._active_task: asyncio.Task[None] | None = None
@@ -68,6 +71,15 @@ class PyApp(App[None]):
         for contrib in contributions:
             status_items.extend(contrib.status_items)
         self._status_bar = StatusBar(tuple(status_items))
+
+    @property
+    def runtime(self) -> AgentRuntime:
+        """Expose the active AG-UI runtime to the Command Palette provider."""
+        return self._runtime
+
+    def run_palette_command(self, raw_command: str) -> None:
+        """Dispatch a slash command chosen from the Textual Command Palette."""
+        self.call_later(self._handle_slash_command, raw_command)
 
     def _resolve_tui_contributions(
         self,
@@ -86,17 +98,20 @@ class PyApp(App[None]):
             yield Static(
                 f"Py — workspace: {self._settings.resolved_workspace}",
                 classes="welcome-banner",
+                markup=False,
             )
         yield Composer()
         yield self._status_bar
 
     async def on_mount(self) -> None:
-        """Acquire runtime resources and focus the prompt composer."""
+        """Acquire runtime resources, hydrate resumed threads, and focus the composer."""
         await self._runtime.__aenter__()
         self._runtime_entered = True
         if len(self._turn_state.session_id) == 0:
             session_id = await self._runtime.new_session()
             self._turn_state = switch_session(self._turn_state, session_id)
+        elif self._initial_thread_requested:
+            await self._hydrate_current_session()
         self._refresh_status()
         self.query_one("#composer", Composer).focus()
 
@@ -125,6 +140,7 @@ class PyApp(App[None]):
             return
         session_id = await self._runtime.new_session()
         self._turn_state = switch_session(self._turn_state, session_id)
+        self._stream.context_percent = None
         await self._clear_transcript()
         self._append_notice(f"Started new session: {self._turn_state.session_id}")
         self._refresh_status()
@@ -139,11 +155,14 @@ class PyApp(App[None]):
         if prompt.startswith("/"):
             await self._handle_slash_command(prompt)
             return
+        await self._start_prompt_turn(prompt, display_text=prompt)
+
+    async def _start_prompt_turn(self, prompt: str, *, display_text: str) -> None:
         if self._turn_state.is_active:
             self._append_notice("A run is already in progress. Press Esc to cancel.")
             return
         transcript = self.query_one("#transcript", VerticalScroll)
-        await transcript.mount(UserMessageCard(prompt))
+        await transcript.mount(UserMessageCard(display_text))
         transcript.scroll_end(animate=False)
         self._turn_state = start_turn(self._turn_state)
         self._refresh_status()
@@ -154,13 +173,18 @@ class PyApp(App[None]):
             raw_input,
             runtime=self._runtime,
             current_model=self._model,
+            current_thread_id=self._turn_state.session_id,
         )
+        await self._apply_command_action(action)
+
+    async def _apply_command_action(self, action: CommandAction) -> None:
         if action.should_quit:
             self.exit()
             return
         if action.new_thread_id is not None:
             try:
                 self._turn_state = switch_session(self._turn_state, action.new_thread_id)
+                self._stream.context_percent = None
             except LifecycleError as exc:
                 self._append_notice(str(exc), is_error=True)
                 return
@@ -168,9 +192,23 @@ class PyApp(App[None]):
             self._model = action.new_model
         if action.clear_transcript:
             await self._clear_transcript()
+        if action.hydrate_thread:
+            await self._hydrate_current_session()
         if action.notice is not None:
             self._append_notice(action.notice, is_error=action.is_error)
         self._refresh_status()
+        if action.submit_prompt is not None:
+            display = (
+                action.submit_display if action.submit_display is not None else action.submit_prompt
+            )
+            await self._start_prompt_turn(action.submit_prompt, display_text=display)
+
+    async def _hydrate_current_session(self) -> None:
+        transcript = self.query_one("#transcript", VerticalScroll)
+        snapshot = await self._runtime.load_messages_snapshot(self._turn_state.session_id)
+        count = await self._stream.hydrate_snapshot(transcript, snapshot)
+        if count > 0:
+            transcript.scroll_end(animate=False)
 
     async def _execute_turn(self, prompt: str) -> None:
         self._stream.reset()
@@ -183,8 +221,11 @@ class PyApp(App[None]):
         )
         try:
             async for event in self._runtime.run_stream(request):
+                previous_ctx = self._stream.context_percent
                 if await self._stream.handle_event(transcript, event):
                     transcript.scroll_end(animate=False)
+                if self._stream.context_percent != previous_ctx:
+                    self._refresh_status()
         except asyncio.CancelledError:
             self._append_notice("Run cancelled.")
         finally:
@@ -216,5 +257,6 @@ class PyApp(App[None]):
                 input_tokens=self._turn_state.tokens.input_tokens,
                 output_tokens=self._turn_state.tokens.output_tokens,
                 skills_count=info.skills_count,
+                context_percent=self._stream.context_percent,
             )
         )

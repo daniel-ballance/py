@@ -13,6 +13,7 @@ from textual.widgets import Collapsible, Markdown, Static, TextArea
 from textual.widgets.markdown import MarkdownStream
 
 MAX_RESULT_PREVIEW_CHARS = 2400
+MAX_ACTIVITY_LINES = 8
 
 
 @dataclass(slots=True, frozen=True)
@@ -25,6 +26,7 @@ class StatusSnapshot:
     input_tokens: int
     output_tokens: int
     skills_count: int
+    context_percent: int | None = None
 
 
 def format_tool_result_content(content: str | Sequence[ContentPart]) -> str:
@@ -84,11 +86,11 @@ class SystemNoticeCard(Static):
 class AssistantMessageView(Vertical):
     """Streams assistant Markdown tokens smoothly via Textual MarkdownStream."""
 
-    def __init__(self) -> None:
+    def __init__(self, initial_text: str = "") -> None:
         super().__init__(classes="assistant-view")
-        self._markdown = Markdown("")
+        self._markdown = Markdown(initial_text)
         self._stream: MarkdownStream | None = None
-        self._buffer: list[str] = []
+        self._buffer: list[str] = [initial_text] if len(initial_text) > 0 else []
 
     def compose(self) -> ComposeResult:
         """Yield the inner Markdown widget."""
@@ -116,15 +118,20 @@ class AssistantMessageView(Vertical):
 class ReasoningCard(Collapsible):
     """Collapsible drawer displaying streamed model reasoning."""
 
-    def __init__(self) -> None:
-        self._body = Static("", markup=False)
+    def __init__(self, initial_text: str = "") -> None:
+        self._body = Static(initial_text, markup=False)
+        title = (
+            f"Reasoning ({len(initial_text)} chars)"
+            if len(initial_text) > 0
+            else "Reasoning (streaming…)"
+        )
         super().__init__(
             self._body,
-            title="Reasoning (streaming…)",
+            title=title,
             collapsed=True,
             classes="reasoning-card",
         )
-        self._chunks: list[str] = []
+        self._chunks: list[str] = [initial_text] if len(initial_text) > 0 else []
 
     def append_delta(self, delta: str) -> None:
         """Append a reasoning delta to the drawer body."""
@@ -138,19 +145,23 @@ class ReasoningCard(Collapsible):
 
 
 class ToolCallCard(Collapsible):
-    """Displays a live tool invocation, formatted code/command, and result."""
+    """Displays a live or hydrated tool invocation, nested CodeMode activity, and result."""
 
-    def __init__(self, tool_name: str, tool_call_id: str) -> None:
+    def __init__(self, tool_name: str, tool_call_id: str, *, collapsed: bool = False) -> None:
         self.tool_name = tool_name
         self.tool_call_id = tool_call_id
         self._args_chunks: list[str] = []
+        self._activity_lines: list[str] = []
         self._args_view = Markdown("_Streaming arguments…_")
+        self._activity_view = Static("", markup=False)
+        self._activity_view.display = False
         self._result_view = Static("", markup=False)
         super().__init__(
             self._args_view,
+            self._activity_view,
             self._result_view,
             title=f"Tool: {tool_name} (running…)",
-            collapsed=False,
+            collapsed=collapsed,
             classes="tool-card",
         )
 
@@ -162,6 +173,22 @@ class ToolCallCard(Collapsible):
         """Render formatted tool arguments once argument streaming ends."""
         raw = "".join(self._args_chunks)
         await self._args_view.update(format_tool_args_markdown(self.tool_name, raw))
+
+    def record_nested_activity(self, summary: str, status: str) -> None:
+        """Append or update a nested CodeMode tool activity line in-place."""
+        marker = "…" if status == "started" else "done"
+        line = f"↳ {summary} [{marker}]"
+        pending_line = f"↳ {summary} […]"
+        if status == "finished" and pending_line in self._activity_lines:
+            idx = len(self._activity_lines) - 1 - self._activity_lines[::-1].index(pending_line)
+            self._activity_lines[idx] = line
+        else:
+            self._activity_lines.append(line)
+        recent = self._activity_lines[-MAX_ACTIVITY_LINES:]
+        self._activity_view.display = True
+        self._activity_view.update("\n".join(recent))
+        if status == "started":
+            self.title = f"Tool: {self.tool_name} ({summary}…)"
 
     def set_result(self, content: str | Sequence[ContentPart]) -> None:
         """Display the tool result and mark the card complete."""
@@ -185,7 +212,9 @@ class Composer(TextArea):
         super().__init__(
             "",
             id="composer",
-            placeholder="Message Py… (Enter send, Shift+Enter newline, /help commands, Esc cancel)",
+            placeholder=(
+                "Message Py… (Enter send, Shift+Enter newline, Ctrl+P palette, /help commands)"
+            ),
         )
 
     async def _on_key(self, event: events.Key) -> None:
@@ -206,10 +235,10 @@ class Composer(TextArea):
 
 
 class StatusBar(Static):
-    """Bottom status strip displaying model, thread, state, token counts, and plugin items."""
+    """Bottom status strip displaying model, thread, context gauge, tokens, and plugin items."""
 
     def __init__(self, plugin_items: tuple[Callable[[], str], ...] = ()) -> None:
-        super().__init__("", id="status-bar")
+        super().__init__("", id="status-bar", markup=False)
         self._plugin_items = plugin_items
 
     def refresh_status(self, snapshot: StatusSnapshot) -> None:
@@ -219,9 +248,15 @@ class StatusBar(Static):
             f"model:{snapshot.model}",
             f"thread:{snapshot.thread_id}",
             f"skills:{snapshot.skills_count}",
-            f"tokens:{snapshot.input_tokens}in/{snapshot.output_tokens}out",
-            state_label,
         ]
+        if snapshot.context_percent is not None:
+            parts.append(f"ctx:{snapshot.context_percent}%")
+        parts.extend(
+            [
+                f"tokens:{snapshot.input_tokens}in/{snapshot.output_tokens}out",
+                state_label,
+            ]
+        )
         for provider in self._plugin_items:
             extra = provider().strip()
             if len(extra) > 0:

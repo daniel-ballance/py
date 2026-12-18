@@ -1,20 +1,58 @@
-"""Agent construction and capability composition for Py."""
+"""Agent construction, compaction, skills catalog, and capability composition for Py."""
 
 from pydantic_ai import Agent
 from pydantic_ai.capabilities import AbstractCapability, Caching, LocalWorkspace, Thinking
+from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models import Model
+from pydantic_ai.workspaces import LocalWorkspaceBackend
 from pydantic_ai_harness import (
+    ClampOversizedMessages,
+    ClearToolResults,
     CodeMode,
+    DeduplicateFileReads,
     FileSystem,
     RepoContext,
+    ReportContextUsage,
     Shell,
     Skills,
     StepPersistence,
+    SummarizingCompaction,
+    TieredCompaction,
 )
+from pydantic_ai_harness.skills import SkillCatalog
 from pydantic_ai_harness.step_persistence import StepStore
 
 from py_agent.config import PySettings
+from py_agent.core.agent.activity import CodeModeActivityCapability
 from py_agent.plugins import PluginContext, PluginRegistry
+
+DEFAULT_COMPACTION_TARGET_FRACTION = 0.8
+DEFAULT_MAX_PART_TOKENS = 50_000
+DEFAULT_KEEP_TOOL_PAIRS = 3
+DEFAULT_SUMMARY_KEEP_MESSAGES = 16
+
+
+def _read_file_key(call: ToolCallPart) -> str | None:
+    if call.tool_name != "read_file":
+        return None
+    raw_path = call.args_as_dict().get("path")
+    return raw_path if isinstance(raw_path, str) else None
+
+
+def build_skills_capability(settings: PySettings) -> Skills:
+    """Create the configured Harness Skills capability for Py's skill directories."""
+    return Skills(
+        directories=settings.resolved_skill_dirs,
+        missing_directories="skip",
+        duplicate_names="keep_first",
+    )
+
+
+async def load_skill_catalog(settings: PySettings) -> SkillCatalog:
+    """Load the SkillCatalog from the resolved workspace and skill directories."""
+    skills = build_skills_capability(settings)
+    backend = LocalWorkspaceBackend(settings.resolved_workspace)
+    return await skills.load(backend)
 
 
 def discover_skill_names(settings: PySettings) -> list[str]:
@@ -31,6 +69,19 @@ def discover_skill_names(settings: PySettings) -> list[str]:
     return names
 
 
+def build_compaction_capability() -> TieredCompaction[None]:
+    """Build Py's tiered context compaction stack ordered cheap to expensive."""
+    return TieredCompaction(
+        tiers=[
+            ClampOversizedMessages(max_part_tokens=DEFAULT_MAX_PART_TOKENS),
+            DeduplicateFileReads(file_key=_read_file_key),
+            ClearToolResults(keep_pairs=DEFAULT_KEEP_TOOL_PAIRS),
+            SummarizingCompaction(keep_messages=DEFAULT_SUMMARY_KEEP_MESSAGES),
+        ],
+        target_fraction=DEFAULT_COMPACTION_TARGET_FRACTION,
+    )
+
+
 def build_capabilities(
     settings: PySettings,
     *,
@@ -43,12 +94,11 @@ def build_capabilities(
         FileSystem(tools=settings.filesystem_tools),
         Shell(tools=settings.shell_tools, denied_commands=[]),
         RepoContext(),
-        Skills(
-            directories=settings.resolved_skill_dirs,
-            missing_directories="skip",
-            duplicate_names="keep_first",
-        ),
+        build_skills_capability(settings),
         CodeMode(speculate=settings.speculative_tools),
+        CodeModeActivityCapability(),
+        build_compaction_capability(),
+        ReportContextUsage(),
         Caching(),
     ]
     if settings.reasoning_effort is not False:

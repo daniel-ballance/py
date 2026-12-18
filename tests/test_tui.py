@@ -1,4 +1,4 @@
-"""Headless Textual Pilot tests for PyApp and plugin TUI contributions."""
+"""Headless Textual Pilot tests for PyApp, hydration, compaction, skills, and palette."""
 
 import asyncio
 from collections.abc import AsyncIterator, Sequence
@@ -7,7 +7,9 @@ from typing import Self
 
 import pytest
 from ag_ui.core import (
+    ActivitySnapshotEvent,
     BaseEvent,
+    MessagesSnapshotEvent,
     ReasoningMessageContentEvent,
     ReasoningMessageEndEvent,
     ReasoningMessageStartEvent,
@@ -21,7 +23,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
-from py_agent.interfaces.tui import PyApp
+from py_agent.interfaces.tui import PyApp, PyCommandProvider
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
     Composer,
@@ -41,7 +43,14 @@ from py_agent.plugins import (
     SlashCommand,
     TuiContribution,
 )
-from py_agent.protocol import RunRequest, SessionInfo, SessionSummary
+from py_agent.protocol import (
+    ACTIVITY_CONTEXT_USAGE,
+    CompactionSummary,
+    RunRequest,
+    SessionInfo,
+    SessionSummary,
+    SkillSummary,
+)
 
 
 class StatusAndCommandPlugin:
@@ -69,6 +78,73 @@ class StatusAndCommandPlugin:
         )
 
 
+class _ScriptedRuntime:
+    """Deterministic AG-UI runtime for exercising reasoning, error, and activity UI paths."""
+
+    def __init__(self, events: list[BaseEvent]) -> None:
+        self._events = events
+        self.cancelled_threads: list[str] = []
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, _exc_type, _exc_val, _exc_tb, /) -> None:
+        return None
+
+    def session_info(self, thread_id: str) -> SessionInfo:
+        return SessionInfo(
+            thread_id=thread_id,
+            model="scripted:test",
+            workspace="scripted-workspace",
+            skills_count=0,
+            tool_names=["run_code", "shell"],
+        )
+
+    async def run_stream(self, _request: RunRequest, /) -> AsyncIterator[BaseEvent]:
+        for event in self._events:
+            yield event
+
+    def cancel(self, thread_id: str) -> bool:
+        self.cancelled_threads.append(thread_id)
+        return True
+
+    async def list_sessions(self) -> list[SessionSummary]:
+        return []
+
+    async def new_session(self) -> str:
+        return "scripted-session"
+
+    async def load_messages_snapshot(self, thread_id: str) -> MessagesSnapshotEvent:
+        _ = thread_id
+        return MessagesSnapshotEvent(messages=[])
+
+    async def compact_session(
+        self,
+        thread_id: str,
+        *,
+        keep_recent_messages: int = 6,
+    ) -> CompactionSummary:
+        _ = keep_recent_messages
+        return CompactionSummary(
+            thread_id=thread_id,
+            messages_before=0,
+            messages_after=0,
+            cleared_tool_returns=0,
+            compacted=False,
+        )
+
+    def list_skills(self) -> list[str]:
+        return []
+
+    async def list_skill_summaries(self) -> list[SkillSummary]:
+        return []
+
+    async def render_skill_prompt(self, skill_name: str, arguments: str = "") -> str:
+        _ = arguments
+        msg = f"Unknown skill: {skill_name}"
+        raise LookupError(msg)
+
+
 async def _wait_until_idle(app: PyApp) -> None:
     async with asyncio.timeout(5.0):
         if app._active_task is not None:
@@ -94,7 +170,7 @@ def test_format_tool_args_result_and_truncate_preview() -> None:
 
 
 @pytest.mark.tui
-async def test_tui_streams_code_mode_tool_call_and_assistant_response(tmp_path: Path) -> None:
+async def test_tui_streams_code_mode_nested_activity_and_context_gauge(tmp_path: Path) -> None:
     (tmp_path / "note.txt").write_text("textual pilot ok\n", encoding="utf-8")
 
     async def stream_fn(
@@ -132,15 +208,97 @@ async def test_tui_streams_code_mode_tool_call_and_assistant_response(tmp_path: 
         user_cards = list(app.query(UserMessageCard))
         tool_cards = list(app.query(ToolCallCard))
         assistant_views = list(app.query(AssistantMessageView))
-        status_bar = app.query_one("#status-bar", StatusBar)
+        status_text = str(app.query_one("#status-bar", StatusBar).render())
 
         assert len(user_cards) == 1
         assert len(tool_cards) == 1
         assert tool_cards[0].tool_name == "run_code"
         assert "(done)" in str(tool_cards[0].title)
+        assert any("read_file(note.txt)" in line for line in tool_cards[0]._activity_lines)
         assert len(assistant_views) == 1
         assert assistant_views[0].full_text == "Found note: textual pilot ok."
-        assert "plugin:active" in str(status_bar.render())
+        assert "plugin:active" in status_text
+        assert "ctx:" in status_text
+
+
+@pytest.mark.tui
+async def test_tui_hydrates_resumed_session_compacts_and_invokes_skill(tmp_path: Path) -> None:
+    skill_dir = tmp_path / ".py" / "skills" / "check-repo"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        (
+            "---\n"
+            "name: check-repo\n"
+            "description: Inspect repository health.\n"
+            "---\n\n"
+            "Check $ARGUMENTS.\n"
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "a.txt").write_text("alpha\n", encoding="utf-8")
+    seen_prompts: list[str] = []
+
+    async def stream_fn(
+        messages: list[ModelMessage],
+        info: AgentInfo,
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        last_part = messages[-1].parts[0]
+        if hasattr(last_part, "content") and isinstance(last_part.content, str):
+            seen_prompts.append(last_part.content)
+        if len(messages) == 1:
+            yield {
+                0: DeltaToolCall(
+                    name="run_code",
+                    json_args='{"code": "await read_file(path=\'a.txt\')"}',
+                )
+            }
+            return
+        yield "Turn complete."
+
+    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "hydrate.db")
+    runtime = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
+    app = PyApp(runtime, settings)
+
+    async with app.run_test(size=(110, 34)) as pilot:
+        first_session = app._turn_state.session_id
+        composer = app.query_one("#composer", Composer)
+
+        composer.load_text("Read a.txt")
+        await pilot.press("enter")
+        await pilot.pause()
+        await _wait_until_idle(app)
+        await pilot.pause()
+
+        composer.load_text("/skill:check-repo tests/")
+        await pilot.press("enter")
+        await pilot.pause()
+        await _wait_until_idle(app)
+        await pilot.pause()
+        assert any("Check tests/." in prompt for prompt in seen_prompts)
+
+        composer.load_text("/compact")
+        await pilot.press("enter")
+        await pilot.pause()
+
+        composer.load_text("/new")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app._turn_state.session_id != first_session
+        assert len(list(app.query(UserMessageCard))) == 0
+
+        composer.load_text(f"/resume {first_session}")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app._turn_state.session_id == first_session
+        assert len(list(app.query(UserMessageCard))) >= 2
+        assert len(list(app.query(ToolCallCard))) >= 1
+        assert len(list(app.query(AssistantMessageView))) >= 2
+
+        provider = PyCommandProvider(app.screen)
+        skill_hits = [hit async for hit in provider.search("check-repo")]
+        session_hits = [hit async for hit in provider.search(first_session)]
+        assert len(skill_hits) >= 1
+        assert len(session_hits) >= 1
 
 
 @pytest.mark.tui
@@ -178,6 +336,8 @@ async def test_tui_slash_commands_and_plugin_commands(tmp_path: Path) -> None:
         assert any("Hello, Dan!" in text for text in notices)
         assert any("Switched model to: openai-codex:gpt-6.3-astra" in text for text in notices)
         assert any("/greet" in text for text in notices)
+        assert any("/compact" in text for text in notices)
+        assert any("/skill:" in text for text in notices)
 
 
 @pytest.mark.tui
@@ -206,83 +366,14 @@ async def test_tui_exports_valid_svg_across_compact_and_wide_viewports(tmp_path:
 
 
 @pytest.mark.tui
-async def test_tui_new_session_and_sessions_listing(tmp_path: Path) -> None:
-    async def stream_fn(
-        messages: list[ModelMessage],
-        info: AgentInfo,
-    ) -> AsyncIterator[str]:
-        yield "Persisted reply."
-
-    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "sessions.db")
-    runtime = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
-    app = PyApp(runtime, settings)
-
-    async with app.run_test(size=(100, 30)) as pilot:
-        first_session = app._turn_state.session_id
-        composer = app.query_one("#composer", Composer)
-        composer.load_text("Hello")
-        await pilot.press("enter")
-        await pilot.pause()
-        await _wait_until_idle(app)
-        await pilot.pause()
-
-        composer.load_text("/new")
-        await pilot.press("enter")
-        await pilot.pause()
-        assert app._turn_state.session_id != first_session
-        assert app._turn_state.completed_turns == 0
-
-        composer.load_text("/sessions")
-        await pilot.press("enter")
-        await pilot.pause()
-        notices = [str(card.render()) for card in app.query(SystemNoticeCard)]
-        assert any(first_session in text for text in notices)
-
-
-class _ScriptedRuntime:
-    """Deterministic AG-UI runtime for exercising reasoning, error, and cancel UI paths."""
-
-    def __init__(self, events: list[BaseEvent]) -> None:
-        self._events = events
-        self.cancelled_threads: list[str] = []
-
-    async def __aenter__(self) -> Self:
-        return self
-
-    async def __aexit__(self, _exc_type, _exc_val, _exc_tb) -> None:
-        return None
-
-    def session_info(self, thread_id: str) -> SessionInfo:
-        return SessionInfo(
-            thread_id=thread_id,
-            model="scripted:test",
-            workspace="scripted-workspace",
-            skills_count=0,
-            tool_names=["run_code", "shell"],
-        )
-
-    async def run_stream(self, _request: RunRequest) -> AsyncIterator[BaseEvent]:
-        for event in self._events:
-            yield event
-
-    def cancel(self, thread_id: str) -> bool:
-        self.cancelled_threads.append(thread_id)
-        return True
-
-    async def list_sessions(self) -> list[SessionSummary]:
-        return []
-
-    async def new_session(self) -> str:
-        return "scripted-session"
-
-    def list_skills(self) -> list[str]:
-        return []
-
-
-@pytest.mark.tui
-async def test_tui_renders_reasoning_drawer_error_card_and_markup_safely(tmp_path: Path) -> None:
+async def test_tui_renders_reasoning_drawer_error_card_and_context_activity(tmp_path: Path) -> None:
     events: list[BaseEvent] = [
         RunStartedEvent(thread_id="s1", run_id="r1"),
+        ActivitySnapshotEvent(
+            message_id="act-ctx",
+            activity_type=ACTIVITY_CONTEXT_USAGE,
+            content={"usedTokens": 42_000, "windowTokens": 100_000, "fraction": 0.42},
+        ),
         ReasoningMessageStartEvent(message_id="rm1", role="reasoning"),
         ReasoningMessageContentEvent(message_id="rm1", delta="Inspecting [bracket] tokens"),
         ReasoningMessageEndEvent(message_id="rm1"),
@@ -305,6 +396,7 @@ async def test_tui_renders_reasoning_drawer_error_card_and_markup_safely(tmp_pat
         assert "Reasoning (" in str(reasoning_cards[0].title)
         notices = [str(card.render()) for card in app.query(SystemNoticeCard)]
         assert any("Synthetic failure [code]" in text for text in notices)
+        assert "ctx:42%" in str(app.query_one("#status-bar", StatusBar).render())
 
         composer.load_text("/resume custom-thread-42")
         await pilot.press("enter")

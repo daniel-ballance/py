@@ -11,16 +11,29 @@ from py_agent.protocol.lifecycle import (
     start_turn,
     switch_session,
 )
-from py_agent.protocol.models import JsonValue, RunRequest, SessionInfo, SessionSummary
+from py_agent.protocol.models import (
+    ACTIVITY_CODE_MODE_TOOL,
+    ACTIVITY_CONTEXT_USAGE,
+    CompactionSummary,
+    JsonValue,
+    RunRequest,
+    SessionInfo,
+    SessionSummary,
+    SkillSummary,
+)
 from py_agent.protocol.runtime import AgentRuntime
 
 __all__ = [
+    "ACTIVITY_CODE_MODE_TOOL",
+    "ACTIVITY_CONTEXT_USAGE",
     "AgentRuntime",
+    "CompactionSummary",
     "JsonValue",
     "LifecycleError",
     "RunRequest",
     "SessionInfo",
     "SessionSummary",
+    "SkillSummary",
     "TokenTotals",
     "TurnPhase",
     "TurnState",

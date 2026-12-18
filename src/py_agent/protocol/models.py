@@ -1,10 +1,13 @@
-"""Boundary models for Py's AG-UI 1.0 runtime protocol."""
+"""Boundary models and activity constants for Py's AG-UI 1.0 runtime protocol."""
 
 from datetime import datetime
 
 from pydantic import BaseModel, Field
 
 type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
+
+ACTIVITY_CONTEXT_USAGE = "py.context_usage"
+ACTIVITY_CODE_MODE_TOOL = "py.code_mode_tool"
 
 
 class RunRequest(BaseModel):
@@ -34,3 +37,21 @@ class SessionInfo(BaseModel):
     workspace: str
     skills_count: int
     tool_names: list[str] = Field(default_factory=list)
+
+
+class SkillSummary(BaseModel):
+    """Metadata for a discovered Agent Skill."""
+
+    name: str
+    description: str
+    user_invocable: bool = True
+
+
+class CompactionSummary(BaseModel):
+    """Outcome summary returned by an explicit session compaction pass."""
+
+    thread_id: str
+    messages_before: int
+    messages_after: int
+    cleared_tool_returns: int
+    compacted: bool

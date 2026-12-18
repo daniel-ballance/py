@@ -1,7 +1,11 @@
-"""AG-UI 1.0 event stream projection onto Textual transcript widgets."""
+"""AG-UI 1.0 event stream projection and MessagesSnapshot hydration for Textual."""
 
 from ag_ui.core import (
+    ActivitySnapshotEvent,
+    AssistantMessage,
     BaseEvent,
+    MessagesSnapshotEvent,
+    ReasoningMessage,
     ReasoningMessageContentEvent,
     ReasoningMessageEndEvent,
     ReasoningMessageStartEvent,
@@ -15,6 +19,8 @@ from ag_ui.core import (
     ToolCallEndEvent,
     ToolCallResultEvent,
     ToolCallStartEvent,
+    ToolMessage,
+    UserMessage,
 )
 from textual.containers import VerticalScroll
 
@@ -23,18 +29,24 @@ from py_agent.interfaces.tui.widgets import (
     ReasoningCard,
     SystemNoticeCard,
     ToolCallCard,
+    UserMessageCard,
+    format_tool_result_content,
 )
+from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, ACTIVITY_CONTEXT_USAGE
 
 
 class TranscriptStreamController:
-    """Projects a turn's AG-UI 1.0 event stream onto transcript widgets and tracks token deltas."""
+    """Projects AG-UI 1.0 streams and MessagesSnapshotEvents onto Textual transcript widgets."""
 
     def __init__(self) -> None:
         self.input_tokens = 0
         self.output_tokens = 0
+        self.context_percent: int | None = None
         self._active_assistant: AssistantMessageView | None = None
         self._active_reasoning: ReasoningCard | None = None
         self._tool_cards: dict[str, ToolCallCard] = {}
+        self._active_code_mode_call_id: str | None = None
+        self._pending_nested_activities: list[tuple[str, str]] = []
 
     def reset(self) -> None:
         """Reset per-turn widget pointers and token delta accumulators."""
@@ -43,15 +55,68 @@ class TranscriptStreamController:
         self._active_assistant = None
         self._active_reasoning = None
         self._tool_cards.clear()
+        self._active_code_mode_call_id = None
+        self._pending_nested_activities.clear()
 
     async def handle_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         """Apply one AG-UI 1.0 event to the transcript, returning True when rendered."""
         return (
             await self._handle_run_event(transcript, event)
+            or self._handle_activity_event(event)
             or await self._handle_reasoning_event(transcript, event)
             or await self._handle_text_event(transcript, event)
             or await self._handle_tool_event(transcript, event)
         )
+
+    async def hydrate_snapshot(
+        self,
+        transcript: VerticalScroll,
+        snapshot: MessagesSnapshotEvent,
+    ) -> int:
+        """Render persisted AG-UI 1.0 messages into the transcript and return message count."""
+        hydrated_tools: dict[str, ToolCallCard] = {}
+        rendered = 0
+        for message in snapshot.messages:
+            if isinstance(message, UserMessage):
+                text = format_tool_result_content(message.content)
+                if len(text.strip()) > 0:
+                    await transcript.mount(UserMessageCard(text))
+                    rendered += 1
+            elif isinstance(message, ReasoningMessage):
+                if len(message.content.strip()) > 0:
+                    await transcript.mount(ReasoningCard(message.content))
+                    rendered += 1
+            elif isinstance(message, AssistantMessage):
+                rendered += await self._hydrate_assistant_message(
+                    transcript,
+                    message,
+                    hydrated_tools,
+                )
+            elif isinstance(message, ToolMessage):
+                card = hydrated_tools.get(message.tool_call_id)
+                if card is not None:
+                    card.set_result(message.content)
+        return rendered
+
+    async def _hydrate_assistant_message(
+        self,
+        transcript: VerticalScroll,
+        message: AssistantMessage,
+        hydrated_tools: dict[str, ToolCallCard],
+    ) -> int:
+        count = 0
+        if message.tool_calls is not None:
+            for call in message.tool_calls:
+                card = ToolCallCard(call.function.name, call.id, collapsed=True)
+                card.append_args(call.function.arguments)
+                await transcript.mount(card)
+                await card.finalize_args()
+                hydrated_tools[call.id] = card
+                count += 1
+        if message.content is not None and len(message.content.strip()) > 0:
+            await transcript.mount(AssistantMessageView(message.content))
+            count += 1
+        return count
 
     async def finalize(self) -> None:
         """Close any still-open streaming assistant or reasoning widgets."""
@@ -72,6 +137,33 @@ class TranscriptStreamController:
                 return True
             case _:
                 return False
+
+    def _handle_activity_event(self, event: BaseEvent) -> bool:
+        if not isinstance(event, ActivitySnapshotEvent):
+            return False
+        if not isinstance(event.content, dict):
+            return False
+        if event.activity_type == ACTIVITY_CONTEXT_USAGE:
+            fraction = event.content.get("fraction")
+            if isinstance(fraction, (int, float)):
+                clamped = max(0.0, min(1.0, float(fraction)))
+                self.context_percent = round(clamped * 100)
+                return True
+        if event.activity_type == ACTIVITY_CODE_MODE_TOOL:
+            summary = event.content.get("summary")
+            status = event.content.get("status")
+            if isinstance(summary, str) and isinstance(status, str):
+                self._record_nested_activity(summary, status)
+                return True
+        return False
+
+    def _record_nested_activity(self, summary: str, status: str) -> None:
+        if self._active_code_mode_call_id is not None:
+            card = self._tool_cards.get(self._active_code_mode_call_id)
+            if card is not None:
+                card.record_nested_activity(summary, status)
+                return
+        self._pending_nested_activities.append((summary, status))
 
     async def _handle_reasoning_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         match event:
@@ -117,12 +209,25 @@ class TranscriptStreamController:
             await self._active_assistant.remove()
         self._active_assistant = None
 
+    async def _start_tool_card(
+        self,
+        transcript: VerticalScroll,
+        call_id: str,
+        name: str,
+    ) -> None:
+        card = ToolCallCard(name, call_id)
+        self._tool_cards[call_id] = card
+        if name == "run_code":
+            self._active_code_mode_call_id = call_id
+            for summary, status in self._pending_nested_activities:
+                card.record_nested_activity(summary, status)
+            self._pending_nested_activities.clear()
+        await transcript.mount(card)
+
     async def _handle_tool_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         match event:
             case ToolCallStartEvent(tool_call_id=call_id, tool_call_name=name):
-                card = ToolCallCard(name, call_id)
-                self._tool_cards[call_id] = card
-                await transcript.mount(card)
+                await self._start_tool_card(transcript, call_id, name)
                 return True
             case ToolCallArgsEvent(tool_call_id=call_id, delta=delta):
                 card = self._tool_cards.get(call_id)
@@ -138,6 +243,8 @@ class TranscriptStreamController:
                 card = self._tool_cards.get(call_id)
                 if card is not None:
                     card.set_result(content)
+                if self._active_code_mode_call_id == call_id:
+                    self._active_code_mode_call_id = None
                 return True
             case _:
                 return False
