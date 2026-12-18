@@ -2,6 +2,7 @@
 
 from py_agent.config.loader import (
     DEFAULT_GLOBAL_CONFIG_PATH,
+    is_ssh_session,
     load_settings,
     suppress_pydantic_ai_banner,
 )
@@ -18,6 +19,7 @@ __all__ = [
     "McpServerConfig",
     "PySettings",
     "ReasoningEffort",
+    "is_ssh_session",
     "load_settings",
     "suppress_pydantic_ai_banner",
 ]

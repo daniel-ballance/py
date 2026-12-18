@@ -9,6 +9,8 @@ from textual import events
 from textual.message import Message
 from textual.widgets import TextArea
 
+from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, SlashCommandSpec
+
 PASTE_COLLAPSE_MIN_LINES = 3
 PASTE_COLLAPSE_MIN_CHARS = 500
 DOUBLE_TAP_WINDOW_SECONDS = 1.0
@@ -84,7 +86,7 @@ class Composer(TextArea):
             self.value = value
             self.display = display if display is not None else value
 
-    def __init__(self) -> None:
+    def __init__(self, *, slash_menu: SlashCommandMenu | None = None) -> None:
         super().__init__(
             "",
             id="composer",
@@ -92,9 +94,25 @@ class Composer(TextArea):
             show_line_numbers=False,
             highlight_cursor_line=False,
         )
+        self._slash_menu = slash_menu
         self._pastes: dict[str, str] = {}
         self._paste_counter = 0
         self._last_paste: _RecentPaste | None = None
+
+    def on_text_area_changed(self, _event: TextArea.Changed) -> None:
+        """Keep the inline slash-command popup filtered as the user types."""
+        if self._slash_menu is not None:
+            self._slash_menu.update_filter(self.text)
+
+    def clear_input(self) -> bool:
+        """Clear composer text, stored paste payloads, and slash menu; return True if non-empty."""
+        had_text = len(self.text) > 0
+        self.load_text("")
+        self._pastes.clear()
+        self._last_paste = None
+        if self._slash_menu is not None:
+            self._slash_menu.close()
+        return had_text
 
     def expand_text(self, text: str) -> str:
         """Expand all collapsed paste markers in text back to their original pasted payloads."""
@@ -182,10 +200,51 @@ class Composer(TextArea):
         self.move_cursor(_offset_to_location(updated, idx + len(full_text)))
         self.focus()
 
+    def _apply_slash_completion(self, spec: SlashCommandSpec, *, submit_if_ready: bool) -> None:
+        if self._slash_menu is not None:
+            self._slash_menu.close()
+        if submit_if_ready and not spec.takes_arg:
+            self.load_text("")
+            self._pastes.clear()
+            self._last_paste = None
+            self.post_message(self.Submitted(spec.command))
+            return
+        filled = f"{spec.command} " if spec.takes_arg else spec.command
+        self.load_text(filled)
+        self.move_cursor((0, len(filled)))
+
+    def _handle_slash_menu_key(self, event: events.Key) -> bool:
+        menu = self._slash_menu
+        if menu is None or not menu.is_open:
+            return False
+        handled = True
+        match event.key:
+            case "down":
+                menu.move_selection(1)
+            case "up":
+                menu.move_selection(-1)
+            case "escape":
+                menu.close()
+            case "tab" if menu.selected_spec is not None:
+                self._apply_slash_completion(menu.selected_spec, submit_if_ready=False)
+            case "enter" if (
+                menu.selected_spec is not None and self.text.strip() != menu.selected_spec.command
+            ):
+                self._apply_slash_completion(menu.selected_spec, submit_if_ready=True)
+            case _:
+                handled = False
+        return handled
+
     async def _on_key(self, event: events.Key) -> None:
+        if self._handle_slash_menu_key(event):
+            event.prevent_default()
+            event.stop()
+            return
         if event.key == "enter":
             event.prevent_default()
             event.stop()
+            if self._slash_menu is not None:
+                self._slash_menu.close()
             raw = self.text.strip()
             expanded = self.expand_text(raw)
             self.load_text("")

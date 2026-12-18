@@ -251,6 +251,8 @@ def build_welcome_content(
 class WelcomeBanner(Static):
     """Scrollable Pi-style startup summary mounted at the top of the transcript."""
 
+    can_focus = False
+
     def __init__(self, workspace: str) -> None:
         super().__init__(
             build_welcome_content(workspace=workspace, skills=(), plugins=()),

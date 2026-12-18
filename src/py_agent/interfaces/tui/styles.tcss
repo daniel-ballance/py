@@ -23,11 +23,39 @@ Screen {
     border-bottom: solid #292e42;
 }
 
+Markdown {
+    padding: 0;
+    margin: 0;
+}
+
+Markdown > MarkdownParagraph {
+    margin: 0 0 1 0;
+}
+
+Markdown > MarkdownParagraph:last-child {
+    margin-bottom: 0;
+}
+
+MarkdownFence {
+    padding: 0;
+    margin: 0 0 1 0;
+    background: #1f2335;
+    border-left: solid #3b4261;
+}
+
+MarkdownFence:last-child {
+    margin-bottom: 0;
+}
+
+MarkdownFence > Label {
+    padding: 0 2;
+}
+
 .user-card {
     background: #242d4c;
     color: #c0caf5;
-    padding: 1 2 0 2;
-    margin: 1 0 1 0;
+    padding: 1 2;
+    margin: 0 0 1 0;
     height: auto;
 }
 
@@ -49,16 +77,12 @@ Screen {
     margin: 0;
 }
 
-.assistant-view MarkdownFence {
-    background: #1f2335;
-    border-left: solid #3b4261;
-    padding: 1 2;
-}
-
 .assistant-view MarkdownBlockQuote {
     border-left: solid #e0af68;
     color: #a9b1d6;
     background: transparent;
+    margin: 0 0 1 0;
+    padding: 0 1;
 }
 
 .reasoning-card {
@@ -77,29 +101,37 @@ Screen {
 
 .tool-card {
     margin: 0 0 1 0;
-    padding: 0 1;
+    padding: 1 2;
     border: none;
     background: #222436;
     color: #c0caf5;
+    height: auto;
 }
 
 .tool-card.tool-done {
     background: #243118;
+}
+
+.tool-card.tool-error {
+    background: #2d1b24;
+}
+
+.tool-header {
     color: #c0caf5;
 }
 
-.tool-card CollapsibleTitle {
-    color: #c0caf5;
-    padding: 0 1;
+.tool-activity {
+    margin: 1 0 0 0;
 }
 
-.tool-card.tool-done CollapsibleTitle {
+.tool-result {
+    margin: 1 0 0 0;
     color: #c0caf5;
 }
 
-.tool-card MarkdownFence {
-    background: #1a1b26;
-    padding: 0 1;
+.tool-footer {
+    margin: 1 0 0 0;
+    color: #565f89;
 }
 
 .notice-card {
@@ -114,6 +146,15 @@ Screen {
     background: #2d1b24;
     padding: 1 2;
     margin: 0 0 1 0;
+}
+
+#slash-menu {
+    height: auto;
+    max-height: 10;
+    background: #1f2335;
+    border-top: solid #3b4261;
+    padding: 0 2;
+    margin: 0 2;
 }
 
 #composer {

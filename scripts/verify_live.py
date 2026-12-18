@@ -433,7 +433,7 @@ def _run_tui_svg_captures(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, A
     for label in ("compact", "wide"):
         svg_path = artifact_dir / f"tui_{label}.svg"
         text = svg_path.read_text(encoding="utf-8")
-        if "<svg" not in text or "run_code" not in text:
+        if "<svg" not in text or "codemode" not in text:
             msg = f"Invalid or incomplete SVG screenshot: {svg_path}"
             raise AssertionError(msg)
         artifacts[label] = {

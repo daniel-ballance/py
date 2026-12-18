@@ -15,6 +15,11 @@ def suppress_pydantic_ai_banner() -> None:
     os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
 
+def is_ssh_session() -> bool:
+    """Return True when running inside a remote SSH terminal session."""
+    return any(key in os.environ for key in ("SSH_CLIENT", "SSH_TTY", "SSH_CONNECTION"))
+
+
 def _read_toml_file(path: Path) -> dict[str, object]:
     if not path.is_file():
         return {}

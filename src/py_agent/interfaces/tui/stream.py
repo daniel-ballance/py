@@ -1,5 +1,7 @@
 """AG-UI 1.0 event stream projection and MessagesSnapshot hydration for Textual."""
 
+from collections.abc import Callable
+
 from ag_ui.core import (
     ActivitySnapshotEvent,
     AssistantMessage,
@@ -36,6 +38,8 @@ from py_agent.interfaces.tui.widgets import (
 from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL,
     ACTIVITY_CONTEXT_USAGE,
+    AgentRuntime,
+    RunRequest,
     SessionInfo,
     TurnState,
 )
@@ -102,6 +106,22 @@ class TranscriptStreamController:
         self._active_code_mode_call_id = None
         self._pending_nested_activities.clear()
 
+    async def consume_turn(
+        self,
+        runtime: AgentRuntime,
+        request: RunRequest,
+        transcript: VerticalScroll,
+        *,
+        on_context_change: Callable[[], None],
+    ) -> None:
+        """Stream all AG-UI events for one turn onto the transcript and notify on context change."""
+        async for event in runtime.run_stream(request):
+            previous_ctx = self.context_percent
+            if await self.handle_event(transcript, event):
+                transcript.scroll_end(animate=False)
+            if self.context_percent != previous_ctx:
+                on_context_change()
+
     async def handle_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         """Apply one AG-UI 1.0 event to the transcript, returning True when rendered."""
         return (
@@ -111,6 +131,19 @@ class TranscriptStreamController:
             or await self._handle_text_event(transcript, event)
             or await self._handle_tool_event(transcript, event)
         )
+
+    async def hydrate_thread(
+        self,
+        runtime: AgentRuntime,
+        thread_id: str,
+        transcript: VerticalScroll,
+    ) -> int:
+        """Load a persisted thread snapshot, render it into transcript, and scroll to end."""
+        snapshot = await runtime.load_messages_snapshot(thread_id)
+        count = await self.hydrate_snapshot(transcript, snapshot)
+        if count > 0:
+            transcript.scroll_end(animate=False)
+        return count
 
     async def hydrate_snapshot(
         self,

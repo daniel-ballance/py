@@ -369,10 +369,12 @@ async def test_double_ctrl_c_exits_tui_while_single_ctrl_c_stays_open(tmp_path: 
         assert app.is_running
         assert app.clipboard == "selected text"
 
-        composer.load_text("")
+        composer.load_text("draft to clear")
+        composer.move_cursor((0, len("draft to clear")))
         await pilot.press("ctrl+c")
         await pilot.pause()
         assert app.is_running
+        assert composer.text == ""
 
         await pilot.press("ctrl+c")
         await pilot.pause()

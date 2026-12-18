@@ -1,12 +1,37 @@
 """Slash-command routing for the Textual TUI, including /fork, /tree, /queue, /compact, /skill."""
 
 import inspect
+from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
 from py_agent.config import PySettings
+from py_agent.interfaces.tui.slash_menu import BUILTIN_SLASH_SPECS, SlashCommandSpec
 from py_agent.plugins import PluginContext, PluginRegistry, SlashCommand, TuiContribution
-from py_agent.protocol import AgentRuntime
+from py_agent.protocol import AgentRuntime, SkillSummary
+
+
+def build_slash_command_specs(
+    contributions: Sequence[TuiContribution],
+    skills: Sequence[SkillSummary] = (),
+) -> list[SlashCommandSpec]:
+    """Assemble built-in, plugin, and user-invocable skill specs for the inline `/` menu."""
+    specs: list[SlashCommandSpec] = list(BUILTIN_SLASH_SPECS)
+    for contrib in contributions:
+        for cmd in sorted(contrib.commands, key=lambda item: item.name):
+            clean_name = f"/{cmd.name.lstrip('/')}"
+            specs.append(SlashCommandSpec(clean_name, cmd.description))
+    specs.extend(
+        SlashCommandSpec(
+            f"/skill:{skill.name}",
+            skill.description or f"Invoke skill {skill.name}",
+            takes_arg=True,
+            usage=f"/skill:{skill.name} [args]",
+        )
+        for skill in sorted(skills, key=lambda item: item.name)
+        if skill.user_invocable
+    )
+    return specs
 
 
 def resolve_tui_contributions(
@@ -38,6 +63,15 @@ def format_queue_notice(queued_prompts: Iterable[tuple[str, str]]) -> str:
     lines = ["Queued follow-up prompts:"]
     lines.extend(f"  {idx}. {display}" for idx, (_prompt, display) in enumerate(items, start=1))
     return "\n".join(lines)
+
+
+def apply_queue_command(queued_prompts: deque[tuple[str, str]], *, clear: bool) -> str:
+    """Clear or format the follow-up queue and return the notice text."""
+    if clear:
+        count = len(queued_prompts)
+        queued_prompts.clear()
+        return f"Cleared {count} queued follow-up prompt(s)."
+    return format_queue_notice(queued_prompts)
 
 
 ACTIVE_TURN_BLOCKED_COMMANDS: frozenset[str] = frozenset({"new", "fork", "resume", "tree", "clear"})
