@@ -297,3 +297,53 @@ async def test_tui_guards_active_turn_commands_cancel_failure_and_resume_validat
         await _wait_until_idle(app)
         await pilot.pause()
         assert len(list(app.query(UserMessageCard))) == 2
+
+
+@pytest.mark.tui
+async def test_composer_expands_on_shift_enter_without_overlapping_status_bar(
+    tmp_path: Path,
+) -> None:
+    runtime = _FaultyRuntime(
+        events=[
+            RunStartedEvent(thread_id="s-new-1", run_id="r1"),
+            RunFinishedEvent(thread_id="s-new-1", run_id="r1"),
+        ]
+    )
+    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "composer.db")
+    app = PyApp(runtime, settings)
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        transcript = app.query_one("#transcript")
+        composer = app.query_one("#composer", Composer)
+        status_bar = app.query_one("#status-bar", StatusBar)
+
+        initial_height = composer.region.height
+        assert not composer.region.overlaps(status_bar.region)
+        assert not transcript.region.overlaps(composer.region)
+
+        composer.insert("line 1")
+        for idx in range(2, 7):
+            await pilot.press("shift+enter")
+            composer.insert(f"line {idx}")
+            await pilot.pause()
+
+        expanded_height = composer.region.height
+        assert expanded_height > initial_height
+        assert not composer.region.overlaps(status_bar.region)
+        assert not transcript.region.overlaps(composer.region)
+
+        for idx in range(7, 14):
+            await pilot.press("shift+enter")
+            composer.insert(f"line {idx}")
+            await pilot.pause()
+
+        assert composer.region.height == 10
+        assert composer.scroll_y > 0
+        assert not composer.region.overlaps(status_bar.region)
+
+        await pilot.press("enter")
+        await pilot.pause()
+        await _wait_until_idle(app)
+        await pilot.pause()
+        assert composer.region.height == initial_height
+        assert not composer.region.overlaps(status_bar.region)

@@ -57,8 +57,7 @@ Screen {
 }
 
 #composer {
-    dock: bottom;
-    height: 4;
+    height: auto;
     min-height: 3;
     max-height: 10;
     border: none;
@@ -67,7 +66,6 @@ Screen {
 }
 
 #status-bar {
-    dock: bottom;
     height: 1;
     background: $panel;
     color: $text-muted;
