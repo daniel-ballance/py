@@ -130,6 +130,7 @@ class PyApp(App[None]):
         self._runtime_entered = True
         transcript = self.query_one("#transcript", VerticalScroll)
         transcript.can_focus = False
+        transcript.anchor()
         banner = self.query_one("#welcome-banner", WelcomeBanner)
         ctx = MountContext(
             runtime=self._runtime,
@@ -333,7 +334,6 @@ class PyApp(App[None]):
     def _append_notice(self, text: str, *, is_error: bool = False) -> None:
         transcript = self.query_one("#transcript", VerticalScroll)
         self.call_later(transcript.mount, SystemNoticeCard(text, is_error=is_error))
-        self.call_later(transcript.scroll_end, animate=False)
 
     def _refresh_status(self) -> None:
         st = self._state

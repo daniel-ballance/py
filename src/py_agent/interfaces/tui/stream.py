@@ -119,8 +119,7 @@ class TranscriptStreamController:
         """Stream all AG-UI events for one turn onto the transcript and notify on context change."""
         async for event in runtime.run_stream(request):
             previous_ctx = self.context_percent
-            if await self.handle_event(transcript, event):
-                transcript.scroll_end(animate=False)
+            await self.handle_event(transcript, event)
             if self.context_percent != previous_ctx:
                 on_context_change()
 

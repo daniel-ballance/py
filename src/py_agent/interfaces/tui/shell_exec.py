@@ -71,7 +71,6 @@ async def run_bang_command(
     card.set_result(payload)
     if not include_in_context:
         card.append_footer_note("excluded from context")
-    transcript.scroll_end(animate=False)
     if not include_in_context:
         return None
     return format_shell_context_block(command, output, exit_code)

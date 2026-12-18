@@ -1,11 +1,13 @@
 """Regression tests for click-to-focus, slash popup menu, OSC 8 SSH links, and Pi tool cards."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+from textual.containers import VerticalScroll
 from textual.content import Content
 from textual.style import Style
 from textual.widgets import Markdown
@@ -202,3 +204,64 @@ async def test_pi_style_flat_tool_card_renders_codemode_without_inner_fence(
         assert "✓" in str(cards[0]._activity_view.render())
         assert "Took " in str(cards[0]._footer_view.render())
         assert len(list(cards[0].query(Markdown))) == 0
+
+
+@pytest.mark.tui
+async def test_streaming_scroll_does_not_hijack_and_resyncs_at_bottom(tmp_path: Path) -> None:
+    """Scrolling up mid-stream pins the user's line; scrolling back to bottom re-syncs."""
+    phase1_done = asyncio.Event()
+    proceed_phase2 = asyncio.Event()
+    phase2_done = asyncio.Event()
+    proceed_phase3 = asyncio.Event()
+
+    async def stream_fn(
+        messages: list[ModelMessage],
+        info: AgentInfo,
+    ) -> AsyncIterator[str]:
+        _ = (messages, info)
+        yield "\n\n".join(f"Line batch-1 #{idx}" for idx in range(25)) + "\n\n"
+        phase1_done.set()
+        await proceed_phase2.wait()
+        yield "\n\n".join(f"Line batch-2 #{idx}" for idx in range(25)) + "\n\n"
+        phase2_done.set()
+        await proceed_phase3.wait()
+        yield "\n\n".join(f"Line batch-3 #{idx}" for idx in range(25)) + "\n\n"
+
+    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "scroll.db")
+    runtime = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
+    app = PyApp(runtime, settings)
+
+    async with app.run_test(size=(100, 24)) as pilot:
+        transcript = app.query_one("#transcript", VerticalScroll)
+        composer = app.query_one("#composer", Composer)
+        composer.load_text("Stream a long answer")
+        await pilot.press("enter")
+
+        await asyncio.wait_for(phase1_done.wait(), timeout=5.0)
+        await pilot.pause()
+        await pilot.pause()
+        assert transcript.max_scroll_y > 10
+        assert transcript.is_vertical_scroll_end
+
+        pinned_y = 4
+        transcript.scroll_to(y=pinned_y, animate=False)
+        await pilot.pause()
+        assert round(transcript.scroll_y) == pinned_y
+
+        proceed_phase2.set()
+        await asyncio.wait_for(phase2_done.wait(), timeout=5.0)
+        await pilot.pause()
+        await pilot.pause()
+        assert round(transcript.scroll_y) == pinned_y
+        assert not transcript.is_vertical_scroll_end
+
+        transcript.scroll_to(y=transcript.max_scroll_y, animate=False)
+        await pilot.pause()
+        assert transcript.is_vertical_scroll_end
+
+        proceed_phase3.set()
+        await _wait_until_idle(app)
+        await pilot.pause()
+        await pilot.pause()
+        assert transcript.is_vertical_scroll_end
+        assert transcript.scroll_y >= transcript.max_scroll_y - 1
