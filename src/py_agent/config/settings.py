@@ -58,6 +58,13 @@ class PySettings(BaseSettings):
     )
     shell_tools: tuple[str, ...] = ("shell",)
     system_instructions: str = DEFAULT_SYSTEM_INSTRUCTIONS
+    x_auth_url: str = "https://auth.x.ai"
+    x_client_id: str = "b1a00492-073a-47ea-816f-4c329264a828"
+    x_base_url: str = "https://api.x.ai/v1"
+    x_scope: str = "openid profile email offline_access grok-cli:access api:access"
+    claude_cli_path: Path | None = None
+    google_ai_cli_path: Path | None = None
+    google_ai_disable_telemetry: bool = True
 
     @property
     def resolved_workspace(self) -> Path:

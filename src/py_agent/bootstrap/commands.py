@@ -1,6 +1,7 @@
 """Read-only and local inspection helpers invoked by the `py` CLI."""
 
 import argparse
+import asyncio
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from py_agent.plugins import (
     register_builtin_plugins,
 )
 from py_agent.protocol import AgentRuntime, RunRequest, SessionSummary
+from py_agent.providers import PROVIDERS, check_provider_status, login_provider
 
 
 def print_session_rows(sessions: Sequence[SessionSummary]) -> int:
@@ -207,4 +209,50 @@ def run_plugins_subcommand(sub_argv: Sequence[str]) -> int:
     verb = "Enabled" if action == "enable" else "Disabled"
     listed = ", ".join(updated) if len(updated) > 0 else "none"
     print(f"{verb} plugin '{args.name}' in {target} (enabled: {listed})")
+    return 0
+
+
+def print_provider_statuses(settings: PySettings | None = None) -> int:
+    """Print installation and sign-in status for every subscription provider."""
+    for prefix, spec in PROVIDERS.items():
+        status = check_provider_status(prefix, settings=settings)
+        if status.error is not None:
+            state = f"error ({status.error})"
+        elif not status.installed:
+            state = f"not installed (uv sync --extra {spec.extra})"
+        elif status.signed_in:
+            suffix = f" ({status.source})" if status.source is not None else ""
+            state = f"signed in{suffix}"
+        else:
+            state = "installed, not signed in"
+        print(f"{prefix:<14}\t{state}\t{spec.display_name}")
+    return 0
+
+
+def dispatch_subcommand(raw_argv: Sequence[str]) -> int | None:
+    """Dispatch `py plugins`, `py providers`, or `py login` subcommands if matched."""
+    if len(raw_argv) == 0:
+        return None
+    head = raw_argv[0]
+    if head == "plugins":
+        return run_plugins_subcommand(raw_argv[1:])
+    if head == "providers":
+        return print_provider_statuses(load_settings())
+    if head == "login":
+        return run_login_subcommand(raw_argv[1:])
+    return None
+
+
+def run_login_subcommand(sub_argv: Sequence[str]) -> int:
+    """Handle `py login <x|x@profile|claude|google-ai>`."""
+    parser = argparse.ArgumentParser(
+        prog="py login",
+        description="Sign in to a Py subscription provider (x, claude, or google-ai).",
+    )
+    parser.add_argument("provider", help="Subscription provider: x, x@<profile>, claude, google-ai")
+    parser.add_argument("-w", "--workspace", type=Path, default=None)
+    args = parser.parse_args(list(sub_argv))
+    settings = load_settings(workspace=args.workspace)
+    summary = asyncio.run(login_provider(str(args.provider), settings=settings))
+    print(summary)
     return 0

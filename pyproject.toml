@@ -25,13 +25,34 @@ dependencies = [
     "uvicorn>=0.34.0",
 ]
 
+[project.optional-dependencies]
+x = [
+    "keyring>=25.0.0",
+    "openai>=3.0.0",
+]
+claude = [
+    "claude-agent-sdk>=0.2.158",
+    "fastmcp>=2.0.0",
+]
+google-ai = [
+    "agent-client-protocol>=1.1.0",
+    "fastmcp>=2.0.0",
+]
+subscriptions = [
+    "py[x,claude,google-ai]",
+]
+
 [project.scripts]
 py = "py_agent.bootstrap.cli:main"
 
 [dependency-groups]
 dev = [
+    "agent-client-protocol>=1.1.0",
     "ast-grep-cli>=0.38.0",
+    "claude-agent-sdk>=0.2.158",
+    "fastmcp>=2.0.0",
     "hypothesis>=6.130.0",
+    "keyring>=25.0.0",
     "pytest>=8.3.0",
     "pytest-asyncio>=1.0.0",
     "pytest-cov>=6.0.0",
@@ -185,6 +206,7 @@ addopts = [
 source_roots = ["src"]
 test_roots = ["tests"]
 bootstrap_paths = ["src/py_agent/bootstrap"]
+shim_paths = ["src/py_agent/_shims"]
 allowed_tool_configs = [
     ".pre-commit-config.yaml",
     "pyproject.toml",

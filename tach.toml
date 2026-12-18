@@ -3,11 +3,35 @@ forbid_circular_dependencies = true
 root_module = "forbid"
 
 [external]
-exclude = ["ripgrep"]
+exclude = [
+    "acp",
+    "agent-client-protocol",
+    "agent_client_protocol",
+    "anyio",
+    "claude-agent-sdk",
+    "claude_agent_sdk",
+    "fastmcp",
+    "fastmcp-slim",
+    "fastmcp_slim",
+    "genai-prices",
+    "genai_prices",
+    "keyring",
+    "mcp",
+    "openai",
+    "ripgrep",
+]
 
 [[modules]]
 path = "py_agent.config"
 depends_on = []
+
+[[modules]]
+path = "py_agent._shims"
+depends_on = []
+
+[[modules]]
+path = "py_agent.providers"
+depends_on = ["py_agent._shims", "py_agent.config"]
 
 [[modules]]
 path = "py_agent.telemetry"
@@ -23,11 +47,11 @@ depends_on = ["py_agent.config", "py_agent.protocol"]
 
 [[modules]]
 path = "py_agent.core.agent"
-depends_on = ["py_agent.config", "py_agent.plugins"]
+depends_on = ["py_agent.config", "py_agent.plugins", "py_agent.providers"]
 
 [[modules]]
 path = "py_agent.core.session"
-depends_on = ["py_agent.config", "py_agent.core.agent", "py_agent.plugins", "py_agent.protocol"]
+depends_on = ["py_agent.config", "py_agent.core.agent", "py_agent.plugins", "py_agent.protocol", "py_agent.providers"]
 
 [[modules]]
 path = "py_agent.interfaces.cli"
@@ -52,5 +76,6 @@ depends_on = [
     "py_agent.interfaces.tui",
     "py_agent.plugins",
     "py_agent.protocol",
+    "py_agent.providers",
     "py_agent.telemetry",
 ]

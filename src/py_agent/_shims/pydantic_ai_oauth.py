@@ -1,0 +1,162 @@
+"""SHIM(pydantic-ai-slim): Internal OAuthCredentialsProvider, genai-prices, and xAI profile helpers.
+
+Pydantic AI keeps OAuthCredentialsProvider helpers in a private module, only auto-populates
+context_window for built-in providers, and types OpenAIResponsesModel._get_native_tools against
+OpenAI's strict ToolParam union (which omits xAI's `x_search` and bare `code_interpreter`).
+
+Remove when: review-by: 2027-06-01
+"""
+
+from datetime import date, datetime
+from typing import TYPE_CHECKING, Any, cast
+
+from pydantic_ai.exceptions import UserError
+from pydantic_ai.native_tools import (
+    AbstractNativeTool,
+    CodeExecutionTool,
+    WebSearchTool,
+    XSearchTool,
+)
+from pydantic_ai.profiles import ModelProfile, merge_profile
+from pydantic_ai.profiles.grok import grok_model_profile
+from pydantic_ai.profiles.openai import (
+    OpenAIJsonSchemaTransformer,
+    OpenAIModelProfile,
+)
+from pydantic_ai.providers._oauth_provider import (
+    CredentialsRefreshError,
+    OAuthCredentialSource,
+    OAuthCredentialsProvider,
+    jwt_claims,
+    jwt_expires_at,
+    post_token_request,
+)
+lazy from genai_prices.data_snapshot import get_snapshot
+
+if TYPE_CHECKING:
+    from openai.types import responses
+
+
+def lookup_context_window(canonical_provider: str, model_name: str) -> int | None:
+    """Look up a model's context window from genai-prices for custom subscription prefixes."""
+    try:
+        _, model = get_snapshot().find_provider_model(model_name, None, canonical_provider, None)
+    except ImportError, LookupError, ValueError, RuntimeError:
+        return None
+    window = model.context_window
+    return int(window) if window is not None and window > 0 else None
+
+
+def build_x_responses_profile(model_name: str) -> ModelProfile | None:
+    """Layer xAI's /v1/responses dialect onto grok_model_profile with typed efforts."""
+    grok_profile = grok_model_profile(model_name)
+    grok_efforts = frozenset(
+        cast(
+            "Any",
+            grok_profile.get("grok_reasoning_efforts", frozenset())
+            if grok_profile is not None
+            else frozenset(),
+        )
+    )
+    unsupported: tuple[str, ...] = ("presence_penalty", "frequency_penalty")
+    if grok_profile is not None and not grok_profile.get("grok_supports_stop_sequences", True):
+        unsupported = (*unsupported, "stop_sequences")
+    responses_profile = OpenAIModelProfile(
+        json_schema_transformer=OpenAIJsonSchemaTransformer,
+        openai_supports_reasoning=False,
+        openai_supports_minimal_reasoning_effort=False,
+        openai_supports_reasoning_effort_none="none" in grok_efforts,
+        openai_supports_encrypted_reasoning_content=len(grok_efforts) > 0,
+        openai_unsupported_model_settings=unsupported,
+        openai_supports_batch_api=False,
+        openai_supports_input_token_counting=False,
+        openai_responses_supports_websocket=False,
+        openai_responses_rejects_cut_off_reasoning=False,
+        openai_chat_supports_allowed_tools=False,
+        supports_inline_system_prompts=False,
+        supports_compaction_on_demand=True,
+        compaction_instructions="system_prompt",
+        rejects_unpaired_tool_calls=True,
+        tool_addition_mode=None,
+        tool_deferral_mode=None,
+    )
+    if len(grok_efforts) > 0:
+        responses_profile["openai_reasoning_efforts"] = grok_efforts
+    window = lookup_context_window("xai", model_name)
+    if window is not None:
+        responses_profile["context_window"] = window
+    return merge_profile(grok_profile, responses_profile)
+
+
+def disable_responses_websocket(base_profile: ModelProfile) -> OpenAIModelProfile:
+    """Return an OpenAIModelProfile with Responses WebSocket transport disabled."""
+    return cast(
+        "OpenAIModelProfile",
+        merge_profile(base_profile, OpenAIModelProfile(openai_responses_supports_websocket=False)),
+    )
+
+
+def _serialize_x_search(tool: XSearchTool) -> dict[str, object]:
+    param: dict[str, object] = {"type": "x_search"}
+    if tool.allowed_x_handles is not None and len(tool.allowed_x_handles) > 0:
+        param["allowed_x_handles"] = list(tool.allowed_x_handles)
+    if tool.excluded_x_handles is not None and len(tool.excluded_x_handles) > 0:
+        param["excluded_x_handles"] = list(tool.excluded_x_handles)
+    if tool.from_date is not None:
+        param["from_date"] = (
+            tool.from_date.isoformat()
+            if isinstance(tool.from_date, (date, datetime))
+            else str(tool.from_date)
+        )
+    if tool.to_date is not None:
+        param["to_date"] = (
+            tool.to_date.isoformat()
+            if isinstance(tool.to_date, (date, datetime))
+            else str(tool.to_date)
+        )
+    if tool.enable_image_understanding:
+        param["enable_image_understanding"] = True
+    if tool.enable_video_understanding:
+        param["enable_video_understanding"] = True
+    return param
+
+
+def serialize_x_native_tools(
+    native_tools: tuple[AbstractNativeTool, ...] | list[AbstractNativeTool],
+) -> list[responses.ToolParam]:
+    """Serialize Pydantic AI native tools into xAI Responses ToolParam dicts."""
+    result: list[responses.ToolParam] = []
+    for tool in native_tools:
+        if isinstance(tool, WebSearchTool):
+            w_param: dict[str, object] = {"type": "web_search"}
+            if tool.allowed_domains is not None and len(tool.allowed_domains) > 0:
+                w_param["filters"] = {"allowed_domains": list(tool.allowed_domains)}
+            if tool.user_location is not None and len(tool.user_location) > 0:
+                w_param["user_location"] = {"type": "approximate", **tool.user_location}
+            result.append(cast("responses.ToolParam", w_param))
+        elif isinstance(tool, XSearchTool):
+            result.append(cast("responses.ToolParam", _serialize_x_search(tool)))
+        elif isinstance(tool, CodeExecutionTool):
+            result.append(cast("responses.ToolParam", {"type": "code_interpreter"}))
+        else:
+            msg = f"`{tool.__class__.__name__}` is not supported by `XModel`."
+            raise UserError(msg)
+    return result
+
+
+type AnyRunContext = Any
+
+
+__all__ = [
+    "AnyRunContext",
+    "CredentialsRefreshError",
+    "OAuthCredentialSource",
+    "OAuthCredentialsProvider",
+    "build_x_responses_profile",
+    "disable_responses_websocket",
+    "jwt_claims",
+    "jwt_expires_at",
+    "lookup_context_window",
+    "post_token_request",
+    "serialize_x_native_tools",
+]

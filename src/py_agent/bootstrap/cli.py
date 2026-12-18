@@ -11,18 +11,20 @@ lazy import tomllib
 lazy import httpx2
 lazy import uvicorn
 lazy from pydantic import ValidationError
+lazy from pydantic_ai.exceptions import UserError
 
 lazy from py_agent.bootstrap.commands import (
+    dispatch_subcommand,
     format_resume_hint,
     print_local_agents,
     print_local_sessions,
     print_local_skills,
     print_plugins,
+    print_provider_statuses,
     print_sessions,
     print_skills,
     resolve_session_target,
     run_headless_command,
-    run_plugins_subcommand,
 )
 lazy from py_agent.bootstrap.plugins import load_installed_plugins
 lazy from py_agent.config import PySettings, ReasoningEffort, load_settings
@@ -89,6 +91,11 @@ def _add_session_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--sessions", action="store_true", help="List persisted sessions and exit.")
     parser.add_argument("--skills", action="store_true", help="List discovered skills and exit.")
     parser.add_argument("--plugins", action="store_true", help="List enabled plugins and exit.")
+    parser.add_argument(
+        "--providers",
+        action="store_true",
+        help="Show subscription provider install and sign-in status and exit.",
+    )
     parser.add_argument(
         "--agents",
         action="store_true",
@@ -239,6 +246,8 @@ def _try_local_readonly_command(
 ) -> int | None:
     if args.plugins:
         return print_plugins(plugins)
+    if args.providers:
+        return print_provider_statuses(settings)
     if args.agents:
         return print_local_agents(settings)
     if args.connect_url is None and args.sessions:
@@ -306,28 +315,30 @@ def _execute_cli(args: argparse.Namespace) -> int:
     return _dispatch_runtime_command(args, runtime, settings, plugins)
 
 
+_CLI_SUBCOMMANDS: frozenset[str] = frozenset({"plugins", "providers", "login"})
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point for the `py` command."""
     raw_argv = list(argv) if argv is not None else sys.argv[1:]
-    if len(raw_argv) > 0 and raw_argv[0] == "plugins":
-        try:
-            return run_plugins_subcommand(raw_argv[1:])
-        except (tomllib.TOMLDecodeError, ValidationError, OSError, ValueError) as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
-    args = build_parser().parse_args(raw_argv)
-    if args.version:
-        print(f"py {PY_VERSION}")
-        return 0
-    error = _validate_args(args)
-    if error is not None:
-        print(f"Error: {error}", file=sys.stderr)
-        return CLI_USAGE_ERROR
     try:
+        if len(raw_argv) > 0 and raw_argv[0] in _CLI_SUBCOMMANDS:
+            sub_rc = dispatch_subcommand(raw_argv)
+            if sub_rc is not None:
+                return sub_rc
+        args = build_parser().parse_args(raw_argv)
+        if args.version:
+            print(f"py {PY_VERSION}")
+            return 0
+        error = _validate_args(args)
+        if error is not None:
+            print(f"Error: {error}", file=sys.stderr)
+            return CLI_USAGE_ERROR
         return _execute_cli(args)
     except (
         tomllib.TOMLDecodeError,
         ValidationError,
+        UserError,
         httpx2.HTTPError,
         OSError,
         sqlite3.Error,

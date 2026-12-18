@@ -38,6 +38,7 @@ from py_agent.protocol import (
     SessionSummary,
     SkillSummary,
 )
+from py_agent.providers import resolve_model
 
 AG_UI_PROTOCOL_VERSION = "1.0.0"
 
@@ -66,6 +67,7 @@ class LocalRuntime:
         )
         self._skill_names = discover_skill_names(settings)
         self._active_tokens: dict[str, CancellationToken] = {}
+        self._override_models: dict[str, Model] = {}
 
     async def __aenter__(self) -> Self:
         """Enter the underlying Pydantic AI agent to reuse provider HTTP clients."""
@@ -79,7 +81,10 @@ class LocalRuntime:
         exc_tb: TracebackType | None,
         /,
     ) -> None:
-        """Exit the underlying Pydantic AI agent and close owned clients."""
+        """Exit the underlying Pydantic AI agent and close cached override models."""
+        for override_model in self._override_models.values():
+            await override_model.__aexit__(exc_type, exc_val, exc_tb)
+        self._override_models.clear()
         await self._agent.__aexit__(exc_type, exc_val, exc_tb)
 
     def session_info(self, thread_id: str) -> SessionInfo:
@@ -135,10 +140,20 @@ class LocalRuntime:
                 if request.reasoning_effort is not None
                 else None
             )
+            override_model: Model | str | None = None
+            if request.model_override is not None:
+                cached = self._override_models.get(request.model_override)
+                if cached is not None:
+                    override_model = cached
+                else:
+                    resolved = resolve_model(request.model_override, py_settings=self._settings)
+                    if isinstance(resolved, Model):
+                        self._override_models[request.model_override] = resolved
+                    override_model = resolved
             async for event in adapter.run_stream(
                 conversation_id=request.thread_id,
                 message_history=history,
-                model=request.model_override,
+                model=override_model,
                 model_settings=model_settings,
                 cancellation_token=token,
             ):

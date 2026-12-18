@@ -27,6 +27,7 @@ from py_agent.config import PySettings
 from py_agent.core.agent.activity import CodeModeActivityCapability
 from py_agent.core.agent.specs import build_subagents_capability, resolve_agent_spec
 from py_agent.plugins import PluginContext, PluginRegistry
+from py_agent.providers import resolve_model
 
 DEFAULT_COMPACTION_TARGET_FRACTION = 0.8
 DEFAULT_MAX_PART_TOKENS = 50_000
@@ -153,7 +154,8 @@ def build_agent(
     plugins: PluginRegistry | None = None,
 ) -> Agent[None, str]:
     """Build the configured Pydantic AI coding agent (or YAML AgentSpec profile)."""
-    selected_model = model if model is not None else settings.model
+    raw_model = model if model is not None else settings.model
+    selected_model = resolve_model(raw_model, py_settings=settings)
     capabilities = build_capabilities(
         settings,
         model=selected_model,

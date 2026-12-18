@@ -32,9 +32,11 @@ type _ProfileResolver = Callable[[str], ModelProfile | None]
 
 _PROVIDER_PROFILES: dict[str, _ProfileResolver] = {
     "anthropic": anthropic_model_profile,
+    "claude": anthropic_model_profile,
     "cohere": cohere_model_profile,
     "deepseek": deepseek_model_profile,
     "google": google_model_profile,
+    "google-ai": google_model_profile,
     "google-gla": google_model_profile,
     "google-vertex": google_model_profile,
     "grok": grok_model_profile,
@@ -46,21 +48,25 @@ _PROVIDER_PROFILES: dict[str, _ProfileResolver] = {
     "openai-codex": openai_codex_model_profile,
     "openai-responses": openai_model_profile,
     "qwen": qwen_model_profile,
+    "x": grok_model_profile,
     "xai": grok_model_profile,
 }
 
 _OPENAI_PROVIDERS = frozenset(
     {"openai", "openai-chat", "openai-chatgpt", "openai-codex", "openai-responses"}
 )
-_GOOGLE_PROVIDERS = frozenset({"google", "google-gla", "google-vertex"})
+_ANTHROPIC_PROVIDERS = frozenset({"anthropic", "claude"})
+_GOOGLE_PROVIDERS = frozenset({"google", "google-ai", "google-gla", "google-vertex"})
+_GROK_PROVIDERS = frozenset({"grok", "x", "xai"})
 
 
 def split_model_spec(model_spec: str) -> tuple[str, str]:
-    """Split a Pydantic AI `provider:model_name` string into `(provider, model_name)`."""
+    """Split a `provider[@profile]:model_name` string into `(provider, model_name)`."""
     if ":" not in model_spec:
         return "", model_spec.strip()
-    provider, name = model_spec.split(":", maxsplit=1)
-    return provider.strip().lower(), name.strip()
+    head, name = model_spec.split(":", maxsplit=1)
+    provider = head.split("@", maxsplit=1)[0].strip().lower()
+    return provider, name.strip()
 
 
 def resolve_model_profile(model_spec: str) -> ModelProfile | None:
@@ -132,6 +138,21 @@ def _google_supported_levels(profile: ModelProfile) -> tuple[str, ...]:
     return tuple(levels)
 
 
+def _grok_supported_levels(profile: ModelProfile) -> tuple[str, ...]:
+    efforts = profile.get("grok_reasoning_efforts")
+    if isinstance(efforts, (frozenset, set, tuple, list)):
+        labels: set[str] = set()
+        for item in efforts:
+            if item == "none":
+                labels.add("off")
+            elif isinstance(item, str) and item in ALL_REASONING_LABELS:
+                labels.add(item)
+        if not profile.get("thinking_always_enabled", False):
+            labels.add("off")
+        return tuple(lbl for lbl in ALL_REASONING_LABELS if lbl in labels)
+    return ("off", "low", "medium", "high")
+
+
 def supported_reasoning_levels(model_spec: str) -> tuple[str, ...]:
     """Return ordered reasoning effort labels actually accepted by `model_spec`."""
     provider, _ = split_model_spec(model_spec)
@@ -141,16 +162,17 @@ def supported_reasoning_levels(model_spec: str) -> tuple[str, ...]:
     if not profile.get("supports_thinking", False):
         return ()
     if provider in _OPENAI_PROVIDERS:
-        return _openai_supported_levels(provider, profile)
-    if provider == "anthropic":
-        return _anthropic_supported_levels(profile)
-    if provider in _GOOGLE_PROVIDERS:
-        return _google_supported_levels(profile)
-    levels: list[str] = []
-    if not profile.get("thinking_always_enabled", False):
-        levels.append("off")
-    levels.extend(["low", "medium", "high"])
-    return tuple(levels)
+        result = _openai_supported_levels(provider, profile)
+    elif provider in _ANTHROPIC_PROVIDERS:
+        result = _anthropic_supported_levels(profile)
+    elif provider in _GOOGLE_PROVIDERS:
+        result = _google_supported_levels(profile)
+    elif provider in _GROK_PROVIDERS:
+        result = _grok_supported_levels(profile)
+    else:
+        levels = ["off"] if not profile.get("thinking_always_enabled", False) else []
+        result = (*levels, "low", "medium", "high")
+    return result
 
 
 _LABEL_TO_EFFORT: dict[str, ReasoningEffort] = {

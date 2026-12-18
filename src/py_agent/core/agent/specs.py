@@ -13,6 +13,7 @@ from pydantic_ai_harness import FileSystem, RepoContext, Shell
 from pydantic_ai_harness.sub_agents import SubAgent, SubAgents
 
 from py_agent.config import PySettings, ReasoningEffort
+from py_agent.providers import resolve_model
 
 READ_ONLY_FILESYSTEM_TOOLS: tuple[str, ...] = ("read_file", "list_files", "grep")
 DEFAULT_SUBAGENT_MAX_DEPTH = 2
@@ -180,9 +181,10 @@ def build_subagents_capability(
             continue
         if exclude_name is not None and item.name == exclude_name:
             continue
-        child_model: Model | str = (
+        raw_child_model: Model | str = (
             default_model if isinstance(default_model, Model) else (item.model or default_model)
         )
+        child_model = resolve_model(raw_child_model, py_settings=settings)
         child_caps = _build_subagent_capabilities(settings, item)
         child_agent: Agent[None, str] = Agent.from_spec(
             item.spec,

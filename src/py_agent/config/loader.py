@@ -20,6 +20,21 @@ def is_ssh_session() -> bool:
     return any(key in os.environ for key in ("SSH_CLIENT", "SSH_TTY", "SSH_CONNECTION"))
 
 
+def stripped_env(exclude_keys: tuple[str, ...]) -> dict[str, str]:
+    """Return a copy of the process environment with the named keys removed."""
+    env = dict(os.environ)
+    for key in exclude_keys:
+        env.pop(key, None)
+    return env
+
+
+def resolve_user_config_dir(app_name: str = "py") -> Path:
+    """Return `$XDG_CONFIG_HOME/<app_name>` or `~/.config/<app_name>`."""
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg).expanduser() if len(xdg) > 0 else Path.home() / ".config"
+    return (base / app_name).resolve()
+
+
 def _read_toml_file(path: Path) -> dict[str, object]:
     if not path.is_file():
         return {}
