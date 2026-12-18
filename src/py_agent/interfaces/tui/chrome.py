@@ -21,8 +21,8 @@ _LOGO_COLORS: dict[str, str] = {
     "Y": "#FFD43B",
 }
 _LOGO_GRID: tuple[str, ...] = (
-    "LLL.Y",
-    "D.L.Y",
+    "LLL..",
+    "D.Y.Y",
     "DDYYY",
     "D...Y",
     "D.YYY",
