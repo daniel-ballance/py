@@ -1,0 +1,51 @@
+source_roots = ["src"]
+forbid_circular_dependencies = true
+root_module = "forbid"
+
+[external]
+exclude = ["ripgrep"]
+
+[[modules]]
+path = "py_agent.config"
+depends_on = []
+
+[[modules]]
+path = "py_agent.telemetry"
+depends_on = ["py_agent.config"]
+
+[[modules]]
+path = "py_agent.protocol"
+depends_on = []
+
+[[modules]]
+path = "py_agent.plugins"
+depends_on = ["py_agent.config", "py_agent.protocol"]
+
+[[modules]]
+path = "py_agent.core.agent"
+depends_on = ["py_agent.config", "py_agent.plugins"]
+
+[[modules]]
+path = "py_agent.core.session"
+depends_on = ["py_agent.config", "py_agent.core.agent", "py_agent.plugins", "py_agent.protocol"]
+
+[[modules]]
+path = "py_agent.interfaces.cli"
+depends_on = ["py_agent.config", "py_agent.plugins", "py_agent.protocol"]
+
+[[modules]]
+path = "py_agent.interfaces.tui"
+depends_on = ["py_agent.config", "py_agent.plugins", "py_agent.protocol"]
+
+[[modules]]
+path = "py_agent.bootstrap"
+depends_on = [
+    "py_agent.config",
+    "py_agent.core.agent",
+    "py_agent.core.session",
+    "py_agent.interfaces.cli",
+    "py_agent.interfaces.tui",
+    "py_agent.plugins",
+    "py_agent.protocol",
+    "py_agent.telemetry",
+]

@@ -1,0 +1,192 @@
+[build-system]
+requires = ["uv_build>=0.11.0,<0.14.0"]
+build-backend = "uv_build"
+
+[project]
+name = "py"
+version = "0.1.0"
+description = "Textual TUI-based, AG-UI-powered Pydantic AI coding agent system inspired by Pi."
+readme = "README.md"
+authors = [
+    { name = "daniel-ballance", email = "dan.ballance@icloud.com" }
+]
+requires-python = ">=3.15,<3.16"
+dependencies = [
+    "ag-ui-protocol>=1.0.0",
+    "logfire-sdk>=6.0.0",
+    "pydantic>=2.12.0",
+    "pydantic-ai-harness[codemode,skills]>=0.80.0",
+    "pydantic-ai-slim[ag-ui,logfire,openai]>=2.80.0",
+    "pydantic-settings>=2.8.0",
+    "ripgrep>=14.1.0",
+    "textual>=8.2.0",
+]
+
+[project.scripts]
+py = "py_agent.bootstrap.cli:main"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.130.0",
+    "pytest>=8.3.0",
+    "pytest-asyncio>=1.0.0",
+    "pytest-cov>=6.0.0",
+    "pytest-randomly>=3.16.0",
+    "pytest-timeout>=2.3.0",
+    "ruff>=0.15.0",
+    "rumdl>=0.1.0",
+    "syrupy>=5.0.0",
+    "tach>=0.30.0",
+    "ty>=1.0.0",
+    "vulture>=2.14",
+]
+formal = [
+    "hypothesis-crosshair>=0.0.30",
+    "z3-solver>=4.13.0",
+]
+
+[tool.uv]
+package = true
+
+[tool.uv.build-backend]
+module-name = "py_agent"
+
+[tool.ruff]
+target-version = "py315"
+line-length = 100
+extend-exclude = ["artifacts", "mutants"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "COM812",
+    "CPY001",
+    "D100",
+    "D101",
+    "D102",
+    "D103",
+    "D104",
+    "D105",
+    "D106",
+    "D107",
+    "D203",
+    "D213",
+    "ISC001",
+    "TC001",
+    "TC002",
+    "TC003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = [
+    "ANN",
+    "ARG001",
+    "INP001",
+    "PLR2004",
+    "S101",
+    "S105",
+    "S106",
+    "S603",
+    "SLF001",
+]
+"scripts/**/*.py" = [
+    "INP001",
+    "S603",
+    "S607",
+    "T201",
+]
+"verification/**/*.py" = [
+    "ANN",
+    "INP001",
+    "PLR2004",
+    "S101",
+    "S310",
+    "S603",
+    "S607",
+    "T201",
+]
+"src/py_agent/interfaces/cli/**/*.py" = ["T201"]
+"src/py_agent/bootstrap/**/*.py" = ["T201"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"httpx".msg = "Use httpx2 (maintained Pydantic fork) for application HTTP."
+"requests".msg = "Use httpx2 instead of requests."
+"unittest".msg = "Use pytest instead of unittest."
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ty.environment]
+python-version = "3.15"
+
+[tool.ty.src]
+exclude = ["artifacts", "mutants", "verification/proofs"]
+
+[tool.ty.rules]
+ambiguous-protocol-member = "error"
+blanket-ignore-comment = "error"
+deprecated = "error"
+disjoint-cast = "error"
+division-by-zero = "error"
+ineffective-final = "error"
+invalid-enum-member-annotation = "error"
+possibly-missing-attribute = "error"
+possibly-missing-implicit-call = "error"
+possibly-missing-import = "error"
+possibly-missing-submodule = "error"
+possibly-unresolved-reference = "error"
+pydantic-discarded-extra-argument = "error"
+redundant-cast = "error"
+redundant-condition = "error"
+redundant-final-classvar = "error"
+subclass-of-dataclass-with-order = "error"
+suspicious-type-is-narrowing = "error"
+truthiness-test-of-callable = "error"
+truthiness-test-of-iterable = "error"
+truthiness-test-of-none-union = "error"
+unknown-rule-in-ignore-comment = "error"
+unresolved-global = "error"
+unsupported-base = "error"
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
+useless-overload-body = "error"
+
+[tool.rumdl]
+disable = ["MD013"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["error"]
+xfail_strict = true
+markers = [
+    "formal: opt-in Z3 / CrossHair / formal verification checks",
+    "integration: real SQLite, filesystem, and runtime integration tests",
+    "live: opt-in live LLM provider tests",
+    "perf: deterministic importtime and memory-budget tests",
+    "property: Hypothesis property and stateful tests",
+    "tui: headless Textual Pilot UI tests",
+]
+addopts = [
+    "--strict-markers",
+    "--strict-config",
+    "--timeout=30",
+]
+
+[tool.slop-guard]
+source_roots = ["src"]
+test_roots = ["tests"]
+bootstrap_paths = ["src/py_agent/bootstrap"]
+allowed_tool_configs = [
+    "pyproject.toml",
+    "tach.toml",
+]
+exclude_paths = ["artifacts", "mutants"]
+max_file_loc = 350
+max_function_loc = 60
+max_nesting_depth = 4
+max_public_methods = 12

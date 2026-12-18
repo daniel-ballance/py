@@ -1,0 +1,72 @@
+"""Configuration models for Py."""
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+type ReasoningEffort = Literal["low", "medium", "high"] | bool
+
+DEFAULT_SYSTEM_INSTRUCTIONS = (
+    "You are Py, a concise, pragmatic coding agent operating inside the user's workspace. "
+    "Prefer batching read/search/edit file operations in Python via run_code, and use shell "
+    "for commands, tests, and git. Keep answers direct and grounded in verified tool output."
+)
+
+
+class PySettings(BaseSettings):
+    """Runtime settings for Py loaded from environment variables or defaults."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="PY_",
+        extra="ignore",
+    )
+
+    model: str = "openai-codex:gpt-6.3-astra"
+    reasoning_effort: ReasoningEffort = "low"
+    workspace: Path = Field(default_factory=Path.cwd)
+    session_db: Path | None = None
+    skill_dirs: tuple[Path, ...] = ()
+    telemetry_enabled: bool = False
+    logfire_service_name: str = "py"
+    speculative_tools: tuple[str, ...] = ("read_file", "list_files", "grep")
+    filesystem_tools: tuple[str, ...] = (
+        "read_file",
+        "write_file",
+        "edit_file",
+        "list_files",
+        "grep",
+    )
+    shell_tools: tuple[str, ...] = ("shell",)
+    system_instructions: str = DEFAULT_SYSTEM_INSTRUCTIONS
+
+    @property
+    def resolved_workspace(self) -> Path:
+        """Return the absolute workspace directory."""
+        return self.workspace.expanduser().resolve()
+
+    @property
+    def resolved_session_db(self) -> Path:
+        """Return the SQLite path for StepPersistence."""
+        if self.session_db is not None:
+            return self.session_db.expanduser().resolve()
+        return self.resolved_workspace / ".py" / "sessions.db"
+
+    @property
+    def resolved_skill_dirs(self) -> tuple[Path, ...]:
+        """Return candidate skill library directories in precedence order."""
+        workspace = self.resolved_workspace
+        defaults = (
+            workspace / ".py" / "skills",
+            workspace / ".agents" / "skills",
+            Path.home() / ".config" / "py" / "skills",
+        )
+        ordered: list[Path] = []
+        seen: set[Path] = set()
+        for raw in (*self.skill_dirs, *defaults):
+            resolved = raw.expanduser().resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                ordered.append(resolved)
+        return tuple(ordered)

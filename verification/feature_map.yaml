@@ -1,0 +1,26 @@
+version: 1
+service: py
+flows:
+  - id: built_wheel_cli_smoke
+    kind: cli
+    entrypoint: "py --version, py --skills, and py --bad-flag in isolated built-wheel venv"
+    description: "Build wheel + locked production requirements (--require-hashes), install outside checkout, verify exact CLI outputs, exit codes, and cold-start latency."
+    proof: "Wheel SHA-256, uv.lock SHA-256, exit codes, and startup_ms recorded in report.json"
+
+  - id: tmux_tui_pty_live
+    kind: tmux
+    entrypoint: "py interactive Textual TUI inside ephemeral tmux PTY (120x40 -> 90x30)"
+    description: "Boot installed py TUI in a real tmux PTY, verify initial render, send SIGWINCH resize, drive /help, /skills, /model, and /quit cleanly, and confirm zero leftover tmux sessions."
+    proof: "tmux_tui.txt pane captures saved and tmux has-session teardown verified"
+
+  - id: tui_svg_screenshots
+    kind: tui
+    entrypoint: "PyApp run_test(size=(80, 24) & (120, 40)) with CodeMode tool call"
+    description: "Drive the built-wheel PyApp in headless Textual Pilot across compact and wide viewports and export SVG visual regression artifacts."
+    proof: "tui_compact.svg and tui_wide.svg emitted and verified in report.json"
+
+  - id: live_tachyon_profile
+    kind: profile
+    entrypoint: "python -m profiling.sampling run --async-aware --flamegraph"
+    description: "Profile a multi-turn LocalRuntime + CodeMode + SQLite StepPersistence + AG-UI workload with Python 3.15 Tachyon in the built-wheel venv."
+    proof: "tachyon_flamegraph.html emitted and verified to contain sampled py_agent frames"

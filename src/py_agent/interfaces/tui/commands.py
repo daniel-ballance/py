@@ -1,0 +1,141 @@
+"""Slash-command routing for the Textual TUI, including plugin contributions."""
+
+import inspect
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from py_agent.plugins import SlashCommand, TuiContribution
+from py_agent.protocol import AgentRuntime
+
+
+@dataclass(slots=True)
+class CommandAction:
+    """Result of executing a slash command inside the TUI."""
+
+    notice: str | None = None
+    is_error: bool = False
+    new_thread_id: str | None = None
+    new_model: str | None = None
+    clear_transcript: bool = False
+    should_quit: bool = False
+
+
+class SlashCommandRouter:
+    """Dispatches built-in and plugin-supplied slash commands."""
+
+    def __init__(self, contributions: Sequence[TuiContribution] = ()) -> None:
+        self._plugin_commands: dict[str, SlashCommand] = {}
+        for contrib in contributions:
+            for cmd in contrib.commands:
+                self._plugin_commands[cmd.name.lstrip("/")] = cmd
+
+    def help_text(self) -> str:
+        """Return formatted help for all built-in and plugin slash commands."""
+        lines = [
+            "Commands:",
+            "  /help              Show this help message",
+            "  /new               Start a fresh session thread",
+            "  /sessions          List persisted sessions",
+            "  /resume <thread>   Resume a persisted session thread",
+            "  /skills            List discovered skills",
+            "  /model [spec]      Show or switch the active model",
+            "  /clear             Clear the transcript view",
+            "  /quit              Exit Py",
+        ]
+        lines.extend(
+            f"  /{name:<17} {cmd.description}"
+            for name, cmd in sorted(self._plugin_commands.items())
+        )
+        return "\n".join(lines)
+
+    async def dispatch(
+        self,
+        raw_input: str,
+        *,
+        runtime: AgentRuntime,
+        current_model: str,
+    ) -> CommandAction:
+        """Parse and execute a slash command starting with '/'."""
+        body = raw_input[1:].strip()
+        if len(body) == 0:
+            return CommandAction(notice=self.help_text())
+        parts = body.split(maxsplit=1)
+        name = parts[0].lower()
+        arg = parts[1].strip() if len(parts) > 1 else ""
+
+        if name in self._plugin_commands:
+            return await self._run_plugin_command(self._plugin_commands[name], arg)
+        return await self._run_builtin(name, arg, runtime=runtime, current_model=current_model)
+
+    async def _run_plugin_command(self, cmd: SlashCommand, arg: str) -> CommandAction:
+        result = cmd.handler(arg)
+        if inspect.isawaitable(result):
+            result = await result
+        return CommandAction(notice=result)
+
+    async def _run_builtin(
+        self,
+        name: str,
+        arg: str,
+        *,
+        runtime: AgentRuntime,
+        current_model: str,
+    ) -> CommandAction:
+        if name == "new":
+            thread_id = await runtime.new_session()
+            return CommandAction(
+                notice=f"Started new session: {thread_id}",
+                new_thread_id=thread_id,
+                clear_transcript=True,
+            )
+        if name == "sessions":
+            return await self._format_sessions(runtime)
+        return self._run_sync_builtin(name, arg, runtime=runtime, current_model=current_model)
+
+    def _run_sync_builtin(
+        self,
+        name: str,
+        arg: str,
+        *,
+        runtime: AgentRuntime,
+        current_model: str,
+    ) -> CommandAction:
+        static_actions = {
+            "help": CommandAction(notice=self.help_text()),
+            "clear": CommandAction(clear_transcript=True),
+            "quit": CommandAction(should_quit=True),
+            "exit": CommandAction(should_quit=True),
+        }
+        if name in static_actions:
+            return static_actions[name]
+        if name == "resume":
+            return self._handle_resume(arg)
+        if name == "skills":
+            skills = runtime.list_skills()
+            summary = ", ".join(skills) if len(skills) > 0 else "None discovered."
+            return CommandAction(notice=f"Skills: {summary}")
+        if name == "model":
+            return self._handle_model(arg, current_model)
+        return CommandAction(notice=f"Unknown command: /{name}. Try /help.", is_error=True)
+
+    async def _format_sessions(self, runtime: AgentRuntime) -> CommandAction:
+        sessions = await runtime.list_sessions()
+        if len(sessions) == 0:
+            return CommandAction(notice="No persisted sessions yet.")
+        lines = ["Persisted sessions:"]
+        lines.extend(f"  {item.thread_id} ({item.run_count} runs)" for item in sessions[:20])
+        return CommandAction(notice="\n".join(lines))
+
+    def _handle_resume(self, arg: str) -> CommandAction:
+        if len(arg) == 0:
+            return CommandAction(notice="Usage: /resume <thread_id>", is_error=True)
+        return CommandAction(
+            notice=f"Switched to session: {arg}",
+            new_thread_id=arg,
+            clear_transcript=True,
+        )
+
+    def _handle_model(self, arg: str, current_model: str) -> CommandAction:
+        if len(arg) == 0:
+            return CommandAction(notice=f"Current model: {current_model}")
+        return CommandAction(notice=f"Switched model to: {arg}", new_model=arg)

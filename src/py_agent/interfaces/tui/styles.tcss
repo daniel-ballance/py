@@ -1,0 +1,74 @@
+Screen {
+    layout: vertical;
+    background: $surface;
+}
+
+#transcript {
+    height: 1fr;
+    padding: 1 2;
+    overflow-y: auto;
+}
+
+.welcome-banner {
+    color: $text-muted;
+    padding: 0 1 1 1;
+    border-bottom: solid $panel;
+    margin-bottom: 1;
+}
+
+.user-card {
+    background: $panel;
+    border-left: thick $accent;
+    padding: 0 1;
+    margin: 1 0 0 0;
+}
+
+.assistant-view {
+    padding: 0 1;
+    margin: 0 0 1 0;
+    height: auto;
+}
+
+.reasoning-card {
+    margin: 0 0 1 0;
+    border-left: solid $warning;
+    background: $surface;
+}
+
+.tool-card {
+    margin: 0 0 1 0;
+    border-left: solid $primary;
+    background: $boost;
+}
+
+.notice-card {
+    color: $text-muted;
+    border-left: solid $secondary;
+    padding: 0 1;
+    margin: 0 0 1 0;
+}
+
+.error-card {
+    color: $error;
+    border-left: thick $error;
+    background: $panel;
+    padding: 0 1;
+    margin: 0 0 1 0;
+}
+
+#composer {
+    dock: bottom;
+    height: 4;
+    min-height: 3;
+    max-height: 10;
+    border-top: solid $accent;
+    margin: 0 1;
+}
+
+#status-bar {
+    dock: bottom;
+    height: 1;
+    background: $panel;
+    color: $text-muted;
+    padding: 0 2;
+}

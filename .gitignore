@@ -1,0 +1,27 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv/
+
+# Tool caches and artifacts
+.coverage
+.hypothesis/
+.pytest_cache/
+.ruff_cache/
+.rumdl_cache/
+.mypy_cache/
+artifacts/
+mutants/
+
+# Local agent skills symlinks and harness runtime files
+.agents/skills/
+.claude/skills/
+.pydantic-ai-harness/
+.py/
+.logfire/

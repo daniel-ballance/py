@@ -1,0 +1,51 @@
+"""Transport-agnostic AG-UI 1.0 runtime contract for all Py interfaces."""
+
+from collections.abc import AsyncIterator
+from types import TracebackType
+from typing import Protocol, Self
+
+from ag_ui.core import BaseEvent
+
+from py_agent.protocol.models import RunRequest, SessionInfo, SessionSummary
+
+
+class AgentRuntime(Protocol):
+    """Abstract runtime boundary producing AG-UI 1.0 events for any interface."""
+
+    async def __aenter__(self) -> Self:
+        """Acquire runtime resources."""
+        ...
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+        /,
+    ) -> None:
+        """Release runtime resources."""
+        ...
+
+    def session_info(self, thread_id: str) -> SessionInfo:
+        """Return runtime status for display in interface chrome."""
+        ...
+
+    def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
+        """Execute a turn and stream AG-UI 1.0 events."""
+        ...
+
+    def cancel(self, thread_id: str) -> bool:
+        """Cancel an in-flight run for the given thread, if active."""
+        ...
+
+    async def list_sessions(self) -> list[SessionSummary]:
+        """List persisted conversation threads."""
+        ...
+
+    async def new_session(self) -> str:
+        """Allocate and return a new thread identifier."""
+        ...
+
+    def list_skills(self) -> list[str]:
+        """Return discovered skill names available to the runtime."""
+        ...
