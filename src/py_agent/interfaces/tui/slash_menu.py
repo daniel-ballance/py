@@ -50,6 +50,7 @@ BUILTIN_SLASH_SPECS: tuple[SlashCommandSpec, ...] = (
     ),
     SlashCommandSpec("/compact", "Compact older tool results in this session"),
     SlashCommandSpec("/skills", "List discovered skills"),
+    SlashCommandSpec("/agents", "List active and discovered YAML agent specs"),
     SlashCommandSpec(
         "/model",
         "Show or switch the active model",

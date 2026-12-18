@@ -12,15 +12,23 @@ lazy import httpx2
 lazy import uvicorn
 lazy from pydantic import ValidationError
 
+lazy from py_agent.bootstrap.commands import (
+    print_local_agents,
+    print_local_sessions,
+    print_local_skills,
+    print_plugins,
+    print_sessions,
+    print_skills,
+    run_headless_command,
+)
 lazy from py_agent.bootstrap.plugins import load_installed_plugins
 lazy from py_agent.config import PySettings, ReasoningEffort, load_settings
-lazy from py_agent.core.agent import load_skill_catalog
-lazy from py_agent.core.session import LocalRuntime, list_persisted_sessions_readonly
-lazy from py_agent.interfaces.cli import run_headless_stream
+lazy from py_agent.core.agent import apply_agent_spec_to_settings, resolve_agent_spec
+lazy from py_agent.core.session import LocalRuntime
 lazy from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 lazy from py_agent.interfaces.tui import PyApp
 lazy from py_agent.plugins import PluginRegistry, register_builtin_plugins
-lazy from py_agent.protocol import AgentRuntime, RunRequest, SessionSummary
+lazy from py_agent.protocol import AgentRuntime
 lazy from py_agent.telemetry import configure_telemetry
 
 PY_VERSION = "0.1.0"
@@ -69,6 +77,17 @@ def _add_execution_options(parser: argparse.ArgumentParser) -> None:
         "--plugins",
         action="store_true",
         help="List enabled plugins and exit.",
+    )
+    parser.add_argument(
+        "--agents",
+        action="store_true",
+        help="List discovered YAML agent specs and exit.",
+    )
+    parser.add_argument(
+        "--agent",
+        dest="agent_name",
+        default=None,
+        help="Run using a named YAML agent spec from .py/agents/ or ~/.config/py/agents/.",
     )
 
 
@@ -157,7 +176,16 @@ def build_settings_from_args(args: argparse.Namespace) -> PySettings:
         updates["reasoning_effort"] = reasoning
     if args.telemetry:
         updates["telemetry_enabled"] = True
-    return load_settings(workspace=args.workspace, cli_overrides=updates)
+    settings = load_settings(workspace=args.workspace, cli_overrides=updates)
+    agent_name = getattr(args, "agent_name", None)
+    if isinstance(agent_name, str) and len(agent_name.strip()) > 0:
+        discovered = resolve_agent_spec(settings, agent_name)
+        settings = apply_agent_spec_to_settings(settings, discovered)
+        if args.model is not None:
+            settings = settings.model_copy(update={"model": args.model})
+        if reasoning is not None:
+            settings = settings.model_copy(update={"reasoning_effort": reasoning})
+    return settings
 
 
 def _validate_args(args: argparse.Namespace) -> str | None:
@@ -172,63 +200,20 @@ def _validate_args(args: argparse.Namespace) -> str | None:
     return None
 
 
-def _print_session_rows(sessions: Sequence[SessionSummary]) -> int:
-    if len(sessions) == 0:
-        print("No persisted sessions.")
-        return 0
-    for item in sessions:
-        run_word = "run" if item.run_count == 1 else "runs"
-        print(f"{item.thread_id}\t{item.run_count} {run_word}")
-    return 0
-
-
-async def _print_sessions(runtime: AgentRuntime) -> int:
-    async with runtime:
-        sessions = await runtime.list_sessions()
-    return _print_session_rows(sessions)
-
-
-async def _print_local_sessions(settings: PySettings) -> int:
-    sessions = await list_persisted_sessions_readonly(settings)
-    return _print_session_rows(sessions)
-
-
-async def _print_skills(runtime: AgentRuntime) -> int:
-    async with runtime:
-        skills = await runtime.list_skill_summaries()
-    if len(skills) == 0:
-        print("No skills discovered.")
-        return 0
-    for skill in skills:
-        print(skill.name)
-    return 0
-
-
-async def _print_local_skills(settings: PySettings) -> int:
-    catalog = await load_skill_catalog(settings)
-    if len(catalog.skills) == 0:
-        print("No skills discovered.")
-        return 0
-    for skill in catalog.skills:
-        print(skill.name)
-    return 0
-
-
-async def _run_headless_command(
-    runtime: AgentRuntime,
-    *,
-    prompt: str,
-    thread_id: str | None,
-    json_events: bool,
-) -> int:
-    async with runtime:
-        resolved_thread = thread_id if thread_id is not None else await runtime.new_session()
-        request = RunRequest(thread_id=resolved_thread, prompt=prompt)
-        return await run_headless_stream(
-            runtime,
-            request,
-            json_events=json_events,
-        )
+def _try_local_readonly_command(
+    args: argparse.Namespace,
+    settings: PySettings,
+    plugins: PluginRegistry,
+) -> int | None:
+    if args.plugins:
+        return print_plugins(plugins)
+    if args.agents:
+        return print_local_agents(settings)
+    if args.connect_url is None and args.sessions:
+        return asyncio.run(print_local_sessions(settings))
+    if args.connect_url is None and args.skills:
+        return asyncio.run(print_local_skills(settings))
+    return None
 
 
 def _dispatch_runtime_command(
@@ -238,12 +223,12 @@ def _dispatch_runtime_command(
     plugins: PluginRegistry,
 ) -> int:
     if args.sessions:
-        return asyncio.run(_print_sessions(runtime))
+        return asyncio.run(print_sessions(runtime))
     if args.skills:
-        return asyncio.run(_print_skills(runtime))
+        return asyncio.run(print_skills(runtime))
     if args.prompt is not None:
         return asyncio.run(
-            _run_headless_command(
+            run_headless_command(
                 runtime,
                 prompt=args.prompt,
                 thread_id=args.thread_id,
@@ -262,15 +247,9 @@ def _execute_cli(args: argparse.Namespace) -> int:
     register_builtin_plugins(plugins, settings.enabled_plugins)
     load_installed_plugins(plugins)
 
-    if args.plugins:
-        for plugin_name in plugins.names:
-            print(plugin_name)
-        return 0
-
-    if args.connect_url is None and args.sessions:
-        return asyncio.run(_print_local_sessions(settings))
-    if args.connect_url is None and args.skills:
-        return asyncio.run(_print_local_skills(settings))
+    readonly_rc = _try_local_readonly_command(args, settings, plugins)
+    if readonly_rc is not None:
+        return readonly_rc
 
     if args.serve:
         local_runtime = LocalRuntime(settings, plugins=plugins)

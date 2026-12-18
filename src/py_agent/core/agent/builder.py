@@ -21,9 +21,11 @@ from pydantic_ai_harness import (
 )
 from pydantic_ai_harness.skills import SkillCatalog
 from pydantic_ai_harness.step_persistence import StepStore
+from pydantic_ai_harness.sub_agents import SubAgents
 
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import CodeModeActivityCapability
+from py_agent.core.agent.specs import build_subagents_capability, resolve_agent_spec
 from py_agent.plugins import PluginContext, PluginRegistry
 
 DEFAULT_COMPACTION_TARGET_FRACTION = 0.8
@@ -105,6 +107,7 @@ def build_mcp_capabilities(settings: PySettings) -> list[AbstractCapability[None
 def build_capabilities(
     settings: PySettings,
     *,
+    model: Model | str | None = None,
     step_store: StepStore | None = None,
     plugins: PluginRegistry | None = None,
 ) -> list[AbstractCapability[None]]:
@@ -112,20 +115,30 @@ def build_capabilities(
     capabilities: list[AbstractCapability[None]] = [
         LocalWorkspace(settings.resolved_workspace),
         FileSystem(tools=settings.filesystem_tools),
-        Shell(tools=settings.shell_tools, denied_commands=[]),
         RepoContext(),
         build_skills_capability(settings),
-        CodeMode(speculate=settings.speculative_tools),
+        CodeMode(speculate=settings.speculative_tools, native_capabilities=(SubAgents,)),
         CodeModeActivityCapability(),
         build_compaction_capability(),
         ReportContextUsage(),
         Caching(),
         *build_mcp_capabilities(settings),
     ]
+    if len(settings.shell_tools) > 0:
+        capabilities.insert(2, Shell(tools=settings.shell_tools, denied_commands=[]))
+    selected_model = model if model is not None else settings.model
+    subagents = build_subagents_capability(
+        settings,
+        default_model=selected_model,
+        exclude_name=settings.active_agent,
+    )
+    if subagents is not None:
+        capabilities.append(subagents)
     if settings.reasoning_effort is not False:
         capabilities.append(Thinking(effort=settings.reasoning_effort))
     if step_store is not None:
-        capabilities.append(StepPersistence(store=step_store, agent_name="py"))
+        agent_name = settings.active_agent or "py"
+        capabilities.append(StepPersistence(store=step_store, agent_name=agent_name))
     if plugins is not None:
         plugin_ctx = PluginContext(settings=settings)
         capabilities.extend(plugins.core_capabilities(plugin_ctx))
@@ -139,13 +152,24 @@ def build_agent(
     step_store: StepStore | None = None,
     plugins: PluginRegistry | None = None,
 ) -> Agent[None, str]:
-    """Build the configured Pydantic AI coding agent."""
+    """Build the configured Pydantic AI coding agent (or YAML AgentSpec profile)."""
     selected_model = model if model is not None else settings.model
     capabilities = build_capabilities(
         settings,
+        model=selected_model,
         step_store=step_store,
         plugins=plugins,
     )
+    if settings.active_agent is not None:
+        discovered = resolve_agent_spec(settings, settings.active_agent)
+        return Agent.from_spec(
+            discovered.spec,
+            model=selected_model,
+            name=discovered.name,
+            instructions=settings.system_instructions,
+            capabilities=capabilities,
+            defer_model_check=True,
+        )
     return Agent(
         selected_model,
         name="py",

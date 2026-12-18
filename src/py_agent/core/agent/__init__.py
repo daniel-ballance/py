@@ -21,21 +21,35 @@ from py_agent.core.agent.reasoning import (
     reasoning_level_to_label,
     supported_reasoning_levels,
 )
+from py_agent.core.agent.specs import (
+    DiscoveredAgentSpec,
+    apply_agent_spec_to_settings,
+    build_subagents_capability,
+    discover_agent_specs,
+    load_agent_spec_file,
+    resolve_agent_spec,
+)
 
 __all__ = [
     "ALL_REASONING_LABELS",
     "CodeModeActivityCapability",
     "CodeModeToolActivityEvent",
+    "DiscoveredAgentSpec",
+    "apply_agent_spec_to_settings",
     "build_agent",
     "build_capabilities",
     "build_compaction_capability",
     "build_mcp_capabilities",
     "build_skills_capability",
+    "build_subagents_capability",
     "clamp_reasoning_for_model",
+    "discover_agent_specs",
     "discover_skill_names",
     "label_to_reasoning_level",
+    "load_agent_spec_file",
     "load_skill_catalog",
     "reasoning_level_to_label",
+    "resolve_agent_spec",
     "summarize_tool_call",
     "supported_reasoning_levels",
 ]

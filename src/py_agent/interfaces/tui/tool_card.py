@@ -131,6 +131,21 @@ def _format_inline_args(parsed: dict[str, object]) -> str:
     return " ".join(items)
 
 
+def _build_subagent_header(parsed: dict[str, object]) -> Content:
+    agent_name = str(parsed["agent_name"]).strip()
+    header = Content.assemble(
+        Content("subagent ", [Span(0, 9, "bold #bb9af7")]),
+        Content(agent_name, [Span(0, len(agent_name), "bold #7aa2f7")]),
+    )
+    task_text = parsed.get("task")
+    if isinstance(task_text, str) and len(task_text.strip()) > 0:
+        snippet = task_text.strip().splitlines()[0][:120]
+        return Content.assemble(
+            header, Content(f"\n{snippet}", [Span(0, len(snippet) + 1, "#a9b1d6")])
+        )
+    return header
+
+
 def _build_header_content(tool_name: str, raw_args: str) -> Content:
     stripped = raw_args.strip()
     parsed: object = None
@@ -153,6 +168,13 @@ def _build_header_content(tool_name: str, raw_args: str) -> Content:
             Content("$ ", [Span(0, 2, "bold #c0caf5")]),
             Content(cmd, [Span(0, len(cmd), "bold #c0caf5")]),
         )
+
+    if (
+        tool_name == "delegate_task"
+        and isinstance(parsed, dict)
+        and isinstance(parsed.get("agent_name"), str)
+    ):
+        return _build_subagent_header(parsed)
 
     title = Content(tool_name, [Span(0, len(tool_name), "bold #c0caf5")])
     if isinstance(parsed, dict) and len(parsed) > 0:

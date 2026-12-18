@@ -14,6 +14,7 @@ from py_agent.config import PySettings
 from py_agent.core.agent import (
     build_agent,
     clamp_reasoning_for_model,
+    discover_agent_specs,
     discover_skill_names,
     load_skill_catalog,
     reasoning_level_to_label,
@@ -83,7 +84,10 @@ class LocalRuntime:
 
     def session_info(self, thread_id: str) -> SessionInfo:
         """Return runtime status and model-specific reasoning levels for interface chrome."""
+        available_agents = [spec.name for spec in discover_agent_specs(self._settings)]
         tool_names = ["run_code", *self._settings.shell_tools]
+        if self._settings.enable_subagents and len(available_agents) > 0:
+            tool_names.append("delegate_task")
         levels = list(supported_reasoning_levels(self._settings.model))
         effort = clamp_reasoning_for_model(
             self._settings.model,
@@ -97,6 +101,8 @@ class LocalRuntime:
             tool_names=tool_names,
             reasoning_effort=effort,
             reasoning_levels=levels,
+            agent_name=self._settings.active_agent or "py",
+            available_agents=available_agents,
         )
 
     async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:

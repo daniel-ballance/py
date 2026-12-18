@@ -41,6 +41,9 @@ class PySettings(BaseSettings):
     session_db: Path | None = None
     plan_db: Path | None = None
     skill_dirs: tuple[Path, ...] = ()
+    agent_dirs: tuple[Path, ...] = ()
+    active_agent: str | None = None
+    enable_subagents: bool = True
     enabled_plugins: tuple[str, ...] = ("git", "plan")
     mcp_servers: dict[str, McpServerConfig] = Field(default_factory=dict)
     telemetry_enabled: bool = False
@@ -87,6 +90,23 @@ class PySettings(BaseSettings):
         ordered: list[Path] = []
         seen: set[Path] = set()
         for raw in (*self.skill_dirs, *defaults):
+            resolved = raw.expanduser().resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                ordered.append(resolved)
+        return tuple(ordered)
+
+    @property
+    def resolved_agent_dirs(self) -> tuple[Path, ...]:
+        """Return candidate YAML agent spec directories in precedence order."""
+        workspace = self.resolved_workspace
+        defaults = (
+            workspace / ".py" / "agents",
+            Path.home() / ".config" / "py" / "agents",
+        )
+        ordered: list[Path] = []
+        seen: set[Path] = set()
+        for raw in (*self.agent_dirs, *defaults):
             resolved = raw.expanduser().resolve()
             if resolved not in seen:
                 seen.add(resolved)

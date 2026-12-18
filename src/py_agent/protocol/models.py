@@ -76,6 +76,8 @@ class SessionInfo(BaseModel):
     tool_names: list[str] = Field(default_factory=list)
     reasoning_effort: str = "low"
     reasoning_levels: list[str] = Field(default_factory=lambda: ["off", "low", "medium", "high"])
+    agent_name: str = "py"
+    available_agents: list[str] = Field(default_factory=list)
 
 
 class SkillSummary(BaseModel):

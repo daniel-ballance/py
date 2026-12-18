@@ -52,6 +52,7 @@ class SlashCommandRouter:
             "  /queue [clear]            Inspect or clear queued follow-up prompts",
             "  /compact                  Compact older tool results in this session",
             "  /skills                   List discovered skills",
+            "  /agents                   List active and discovered YAML agent specs",
             "  /skill:<name> [args]      Invoke a skill with optional arguments",
             "  /model [spec]             Show or switch the active model",
             "  /reasoning [level]        Show or set reasoning effort for this model",
@@ -171,6 +172,16 @@ class SlashCommandRouter:
                 skills = runtime.list_skills()
                 summary = ", ".join(skills) if len(skills) > 0 else "None discovered."
                 action = CommandAction(notice=f"Skills: {summary}")
+            case "agents":
+                info = runtime.session_info("")
+                listed = (
+                    ", ".join(info.available_agents)
+                    if len(info.available_agents) > 0
+                    else "none in .py/agents/"
+                )
+                action = CommandAction(
+                    notice=f"Active agent: {info.agent_name} | YAML agents: {listed}"
+                )
             case "model":
                 action = self._handle_model(arg, current_model)
             case "reasoning":

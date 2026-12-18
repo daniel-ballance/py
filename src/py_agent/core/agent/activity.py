@@ -9,7 +9,9 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import CapabilityEvent, ToolCallPart
 from pydantic_ai.tools import ToolDefinition
 
-TOP_LEVEL_TOOLS: frozenset[str] = frozenset({"run_code", "shell", "load_capability"})
+TOP_LEVEL_TOOLS: frozenset[str] = frozenset(
+    {"run_code", "shell", "load_capability", "delegate_task"}
+)
 MAX_SUMMARY_ARG_CHARS = 60
 
 
