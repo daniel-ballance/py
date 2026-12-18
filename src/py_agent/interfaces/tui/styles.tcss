@@ -72,3 +72,25 @@ Screen {
     color: $text-muted;
     padding: 0 2;
 }
+
+SessionTreeModal {
+    align: center middle;
+}
+
+#tree-dialog {
+    width: 80%;
+    max-width: 96;
+    height: 70%;
+    background: $surface;
+    border: heavy $accent;
+    padding: 1 2;
+}
+
+.tree-title {
+    color: $accent;
+    padding-bottom: 1;
+}
+
+#session-tree {
+    height: 1fr;
+}

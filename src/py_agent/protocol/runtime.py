@@ -8,6 +8,7 @@ from ag_ui.core import BaseEvent, MessagesSnapshotEvent
 
 from py_agent.protocol.models import (
     CompactionSummary,
+    ForkResult,
     RunRequest,
     SessionInfo,
     SessionSummary,
@@ -63,6 +64,16 @@ class AgentRuntime(Protocol):
         keep_recent_messages: int = 6,
     ) -> CompactionSummary:
         """Compact older tool returns in persisted session history."""
+        ...
+
+    async def fork_session(
+        self,
+        thread_id: str,
+        *,
+        run_id: str | None = None,
+        label: str | None = None,
+    ) -> ForkResult:
+        """Fork a persisted session into a new child branch thread."""
         ...
 
     def list_skills(self) -> list[str]:

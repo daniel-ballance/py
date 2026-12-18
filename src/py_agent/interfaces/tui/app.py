@@ -1,6 +1,7 @@
 """Textual 8 TUI application consuming Py's AG-UI 1.0 event stream."""
 
 import asyncio
+from collections import deque
 from collections.abc import Callable
 from typing import ClassVar
 
@@ -13,6 +14,7 @@ from py_agent.config import PySettings
 from py_agent.interfaces.tui.commands import CommandAction, SlashCommandRouter
 from py_agent.interfaces.tui.palette import PyCommandProvider
 from py_agent.interfaces.tui.stream import TranscriptStreamController
+from py_agent.interfaces.tui.tree_modal import SessionTreeModal
 from py_agent.interfaces.tui.widgets import (
     Composer,
     StatusBar,
@@ -63,6 +65,7 @@ class PyApp(App[None]):
         self._turn_state = TurnState(session_id=thread_id if thread_id is not None else "")
         self._runtime_entered = False
         self._active_task: asyncio.Task[None] | None = None
+        self._queued_prompts: deque[tuple[str, str]] = deque()
         self._stream = TranscriptStreamController()
 
         contributions = self._resolve_tui_contributions(plugins)
@@ -117,6 +120,7 @@ class PyApp(App[None]):
 
     async def on_unmount(self) -> None:
         """Cancel any active turn and cleanly release the runtime."""
+        self._queued_prompts.clear()
         if self._active_task is not None and not self._active_task.done():
             self._runtime.cancel(self._turn_state.session_id)
             self._active_task.cancel()
@@ -125,12 +129,15 @@ class PyApp(App[None]):
             self._runtime_entered = False
 
     def action_cancel_run(self) -> None:
-        """Cancel the currently running agent turn if one is active."""
+        """Cancel the currently running agent turn and clear any queued follow-ups."""
         if self._turn_state.phase != TurnPhase.RUNNING:
             return
+        dropped = len(self._queued_prompts)
+        self._queued_prompts.clear()
         if self._runtime.cancel(self._turn_state.session_id):
             self._turn_state = request_cancel(self._turn_state)
-            self._append_notice("Cancelling active run…")
+            suffix = f" (cleared {dropped} queued)" if dropped > 0 else ""
+            self._append_notice(f"Cancelling active run…{suffix}")
             self._refresh_status()
 
     async def action_new_session(self) -> None:
@@ -150,7 +157,7 @@ class PyApp(App[None]):
         await self._clear_transcript()
 
     async def on_composer_submitted(self, message: Composer.Submitted) -> None:
-        """Route submitted input either to slash commands or an agent turn."""
+        """Route submitted input either to slash commands, active turn, or follow-up queue."""
         prompt = message.value
         if prompt.startswith("/"):
             await self._handle_slash_command(prompt)
@@ -159,7 +166,10 @@ class PyApp(App[None]):
 
     async def _start_prompt_turn(self, prompt: str, *, display_text: str) -> None:
         if self._turn_state.is_active:
-            self._append_notice("A run is already in progress. Press Esc to cancel.")
+            self._queued_prompts.append((prompt, display_text))
+            idx = len(self._queued_prompts)
+            self._append_notice(f"Queued follow-up (#{idx}): {display_text}")
+            self._refresh_status()
             return
         transcript = self.query_one("#transcript", VerticalScroll)
         await transcript.mount(UserMessageCard(display_text))
@@ -181,15 +191,14 @@ class PyApp(App[None]):
         if action.should_quit:
             self.exit()
             return
-        if action.new_thread_id is not None:
-            try:
-                self._turn_state = switch_session(self._turn_state, action.new_thread_id)
-                self._stream.context_percent = None
-            except LifecycleError as exc:
-                self._append_notice(str(exc), is_error=True)
-                return
-        if action.new_model is not None:
-            self._model = action.new_model
+        if action.open_tree:
+            await self._open_session_tree()
+            return
+        if action.show_queue:
+            self._handle_queue_action(clear=action.clear_queue)
+            return
+        if not await self._apply_session_and_model_updates(action):
+            return
         if action.clear_transcript:
             await self._clear_transcript()
         if action.hydrate_thread:
@@ -202,6 +211,48 @@ class PyApp(App[None]):
                 action.submit_display if action.submit_display is not None else action.submit_prompt
             )
             await self._start_prompt_turn(action.submit_prompt, display_text=display)
+
+    async def _apply_session_and_model_updates(self, action: CommandAction) -> bool:
+        if action.new_thread_id is not None:
+            try:
+                self._turn_state = switch_session(self._turn_state, action.new_thread_id)
+                self._stream.context_percent = None
+            except LifecycleError as exc:
+                self._append_notice(str(exc), is_error=True)
+                return False
+        if action.new_model is not None:
+            self._model = action.new_model
+        return True
+
+    def _handle_queue_action(self, *, clear: bool) -> None:
+        if clear:
+            count = len(self._queued_prompts)
+            self._queued_prompts.clear()
+            self._append_notice(f"Cleared {count} queued follow-up prompt(s).")
+            self._refresh_status()
+            return
+        if len(self._queued_prompts) == 0:
+            self._append_notice("Follow-up queue is empty.")
+            return
+        lines = ["Queued follow-up prompts:"]
+        lines.extend(
+            f"  {idx}. {display}"
+            for idx, (_prompt, display) in enumerate(self._queued_prompts, start=1)
+        )
+        self._append_notice("\n".join(lines))
+
+    async def _open_session_tree(self) -> None:
+        sessions = await self._runtime.list_sessions()
+        if len(sessions) == 0:
+            self._append_notice("No persisted sessions to display in tree.")
+            return
+        modal = SessionTreeModal(sessions, self._turn_state.session_id)
+        self.push_screen(modal, self._on_tree_branch_selected)
+
+    def _on_tree_branch_selected(self, selected_thread: str | None) -> None:
+        if selected_thread is None or selected_thread == self._turn_state.session_id:
+            return
+        self.call_later(self._handle_slash_command, f"/resume {selected_thread}")
 
     async def _hydrate_current_session(self) -> None:
         transcript = self.query_one("#transcript", VerticalScroll)
@@ -219,6 +270,7 @@ class PyApp(App[None]):
             prompt=prompt,
             model_override=model_override,
         )
+        was_cancelled = False
         try:
             async for event in self._runtime.run_stream(request):
                 previous_ctx = self._stream.context_percent
@@ -227,9 +279,12 @@ class PyApp(App[None]):
                 if self._stream.context_percent != previous_ctx:
                     self._refresh_status()
         except asyncio.CancelledError:
+            was_cancelled = True
             self._append_notice("Run cancelled.")
         finally:
             await self._stream.finalize()
+            if self._turn_state.phase == TurnPhase.CANCELLING:
+                was_cancelled = True
             if self._turn_state.is_active:
                 self._turn_state = finish_turn(
                     self._turn_state,
@@ -237,6 +292,14 @@ class PyApp(App[None]):
                     output_delta=self._stream.output_tokens,
                 )
             self._refresh_status()
+            if not was_cancelled and len(self._queued_prompts) > 0:
+                self.call_later(self._drain_next_queued_prompt)
+
+    async def _drain_next_queued_prompt(self) -> None:
+        if self._turn_state.is_active or len(self._queued_prompts) == 0:
+            return
+        next_prompt, next_display = self._queued_prompts.popleft()
+        await self._start_prompt_turn(next_prompt, display_text=next_display)
 
     async def _clear_transcript(self) -> None:
         transcript = self.query_one("#transcript", VerticalScroll)
@@ -258,5 +321,6 @@ class PyApp(App[None]):
                 output_tokens=self._turn_state.tokens.output_tokens,
                 skills_count=info.skills_count,
                 context_percent=self._stream.context_percent,
+                queued_count=len(self._queued_prompts),
             )
         )

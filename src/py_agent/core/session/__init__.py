@@ -6,6 +6,7 @@ from py_agent.core.session.store import (
     COMPACTED_TOOL_PLACEHOLDER,
     compact_thread_history,
     create_step_store,
+    fork_thread_history,
     load_thread_history,
     summarize_sessions,
 )
@@ -18,6 +19,7 @@ __all__ = [
     "PyAGUIEventStream",
     "compact_thread_history",
     "create_step_store",
+    "fork_thread_history",
     "load_thread_history",
     "summarize_sessions",
 ]

@@ -8,6 +8,8 @@ from textual.command import Hit, Hits, Provider
 
 from py_agent.protocol import AgentRuntime
 
+type PaletteEntry = tuple[str, str, Callable[[], None]]
+
 
 @runtime_checkable
 class PaletteHost(Protocol):
@@ -23,6 +25,42 @@ class PaletteHost(Protocol):
         ...
 
 
+def _builtin_palette_entries(host: PaletteHost) -> list[PaletteEntry]:
+    return [
+        ("New session", "Start a fresh session thread", partial(host.run_palette_command, "/new")),
+        (
+            "Fork session",
+            "Fork the active session into a new child branch",
+            partial(host.run_palette_command, "/fork"),
+        ),
+        (
+            "Session tree",
+            "Browse and switch between forked session branches",
+            partial(host.run_palette_command, "/tree"),
+        ),
+        (
+            "Compact session",
+            "Clear older tool outputs in the active session",
+            partial(host.run_palette_command, "/compact"),
+        ),
+        (
+            "List sessions",
+            "Show persisted sessions in the transcript",
+            partial(host.run_palette_command, "/sessions"),
+        ),
+        (
+            "List skills",
+            "Show discovered skills in the transcript",
+            partial(host.run_palette_command, "/skills"),
+        ),
+        (
+            "Clear transcript",
+            "Clear visible transcript widgets",
+            partial(host.run_palette_command, "/clear"),
+        ),
+    ]
+
+
 class PyCommandProvider(Provider):
     """Provides built-in commands, discovered skills, and persisted sessions to Ctrl+P."""
 
@@ -32,45 +70,16 @@ class PyCommandProvider(Provider):
         if host is None:
             return
         matcher = self.matcher(query)
-        entries: list[tuple[str, str, Callable[[], None]]] = [
+        entries = _builtin_palette_entries(host)
+        entries.extend(
             (
-                "New session",
-                "Start a fresh session thread",
-                partial(host.run_palette_command, "/new"),
-            ),
-            (
-                "Compact session",
-                "Clear older tool outputs in the active session",
-                partial(host.run_palette_command, "/compact"),
-            ),
-            (
-                "List sessions",
-                "Show persisted sessions in the transcript",
-                partial(host.run_palette_command, "/sessions"),
-            ),
-            (
-                "List skills",
-                "Show discovered skills in the transcript",
-                partial(host.run_palette_command, "/skills"),
-            ),
-            (
-                "Clear transcript",
-                "Clear visible transcript widgets",
-                partial(host.run_palette_command, "/clear"),
-            ),
-        ]
-
-        for skill in await host.runtime.list_skill_summaries():
-            if not skill.user_invocable:
-                continue
-            entries.append(
-                (
-                    f"Skill: {skill.name}",
-                    skill.description,
-                    partial(host.run_palette_command, f"/skill:{skill.name}"),
-                )
+                f"Skill: {skill.name}",
+                skill.description,
+                partial(host.run_palette_command, f"/skill:{skill.name}"),
             )
-
+            for skill in await host.runtime.list_skill_summaries()
+            if skill.user_invocable
+        )
         entries.extend(
             (
                 f"Resume session: {session.thread_id}",
@@ -79,7 +88,6 @@ class PyCommandProvider(Provider):
             )
             for session in (await host.runtime.list_sessions())[:10]
         )
-
         for label, help_text, callback in entries:
             score = matcher.match(label)
             if score > 0:

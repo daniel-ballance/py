@@ -1,4 +1,4 @@
-"""Slash-command routing for the Textual TUI, including /compact, /skill, and plugins."""
+"""Slash-command routing for the Textual TUI, including /fork, /tree, /queue, /compact, /skill."""
 
 import inspect
 from collections.abc import Sequence
@@ -19,6 +19,9 @@ class CommandAction:
     new_model: str | None = None
     submit_prompt: str | None = None
     submit_display: str | None = None
+    open_tree: bool = False
+    show_queue: bool = False
+    clear_queue: bool = False
     clear_transcript: bool = False
     should_quit: bool = False
 
@@ -38,8 +41,11 @@ class SlashCommandRouter:
             "Commands:",
             "  /help                     Show this help message",
             "  /new                      Start a fresh session thread",
-            "  /sessions                 List persisted sessions",
+            "  /sessions                 List persisted sessions and forks",
             "  /resume <thread>          Resume and hydrate a persisted session",
+            "  /fork [label]             Fork the current session into a new branch",
+            "  /tree                     Open the interactive session branch tree",
+            "  /queue [clear]            Inspect or clear queued follow-up prompts",
             "  /compact                  Compact older tool results in this session",
             "  /skills                   List discovered skills",
             "  /skill:<name> [args]      Invoke a skill with optional arguments",
@@ -110,6 +116,8 @@ class SlashCommandRouter:
             return await self._format_sessions(runtime)
         if name == "compact":
             return await self._handle_compact(runtime, current_thread_id)
+        if name == "fork":
+            return await self._handle_fork(runtime, current_thread_id, arg)
         if name == "skill":
             skill_parts = arg.split(maxsplit=1)
             skill_name = skill_parts[0] if len(skill_parts) > 0 else ""
@@ -127,12 +135,15 @@ class SlashCommandRouter:
     ) -> CommandAction:
         static_actions = {
             "help": CommandAction(notice=self.help_text()),
+            "tree": CommandAction(open_tree=True),
             "clear": CommandAction(clear_transcript=True),
             "quit": CommandAction(should_quit=True),
             "exit": CommandAction(should_quit=True),
         }
         if name in static_actions:
             return static_actions[name]
+        if name == "queue":
+            return CommandAction(clear_queue=arg.lower() == "clear", show_queue=True)
         if name == "resume":
             return self._handle_resume(arg)
         if name == "skills":
@@ -160,6 +171,32 @@ class SlashCommandRouter:
         )
         return CommandAction(submit_prompt=rendered, submit_display=label)
 
+    async def _handle_fork(
+        self,
+        runtime: AgentRuntime,
+        thread_id: str,
+        label: str,
+    ) -> CommandAction:
+        if len(thread_id) == 0:
+            return CommandAction(notice="No active session to fork.", is_error=True)
+        try:
+            result = await runtime.fork_session(
+                thread_id,
+                label=label if len(label) > 0 else None,
+            )
+        except LookupError as exc:
+            return CommandAction(notice=str(exc), is_error=True)
+        suffix = f" [{result.label}]" if result.label is not None else ""
+        return CommandAction(
+            notice=(
+                f"Forked {result.parent_thread_id} -> {result.thread_id}{suffix} "
+                f"({result.message_count} messages)"
+            ),
+            new_thread_id=result.thread_id,
+            hydrate_thread=True,
+            clear_transcript=True,
+        )
+
     async def _handle_compact(self, runtime: AgentRuntime, thread_id: str) -> CommandAction:
         if len(thread_id) == 0:
             return CommandAction(notice="No active session to compact.", is_error=True)
@@ -182,7 +219,12 @@ class SlashCommandRouter:
         if len(sessions) == 0:
             return CommandAction(notice="No persisted sessions yet.")
         lines = ["Persisted sessions:"]
-        lines.extend(f"  {item.thread_id} ({item.run_count} runs)" for item in sessions[:20])
+        for item in sessions[:20]:
+            lineage = (
+                f"  ↳ fork of {item.parent_thread_id}" if item.parent_thread_id is not None else ""
+            )
+            tag = f" [{item.label}]" if item.label is not None else ""
+            lines.append(f"  {item.thread_id}{tag} ({item.run_count} runs){lineage}")
         return CommandAction(notice="\n".join(lines))
 
     def _handle_resume(self, arg: str) -> CommandAction:

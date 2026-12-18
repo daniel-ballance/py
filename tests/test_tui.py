@@ -46,6 +46,7 @@ from py_agent.plugins import (
 from py_agent.protocol import (
     ACTIVITY_CONTEXT_USAGE,
     CompactionSummary,
+    ForkResult,
     RunRequest,
     SessionInfo,
     SessionSummary,
@@ -132,6 +133,17 @@ class _ScriptedRuntime:
             cleared_tool_returns=0,
             compacted=False,
         )
+
+    async def fork_session(
+        self,
+        thread_id: str,
+        *,
+        run_id: str | None = None,
+        label: str | None = None,
+    ) -> ForkResult:
+        _ = (run_id, label)
+        msg = f"No checkpoint found for '{thread_id}'."
+        raise LookupError(msg)
 
     def list_skills(self) -> list[str]:
         return []

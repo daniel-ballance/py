@@ -1,6 +1,6 @@
-"""SQLite StepPersistence helpers, history hydration, and manual compaction for Py sessions."""
+"""SQLite StepPersistence helpers, history hydration, compaction, and branching forks."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -11,10 +11,11 @@ from pydantic_ai_harness.step_persistence import (
     SqliteStepStore,
     StepStore,
     continue_run,
+    fork_run,
 )
 
 from py_agent.config import PySettings
-from py_agent.protocol import CompactionSummary, SessionSummary
+from py_agent.protocol import CompactionSummary, ForkResult, SessionSummary
 
 COMPACTED_TOOL_PLACEHOLDER = "[compacted tool result]"
 
@@ -58,26 +59,32 @@ def _compact_message_tool_returns(message: ModelMessage) -> tuple[ModelMessage, 
     return replace(message, parts=new_parts), cleared
 
 
-async def _persist_compacted_snapshot(
-    store: StepStore,
-    thread_id: str,
-    messages: list[ModelMessage],
-) -> None:
-    run_id = f"py-compact-{uuid4().hex[:12]}"
+@dataclass(slots=True, frozen=True)
+class _SnapshotWrite:
+    run_id: str
+    thread_id: str
+    messages: list[ModelMessage]
+    metadata: dict[str, str]
+    parent_run_id: str | None = None
+
+
+async def _persist_snapshot(store: StepStore, spec: _SnapshotWrite) -> None:
     await store.register_run(
         RunRecord(
-            run_id=run_id,
-            conversation_id=thread_id,
+            run_id=spec.run_id,
+            conversation_id=spec.thread_id,
+            parent_run_id=spec.parent_run_id,
             agent_name="py",
-            metadata={"kind": "manual_compaction"},
+            metadata=spec.metadata,
         )
     )
     await store.save_snapshot(
         ContinuableSnapshot(
-            run_id=run_id,
+            run_id=spec.run_id,
             step_index=0,
-            messages=messages,
-            conversation_id=thread_id,
+            messages=spec.messages,
+            conversation_id=spec.thread_id,
+            parent_run_id=spec.parent_run_id,
             agent_name="py",
             state="complete",
         )
@@ -121,7 +128,15 @@ async def compact_thread_history(
             compacted=False,
         )
 
-    await _persist_compacted_snapshot(store, thread_id, compacted_messages)
+    await _persist_snapshot(
+        store,
+        _SnapshotWrite(
+            run_id=f"py-compact-{uuid4().hex[:12]}",
+            thread_id=thread_id,
+            messages=compacted_messages,
+            metadata={"kind": "manual_compaction"},
+        ),
+    )
     return CompactionSummary(
         thread_id=thread_id,
         messages_before=len(history),
@@ -131,26 +146,92 @@ async def compact_thread_history(
     )
 
 
+async def _resolve_fork_source(
+    store: StepStore,
+    thread_id: str,
+    run_id: str | None,
+) -> tuple[str, list[ModelMessage]]:
+    if run_id is not None:
+        return run_id, await fork_run(store, run_id=run_id)
+    runs = await store.list_runs(conversation_id=thread_id)
+    for record in reversed(runs):
+        try:
+            return record.run_id, await fork_run(store, run_id=record.run_id)
+        except LookupError:
+            continue
+    msg = f"No persisted checkpoint found to fork for session '{thread_id}'."
+    raise LookupError(msg)
+
+
+async def fork_thread_history(
+    store: StepStore,
+    thread_id: str,
+    *,
+    run_id: str | None = None,
+    label: str | None = None,
+) -> ForkResult:
+    """Fork a persisted thread checkpoint into a new child thread with recorded lineage."""
+    source_run_id, messages = await _resolve_fork_source(store, thread_id, run_id)
+    new_thread_id = f"py-{uuid4().hex[:12]}"
+    cleaned_label = label.strip() if label is not None and len(label.strip()) > 0 else None
+    metadata: dict[str, str] = {
+        "kind": "fork",
+        "parent_thread_id": thread_id,
+    }
+    if cleaned_label is not None:
+        metadata["label"] = cleaned_label
+
+    await _persist_snapshot(
+        store,
+        _SnapshotWrite(
+            run_id=f"py-fork-{uuid4().hex[:12]}",
+            thread_id=new_thread_id,
+            messages=messages,
+            metadata=metadata,
+            parent_run_id=source_run_id,
+        ),
+    )
+    return ForkResult(
+        thread_id=new_thread_id,
+        parent_thread_id=thread_id,
+        parent_run_id=source_run_id,
+        label=cleaned_label,
+        message_count=len(messages),
+    )
+
+
+def _extract_lineage(records: list[RunRecord]) -> tuple[str | None, str | None, str | None]:
+    for record in records:
+        parent_thread = record.metadata.get("parent_thread_id")
+        if parent_thread is not None:
+            return parent_thread, record.parent_run_id, record.metadata.get("label")
+    return None, None, None
+
+
 async def summarize_sessions(store: StepStore) -> list[SessionSummary]:
-    """Aggregate persisted runs into per-thread summaries sorted newest first."""
+    """Aggregate persisted runs into per-thread summaries with branch lineage."""
     runs = await store.list_runs()
-    grouped: dict[str, list[tuple[str, datetime]]] = {}
+    grouped: dict[str, list[RunRecord]] = {}
     for record in runs:
         thread_id = record.conversation_id
         if thread_id is None:
             continue
-        grouped.setdefault(thread_id, []).append((record.run_id, record.started_at))
+        grouped.setdefault(thread_id, []).append(record)
 
     summaries: list[SessionSummary] = []
-    for thread_id, entries in grouped.items():
-        entries.sort(key=lambda item: item[1])
-        last_run_id, last_started_at = entries[-1]
+    for thread_id, records in grouped.items():
+        records.sort(key=lambda item: item.started_at)
+        last = records[-1]
+        parent_thread, parent_run, label = _extract_lineage(records)
         summaries.append(
             SessionSummary(
                 thread_id=thread_id,
-                run_count=len(entries),
-                last_run_id=last_run_id,
-                last_started_at=last_started_at,
+                run_count=len(records),
+                last_run_id=last.run_id,
+                last_started_at=last.started_at,
+                parent_thread_id=parent_thread,
+                parent_run_id=parent_run,
+                label=label,
             )
         )
     epoch = datetime.fromtimestamp(0, tz=UTC)

@@ -16,12 +16,14 @@ from py_agent.core.session.agui import PyAGUIAdapter
 from py_agent.core.session.store import (
     compact_thread_history,
     create_step_store,
+    fork_thread_history,
     load_thread_history,
     summarize_sessions,
 )
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import (
     CompactionSummary,
+    ForkResult,
     RunRequest,
     SessionInfo,
     SessionSummary,
@@ -149,6 +151,21 @@ class LocalRuntime:
             self._step_store,
             thread_id,
             keep_recent_messages=keep_recent_messages,
+        )
+
+    async def fork_session(
+        self,
+        thread_id: str,
+        *,
+        run_id: str | None = None,
+        label: str | None = None,
+    ) -> ForkResult:
+        """Fork a persisted session checkpoint into a new child branch thread."""
+        return await fork_thread_history(
+            self._step_store,
+            thread_id,
+            run_id=run_id,
+            label=label,
         )
 
     def list_skills(self) -> list[str]:

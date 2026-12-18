@@ -27,6 +27,7 @@ class StatusSnapshot:
     output_tokens: int
     skills_count: int
     context_percent: int | None = None
+    queued_count: int = 0
 
 
 def format_tool_result_content(content: str | Sequence[ContentPart]) -> str:
@@ -251,6 +252,8 @@ class StatusBar(Static):
         ]
         if snapshot.context_percent is not None:
             parts.append(f"ctx:{snapshot.context_percent}%")
+        if snapshot.queued_count > 0:
+            parts.append(f"queued:{snapshot.queued_count}")
         parts.extend(
             [
                 f"tokens:{snapshot.input_tokens}in/{snapshot.output_tokens}out",

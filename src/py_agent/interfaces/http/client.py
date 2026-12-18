@@ -18,6 +18,7 @@ from pydantic import TypeAdapter
 
 from py_agent.protocol import (
     CompactionSummary,
+    ForkResult,
     RunRequest,
     SessionInfo,
     SessionSummary,
@@ -195,6 +196,25 @@ class RemoteHttpRuntime:
         )
         resp.raise_for_status()
         return CompactionSummary.model_validate(resp.json())
+
+    async def fork_session(
+        self,
+        thread_id: str,
+        *,
+        run_id: str | None = None,
+        label: str | None = None,
+    ) -> ForkResult:
+        """Fork a remote session branch from a persisted checkpoint."""
+        client = self._require_client()
+        resp = await client.post(
+            f"/sessions/{thread_id}/fork",
+            json={"run_id": run_id, "label": label},
+        )
+        if resp.status_code == HTTP_NOT_FOUND:
+            detail = resp.json().get("error", f"No checkpoint found for '{thread_id}'")
+            raise LookupError(str(detail))
+        resp.raise_for_status()
+        return ForkResult.model_validate(resp.json())
 
     def list_skills(self) -> list[str]:
         """Return cached skill names fetched from the remote server."""

@@ -21,12 +21,25 @@ class RunRequest(BaseModel):
 
 
 class SessionSummary(BaseModel):
-    """Summary metadata for a persisted conversation thread."""
+    """Summary and tree-lineage metadata for a persisted conversation thread."""
 
     thread_id: str
     run_count: int
     last_run_id: str | None = None
     last_started_at: datetime | None = None
+    parent_thread_id: str | None = None
+    parent_run_id: str | None = None
+    label: str | None = None
+
+
+class ForkResult(BaseModel):
+    """Result of forking a session branch from a persisted checkpoint."""
+
+    thread_id: str
+    parent_thread_id: str
+    parent_run_id: str
+    label: str | None = None
+    message_count: int
 
 
 class SessionInfo(BaseModel):
