@@ -8,12 +8,12 @@ from pathlib import Path
 lazy import uvicorn
 
 lazy from py_agent.bootstrap.plugins import load_installed_plugins
-lazy from py_agent.config import PySettings, ReasoningEffort
+lazy from py_agent.config import PySettings, ReasoningEffort, load_settings
 lazy from py_agent.core.session import LocalRuntime
 lazy from py_agent.interfaces.cli import run_headless
 lazy from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 lazy from py_agent.interfaces.tui import PyApp
-lazy from py_agent.plugins import PluginRegistry
+lazy from py_agent.plugins import PluginRegistry, register_builtin_plugins
 lazy from py_agent.protocol import AgentRuntime, RunRequest
 lazy from py_agent.telemetry import configure_telemetry
 
@@ -57,6 +57,11 @@ def _add_execution_options(parser: argparse.ArgumentParser) -> None:
         "--skills",
         action="store_true",
         help="List discovered skills and exit.",
+    )
+    parser.add_argument(
+        "--plugins",
+        action="store_true",
+        help="List enabled plugins and exit.",
     )
 
 
@@ -133,19 +138,16 @@ def _parse_reasoning(value: str | None) -> ReasoningEffort | None:
 
 
 def build_settings_from_args(args: argparse.Namespace) -> PySettings:
-    """Merge CLI flags onto PySettings environment defaults."""
-    base = PySettings()
+    """Merge CLI flags onto layered TOML and PySettings environment defaults."""
     updates: dict[str, object] = {}
     if args.model is not None:
         updates["model"] = args.model
     reasoning = _parse_reasoning(args.reasoning)
     if reasoning is not None:
         updates["reasoning_effort"] = reasoning
-    if args.workspace is not None:
-        updates["workspace"] = args.workspace
     if args.telemetry:
         updates["telemetry_enabled"] = True
-    return base.model_copy(update=updates)
+    return load_settings(workspace=args.workspace, cli_overrides=updates)
 
 
 async def _print_sessions(runtime: AgentRuntime) -> int:
@@ -185,30 +187,12 @@ async def _run_headless_command(
     return await run_headless(runtime, request, json_events=json_events)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Entry point for the `py` command."""
-    args = build_parser().parse_args(list(argv) if argv is not None else None)
-    if args.version:
-        print(f"py {PY_VERSION}")
-        return 0
-
-    settings = build_settings_from_args(args)
-    configure_telemetry(settings)
-    plugins = PluginRegistry()
-    load_installed_plugins(plugins)
-
-    if args.serve:
-        local_runtime = LocalRuntime(settings, plugins=plugins)
-        http_app = create_http_app(local_runtime)
-        uvicorn.run(http_app, host=args.host, port=args.port)
-        return 0
-
-    runtime: AgentRuntime = (
-        RemoteHttpRuntime(args.connect_url)
-        if args.connect_url is not None
-        else LocalRuntime(settings, plugins=plugins)
-    )
-
+def _dispatch_runtime_command(
+    args: argparse.Namespace,
+    runtime: AgentRuntime,
+    settings: PySettings,
+    plugins: PluginRegistry,
+) -> int:
     if args.sessions:
         return asyncio.run(_print_sessions(runtime))
     if args.skills:
@@ -222,7 +206,38 @@ def main(argv: Sequence[str] | None = None) -> int:
                 json_events=bool(args.json_events),
             )
         )
-
     app = PyApp(runtime, settings, plugins=plugins, thread_id=args.thread_id)
     app.run()
     return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Entry point for the `py` command."""
+    args = build_parser().parse_args(list(argv) if argv is not None else None)
+    if args.version:
+        print(f"py {PY_VERSION}")
+        return 0
+
+    settings = build_settings_from_args(args)
+    configure_telemetry(settings)
+    plugins = PluginRegistry()
+    register_builtin_plugins(plugins, settings.enabled_plugins)
+    load_installed_plugins(plugins)
+
+    if args.plugins:
+        for plugin_name in plugins.names:
+            print(plugin_name)
+        return 0
+
+    if args.serve:
+        local_runtime = LocalRuntime(settings, plugins=plugins)
+        http_app = create_http_app(local_runtime)
+        uvicorn.run(http_app, host=args.host, port=args.port)
+        return 0
+
+    runtime: AgentRuntime = (
+        RemoteHttpRuntime(args.connect_url)
+        if args.connect_url is not None
+        else LocalRuntime(settings, plugins=plugins)
+    )
+    return _dispatch_runtime_command(args, runtime, settings, plugins)

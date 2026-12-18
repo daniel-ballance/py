@@ -1,9 +1,9 @@
-"""Configuration models for Py."""
+"""Configuration models for Py, including MCP servers and plugin selection."""
 
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 type ReasoningEffort = Literal["low", "medium", "high"] | bool
@@ -15,8 +15,20 @@ DEFAULT_SYSTEM_INSTRUCTIONS = (
 )
 
 
+class McpServerConfig(BaseModel):
+    """Configuration for one remote or local MCP server attached to the agent."""
+
+    url: str
+    headers: dict[str, str] = Field(default_factory=dict)
+    allowed_tools: list[str] | None = None
+    tool_prefix: str | None = None
+    defer_loading: bool = True
+    native: bool = True
+    local: bool = False
+
+
 class PySettings(BaseSettings):
-    """Runtime settings for Py loaded from environment variables or defaults."""
+    """Runtime settings for Py loaded from TOML config, environment variables, or defaults."""
 
     model_config = SettingsConfigDict(
         env_prefix="PY_",
@@ -27,7 +39,10 @@ class PySettings(BaseSettings):
     reasoning_effort: ReasoningEffort = "low"
     workspace: Path = Field(default_factory=Path.cwd)
     session_db: Path | None = None
+    plan_db: Path | None = None
     skill_dirs: tuple[Path, ...] = ()
+    enabled_plugins: tuple[str, ...] = ("git", "plan")
+    mcp_servers: dict[str, McpServerConfig] = Field(default_factory=dict)
     telemetry_enabled: bool = False
     logfire_service_name: str = "py"
     speculative_tools: tuple[str, ...] = ("read_file", "list_files", "grep")
@@ -52,6 +67,13 @@ class PySettings(BaseSettings):
         if self.session_db is not None:
             return self.session_db.expanduser().resolve()
         return self.resolved_workspace / ".py" / "sessions.db"
+
+    @property
+    def resolved_plan_db(self) -> Path:
+        """Return the SQLite path for the Plan Mode plugin store."""
+        if self.plan_db is not None:
+            return self.plan_db.expanduser().resolve()
+        return self.resolved_workspace / ".py" / "plans.db"
 
     @property
     def resolved_skill_dirs(self) -> tuple[Path, ...]:

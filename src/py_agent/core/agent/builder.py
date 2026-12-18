@@ -1,7 +1,7 @@
 """Agent construction, compaction, skills catalog, and capability composition for Py."""
 
 from pydantic_ai import Agent
-from pydantic_ai.capabilities import AbstractCapability, Caching, LocalWorkspace, Thinking
+from pydantic_ai.capabilities import MCP, AbstractCapability, Caching, LocalWorkspace, Thinking
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models import Model
 from pydantic_ai.workspaces import LocalWorkspaceBackend
@@ -82,6 +82,26 @@ def build_compaction_capability() -> TieredCompaction[None]:
     )
 
 
+def build_mcp_capabilities(settings: PySettings) -> list[AbstractCapability[None]]:
+    """Build configured MCP capabilities from PySettings.mcp_servers."""
+    mcp_caps: list[AbstractCapability[None]] = []
+    for name, cfg in sorted(settings.mcp_servers.items()):
+        prefix = cfg.tool_prefix if cfg.tool_prefix is not None else name
+        mcp_caps.append(
+            MCP(
+                url=cfg.url,
+                id=f"mcp_{name}",
+                headers=cfg.headers if len(cfg.headers) > 0 else None,
+                allowed_tools=cfg.allowed_tools,
+                tool_prefix=prefix,
+                defer_loading=cfg.defer_loading,
+                native=cfg.native,
+                local=cfg.local,
+            )
+        )
+    return mcp_caps
+
+
 def build_capabilities(
     settings: PySettings,
     *,
@@ -100,6 +120,7 @@ def build_capabilities(
         build_compaction_capability(),
         ReportContextUsage(),
         Caching(),
+        *build_mcp_capabilities(settings),
     ]
     if settings.reasoning_effort is not False:
         capabilities.append(Thinking(effort=settings.reasoning_effort))

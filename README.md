@@ -4,9 +4,9 @@ A Textual TUI-based, AG-UI 1.0-powered Pydantic AI coding agent system inspired 
 
 ## Architecture
 
-- [`src/py_agent/config`](src/py_agent/config) — `PySettings` (`PY_*` env vars) for model, reasoning effort, workspace, skill roots, session DB, and opt-in telemetry.
+- [`src/py_agent/config`](src/py_agent/config) — Layered TOML config (`~/.config/py/config.toml` + `.py/config.toml`), `PySettings` (`PY_*` env vars), `McpServerConfig`, and plugin selection.
 - [`src/py_agent/protocol`](src/py_agent/protocol) — Transport-agnostic `AgentRuntime` protocol and boundary models over AG-UI 1.0 (`ag_ui.core.BaseEvent`).
-- [`src/py_agent/plugins`](src/py_agent/plugins) — `PyPlugin` contract and `PluginRegistry` splitting core Pydantic AI capabilities from lazy per-interface contributions (`tui`, future `http`/`rpc`/`acp`/`web`/`slack`).
+- [`src/py_agent/plugins`](src/py_agent/plugins) — `PyPlugin` contract, `PluginRegistry`, and built-in `git` (`/status`, `/diff`, `git:<branch>*`) and `plan` (Harness `Planning` + `/plan`, `plan:done/total`) plugins.
 - [`src/py_agent/core/agent`](src/py_agent/core/agent) — Pydantic AI agent builder composing `LocalWorkspace`, `FileSystem`, `Shell`, `RepoContext`, `Skills`, `CodeMode` (with read-only speculative execution), `Caching`, `Thinking`, and `StepPersistence`.
 - [`src/py_agent/core/session`](src/py_agent/core/session) — In-process `LocalRuntime` bridging `AGUIAdapter` (AG-UI 1.0 + usage) with SQLite `StepPersistence` history continuity and cancellation.
 - [`src/py_agent/interfaces/cli`](src/py_agent/interfaces/cli) — Headless print (`-p`) and AG-UI JSONL (`--json`) runner.
@@ -31,8 +31,9 @@ uv run py --serve --host 127.0.0.1 --port 8765
 uv run py --connect http://127.0.0.1:8765
 uv run py --connect http://127.0.0.1:8765 -p "Summarize this repository"
 
-# Inspect discovered skills or persisted sessions
+# Inspect discovered skills, enabled plugins, or persisted sessions
 uv run py --skills
+uv run py --plugins
 uv run py --sessions
 
 # Opt-in Logfire / OpenTelemetry instrumentation
