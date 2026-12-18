@@ -16,11 +16,17 @@ PASTE_COLLAPSE_MIN_CHARS = 500
 DOUBLE_TAP_WINDOW_SECONDS = 1.0
 CLIPBOARD_TIMEOUT_SECONDS = 1.0
 
-_CLIPBOARD_COMMANDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+_CLIPBOARD_READ_COMMANDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("wl-paste", ("--no-newline",)),
     ("xclip", ("-o", "-selection", "clipboard")),
     ("xsel", ("--clipboard", "--output")),
     ("pbpaste", ()),
+)
+_CLIPBOARD_WRITE_COMMANDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("wl-copy", ()),
+    ("xclip", ("-i", "-selection", "clipboard")),
+    ("xsel", ("--clipboard", "--input")),
+    ("pbcopy", ()),
 )
 
 
@@ -47,7 +53,7 @@ def format_paste_marker(paste_id: int, text: str) -> str | None:
 
 
 async def _read_system_clipboard() -> str:
-    for binary, args in _CLIPBOARD_COMMANDS:
+    for binary, args in _CLIPBOARD_READ_COMMANDS:
         exe = shutil.which(binary)
         if exe is None:
             continue
@@ -67,6 +73,32 @@ async def _read_system_clipboard() -> str:
         if proc.returncode == 0:
             return stdout.decode("utf-8", errors="replace")
     return ""
+
+
+async def write_system_clipboard(text: str) -> bool:
+    """Write text to the local OS clipboard using wl-copy, xclip, xsel, or pbcopy."""
+    payload = text.encode("utf-8")
+    for binary, args in _CLIPBOARD_WRITE_COMMANDS:
+        exe = shutil.which(binary)
+        if exe is None:
+            continue
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                exe,
+                *args,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await asyncio.wait_for(
+                proc.communicate(payload),
+                timeout=CLIPBOARD_TIMEOUT_SECONDS,
+            )
+        except OSError, TimeoutError:
+            continue
+        if proc.returncode == 0:
+            return True
+    return False
 
 
 def _offset_to_location(text: str, offset: int) -> tuple[int, int]:

@@ -265,3 +265,52 @@ async def test_streaming_scroll_does_not_hijack_and_resyncs_at_bottom(tmp_path: 
         await pilot.pause()
         assert transcript.is_vertical_scroll_end
         assert transcript.scroll_y >= transcript.max_scroll_y - 1
+
+
+@pytest.mark.tui
+async def test_highlighting_text_in_transcript_or_composer_auto_copies_to_clipboard(
+    tmp_path: Path,
+) -> None:
+    """Dragging to select text in transcript or composer auto-copies it on mouse release."""
+    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "copy.db")
+
+    async def stream_fn(
+        messages: list[ModelMessage],
+        info: AgentInfo,
+    ) -> AsyncIterator[str]:
+        _ = (messages, info)
+        yield "Highlightable assistant reply text."
+
+    runtime = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
+    app = PyApp(runtime, settings)
+
+    async with app.run_test(size=(100, 28)) as pilot:
+        composer = app.query_one("#composer", Composer)
+        composer.load_text("Say something")
+        await pilot.press("enter")
+        await pilot.pause()
+        await _wait_until_idle(app)
+        await pilot.pause()
+
+        notice = SystemNoticeCard("Copyable notice snippet")
+        await app.query_one("#transcript", VerticalScroll).mount(notice)
+        await pilot.pause()
+
+        await pilot.mouse_down(notice, offset=(0, 0))
+        await pilot.hover(notice, offset=(15, 0))
+        await pilot.mouse_up(notice, offset=(15, 0))
+        await pilot.pause()
+        assert "Copyable notice" in app.clipboard
+
+        prior_clipboard = app.clipboard
+        await pilot.click(notice, offset=(0, 0))
+        await pilot.pause()
+        assert app.clipboard == prior_clipboard
+
+        composer.load_text("Selected composer phrase")
+        await pilot.pause()
+        await pilot.mouse_down(composer, offset=(0, 0))
+        await pilot.hover(composer, offset=(17, 0))
+        await pilot.mouse_up(composer, offset=(17, 0))
+        await pilot.pause()
+        assert "Selected composer" in app.clipboard

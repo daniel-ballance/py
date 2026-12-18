@@ -17,6 +17,7 @@ from py_agent.interfaces.tui.actions import (
     TurnRunner,
     apply_command_action,
     execute_turn,
+    handle_mouse_release,
     hydrate_mounted_session,
 )
 from py_agent.interfaces.tui.chrome import cycle_reasoning_label
@@ -96,8 +97,9 @@ class PyApp(App[None]):
         self._last_ctrl_c_at: float | None = None
         self._contributions = resolve_tui_contributions(plugins, settings)
         self._state.prompt_hooks = collect_prompt_hooks(self._contributions)
-        renderers = collect_tool_renderers(self._contributions)
-        self._stream = TranscriptStreamController(tool_renderers=renderers)
+        self._stream = TranscriptStreamController(
+            tool_renderers=collect_tool_renderers(self._contributions)
+        )
         self._commands = SlashCommandRouter(self._contributions)
         self._slash_menu = SlashCommandMenu()
         self._slash_menu.set_commands(build_slash_command_specs(self._contributions))
@@ -148,13 +150,8 @@ class PyApp(App[None]):
         self.query_one("#composer", Composer).focus()
 
     def on_mouse_up(self, event: events.MouseUp) -> None:
-        """Keep the composer focused whenever the user clicks inside the terminal window."""
-        if (
-            len(self.screen_stack) == 1
-            and not isinstance(event.widget, Composer)
-            and type(event.widget).__name__ != "CollapsibleTitle"
-        ):
-            self.query_one("#composer", Composer).focus()
+        """Auto-copy highlighted text and keep the composer focused on terminal clicks."""
+        handle_mouse_release(self, event.widget)
 
     async def on_unmount(self) -> None:
         """Cancel any active turn and cleanly release the runtime."""

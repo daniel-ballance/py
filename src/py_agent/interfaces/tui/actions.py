@@ -5,14 +5,18 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 
+from textual.app import App
 from textual.containers import VerticalScroll
+from textual.widget import Widget
 
+from py_agent.config import is_ssh_session
 from py_agent.interfaces.tui.chrome import reasoning_label_to_level
 from py_agent.interfaces.tui.commands import (
     CommandAction,
     apply_reasoning_command,
     apply_theme_command,
 )
+from py_agent.interfaces.tui.composer import Composer, write_system_clipboard
 from py_agent.interfaces.tui.slash_menu import (
     SlashCommandMenu,
     apply_queue_command,
@@ -238,3 +242,21 @@ async def hydrate_mounted_session(ctx: MountContext) -> None:
         st.turn_state = switch_session(st.turn_state, await ctx.runtime.new_session())
     elif ctx.initial_thread_requested:
         await ctx.stream.hydrate_thread(ctx.runtime, st.turn_state.session_id, ctx.transcript)
+
+
+def handle_mouse_release(app: App[None], widget: Widget | None) -> str | None:
+    """Auto-copy highlighted text and return focus to the composer after terminal clicks."""
+    selected = app.screen.get_selected_text()
+    if (selected is None or len(selected) == 0) and isinstance(widget, Composer):
+        selected = widget.selected_text
+    if selected is not None and len(selected) > 0:
+        app.copy_to_clipboard(selected)
+        if not app.is_headless and not is_ssh_session():
+            app.call_later(write_system_clipboard, selected)
+    if (
+        len(app.screen_stack) == 1
+        and not isinstance(widget, Composer)
+        and type(widget).__name__ != "CollapsibleTitle"
+    ):
+        app.query_one("#composer", Composer).focus()
+    return selected if selected is not None and len(selected) > 0 else None
