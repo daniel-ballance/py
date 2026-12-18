@@ -163,12 +163,6 @@ class PyApp(App[None]):
             return
         self._last_ctrl_c_at = now
         self.query_one("#composer", Composer).clear_input()
-        hint = (
-            "Press Ctrl+C again to exit (Esc cancels run)"
-            if self._turn_state.is_active
-            else "Press Ctrl+C again to exit"
-        )
-        self.notify(hint, timeout=1.5)
 
     def action_cancel_run(self) -> None:
         """Cancel the currently running agent turn and clear any queued follow-ups."""

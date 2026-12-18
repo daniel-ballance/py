@@ -60,7 +60,6 @@ class PyMarkdown(Markdown):
         event.stop()
         if is_ssh_session():
             self.app.copy_to_clipboard(event.href)
-            self.app.notify(f"Copied link (Ctrl+Click opens locally): {event.href}", timeout=3.0)
             return
         self.app.open_url(event.href)
 
