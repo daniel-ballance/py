@@ -1,5 +1,7 @@
 # Py (`py`)
 
+![Py logo](assets/branding/py-python.svg)
+
 A Textual TUI-based, AG-UI 1.0-powered Pydantic AI coding agent system inspired by Pi, implemented natively in Python 3.15 with strict `slop-guard` architectural discipline.
 
 ## Architecture

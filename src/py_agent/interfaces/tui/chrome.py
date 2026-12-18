@@ -15,6 +15,20 @@ COMPACT_TEN_THOUSAND = 10_000
 COMPACT_MILLION = 1_000_000
 MIN_FOOTER_GAP = 2
 
+_LOGO_COLORS: dict[str, str] = {
+    "L": "#5A9FD4",
+    "D": "#306998",
+    "Y": "#FFD43B",
+}
+_LOGO_GRID: tuple[str, ...] = (
+    "LLL.Y",
+    "D.L.Y",
+    "DDYYY",
+    "D...Y",
+    "D.YYY",
+    ".....",
+)
+
 
 @dataclass(slots=True, frozen=True)
 class FooterRenderData:
@@ -172,28 +186,50 @@ def _discover_context_files(workspace: str) -> list[str]:
     return [name for name in candidates if (root / name).is_file()]
 
 
+def _render_pixel_cell(top: str, bottom: str) -> Content:
+    match _LOGO_COLORS.get(top), _LOGO_COLORS.get(bottom):
+        case None, None:
+            return Content(" ")
+        case str() as top_c, None:
+            return Content("▀", [Span(0, 1, top_c)])
+        case None, str() as bot_c:
+            return Content("▄", [Span(0, 1, bot_c)])
+        case str() as top_c, str() as bot_c if top_c == bot_c:
+            return Content("█", [Span(0, 1, top_c)])
+        case str() as top_c, str() as bot_c:
+            return Content("▀", [Span(0, 1, f"{top_c} on {bot_c}")])
+
+
+def _render_py_logo_rows() -> tuple[Content, Content, Content]:
+    rows: list[Content] = []
+    for row_idx in range(0, len(_LOGO_GRID), 2):
+        top_row = _LOGO_GRID[row_idx]
+        bot_row = _LOGO_GRID[row_idx + 1]
+        cells = [_render_pixel_cell(top, bot) for top, bot in zip(top_row, bot_row, strict=True)]
+        rows.append(Content.assemble(*cells))
+    return rows[0], rows[1], rows[2]
+
+
 def build_welcome_content(
     *,
     workspace: str,
     skills: Sequence[str],
     plugins: Sequence[str],
 ) -> Content:
-    """Build the compact Pi-style startup block with emblem, keybinds, and resources."""
+    """Build the compact Pi-style startup block with the 5x5 Py pixel emblem and resources."""
     ws_display = shorten_workspace_path(workspace)
+    logo_r0, logo_r1, logo_r2 = _render_py_logo_rows()
+    hint1 = "  esc cancel · ctrl+cx2 quit · ctrl+vx2 expand paste"
+    hint2 = "  / commands · ctrl+p palette · shift+enter newline"
     row1 = Content.assemble(
-        Content("▛▀▜ ", [Span(0, 4, "#7aa2f7")]),
-        Content("py", [Span(0, 2, "bold #c0caf5")]),
+        logo_r0,
+        Content("  py", [Span(2, 4, "bold #c0caf5")]),
         Content(f" {PY_BANNER_VERSION}", [Span(0, len(PY_BANNER_VERSION) + 1, "#565f89")]),
         Content(f"  ·  workspace: {ws_display}", [Span(0, len(ws_display) + 16, "#565f89")]),
     )
-    row2 = Content.assemble(
-        Content("▙▄▘ ", [Span(0, 4, "#e0af68")]),
-        Content(
-            "esc cancel · ctrl+cx2 quit · ctrl+vx2 expand paste · / commands · ctrl+p palette",
-            [Span(0, 80, "#565f89")],
-        ),
-    )
-    lines: list[Content] = [row1, row2]
+    row2 = Content.assemble(logo_r1, Content(hint1, [Span(0, len(hint1), "#565f89")]))
+    row3 = Content.assemble(logo_r2, Content(hint2, [Span(0, len(hint2), "#565f89")]))
+    lines: list[Content] = [row1, row2, row3]
 
     sections: list[tuple[str, Sequence[str]]] = [
         ("Context", _discover_context_files(workspace)),

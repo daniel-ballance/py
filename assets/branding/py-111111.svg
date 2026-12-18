@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 5 5" shape-rendering="crispEdges">
+  <title>Py</title>
+  <path fill="#111111" d="M0 0H3V2H2V1H0Z"/>
+  <path fill="#111111" d="M0 1H1V2H2V3H1V5H0Z"/>
+  <path fill="#111111" d="M4 0H5V5H2V4H4V3H2V2H4Z"/>
+</svg>
