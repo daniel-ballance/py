@@ -113,7 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--reasoning",
-        choices=("low", "medium", "high", "off"),
+        choices=("off", "minimal", "low", "medium", "high", "xhigh", "max"),
         default=None,
         help="Reasoning effort level (default: low).",
     )
@@ -135,13 +135,16 @@ def build_parser() -> argparse.ArgumentParser:
 def _parse_reasoning(value: str | None) -> ReasoningEffort | None:
     if value is None:
         return None
-    if value == "off":
-        return False
-    if value == "low":
-        return "low"
-    if value == "medium":
-        return "medium"
-    return "high"
+    mapping: dict[str, ReasoningEffort] = {
+        "off": False,
+        "minimal": "minimal",
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max",
+    }
+    return mapping.get(value)
 
 
 def build_settings_from_args(args: argparse.Namespace) -> PySettings:

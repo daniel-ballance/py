@@ -135,6 +135,10 @@ class RemoteHttpRuntime:
         forwarded: dict[str, str] = {}
         if request.model_override is not None:
             forwarded["modelOverride"] = request.model_override
+        if request.reasoning_effort is not None:
+            forwarded["reasoningEffort"] = (
+                "off" if request.reasoning_effort is False else request.reasoning_effort
+            )
         payload = RunAgentInput(
             thread_id=request.thread_id,
             run_id=run_id,

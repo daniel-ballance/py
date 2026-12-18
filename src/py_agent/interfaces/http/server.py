@@ -12,7 +12,14 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from py_agent.protocol import AgentRuntime, ConcurrentRunError, JsonValue, RunRequest
+from py_agent.protocol import (
+    AgentRuntime,
+    ConcurrentRunError,
+    JsonValue,
+    ReasoningLevel,
+    RunRequest,
+    parse_reasoning_level,
+)
 
 HTTP_CREATED = 201
 HTTP_BAD_REQUEST = 400
@@ -54,10 +61,12 @@ def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
         raise ValueError(msg)
 
     model_override: str | None = None
+    reasoning_effort: ReasoningLevel | None = None
     if isinstance(run_input.forwarded_props, dict):
         raw_override = run_input.forwarded_props.get("modelOverride")
         if isinstance(raw_override, str) and len(raw_override.strip()) > 0:
             model_override = raw_override
+        reasoning_effort = parse_reasoning_level(run_input.forwarded_props.get("reasoningEffort"))
 
     state: dict[str, JsonValue] = run_input.state if isinstance(run_input.state, dict) else {}
     return RunRequest(
@@ -65,6 +74,7 @@ def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
         run_id=run_input.run_id,
         prompt=prompt,
         model_override=model_override,
+        reasoning_effort=reasoning_effort,
         state=state,
     )
 

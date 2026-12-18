@@ -7,7 +7,28 @@ from pathlib import Path
 from textual.content import Content, Span
 from textual.widgets import Static
 
+from py_agent.protocol import ReasoningLevel, parse_reasoning_level
+
 PY_BANNER_VERSION = "v0.1.0"
+DEFAULT_REASONING_CYCLE: tuple[str, ...] = ("off", "low", "medium", "high")
+
+
+def cycle_reasoning_label(current: str, allowed: Sequence[str] = DEFAULT_REASONING_CYCLE) -> str:
+    """Advance reasoning effort strictly within the active model's allowed levels."""
+    if len(allowed) == 0:
+        return "off"
+    try:
+        idx = list(allowed).index(current)
+    except ValueError:
+        return allowed[0]
+    return allowed[(idx + 1) % len(allowed)]
+
+
+def reasoning_label_to_level(label: str) -> ReasoningLevel | None:
+    """Convert a reasoning label string into a protocol ReasoningLevel, or None if invalid."""
+    return parse_reasoning_level(label)
+
+
 CONTEXT_WARN_PERCENT = 65
 CONTEXT_CRIT_PERCENT = 85
 COMPACT_THOUSAND = 1_000
@@ -219,8 +240,8 @@ def build_welcome_content(
     """Build the compact Pi-style startup block with the 5x5 Py pixel emblem and resources."""
     ws_display = shorten_workspace_path(workspace)
     logo_r0, logo_r1, logo_r2 = _render_py_logo_rows()
-    hint1 = "  esc cancel · ctrl+cx2 quit · ctrl+vx2 expand paste"
-    hint2 = "  / commands · ctrl+p palette · shift+enter newline"
+    hint1 = "  esc cancel · ctrl+cx2 quit · ! bash · shift+tab think"
+    hint2 = "  / commands · ctrl+p palette · ctrl+vx2 expand paste"
     row1 = Content.assemble(
         logo_r0,
         Content("  py", [Span(2, 4, "bold #c0caf5")]),

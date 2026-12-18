@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-type ReasoningEffort = Literal["low", "medium", "high"] | bool
+type ReasoningEffort = Literal["minimal", "low", "medium", "high", "xhigh", "max"] | bool
 
 DEFAULT_SYSTEM_INSTRUCTIONS = (
     "You are Py, a concise, pragmatic coding agent operating inside the user's workspace. "

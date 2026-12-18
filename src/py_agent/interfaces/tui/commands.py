@@ -1,78 +1,11 @@
 """Slash-command routing for the Textual TUI, including /fork, /tree, /queue, /compact, /skill."""
 
 import inspect
-from collections import deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-from py_agent.config import PySettings
-from py_agent.interfaces.tui.slash_menu import BUILTIN_SLASH_SPECS, SlashCommandSpec
-from py_agent.plugins import PluginContext, PluginRegistry, SlashCommand, TuiContribution
-from py_agent.protocol import AgentRuntime, SkillSummary
-
-
-def build_slash_command_specs(
-    contributions: Sequence[TuiContribution],
-    skills: Sequence[SkillSummary] = (),
-) -> list[SlashCommandSpec]:
-    """Assemble built-in, plugin, and user-invocable skill specs for the inline `/` menu."""
-    specs: list[SlashCommandSpec] = list(BUILTIN_SLASH_SPECS)
-    for contrib in contributions:
-        for cmd in sorted(contrib.commands, key=lambda item: item.name):
-            clean_name = f"/{cmd.name.lstrip('/')}"
-            specs.append(SlashCommandSpec(clean_name, cmd.description))
-    specs.extend(
-        SlashCommandSpec(
-            f"/skill:{skill.name}",
-            skill.description or f"Invoke skill {skill.name}",
-            takes_arg=True,
-            usage=f"/skill:{skill.name} [args]",
-        )
-        for skill in sorted(skills, key=lambda item: item.name)
-        if skill.user_invocable
-    )
-    return specs
-
-
-def resolve_tui_contributions(
-    plugins: PluginRegistry | None,
-    settings: PySettings,
-) -> list[TuiContribution]:
-    """Collect typed TUI plugin contributions for the active settings."""
-    if plugins is None:
-        return []
-    raw = plugins.interface_contributions("tui", PluginContext(settings=settings))
-    return [item for item in raw if isinstance(item, TuiContribution)]
-
-
-def collect_status_items(
-    contributions: Sequence[TuiContribution],
-) -> tuple[Callable[[], str], ...]:
-    """Flatten status-bar providers across all TUI plugin contributions."""
-    items: list[Callable[[], str]] = []
-    for contrib in contributions:
-        items.extend(contrib.status_items)
-    return tuple(items)
-
-
-def format_queue_notice(queued_prompts: Iterable[tuple[str, str]]) -> str:
-    """Format queued follow-up prompts for `/queue` inspection."""
-    items = list(queued_prompts)
-    if len(items) == 0:
-        return "Follow-up queue is empty."
-    lines = ["Queued follow-up prompts:"]
-    lines.extend(f"  {idx}. {display}" for idx, (_prompt, display) in enumerate(items, start=1))
-    return "\n".join(lines)
-
-
-def apply_queue_command(queued_prompts: deque[tuple[str, str]], *, clear: bool) -> str:
-    """Clear or format the follow-up queue and return the notice text."""
-    if clear:
-        count = len(queued_prompts)
-        queued_prompts.clear()
-        return f"Cleared {count} queued follow-up prompt(s)."
-    return format_queue_notice(queued_prompts)
-
+from py_agent.plugins import SlashCommand, TuiContribution
+from py_agent.protocol import AgentRuntime
 
 ACTIVE_TURN_BLOCKED_COMMANDS: frozenset[str] = frozenset({"new", "fork", "resume", "tree", "clear"})
 
@@ -86,6 +19,8 @@ class CommandAction:
     new_thread_id: str | None = None
     hydrate_thread: bool = False
     new_model: str | None = None
+    new_reasoning: str | None = None
+    new_theme: str | None = None
     submit_prompt: str | None = None
     submit_display: str | None = None
     open_tree: bool = False
@@ -119,6 +54,8 @@ class SlashCommandRouter:
             "  /skills                   List discovered skills",
             "  /skill:<name> [args]      Invoke a skill with optional arguments",
             "  /model [spec]             Show or switch the active model",
+            "  /reasoning [level]        Show or set reasoning effort for this model",
+            "  /theme [name]             List or switch the active Textual theme",
             "  /clear                    Clear the transcript view",
             "  /quit                     Exit Py",
         ]
@@ -227,15 +164,24 @@ class SlashCommandRouter:
         }
         if name in static_actions:
             return static_actions[name]
-        if name == "queue":
-            return CommandAction(clear_queue=arg.lower() == "clear", show_queue=True)
-        if name == "skills":
-            skills = runtime.list_skills()
-            summary = ", ".join(skills) if len(skills) > 0 else "None discovered."
-            return CommandAction(notice=f"Skills: {summary}")
-        if name == "model":
-            return self._handle_model(arg, current_model)
-        return CommandAction(notice=f"Unknown command: /{name}. Try /help.", is_error=True)
+        match name:
+            case "queue":
+                action = CommandAction(clear_queue=arg.lower() == "clear", show_queue=True)
+            case "skills":
+                skills = runtime.list_skills()
+                summary = ", ".join(skills) if len(skills) > 0 else "None discovered."
+                action = CommandAction(notice=f"Skills: {summary}")
+            case "model":
+                action = self._handle_model(arg, current_model)
+            case "reasoning":
+                action = CommandAction(new_reasoning=arg)
+            case "theme":
+                action = CommandAction(new_theme=arg)
+            case _:
+                action = CommandAction(
+                    notice=f"Unknown command: /{name}. Try /help.", is_error=True
+                )
+        return action
 
     async def _invoke_skill(
         self,
@@ -328,3 +274,42 @@ class SlashCommandRouter:
         if len(arg) == 0:
             return CommandAction(notice=f"Current model: {current_model}")
         return CommandAction(notice=f"Switched model to: {arg}", new_model=arg)
+
+
+def apply_reasoning_command(
+    requested: str,
+    *,
+    current: str,
+    allowed: Sequence[str],
+    model: str,
+) -> tuple[str | None, str, bool]:
+    """Validate `/reasoning [level]` against the active model's supported effort levels."""
+    if len(allowed) == 0:
+        return None, f"Model '{model}' does not support reasoning effort.", True
+    supported_list = ", ".join(allowed)
+    cleaned = requested.strip().lower()
+    if len(cleaned) == 0:
+        return None, f"Reasoning effort: {current} (supported: {supported_list})", False
+    if cleaned not in allowed:
+        return (
+            None,
+            f"Unsupported reasoning effort '{cleaned}' for {model}. Supported: {supported_list}",
+            True,
+        )
+    return cleaned, f"Switched reasoning effort to: {cleaned}", False
+
+
+def apply_theme_command(
+    requested: str,
+    *,
+    current: str,
+    available: Sequence[str],
+) -> tuple[str | None, str, bool]:
+    """Validate `/theme [name]` against Textual's registered themes."""
+    cleaned = requested.strip()
+    names = sorted(available)
+    if len(cleaned) == 0:
+        return None, f"Current theme: {current}\nAvailable: {', '.join(names)}", False
+    if cleaned not in available:
+        return None, f"Unknown theme: {cleaned}. Available: {', '.join(names)}", True
+    return cleaned, f"Switched theme to: {cleaned}", False

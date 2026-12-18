@@ -6,12 +6,19 @@ from typing import Self
 from uuid import uuid4
 
 from ag_ui.core import BaseEvent, MessagesSnapshotEvent, RunAgentInput, UserMessage
-from pydantic_ai import Agent, CancellationToken
+from pydantic_ai import Agent, CancellationToken, ModelSettings
 from pydantic_ai.models import Model
 from pydantic_ai_harness.step_persistence import StepStore
 
 from py_agent.config import PySettings
-from py_agent.core.agent import build_agent, discover_skill_names, load_skill_catalog
+from py_agent.core.agent import (
+    build_agent,
+    clamp_reasoning_for_model,
+    discover_skill_names,
+    load_skill_catalog,
+    reasoning_level_to_label,
+    supported_reasoning_levels,
+)
 from py_agent.core.session.agui import PyAGUIAdapter
 from py_agent.core.session.store import (
     compact_thread_history,
@@ -75,14 +82,21 @@ class LocalRuntime:
         await self._agent.__aexit__(exc_type, exc_val, exc_tb)
 
     def session_info(self, thread_id: str) -> SessionInfo:
-        """Return runtime status for display in interface chrome."""
+        """Return runtime status and model-specific reasoning levels for interface chrome."""
         tool_names = ["run_code", *self._settings.shell_tools]
+        levels = list(supported_reasoning_levels(self._settings.model))
+        effort = clamp_reasoning_for_model(
+            self._settings.model,
+            reasoning_level_to_label(self._settings.reasoning_effort),
+        )
         return SessionInfo(
             thread_id=thread_id,
             model=self._settings.model,
             workspace=str(self._settings.resolved_workspace),
             skills_count=len(self._skill_names),
             tool_names=tool_names,
+            reasoning_effort=effort,
+            reasoning_levels=levels,
         )
 
     async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
@@ -110,10 +124,16 @@ class LocalRuntime:
                 ag_ui_version=AG_UI_PROTOCOL_VERSION,
                 include_usage=True,
             )
+            model_settings = (
+                ModelSettings(thinking=request.reasoning_effort)
+                if request.reasoning_effort is not None
+                else None
+            )
             async for event in adapter.run_stream(
                 conversation_id=request.thread_id,
                 message_history=history,
                 model=request.model_override,
+                model_settings=model_settings,
                 cancellation_token=token,
             ):
                 yield event

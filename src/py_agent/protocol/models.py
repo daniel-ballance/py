@@ -1,10 +1,33 @@
 """Boundary models and activity constants for Py's AG-UI 1.0 runtime protocol."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
+type ReasoningLevel = Literal["minimal", "low", "medium", "high", "xhigh", "max", False]
+
+_REASONING_LABEL_MAP: dict[str, ReasoningLevel] = {
+    "off": False,
+    "false": False,
+    "minimal": "minimal",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "max",
+}
+
+
+def parse_reasoning_level(raw: object) -> ReasoningLevel | None:
+    """Parse a wire or CLI reasoning effort value into a typed ReasoningLevel."""
+    if isinstance(raw, bool):
+        return False if not raw else "low"
+    if isinstance(raw, str):
+        return _REASONING_LABEL_MAP.get(raw.strip().lower())
+    return None
+
 
 ACTIVITY_CONTEXT_USAGE = "py.context_usage"
 ACTIVITY_CODE_MODE_TOOL = "py.code_mode_tool"
@@ -17,6 +40,7 @@ class RunRequest(BaseModel):
     prompt: str
     run_id: str | None = None
     model_override: str | None = None
+    reasoning_effort: ReasoningLevel | None = None
     state: dict[str, JsonValue] = Field(default_factory=dict)
 
 
@@ -50,6 +74,8 @@ class SessionInfo(BaseModel):
     workspace: str
     skills_count: int
     tool_names: list[str] = Field(default_factory=list)
+    reasoning_effort: str = "low"
+    reasoning_levels: list[str] = Field(default_factory=lambda: ["off", "low", "medium", "high"])
 
 
 class SkillSummary(BaseModel):

@@ -1,10 +1,15 @@
 """Pi-style inline slash-command autocomplete popup above the composer."""
 
-from collections.abc import Sequence
+from collections import deque
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
 from textual.content import Content, Span
 from textual.widgets import Static
+
+from py_agent.config import PySettings
+from py_agent.plugins import PluginContext, PluginRegistry, TuiContribution
+from py_agent.protocol import SkillSummary
 
 MAX_VISIBLE_SLASH_ITEMS = 8
 COMMAND_COL_WIDTH = 24
@@ -51,9 +56,84 @@ BUILTIN_SLASH_SPECS: tuple[SlashCommandSpec, ...] = (
         takes_arg=True,
         usage="/model [spec]",
     ),
+    SlashCommandSpec(
+        "/reasoning",
+        "Show or set reasoning effort (off|low|medium|high)",
+        takes_arg=True,
+        usage="/reasoning [level]",
+    ),
+    SlashCommandSpec(
+        "/theme",
+        "List or switch the active Textual theme",
+        takes_arg=True,
+        usage="/theme [name]",
+    ),
     SlashCommandSpec("/clear", "Clear the transcript view"),
     SlashCommandSpec("/quit", "Exit Py"),
 )
+
+
+def resolve_tui_contributions(
+    plugins: PluginRegistry | None,
+    settings: PySettings,
+) -> list[TuiContribution]:
+    """Collect typed TUI plugin contributions for the active settings."""
+    if plugins is None:
+        return []
+    raw = plugins.interface_contributions("tui", PluginContext(settings=settings))
+    return [item for item in raw if isinstance(item, TuiContribution)]
+
+
+def collect_status_items(
+    contributions: Sequence[TuiContribution],
+) -> tuple[Callable[[], str], ...]:
+    """Flatten status-bar providers across all TUI plugin contributions."""
+    items: list[Callable[[], str]] = []
+    for contrib in contributions:
+        items.extend(contrib.status_items)
+    return tuple(items)
+
+
+def build_slash_command_specs(
+    contributions: Sequence[TuiContribution],
+    skills: Sequence[SkillSummary] = (),
+) -> list[SlashCommandSpec]:
+    """Assemble built-in, plugin, and user-invocable skill specs for the inline `/` menu."""
+    specs: list[SlashCommandSpec] = list(BUILTIN_SLASH_SPECS)
+    for contrib in contributions:
+        for cmd in sorted(contrib.commands, key=lambda item: item.name):
+            clean_name = f"/{cmd.name.lstrip('/')}"
+            specs.append(SlashCommandSpec(clean_name, cmd.description))
+    specs.extend(
+        SlashCommandSpec(
+            f"/skill:{skill.name}",
+            skill.description or f"Invoke skill {skill.name}",
+            takes_arg=True,
+            usage=f"/skill:{skill.name} [args]",
+        )
+        for skill in sorted(skills, key=lambda item: item.name)
+        if skill.user_invocable
+    )
+    return specs
+
+
+def format_queue_notice(queued_prompts: Iterable[tuple[str, str]]) -> str:
+    """Format queued follow-up prompts for `/queue` inspection."""
+    items = list(queued_prompts)
+    if len(items) == 0:
+        return "Follow-up queue is empty."
+    lines = ["Queued follow-up prompts:"]
+    lines.extend(f"  {idx}. {display}" for idx, (_prompt, display) in enumerate(items, start=1))
+    return "\n".join(lines)
+
+
+def apply_queue_command(queued_prompts: deque[tuple[str, str]], *, clear: bool) -> str:
+    """Clear or format the follow-up queue and return the notice text."""
+    if clear:
+        count = len(queued_prompts)
+        queued_prompts.clear()
+        return f"Cleared {count} queued follow-up prompt(s)."
+    return format_queue_notice(queued_prompts)
 
 
 def filter_slash_commands(

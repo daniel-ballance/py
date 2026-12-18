@@ -277,6 +277,12 @@ class ToolCallCard(Vertical):
         footer = f"Took {elapsed:.1f}s"
         self._footer_view.update(Content(footer, [Span(0, len(footer), "#565f89")]))
 
+    def append_footer_note(self, note: str) -> None:
+        """Append a subtle muted suffix to the tool card's footer line."""
+        existing = str(self._footer_view.render())
+        combined = f"{existing} · {note}" if len(existing) > 0 else note
+        self._footer_view.update(Content(combined, [Span(0, len(combined), "#565f89")]))
+
     def _render_result(self) -> None:
         preview = truncate_preview(self._full_result)
         lines = preview.splitlines()

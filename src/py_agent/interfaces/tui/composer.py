@@ -98,6 +98,9 @@ class Composer(TextArea):
         self._pastes: dict[str, str] = {}
         self._paste_counter = 0
         self._last_paste: _RecentPaste | None = None
+        self._history: list[str] = []
+        self._history_index: int | None = None
+        self._draft_text = ""
 
     def on_text_area_changed(self, _event: TextArea.Changed) -> None:
         """Keep the inline slash-command popup filtered as the user types."""
@@ -235,8 +238,48 @@ class Composer(TextArea):
                 handled = False
         return handled
 
+    def _record_history(self, entry: str) -> None:
+        if len(entry) > 0 and (len(self._history) == 0 or self._history[-1] != entry):
+            self._history.append(entry)
+        self._history_index = None
+        self._draft_text = ""
+
+    def _navigate_history(self, direction: int) -> bool:
+        if direction < 0:
+            if self.cursor_location[0] != 0 or len(self._history) == 0:
+                return False
+            if self._history_index is None:
+                self._draft_text = self.text
+                self._history_index = len(self._history) - 1
+            elif self._history_index > 0:
+                self._history_index -= 1
+            entry = self._history[self._history_index]
+            self.load_text(entry)
+            self.move_cursor((0, len(entry.split("\n", maxsplit=1)[0])))
+            return True
+
+        if self._history_index is None or self.cursor_location[0] != self.document.line_count - 1:
+            return False
+        if self._history_index < len(self._history) - 1:
+            self._history_index += 1
+            text = self._history[self._history_index]
+        else:
+            self._history_index = None
+            text = self._draft_text
+        self.load_text(text)
+        self.move_cursor(_offset_to_location(text, len(text)))
+        return True
+
     async def _on_key(self, event: events.Key) -> None:
         if self._handle_slash_menu_key(event):
+            event.prevent_default()
+            event.stop()
+            return
+        if event.key == "up" and self._navigate_history(-1):
+            event.prevent_default()
+            event.stop()
+            return
+        if event.key == "down" and self._navigate_history(1):
             event.prevent_default()
             event.stop()
             return
@@ -251,6 +294,7 @@ class Composer(TextArea):
             self._pastes.clear()
             self._last_paste = None
             if len(expanded) > 0:
+                self._record_history(raw)
                 self.post_message(self.Submitted(expanded, display=raw))
             return
         if event.key in {"shift+enter", "ctrl+j"}:

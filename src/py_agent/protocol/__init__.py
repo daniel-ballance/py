@@ -18,10 +18,12 @@ from py_agent.protocol.models import (
     CompactionSummary,
     ForkResult,
     JsonValue,
+    ReasoningLevel,
     RunRequest,
     SessionInfo,
     SessionSummary,
     SkillSummary,
+    parse_reasoning_level,
 )
 from py_agent.protocol.runtime import AgentRuntime
 
@@ -34,6 +36,7 @@ __all__ = [
     "ForkResult",
     "JsonValue",
     "LifecycleError",
+    "ReasoningLevel",
     "RunRequest",
     "SessionInfo",
     "SessionSummary",
@@ -43,6 +46,7 @@ __all__ = [
     "TurnState",
     "accumulate_usage",
     "finish_turn",
+    "parse_reasoning_level",
     "request_cancel",
     "start_turn",
     "switch_session",
