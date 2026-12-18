@@ -125,7 +125,7 @@ Screen {
     border: none;
     border-top: solid #565f89;
     border-bottom: solid #565f89;
-    padding: 0 2;
+    padding: 0;
     margin: 0 2;
     scrollbar-size: 1 1;
     scrollbar-background: #1a1b26;

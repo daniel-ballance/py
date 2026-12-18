@@ -321,6 +321,7 @@ async def test_composer_expands_on_shift_enter_without_overlapping_status_bar(
         status_bar = app.query_one("#status-bar", StatusBar)
 
         initial_height = composer.region.height
+        assert composer.content_region.x == composer.region.x
         assert not composer.region.overlaps(status_bar.region)
         assert not transcript.region.overlaps(composer.region)
 
