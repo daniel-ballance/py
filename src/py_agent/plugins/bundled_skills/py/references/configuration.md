@@ -42,7 +42,9 @@ Add `plan` for the conversation's to-do panel, `subagents` for YAML delegation, 
 
 Enable `background_compaction` to prepare a summary during a run or between turns. Set `clear_at`, `prepare_at` and `compact_at` under `[plugins.background_compaction]` to whole percentages in strictly increasing order between 0 and 100. Defaults are 75, 80 and 90. Preparation may consume tokens even when the summary is discarded. `/session` shows background usage separately.
 
-The `web` plugin offers native tools supported by the current model. Both `search` and `fetch` default to true. Set `local = true` under `[plugins.web]` and install the `web` extra to allow local fallback. Domain restrictions can be supplied with `allowed_domains` or `blocked_domains`.
+Enable `web` to prefer native search and fetch independently. Under `[plugins.web]`, `native`, `local`, `search` and `fetch` all default to true. Start with `uv run --extra web py` for local `web_search(query=...)` and `web_fetch(url=...)` fallbacks inside Code Mode. Set `local = false` for native only or `native = false` for Code Mode only. Check `/session` for missing dependencies and effective tools. Local searches use DuckDuckGo. Local fetch runs on the runtime host.
+
+Supply at most one nonempty domain list, `allowed_domains` or `blocked_domains`. Filters apply to local fetch. Filtered search requires a compatible native provider. Set `search = false` when using filters with local-only fetch.
 
 ## Managing Plugins from the CLI
 

@@ -66,7 +66,7 @@ An explicit `enabled_plugins` list replaces the defaults. Existing configuration
 | Opt-in built-in | Behavior |
 | --- | --- |
 | `plan` | Harness Planning adds a live checklist, expandable change summaries and per-conversation tasks. |
-| `web` | Enables supported native search and fetch tools. Local fallback requires the `web` extra and `local = true` under `[plugins.web]`. |
+| `web` | Prefers provider-native search and fetch independently. The `web` extra supplies local fallbacks inside Code Mode. |
 | `mcp` | Attaches configured `[mcp_servers.*]` entries. |
 | `subagents` | Offers eligible YAML profiles for delegation. Direct `--agent` selection works independently. |
 | `self_reload` | Lets the agent request an interactive reload or restart. Manual `/reload` stays available. |
@@ -75,6 +75,29 @@ An explicit `enabled_plugins` list replaces the defaults. Existing configuration
 | `background_compaction` | Prepares a summary during a run or between turns so a later request can use it immediately. |
 
 Package drop-ins may include `skills/` and `agents/` beside `__init__.py`. See the [plugin authoring guide](src/py_agent/plugins/bundled_skills/py/references/plugins.md) for provider, panel and TUI hooks.
+
+### Web search and fetch
+
+Enable the plugin with `uv run py plugins enable web`. Start Py with `uv run --extra web py` to make both local tools available. For HTTP sessions, install the extra on the runtime host.
+
+Each request uses the selected model's native tools where supported. For example, a model with native search alone can use `await web_fetch(url=...)` inside `run_code`. With neither native tool, one script can call `await web_search(query=...)`, follow a result's `href` with `web_fetch`, and return just the relevant text. Provider-hosted tools execute outside Code Mode.
+
+These are the defaults once `web` is enabled.
+
+```toml
+[plugins.web]
+native = true
+local = true
+search = true
+fetch = true
+# allowed_domains = ["docs.example.org"]
+```
+
+Set `local = false` for native only, or `native = false` for Code Mode only. Local queries go to DuckDuckGo and local fetches run on the runtime host. Without the extra, Py keeps available native tools and reports missing local dependencies in `/session`. Local-only mode requires the dependencies for the operations you enable.
+
+Use either `allowed_domains` or `blocked_domains` with a nonempty list of domains. Local fetch applies these filters. Local search cannot enforce them, so filtered search requires compatible native search. For filtered local-only fetch, set `search = false`. Check `/session` after a turn for the selected tools and any restrictions.
+
+Click a native web call to expand its arguments and result. Click **Sources** below an answer to see the web citations the provider supplied. Local tool activity appears inside the Code Mode card.
 
 ### Planning
 

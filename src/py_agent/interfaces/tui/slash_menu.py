@@ -122,11 +122,7 @@ def collect_tool_renderers(
     contributions: Sequence[TuiExtension],
 ) -> dict[str, ToolHeaderRenderer]:
     """Build a tool_name -> header renderer map across all TUI plugin extensions."""
-    return {
-        entry.tool_name: entry.render_header
-        for contrib in contributions
-        for entry in contrib.tool_renderers
-    }
+    return {entry.tool_name: entry for contrib in contributions for entry in contrib.tool_renderers}
 
 
 def build_slash_command_specs(

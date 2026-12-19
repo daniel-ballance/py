@@ -2,14 +2,17 @@
 
 from collections import defaultdict, deque
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from itertools import groupby
 from uuid import uuid4
 
 from ag_ui.core import (
     ActivitySnapshotEvent,
+    AssistantMessage,
     BaseEvent,
     MessagesSnapshotEvent,
     RunAgentInput,
+    TextMessageEndEvent,
     ToolMessage,
     UserMessage,
 )
@@ -19,13 +22,18 @@ from pydantic_ai.messages import (
     CompactionStartEvent,
     ModelMessage,
     ModelRequest,
+    ModelResponse,
+    PartEndEvent,
+    TextPart,
     ToolReturnPart,
+    WebCitationSource,
 )
 from pydantic_ai.ui import NativeEvent, UIEventStream
 from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
 from pydantic_ai_harness.compaction import ContextUsageMeasuredEvent
 
 from py_agent.core.agent import CodeModeToolActivityEvent
+from py_agent.core.agent.activity import REPLAY_SUMMARIES
 from py_agent.plugins.session import PanelChangeEvent
 from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL,
@@ -33,8 +41,51 @@ from py_agent.protocol import (
     ACTIVITY_PANEL_CHANGE,
     RunRequest,
 )
+from py_agent.protocol.sources import SOURCES, WebSource, web_source
 
 AG_UI_PROTOCOL_VERSION = "1.0.0"
+
+
+def _collect_sources(part: TextPart, sources: dict[str, WebSource]) -> None:
+    for citation in part.citations or ():
+        for ref in citation.sources:
+            if (
+                isinstance(ref, WebCitationSource)
+                and (source := web_source(ref.url, ref.title)) is not None
+            ):
+                sources.setdefault(source["url"], source)
+
+
+def _source_groups(history: list[ModelMessage]) -> dict[str, deque[list[WebSource]]]:
+    """Match adjacent text parts as AG-UI groups them, including repeated answers."""
+    groups: dict[str, deque[list[WebSource]]] = defaultdict(deque)
+    for response in history:
+        if not isinstance(response, ModelResponse):
+            continue
+        for is_text, group in groupby(response.parts, key=lambda p: isinstance(p, TextPart)):
+            if not is_text:
+                continue
+            sources: dict[str, WebSource] = {}
+            text = []
+            for part in group:
+                if isinstance(part, TextPart):
+                    _collect_sources(part, sources)
+                    text.append(part.content)
+            groups["".join(text)].append(list(sources.values()))
+    return groups
+
+
+def _tool_annotations(part: ToolReturnPart) -> dict[str, object]:
+    annotations: dict[str, object] = {}
+    if not isinstance(part.metadata, dict) or part.ui_visibility not in (None, "public"):
+        return annotations
+    if (change := part.metadata.get(ACTIVITY_PANEL_CHANGE)) is not None:
+        annotations[ACTIVITY_PANEL_CHANGE] = change
+    if part.tool_name == "run_code" and isinstance(
+        summaries := part.metadata.get(REPLAY_SUMMARIES), list
+    ):
+        annotations[ACTIVITY_CODE_MODE_TOOL] = summaries
+    return annotations
 
 
 def dump_snapshot(history: list[ModelMessage] | None) -> MessagesSnapshotEvent:
@@ -42,20 +93,28 @@ def dump_snapshot(history: list[ModelMessage] | None) -> MessagesSnapshotEvent:
     if history is None or len(history) == 0:
         return MessagesSnapshotEvent(messages=[])
     dumped = PyAGUIAdapter.dump_messages(history, ag_ui_version=AG_UI_PROTOCOL_VERSION)
-    changes: dict[str, deque[object]] = defaultdict(deque)
+    groups = _source_groups(history)
+    changes: dict[str, deque[dict[str, object]]] = defaultdict(deque)
     for request in history:
         if isinstance(request, ModelRequest):
             for part in request.parts:
                 if isinstance(part, ToolReturnPart):
-                    metadata = part.metadata if isinstance(part.metadata, dict) else {}
-                    changes[part.tool_call_id].append(metadata.get(ACTIVITY_PANEL_CHANGE))
+                    changes[part.tool_call_id].append(_tool_annotations(part))
     for message in dumped:
+        if (
+            isinstance(message, AssistantMessage)
+            and message.content is not None
+            and (answers := groups.get(message.content)) is not None
+            and len(answers) > 0
+            and (sources := answers.popleft())
+        ):
+            message.metadata = {**(message.metadata or {}), SOURCES: sources}
         if (
             isinstance(message, ToolMessage)
             and (pending := changes[message.tool_call_id])
-            and (change := pending.popleft()) is not None
+            and (annotations := pending.popleft())
         ):
-            message.metadata = {**(message.metadata or {}), ACTIVITY_PANEL_CHANGE: change}
+            message.metadata = {**(message.metadata or {}), **annotations}
     return MessagesSnapshotEvent(messages=dumped)
 
 
@@ -78,6 +137,8 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
 
     panel_events: tuple[str, ...] = ()
 
+    _sources: dict[str, WebSource] = field(default_factory=dict, init=False)
+
     async def handle_event(self, event: NativeEvent) -> AsyncIterator[BaseEvent]:
         if isinstance(event, (CompactionStartEvent, CompactionEndEvent)):
             content: dict[str, object] = {"status": "started"}
@@ -89,7 +150,12 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
                 message_id=self.new_message_id(), activity_type="py.compaction", content=content
             )
             return
+        if isinstance(event, PartEndEvent) and isinstance(event.part, TextPart):
+            _collect_sources(event.part, self._sources)
         async for item in super().handle_event(event):
+            if isinstance(item, TextMessageEndEvent) and self._sources:
+                item.metadata = {**(item.metadata or {}), SOURCES: list(self._sources.values())}
+                self._sources.clear()
             yield item
 
     async def handle_capability_event(

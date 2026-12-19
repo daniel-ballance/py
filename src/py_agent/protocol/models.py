@@ -148,6 +148,7 @@ class SessionInfo(BaseModel):
     session_label: str | None = None
     skills_enabled: bool = True
     panels: dict[str, PanelSpec] = Field(default_factory=dict)
+    tool_notes: list[str] = Field(default_factory=list)
     background_compaction: BackgroundCompactionStats | None = None
 
 

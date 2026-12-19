@@ -1,7 +1,7 @@
 """Pi-inspired flat ToolCallCard for Code Mode, shell, and regular tool invocations."""
 
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from ag_ui.core import ContentPart
@@ -31,8 +31,8 @@ from py_agent.interfaces.tui.tool_format import (
     str_arg,
     with_hint,
 )
-from py_agent.plugins import ToolHeaderRenderer
-from py_agent.protocol import PanelChange
+from py_agent.plugins import ToolHeaderRenderer, ToolRenderer
+from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, ACTIVITY_PANEL_CHANGE, PanelChange
 
 MAX_ACTIVITY_LINES, MAX_COLLAPSED_ACTIVITIES, ELAPSED_TICK_SECONDS = 8, 4, 1.0
 
@@ -170,7 +170,13 @@ class ToolCallCard(Vertical):
         self._activity_view.display = True
         self._activity_view.update(Content("\n").join(rows))
 
-    def set_result(self, content: str | Sequence[ContentPart], *, is_error: bool = False) -> None:
+    def set_result(
+        self,
+        content: str | Sequence[ContentPart],
+        *,
+        is_error: bool = False,
+        metadata: Mapping[str, object] | None = None,
+    ) -> None:
         """Render the cleaned tool result and transition the card to its completed tint."""
         self._stop_elapsed_timer()
         rendered, exit_code = format_tool_result_content(content), None
@@ -191,7 +197,26 @@ class ToolCallCard(Vertical):
         else:
             self._footer_view.update(styled(f"Took {elapsed}", "#565f89"))
 
+        if metadata is not None:
+            self._restore_annotations(metadata)
+        self._compact_result()
         self._render_change()
+
+    def _compact_result(self) -> None:
+        renderer = self._custom_renderer
+        if isinstance(renderer, ToolRenderer) and renderer.compact and self._change is None:
+            summary = renderer(self.tool_name, self._parsed_args)
+            if summary is not None and summary:
+                detail = "\n".join(filter(None, (self._raw_args, self._full_result)))
+                self._change = PanelChange(summary=summary, detail=detail, compact=True)
+
+    def _restore_annotations(self, metadata: Mapping[str, object]) -> None:
+        summaries = metadata.get(ACTIVITY_CODE_MODE_TOOL)
+        if isinstance(summaries, list):
+            for summary in summaries:
+                if isinstance(summary, str):
+                    self.record_nested_activity(summary, "finished")
+        self.set_panel_change(metadata.get(ACTIVITY_PANEL_CHANGE))
 
     def set_panel_change(self, payload: object) -> None:
         """Keep the summary tied to this call even when the active panel has moved on."""

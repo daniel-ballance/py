@@ -57,6 +57,8 @@ class AgentServices:
     model: Model | str
     resolve: Callable[[str], Model | str]
     request_reload: ReloadHandler | None = None
+    tool_notes: list[str] = field(default_factory=list)
+    tool_summaries: dict[str, ToolHeaderRenderer] = field(default_factory=dict)
 
 
 @dataclass(slots=True, frozen=True)
@@ -91,6 +93,10 @@ class ToolRenderer:
 
     tool_name: str
     render_header: ToolHeaderRenderer
+    compact: bool = False
+
+    def __call__(self, name: str, args: Mapping[str, object]) -> str | None:
+        return self.render_header(name, args)
 
 
 class TuiExtension:

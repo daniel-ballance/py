@@ -20,6 +20,7 @@ from ag_ui.core import (
 from py_agent.interfaces.tui.chrome import format_token_count, shorten_workspace_path
 from py_agent.interfaces.tui.tool_card import format_tool_result_content
 from py_agent.protocol import BackgroundCompactionStats
+from py_agent.protocol.sources import source_text
 
 _HTML_STYLES = """
 body {
@@ -62,6 +63,7 @@ class SessionStatsContext:
     tool_names: Sequence[str] = ()
     nested_tool_names: Sequence[str] = ()
     native_tool_names: Sequence[str] = ()
+    tool_notes: Sequence[str] = ()
     deferred_capabilities: Sequence[str] = ()
     background_compaction: BackgroundCompactionStats | None = None
 
@@ -124,6 +126,7 @@ def format_session_stats(ctx: SessionStatsContext) -> str:
     ):
         if names:
             lines.append(f"{title}: {', '.join(names)}")
+    lines.extend(ctx.tool_notes)
     return "\n".join(lines)
 
 
@@ -223,7 +226,11 @@ def _render_html_message(message: Message) -> list[str]:
                 for call in message.tool_calls
             )
         if message.content is not None and len(message.content) > 0:
-            blocks.append(_html_card("assistant", "Assistant", message.content))
+            blocks.append(
+                _html_card(
+                    "assistant", "Assistant", message.content + source_text(message.metadata)
+                )
+            )
         return blocks
     if isinstance(message, ToolMessage):
         cls = "tool-error" if message.error is not None else "tool"
@@ -277,7 +284,7 @@ def _render_md_message(message: Message) -> list[str]:
                 for call in message.tool_calls
             )
         if message.content is not None and len(message.content) > 0:
-            blocks.append(f"## Assistant\n\n{message.content}")
+            blocks.append(f"## Assistant\n\n{message.content}{source_text(message.metadata)}")
         return blocks
     if isinstance(message, ToolMessage):
         rendered = format_tool_result_content(message.content)

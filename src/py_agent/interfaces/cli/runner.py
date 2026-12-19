@@ -7,9 +7,11 @@ from ag_ui.core import (
     BaseEvent,
     RunErrorEvent,
     TextMessageContentEvent,
+    TextMessageEndEvent,
 )
 
 from py_agent.protocol import AgentRuntime, RunRequest
+from py_agent.protocol.sources import source_text
 
 
 def _render_text_event(event: BaseEvent, stdout: TextIO, stderr: TextIO) -> tuple[bool, int]:
@@ -17,6 +19,10 @@ def _render_text_event(event: BaseEvent, stdout: TextIO, stderr: TextIO) -> tupl
     match event:
         case TextMessageContentEvent(delta=delta):
             stdout.write(delta)
+            stdout.flush()
+            return True, 0
+        case TextMessageEndEvent(metadata=metadata) if sources := source_text(metadata):
+            stdout.write(sources)
             stdout.flush()
             return True, 0
         case RunErrorEvent(message=message):

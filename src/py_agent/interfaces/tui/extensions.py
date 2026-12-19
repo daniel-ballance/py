@@ -13,6 +13,7 @@ from py_agent.interfaces.tui.slash_menu import (
     resolve_tui_contributions,
 )
 from py_agent.plugins import PluginRegistry, SlashCommand, TuiExtension
+from py_agent.plugins.builtin import builtin_registry
 from py_agent.protocol import AgentRuntime
 
 if TYPE_CHECKING:
@@ -56,7 +57,8 @@ class TuiExtensions:
         stream.on_activity = self.panels.refresh_views
 
     def configure(self, plugins: PluginRegistry | None, settings: PySettings) -> None:
-        exts = resolve_tui_contributions(plugins, settings)
+        registry = plugins if plugins is not None else builtin_registry(settings)
+        exts = resolve_tui_contributions(registry, settings)
         info = self._runtime.session_info(self._state.turn_state.session_id)
         exts.append(self.panels.extension(info.panels))
         self._commands.set_contributions(exts)

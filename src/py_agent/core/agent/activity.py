@@ -1,15 +1,19 @@
 """Capability emitting typed events for nested tool calls inside CodeMode."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
-from pydantic_ai import RunContext
+from pydantic_ai import CallToolsNode, ModelRequestNode, RunContext
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.messages import CapabilityEvent, ModelResponse, ToolCallPart
+from pydantic_ai.capabilities.abstract import AgentNode, NodeResult
+from pydantic_ai.messages import CapabilityEvent, ModelResponse, ToolCallPart, ToolReturnPart
 from pydantic_ai.tools import ToolDefinition
 
+from py_agent.plugins import ToolHeaderRenderer
+
 MAX_SUMMARY_ARG_CHARS = 60
+REPLAY_SUMMARIES = "py.tool_summaries"
 
 
 def _is_nested_code_mode_tool(ctx: RunContext[None], call: ToolCallPart) -> bool:
@@ -54,6 +58,45 @@ class CodeModeActivityCapability(AbstractCapability[None]):
     """Observes nested tool execution inside CodeMode and emits typed activity events."""
 
     id: str | None = "py_code_mode_activity"
+    summaries: dict[str, ToolHeaderRenderer] = field(default_factory=dict)
+
+    def _summary(self, name: str, args: Mapping[str, object]) -> str:
+        if (render := self.summaries.get(name)) is not None:
+            return render(name, args) or summarize_tool_call(name, args)
+        return summarize_tool_call(name, args)
+
+    def _record(self, part: ToolReturnPart) -> None:
+        if part.tool_name != "run_code" or not isinstance(part.metadata, dict):
+            return
+        calls = part.metadata.get("tool_calls")
+        if not isinstance(calls, dict):
+            return
+        labels = []
+        for call in calls.values():
+            if not isinstance(call, ToolCallPart) or call.ui_visibility not in (None, "public"):
+                continue
+            render = self.summaries.get(call.tool_name)
+            if render is not None and isinstance(call.args, dict):
+                label = render(call.tool_name, call.args)
+                if label is not None and label:
+                    labels.append(label)
+        if labels:
+            part.metadata = {**part.metadata, REPLAY_SUMMARIES: labels}
+
+    async def after_node_run(
+        self, ctx: RunContext[None], *, node: AgentNode[None], result: NodeResult[None]
+    ) -> NodeResult[None]:
+        """Save only plugin-approved labels before step persistence freezes the result."""
+        _ = ctx
+        if (
+            self.summaries
+            and isinstance(node, CallToolsNode)
+            and isinstance(result, ModelRequestNode)
+        ):
+            for part in result.request.parts:
+                if isinstance(part, ToolReturnPart):
+                    self._record(part)
+        return result
 
     async def before_tool_execute(
         self,
@@ -71,7 +114,7 @@ class CodeModeActivityCapability(AbstractCapability[None]):
                     nested_tool_name=call.tool_name,
                     nested_tool_call_id=call.tool_call_id,
                     status="started",
-                    summary=summarize_tool_call(call.tool_name, args),
+                    summary=self._summary(call.tool_name, args),
                 )
             )
         return args
@@ -93,7 +136,7 @@ class CodeModeActivityCapability(AbstractCapability[None]):
                     nested_tool_name=call.tool_name,
                     nested_tool_call_id=call.tool_call_id,
                     status="finished",
-                    summary=summarize_tool_call(call.tool_name, args),
+                    summary=self._summary(call.tool_name, args),
                 )
             )
         return result

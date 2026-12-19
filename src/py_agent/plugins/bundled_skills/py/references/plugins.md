@@ -49,6 +49,7 @@ To annotate a tool result, create a `PanelChange(summary=..., detail=..., compac
 
 - `ctx.settings` — the resolved `PySettings` instance.
 - `ctx.workspace` — shortcut for `ctx.settings.resolved_workspace`.
+- During capability registration, `ctx.agent.tool_notes` accepts notices for `/session`. Register `ctx.agent.tool_summaries[name]` to label a nested Code Mode tool in both live and resumed transcripts. Return a short plain-text label suitable for storage and display to HTTP clients.
 - `ctx.config` — read-only `Mapping[str, object]` populated from `[plugins.<your_name>]` in `~/.py/config.toml` and `.py/config.toml`.
 
 ### `TuiExtension`
@@ -67,7 +68,7 @@ TuiExtension(
 - `commands`: async or sync `(arg: str) -> str | None` handlers mounted as `/<name>` and surfaced in `/` autocomplete and `F1` Command Palette.
 - `status_items`: zero-arg `() -> str` callbacks rendered as compact badges in the footer. Return `""` to hide.
 - `prompt_hooks`: `(prompt: str) -> str` preprocessors applied before sending user prompts to the runtime.
-- `tool_renderers`: custom header formatters for `ToolCallCard` when a matching tool executes.
+- `tool_renderers`: custom header formatters for `ToolCallCard` when a matching tool executes. Use `ToolRenderer(name, render_header, compact=True)` to collapse successful calls to a single expandable line. Errors remain visible.
 
 ## Writing Agent Capabilities
 

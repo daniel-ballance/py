@@ -21,6 +21,14 @@ enabled_plugins = ["git", "skills", "chatgpt", "claude", "google-ai", "x"]
 [plugins.notes]
 file = ".py/notes.md"
 
+# After enabling web, use `uv run --extra web py` for local Code Mode fallbacks.
+# [plugins.web]
+# native = true
+# local = true
+# search = true
+# fetch = true
+# allowed_domains = ["example.org"]
+
 # Optional thresholds after adding "background_compaction" to enabled_plugins
 # [plugins.background_compaction]
 # clear_at = 75

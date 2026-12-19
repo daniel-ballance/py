@@ -25,6 +25,7 @@ from pydantic import ValidationError
 from textual.containers import VerticalScroll
 
 from py_agent.interfaces.tui.session_ops import extract_context_usage, hydrate_snapshot_messages
+from py_agent.interfaces.tui.sources import mount_sources
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
@@ -88,11 +89,9 @@ class TranscriptStreamController:
         queued_count: int,
     ) -> StatusSnapshot:
         """Build a StatusSnapshot combining TurnState, SessionInfo, and stream telemetry."""
-        thread_display = (
-            f"{info.session_label} · {turn_state.session_id}"
-            if info.session_label is not None and len(info.session_label) > 0
-            else turn_state.session_id
-        )
+        thread_display = turn_state.session_id
+        if info.session_label is not None and info.session_label:
+            thread_display = f"{info.session_label} · {thread_display}"
         return StatusSnapshot(
             model=model,
             thread_id=thread_display,
@@ -152,10 +151,7 @@ class TranscriptStreamController:
         )
 
     async def hydrate_thread(
-        self,
-        runtime: AgentRuntime,
-        thread_id: str,
-        transcript: VerticalScroll,
+        self, runtime: AgentRuntime, thread_id: str, transcript: VerticalScroll
     ) -> int:
         """Load a persisted thread snapshot, render it into transcript, and scroll to end."""
         snapshot = await runtime.load_messages_snapshot(thread_id)
@@ -283,8 +279,9 @@ class TranscriptStreamController:
                     await transcript.mount(self._active_assistant)
                 await self._active_assistant.append_delta(delta)
                 return True
-            case TextMessageEndEvent():
+            case TextMessageEndEvent(metadata=metadata):
                 await self._finish_assistant()
+                await mount_sources(transcript, metadata, expanded=self.default_tools_expanded)
                 return True
             case _:
                 return False

@@ -157,6 +157,7 @@ class LocalRuntime:
             nested_tool_names=tools.nested,
             deferred_capabilities=tools.deferred,
             native_tool_names=tools.native,
+            tool_notes=tools.notes,
             reasoning_effort=effort,
             reasoning_levels=levels,
             agent_name=self._settings.active_agent or "py",

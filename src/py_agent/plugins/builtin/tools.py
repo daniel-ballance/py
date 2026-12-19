@@ -1,14 +1,12 @@
 """Opt-in extensions for Code Mode and external tools."""
 
 from collections.abc import Sequence
-from typing import TypedDict
 
-from pydantic import BaseModel, ConfigDict
-lazy from pydantic_ai.capabilities import MCP, AbstractCapability, Citations, WebFetch, WebSearch
-lazy from pydantic_ai.native_tools import WebFetchTool, WebSearchTool
+lazy from pydantic_ai.capabilities import MCP, AbstractCapability
 lazy from pydantic_ai_harness.repair_tool_arguments import RepairToolArguments
 
 from py_agent.config import PySettings
+from py_agent.plugins.builtin.web import WebPlugin
 from py_agent.plugins.contracts import CoreCapability, PluginContext, PyPlugin
 
 
@@ -25,46 +23,6 @@ class RepairToolArgumentsPlugin(PyPlugin):
     def agent_capability(self, ctx: PluginContext) -> CoreCapability:
         _ = ctx
         return RepairToolArguments()
-
-
-class _DomainFilters(TypedDict):
-    allowed_domains: list[str] | None
-    blocked_domains: list[str] | None
-
-
-class _WebOptions(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    search: bool = True
-    fetch: bool = True
-    local: bool = False
-    allowed_domains: list[str] | None = None
-    blocked_domains: list[str] | None = None
-
-
-class WebPlugin(PyPlugin):
-    name = "web"
-    description = "Native web search and fetch with optional local fallback."
-
-    def agent_capabilities(self, ctx: PluginContext) -> Sequence[CoreCapability]:
-        options = _WebOptions.model_validate(ctx.config)
-        caps: list[CoreCapability] = [Citations()]
-        filters: _DomainFilters = {
-            "allowed_domains": options.allowed_domains,
-            "blocked_domains": options.blocked_domains,
-        }
-        if options.search:
-            caps.append(
-                WebSearch(
-                    native=WebSearchTool(optional=True, **filters), local=options.local, **filters
-                )
-            )
-        if options.fetch:
-            caps.append(
-                WebFetch(
-                    native=WebFetchTool(optional=True, **filters), local=options.local, **filters
-                )
-            )
-        return caps
 
 
 class McpPlugin(PyPlugin):
@@ -93,3 +51,12 @@ def build_mcp_capabilities(settings: PySettings) -> list[AbstractCapability[None
             )
         )
     return mcp_caps
+
+
+__all__ = [
+    "EagerPlugin",
+    "McpPlugin",
+    "RepairToolArgumentsPlugin",
+    "WebPlugin",
+    "build_mcp_capabilities",
+]

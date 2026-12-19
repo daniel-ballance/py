@@ -127,7 +127,6 @@ def build_capabilities(
         FileSystem(tools=settings.filesystem_tools),
         RepoContext(extra_sources=settings.resolved_global_context_files),
         _code_mode(settings, registry, observer),
-        CodeModeActivityCapability(),
         ToolOutputLimits(tools=["run_code"]),
         DetectLoops(),
         WrapUpAtLimits(),
@@ -152,9 +151,11 @@ def build_capabilities(
         agent_name = settings.active_agent or "py"
         capabilities.append(StepPersistence(store=step_store, agent_name=agent_name))
     capabilities.extend(registry.agent_capabilities(settings, agent=host))
+    capabilities.append(CodeModeActivityCapability(summaries=host.tool_summaries))
     capabilities.extend(active.sessions)
     capabilities.append(observer)
     observer.initial = initial_inventory(capabilities, settings)
+    observer.initial.notes = host.tool_notes
     return capabilities
 
 

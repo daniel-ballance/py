@@ -21,6 +21,7 @@ from textual.containers import VerticalScroll
 from py_agent.config import is_ssh_session, resolve_external_editor
 from py_agent.interfaces.tui.composer import write_system_clipboard
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
+from py_agent.interfaces.tui.sources import mount_sources
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
@@ -30,7 +31,6 @@ from py_agent.interfaces.tui.widgets import (
 )
 from py_agent.plugins import ToolHeaderRenderer
 from py_agent.protocol import (
-    ACTIVITY_PANEL_CHANGE,
     ModelCatalogEntry,
     ReloadRequest,
     ReloadSummary,
@@ -327,13 +327,15 @@ async def hydrate_snapshot_messages(
             if message.content is not None and len(message.content.strip()) > 0:
                 last_assistant = message.content
                 await transcript.mount(AssistantMessageView(message.content))
+                await mount_sources(transcript, message.metadata)
                 rendered += 1
         elif (
             isinstance(message, ToolMessage)
             and (found := hydrated_tools.get(message.tool_call_id)) is not None
         ):
-            found.set_result(message.content)
-            found.set_panel_change((message.metadata or {}).get(ACTIVITY_PANEL_CHANGE))
+            found.set_result(
+                message.content, metadata=message.metadata, is_error=message.error is not None
+            )
     return rendered, last_assistant
 
 

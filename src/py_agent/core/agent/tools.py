@@ -17,6 +17,7 @@ class ToolInventory:
     nested: list[str] = field(default_factory=list)
     deferred: list[str] = field(default_factory=list)
     native: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
 
 def initial_inventory(
@@ -56,15 +57,28 @@ class ObserveTools(AbstractCapability[None]):
         self, ctx: RunContext[None], request_context: ModelRequestContext
     ) -> ModelRequestContext:
         params = request_context.model_request_parameters
+        requested = params.native_tools
         if params.native_tools or params.deferred_capabilities:
             _, params = request_context.model.prepare_request(
                 request_context.model_settings, params
             )
         key = ctx.conversation_id or ""
+        nested = sorted(self._pending.pop(key, ()))
+        native = [t.unique_id for t in params.native_tools]
+        notes = list(self.initial.notes)
+        for tool in requested:
+            if (
+                tool.restricting_settings
+                and tool.unique_id not in native
+                and tool.unique_id not in nested
+            ):
+                settings = ", ".join(sorted(tool.restricting_settings))
+                notes.append(f"{tool.unique_id} unavailable with {settings} on this model.")
         self.by_thread[key] = ToolInventory(
             declared=[t.name for t in params.declared_function_tools],
-            nested=sorted(self._pending.pop(key, ())),
+            nested=nested,
             deferred=[entry.id for entry in params.deferred_capabilities if not entry.active],
-            native=[t.unique_id for t in params.native_tools],
+            native=native,
+            notes=notes,
         )
         return request_context
