@@ -17,6 +17,26 @@ def test_invalid_cli_combinations(capsys):
         assert not capsys.readouterr().out
 
 
+@pytest.mark.parametrize("version", [1, 2])
+async def test_t3_native_fast_toggle(tmp_path, agent, version):
+    async with agent(tmp_path, version) as wire:
+        session = await wire.rpc("session/new", cwd=str(tmp_path), mcpServers=[])
+        key = "configId" if version == 2 else "id"
+        (speed,) = [opt for opt in session["configOptions"] if opt["type"] == "boolean"]
+        assert speed[key] == "fastMode"
+        assert speed["name"] == "Fast"
+        assert speed["currentValue"] is False
+        for enabled in (True, False):
+            result = await wire.rpc(
+                "session/set_config_option",
+                sessionId=session["sessionId"],
+                configId="fastMode",
+                type="boolean",
+                value=enabled,
+            )
+            assert {**speed, "currentValue": enabled} in result["configOptions"]
+
+
 @pytest.mark.integration
 async def test_t3_setup_prompt_controls_restart_and_replay(tmp_path, agent):
     root = tmp_path / "project"

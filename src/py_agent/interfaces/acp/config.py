@@ -11,6 +11,7 @@ from py_agent.protocol import AgentRuntime, ModelCatalogEntry, SessionInfo, pars
 
 type Option = acp.SelectSessionConfigOption | acp.BooleanSessionConfigOption
 DISCOVERY_SECONDS = 5
+T3_FAST_MODE_ID = "fastMode"
 
 
 def _model_name(spec: str) -> str:
@@ -74,7 +75,7 @@ class Controls:
         ):
             self.effort = value
         elif (
-            key == "fast"
+            key in (T3_FAST_MODE_ID, "fast")
             and isinstance(value, bool)
             and self.models[self.model].fast_supported is True
         ):
@@ -114,9 +115,9 @@ class Controls:
         if row.fast_supported is True:
             options.append(
                 acp.BooleanSessionConfigOption(
-                    config_id="fast",
+                    config_id=T3_FAST_MODE_ID,
                     category="model_config",
-                    name="Fast mode",
+                    name="Fast",
                     current_value=row.fast_mode if self.fast is None else self.fast,
                 )
             )
