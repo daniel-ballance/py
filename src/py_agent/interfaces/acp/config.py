@@ -6,10 +6,18 @@ from dataclasses import dataclass
 from acp import RequestError
 from acp.experimental.v2 import schema as acp
 
+from py_agent.config.providers import provider_label
 from py_agent.protocol import AgentRuntime, ModelCatalogEntry, SessionInfo, parse_reasoning_level
 
 type Option = acp.SelectSessionConfigOption | acp.BooleanSessionConfigOption
 DISCOVERY_SECONDS = 5
+
+
+def _model_name(spec: str) -> str:
+    provider, sep, model = spec.partition(":")
+    if sep and provider_label(provider) == "chatgpt":
+        return f"ChatGPT:{model}"
+    return spec
 
 
 @dataclass
@@ -84,7 +92,7 @@ class Controls:
                 name="Model",
                 current_value=self.model,
                 options=[
-                    acp.SessionConfigSelectOption(value=row.spec, name=row.spec)
+                    acp.SessionConfigSelectOption(value=row.spec, name=_model_name(row.spec))
                     for row in self.models.values()
                 ],
             )
@@ -97,7 +105,9 @@ class Controls:
                     name="Reasoning",
                     current_value=self.effort,
                     options=[
-                        acp.SessionConfigSelectOption(value=item, name=item.title())
+                        acp.SessionConfigSelectOption(
+                            value=item, name="Extra" if item == "xhigh" else item.title()
+                        )
                         for item in self.levels
                     ],
                 )

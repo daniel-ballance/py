@@ -47,6 +47,29 @@ def controls(tmp_path):
     return Controls(info, {model.spec: model, other.spec: other}, model.spec, "low")
 
 
+def test_picker_labels_preserve_model_and_reasoning_ids(controls):
+    spec = "openai-codex:gpt-6.3-astra"
+    controls.models[spec] = ModelCatalogEntry(
+        spec=spec,
+        provider="chatgpt",
+        model_id="gpt-6.3-astra",
+        reasoning_levels=["high", "xhigh", "max"],
+    )
+    controls.set_value("model", spec)
+    controls.set_value("reasoning", "xhigh")
+
+    model, reasoning = controls.options()
+    names = {option.value: option.name for option in model.options}
+    assert names[spec] == "ChatGPT:gpt-6.3-astra"
+    assert names["sample:a"] == "sample:a"
+    assert [(option.value, option.name) for option in reasoning.options] == [
+        ("high", "High"),
+        ("xhigh", "Extra"),
+        ("max", "Max"),
+    ]
+    assert (model.current_value, reasoning.current_value) == (spec, "xhigh")
+
+
 def test_per_model_controls(controls):
     controls.set_value("reasoning", "medium")
     assert controls.effort == "medium"
