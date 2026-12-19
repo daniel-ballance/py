@@ -283,7 +283,9 @@ async def test_tui_hydrates_resumed_session_compacts_and_invokes_skill(tmp_path:
             return
         yield "Turn complete."
 
-    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "hydrate.db")
+    settings = PySettings(
+        project_trusted=True, workspace=tmp_path, session_db=tmp_path / ".py" / "hydrate.db"
+    )
     runtime = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
     app = PyApp(runtime, settings)
 

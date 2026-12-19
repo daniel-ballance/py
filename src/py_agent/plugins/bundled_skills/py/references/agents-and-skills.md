@@ -1,5 +1,7 @@
 # YAML Specialist Agents & Agent Skills
 
+Project agents and skills require [project trust](configuration.md#project-trust). Children inherit the parent workspace decision.
+
 ## YAML Specialist Agents (`SubAgents`)
 
 Py loads Pydantic AI `AgentSpec` YAML files in precedence order (first match by `name` wins):

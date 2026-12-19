@@ -175,7 +175,7 @@ def load_all_plugins(
         settings.resolved_plugin_dirs, disabled=disabled
     ):
         registry.register(plugin, replace=True)
-        is_project = file_path.resolve().is_relative_to(local_dir)
+        is_project = settings.project_trusted and file_path.resolve().is_relative_to(local_dir)
         source: PluginSource = "project" if is_project else "global"
         records_by_name[plugin.name] = LoadedPluginRecord(
             plugin.name, plugin.description, source, file_path

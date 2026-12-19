@@ -256,7 +256,7 @@ async def test_runtime_refresh_inspect_reload_and_close(tmp_path: Path) -> None:
     )
     meter = Meter()
     plugins = PluginRegistry([McpPlugin(), Fixtures(directory=lambda: _directory(meter))])
-    settings = load_settings(workspace=tmp_path)
+    settings = load_settings(project_trusted=True, workspace=tmp_path)
     async with LocalRuntime(
         settings, model=FunctionModel(stream_function=_script), plugins=plugins
     ) as runtime:

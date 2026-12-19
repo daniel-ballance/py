@@ -66,7 +66,9 @@ async def test_slash_popup_filters_navigates_and_completes_commands(tmp_path: Pa
         "---\nname: audit-code\ndescription: Audit Python files.\n---\nRun audit.\n",
         encoding="utf-8",
     )
-    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "slash.db")
+    settings = PySettings(
+        project_trusted=True, workspace=tmp_path, session_db=tmp_path / ".py" / "slash.db"
+    )
     plugins = PluginRegistry([GitPlugin(), SkillsPlugin()])
 
     async def stream_fn(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:

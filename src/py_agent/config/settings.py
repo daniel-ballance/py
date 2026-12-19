@@ -1,9 +1,18 @@
 """Configuration models for Py, including MCP servers and plugin selection."""
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from py_agent.config.paths import bundled_skills_dir, resolve_py_home
@@ -58,6 +67,7 @@ class PySettings(BaseSettings):
     scoped_models: tuple[str, ...] = ()
     theme: str = "tokyo-night"
     workspace: Path = Field(default_factory=Path.cwd)
+    project_trusted: bool = Field(default=False, exclude=True)
     session_db: Path | None = None
     plan_db: Path | None = None
     skill_dirs: tuple[Path, ...] = ()
@@ -92,6 +102,12 @@ class PySettings(BaseSettings):
     google_ai_cli_path: Path | None = None
     google_ai_disable_telemetry: bool = True
 
+    @field_validator("project_trusted", mode="before")
+    @classmethod
+    def _explicit_consent(cls, value: object) -> bool:
+        """Only a host boolean can grant trust, including for direct PySettings construction."""
+        return value is True
+
     @property
     def active_builtins(self) -> tuple[str, ...]:
         if self.no_plugins:
@@ -117,50 +133,54 @@ class PySettings(BaseSettings):
             return self.plan_db.expanduser().resolve()
         return self.resolved_workspace / ".py" / "plans.db"
 
+    def _resource_dirs(self, paths: Sequence[Path]) -> tuple[Path, ...]:
+        """Deduplicate roots, including plugin contributions, without reintroducing local paths."""
+        workspace = self.resolved_workspace
+        home = resolve_py_home()
+        bundled = bundled_skills_dir()
+        roots = dict.fromkeys(path.expanduser().resolve() for path in paths)
+        return tuple(
+            root
+            for root in roots
+            if self.project_trusted
+            or not root.is_relative_to(workspace)
+            or root.is_relative_to(home)
+            or root == bundled
+        )
+
     @property
     def resolved_skill_dirs(self) -> tuple[Path, ...]:
-        """Return candidate skill directories in precedence order (project > global > built-in)."""
+        return self.skill_roots()
+
+    def skill_roots(self, extra_dirs: Sequence[Path] = ()) -> tuple[Path, ...]:
         workspace = self.resolved_workspace
-        defaults = (
-            workspace / ".py" / "skills",
-            workspace / ".agents" / "skills",
-            resolve_py_home() / "skills",
-            bundled_skills_dir(),
+        local = (
+            (workspace / ".py/skills", workspace / ".agents/skills") if self.project_trusted else ()
         )
-        ordered: list[Path] = []
-        seen: set[Path] = set()
-        for raw in (*self.skill_dirs, *defaults):
-            resolved = raw.expanduser().resolve()
-            if resolved not in seen:
-                seen.add(resolved)
-                ordered.append(resolved)
-        return tuple(ordered)
+        return self._resource_dirs(
+            (
+                *self.skill_dirs,
+                *local,
+                resolve_py_home() / "skills",
+                bundled_skills_dir(),
+                *extra_dirs,
+            )
+        )
 
     @property
     def resolved_agent_dirs(self) -> tuple[Path, ...]:
-        """Return candidate YAML agent spec directories in precedence order (project > global)."""
-        workspace = self.resolved_workspace
-        defaults = (
-            workspace / ".py" / "agents",
-            resolve_py_home() / "agents",
+        return self.agent_roots()
+
+    def agent_roots(self, extra_dirs: Sequence[Path] = ()) -> tuple[Path, ...]:
+        local = (self.resolved_workspace / ".py/agents",) if self.project_trusted else ()
+        return self._resource_dirs(
+            (*self.agent_dirs, *local, resolve_py_home() / "agents", *extra_dirs)
         )
-        ordered: list[Path] = []
-        seen: set[Path] = set()
-        for raw in (*self.agent_dirs, *defaults):
-            resolved = raw.expanduser().resolve()
-            if resolved not in seen:
-                seen.add(resolved)
-                ordered.append(resolved)
-        return tuple(ordered)
 
     @property
     def resolved_plugin_dirs(self) -> tuple[Path, ...]:
-        """Return drop-in plugin directories ordered global `~/.py/plugins` then `.py/plugins`."""
-        global_dir = (resolve_py_home() / "plugins").resolve()
-        local_dir = (self.resolved_workspace / ".py" / "plugins").resolve()
-        if global_dir == local_dir:
-            return (local_dir,)
-        return (global_dir, local_dir)
+        local = (self.resolved_workspace / ".py/plugins",) if self.project_trusted else ()
+        return self._resource_dirs((resolve_py_home() / "plugins", *local))
 
     @property
     def resolved_global_context_files(self) -> tuple[Path, ...]:

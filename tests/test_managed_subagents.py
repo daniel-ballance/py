@@ -192,6 +192,7 @@ async def test_concurrent_pairs_get_independent_histories_and_resume(settings: P
 
 
 async def test_yaml_model_wins_and_child_history_is_independent(settings: PySettings) -> None:
+    settings.project_trusted = True
     directory = settings.resolved_workspace / ".py" / "agents"
     directory.mkdir(parents=True)
     (directory / "critic.yaml").write_text(

@@ -94,8 +94,7 @@ def discover_agent_specs(
     """Scan configured and plugin agent directories in precedence order, deduplicating by name."""
     discovered: list[DiscoveredAgentSpec] = []
     seen: set[str] = set()
-    roots = (*settings.resolved_agent_dirs, *(d.expanduser().resolve() for d in extra_dirs))
-    for root in dict.fromkeys(roots):
+    for root in settings.agent_roots(extra_dirs):
         if not root.is_dir():
             continue
         candidates = sorted(

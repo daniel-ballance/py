@@ -114,7 +114,9 @@ async def test_remote_http_runtime_streams_code_mode_compacts_and_renders_skills
             return
         yield "Remote SSE reply."
 
-    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "remote.db")
+    settings = PySettings(
+        project_trusted=True, workspace=tmp_path, session_db=tmp_path / ".py" / "remote.db"
+    )
     local = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
     app = create_http_app(local)
 

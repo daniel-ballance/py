@@ -93,6 +93,7 @@ BUILTIN_SLASH_SPECS: tuple[SlashCommandSpec, ...] = (
         usage="/export [path]",
     ),
     SlashCommandSpec("/hotkeys", "Show keyboard shortcuts reference"),
+    SlashCommandSpec("/trust", "Manage local folder trust for future launches"),
     SlashCommandSpec("/reload", "Reload config, plugins, skills, models, and agent"),
     SlashCommandSpec("/clear", "Clear the transcript view"),
     SlashCommandSpec("/quit", "Exit Py"),

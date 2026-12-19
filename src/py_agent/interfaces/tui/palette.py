@@ -4,6 +4,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import Protocol, runtime_checkable
 
+from textual.binding import Binding, BindingType
 from textual.command import Hit, Hits, Provider
 
 from py_agent.protocol import AgentRuntime
@@ -30,6 +31,7 @@ _BUILTIN_PALETTE_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Scoped models", "Configure models for Ctrl+P cycling (/scoped-models)", "/scoped-models"),
     ("Thinking level", "Choose reasoning effort for active model (/thinking)", "/thinking"),
     ("Resume session picker", "Search, rename, delete, or resume a session (/resume)", "/resume"),
+    ("Project trust", "Manage local folder trust for future launches (/trust)", "/trust"),
     ("Reload runtime", "Hot-reload config, skills, agents, plugins, context (/reload)", "/reload"),
     ("Copy last response", "Copy the last assistant message to clipboard (/copy)", "/copy"),
     ("Export session", "Export session transcript to HTML (/export)", "/export"),
@@ -86,3 +88,20 @@ class PyCommandProvider(Provider):
         if isinstance(app, PaletteHost):
             return app
         return None
+
+
+PY_APP_BINDINGS: list[BindingType] = [
+    Binding("ctrl+c", "ctrl_c", "Quit (2x)"),
+    Binding("escape", "shortcut('cancel')", "Cancel"),
+    Binding("shift+tab", "shortcut('reasoning')", "Cycle Reasoning", priority=True),
+    Binding("ctrl+l", "shortcut('model')", "Models", priority=True),
+    Binding("ctrl+p", "shortcut('cycle_model_next')", "Next Model", priority=True),
+    Binding("alt+p", "shortcut('cycle_model_prev')", "Prev Model", priority=True),
+    Binding("ctrl+o", "shortcut('toggle_tools')", "Toggle Tools", priority=True),
+    Binding("ctrl+t", "shortcut('toggle_thinking')", "Toggle Thinking", priority=True),
+    Binding("ctrl+n", "shortcut('new_session')", "New Session"),
+    Binding("pageup", "shortcut('page_up')", "Scroll Up"),
+    Binding("pagedown", "shortcut('page_down')", "Scroll Down"),
+    Binding("ctrl+home", "shortcut('scroll_home')", "Top"),
+    Binding("ctrl+end", "shortcut('scroll_end')", "Bottom"),
+]

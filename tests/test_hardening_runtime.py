@@ -33,7 +33,7 @@ def test_py_workspace_env_var_discovers_project_config_toml(
     (workspace / ".py" / "config.toml").write_text('model = "env-ws:model"\n', encoding="utf-8")
     monkeypatch.setenv("PY_WORKSPACE", str(workspace))
 
-    settings = load_settings(global_config=tmp_path / "missing-global.toml")
+    settings = load_settings(project_trusted=True, global_config=tmp_path / "missing-global.toml")
     assert settings.resolved_workspace == workspace.resolve()
     assert settings.model == "env-ws:model"
 
@@ -82,7 +82,7 @@ def test_cli_surfaces_clean_errors_for_bad_toml_and_dead_server(
     (bad_ws / ".py").mkdir(parents=True)
     (bad_ws / ".py" / "config.toml").write_text("model = [unterminated\n", encoding="utf-8")
 
-    assert main(["--plugins", "-w", str(bad_ws)]) == 1
+    assert main(["--trust", "--plugins", "-w", str(bad_ws)]) == 1
     toml_err = capsys.readouterr().err
     assert "Error:" in toml_err
     assert "Traceback" not in toml_err

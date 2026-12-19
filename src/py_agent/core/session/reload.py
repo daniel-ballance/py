@@ -201,7 +201,9 @@ def rebuild_settings_and_plugins(
 ) -> tuple[PySettings, PluginRegistry]:
     """Reload TOML/env settings and refresh plugins via any attached bootstrap reload hook."""
     refreshed = load_settings(
-        workspace=current_settings.resolved_workspace, cli_overrides=current_settings.cli_overrides
+        workspace=current_settings.resolved_workspace,
+        project_trusted=current_settings.project_trusted,
+        cli_overrides=current_settings.cli_overrides,
     )
     if current_settings.no_plugins:
         refreshed = refreshed.model_copy(update={"no_plugins": True})

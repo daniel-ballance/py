@@ -50,7 +50,7 @@ def test_disabled_discovery_never_imports_plugins(
     (tmp_path / ".py" / "config.toml").write_text(config)
     registry = PluginRegistry()
     settings = build_settings_from_args(
-        build_parser().parse_args(["-w", str(tmp_path)]), plugins=registry
+        build_parser().parse_args(["--trust", "-w", str(tmp_path)]), plugins=registry
     )
     assert not registry.names
     assert not registry.reload(settings).names
@@ -76,7 +76,7 @@ def test_package_conventions_and_deleted_dropin(tmp_path: Path) -> None:
         "name: example\ninstructions: Review carefully.\nmetadata:\n  read_only: true"
     )
     registry = PluginRegistry()
-    args = build_parser().parse_args(["-w", str(tmp_path), "--agent", "example"])
+    args = build_parser().parse_args(["--trust", "-w", str(tmp_path), "--agent", "example"])
     settings = build_settings_from_args(args, plugins=registry)
     assert settings.active_agent == "example"
     assert not settings.shell_tools
@@ -244,7 +244,7 @@ class VersionPlugin(PyPlugin):
         command = SlashCommand("who", "Version", lambda arg: "first")
         return TuiExtension(commands=[command])
 """)
-    args = build_parser().parse_args(["-w", str(tmp_path), "-m", "custom:test"])
+    args = build_parser().parse_args(["--trust", "-w", str(tmp_path), "-m", "custom:test"])
     plugins = PluginRegistry()
     settings = build_settings_from_args(args, plugins=plugins)
     runtime = LocalRuntime(settings, model=FunctionModel(stream_function=_reply), plugins=plugins)

@@ -4,16 +4,29 @@ Py merges configuration from lowest to highest precedence:
 
 1. Built-in `PySettings` defaults
 2. Global `~/.py/config.toml` (override root via `PY_HOME`; legacy `~/.config/py/config.toml` is read if `~/.py/config.toml` does not exist)
-3. Project `<workspace>/.py/config.toml`
+3. Trusted project `<workspace>/.py/config.toml`
 4. Environment variables prefixed with `PY_` (for example `PY_MODEL`, `PY_REASONING_EFFORT`, `PY_THEME`)
 5. Explicit CLI flags (`-m/--model`, `--reasoning`, `-w/--workspace`, `--agent`)
 
 Nested `[plugins.<name>]` and `[mcp_servers.<name>]` tables merge by name. When a project specifies an MCP `url`, `command`, `args` or `env`, supply the complete connection settings together. Only `description` and `allowed_tools` carry over from that global entry.
 
+## Project trust
+
+Py chooses the workspace from `-w`, `PY_WORKSPACE`, global configuration or the current directory before reading project TOML. A project cannot change its own trust or select a different workspace. Py checks the following in order.
+
+1. `--trust` or `--no-trust` for this invocation.
+2. The nearest folder decision in `$PY_HOME/trust.json` (default `~/.py/trust.json`). Approvals and denials cover descendants.
+3. The global `default_project_trust` setting. With `"ask"`, only interactive launches with project settings, plugins, skills or YAML agents prompt. Headless, listing and server commands skip undecided projects.
+
+Use `py trust` to approve a folder, `py trust --revoke` to deny it or `py trust --forget` to inherit again. Each accepts `-w PATH`. Use `py trust --list` to inspect saved choices. The TUI's `/trust` shows the current and saved decisions. Restart manually to apply a change. Reloads and agent-requested restarts keep the original decision. With `--connect`, client trust controls local resources only. The server resolves its own trust.
+
+Declining skips project TOML (including MCP), drop-in plugins, YAML agents and both project skill roots. Harness treats project `AGENTS.md` and `CLAUDE.md` as repository data. User instructions remain authoritative. Trust does not restrict shell, file or Code Mode access.
+
 ## `config.toml` Keys
 
 | Key | Type | Default | Description |
 |---|---|---|---|
+| `default_project_trust` | `str` | `"ask"` | Global only. Choose `"ask"`, `"always"` or `"never"` for undecided folders. |
 | `model` | `str` | `"openai-codex:gpt-6.3-astra"` | Default `<provider>:<model>` spec |
 | `reasoning_effort` | `str \| bool` | `"low"` | `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, `"minimal"`, or `false` |
 | `hide_thinking` | `bool` | `false` | Collapse thinking blocks to a 1-line label by default (`Ctrl+T` / `/thinking hide\|show`) |

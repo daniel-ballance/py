@@ -19,7 +19,9 @@ def test_default_settings_resolve_workspace_and_session_db(tmp_path: Path) -> No
 def test_resolved_skill_dirs_deduplicates_and_preserves_precedence(tmp_path: Path) -> None:
     custom = tmp_path / "custom-skills"
     project_skills = tmp_path / ".py" / "skills"
-    settings = PySettings(workspace=tmp_path, skill_dirs=(custom, project_skills, custom))
+    settings = PySettings(
+        project_trusted=True, workspace=tmp_path, skill_dirs=(custom, project_skills, custom)
+    )
     dirs = settings.resolved_skill_dirs
     assert dirs[0] == custom.resolve()
     assert dirs[1] == project_skills.resolve()

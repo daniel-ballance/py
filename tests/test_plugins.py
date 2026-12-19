@@ -123,7 +123,7 @@ def test_global_py_home_to_local_py_precedence_for_config_context_skills_agents(
         encoding="utf-8",
     )
 
-    loaded = load_settings(workspace=ws)
+    loaded = load_settings(project_trusted=True, workspace=ws)
     assert loaded.model == "local:model"
     assert loaded.theme == "nord"
     assert loaded.plugins["notes"] == {"file": ".py/local.md", "tag": "from-global"}
@@ -179,7 +179,7 @@ async def test_dropin_plugins_override_hot_reload_and_bundle_skills_agents(
         encoding="utf-8",
     )
 
-    settings = load_settings(workspace=ws)
+    settings = load_settings(project_trusted=True, workspace=ws)
     registry = PluginRegistry()
     records = load_all_plugins(registry, settings, include_entry_points=False)
     greet_rec = next(rec for rec in records if rec.name == "greet")
@@ -229,7 +229,7 @@ async def test_bundled_py_skill_and_runnable_plugin_asset_examples(tmp_path: Pat
         '[plugins.hello]\ngreeting = "Howdy"\n[plugins.notes]\nfile = ".py/custom-notes.md"\n',
         encoding="utf-8",
     )
-    settings = load_settings(workspace=ws)
+    settings = load_settings(project_trusted=True, workspace=ws)
     catalog = await load_skill_catalog(settings)
     assert any(skill.name == "py" for skill in catalog.skills)
 

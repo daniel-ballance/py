@@ -4,7 +4,6 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from textual.app import App
-from textual.binding import Binding, BindingType
 from textual.containers import VerticalScroll
 
 from py_agent.config import (
@@ -14,6 +13,7 @@ from py_agent.config import (
     update_default_reasoning,
     update_scoped_models,
 )
+from py_agent.config.trust import project_resources
 from py_agent.interfaces.tui.actions import CommandCallbacks, apply_model_change
 from py_agent.interfaces.tui.chrome import cycle_reasoning_label
 from py_agent.interfaces.tui.file_index import scan_workspace_files
@@ -44,6 +44,7 @@ from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, build_slash_com
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.thinking_view import set_thinking_hidden, toggle_all_thinking
 from py_agent.interfaces.tui.tree_modal import SessionTreeModal
+from py_agent.interfaces.tui.trust import manage_trust
 from py_agent.plugins import TuiExtension
 from py_agent.protocol import (
     AgentRuntime,
@@ -51,22 +52,6 @@ from py_agent.protocol import (
     ReloadSummary,
     switch_session,
 )
-
-PY_APP_BINDINGS: list[BindingType] = [
-    Binding("ctrl+c", "ctrl_c", "Quit (2x)"),
-    Binding("escape", "shortcut('cancel')", "Cancel"),
-    Binding("shift+tab", "shortcut('reasoning')", "Cycle Reasoning", priority=True),
-    Binding("ctrl+l", "shortcut('model')", "Models", priority=True),
-    Binding("ctrl+p", "shortcut('cycle_model_next')", "Next Model", priority=True),
-    Binding("alt+p", "shortcut('cycle_model_prev')", "Prev Model", priority=True),
-    Binding("ctrl+o", "shortcut('toggle_tools')", "Toggle Tools", priority=True),
-    Binding("ctrl+t", "shortcut('toggle_thinking')", "Toggle Thinking", priority=True),
-    Binding("ctrl+n", "shortcut('new_session')", "New Session"),
-    Binding("pageup", "shortcut('page_up')", "Scroll Up"),
-    Binding("pagedown", "shortcut('page_down')", "Scroll Down"),
-    Binding("ctrl+home", "shortcut('scroll_home')", "Top"),
-    Binding("ctrl+end", "shortcut('scroll_end')", "Bottom"),
-]
 
 
 @dataclass(slots=True)
@@ -282,6 +267,11 @@ class TuiModalController:
             f"{summary.models_count} models · plugins: {', '.join(summary.plugins) or 'none'}"
         )
         self._host.refresh_status()
+        settings = self._host.settings
+        if not settings.project_trusted and project_resources(settings.resolved_workspace):
+            self._host.append_notice(
+                "Local project resources skipped. Use /trust and restart Py to enable them."
+            )
         return summary
 
     def schedule_self_reload(self, request: ReloadRequest) -> None:
@@ -342,6 +332,7 @@ class TuiModalController:
             ),
             open_session_picker=self.open_session_picker,
             copy_last_response=self.copy_last_response,
+            open_trust=lambda: manage_trust(h.app, h.settings, h.append_notice, h.append_error),
             perform_reload=self.perform_reload,
             clear_transcript=_clear,
             hydrate_thread=_hydrate,

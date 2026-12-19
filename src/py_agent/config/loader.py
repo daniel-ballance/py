@@ -10,6 +10,7 @@ from py_agent.config.paths import (
     resolve_py_home,
 )
 from py_agent.config.settings import PySettings
+from py_agent.config.trust import TrustPrompt, resolve_project_trust
 
 
 def suppress_pydantic_ai_banner() -> None:
@@ -147,23 +148,24 @@ def load_settings(
     workspace: Path | None = None,
     global_config: Path | None = None,
     cli_overrides: Mapping[str, object] | None = None,
+    project_trusted: bool | None = None,
+    trust_prompt: TrustPrompt | None = None,
 ) -> PySettings:
     """Load PySettings merging global `~/.py/config.toml`, project `.py/config.toml`, env & CLI."""
     global_path = _resolve_global_config_path(global_config)
     global_data = _read_toml_file(global_path)
     resolved_workspace = _resolve_initial_workspace(workspace, global_data)
-    project_path = resolved_workspace / ".py" / "config.toml"
-
-    merged_toml = _merge_config_layers(
-        global_data,
-        _read_toml_file(project_path),
+    trusted = resolve_project_trust(
+        resolved_workspace,
+        override=project_trusted,
+        default=global_data.get("default_project_trust", "ask"),
+        prompt=trust_prompt,
     )
-    toml_for_init = _strip_env_overridden_keys(merged_toml)
-    if "workspace" not in toml_for_init and "PY_WORKSPACE" not in os.environ:
-        toml_for_init["workspace"] = resolved_workspace
-    if cli_overrides is not None:
-        toml_for_init.update(cli_overrides)
-    if workspace is not None:
-        toml_for_init["workspace"] = resolved_workspace
-    toml_for_init["cli_overrides"] = dict(cli_overrides or {})
-    return PySettings.model_validate(toml_for_init)
+    project_path = resolved_workspace / ".py" / "config.toml"
+    project = _read_toml_file(project_path) if trusted and project_path != global_path else {}
+    merged = _strip_env_overridden_keys(_merge_config_layers(global_data, project))
+    merged.update(cli_overrides or {})
+    merged["workspace"] = resolved_workspace
+    merged["project_trusted"] = trusted
+    merged["cli_overrides"] = dict(cli_overrides or {})
+    return PySettings.model_validate(merged)

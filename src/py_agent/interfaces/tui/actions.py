@@ -61,6 +61,7 @@ class CommandCallbacks:
     set_thinking_hidden: Callable[[bool], None]
     open_session_picker: Callable[[], Awaitable[None]]
     copy_last_response: Callable[[], None]
+    open_trust: Callable[[], None]
     perform_reload: Callable[[], Awaitable[ReloadSummary | None]]
     clear_transcript: Callable[[], Awaitable[None]]
     hydrate_thread: Callable[[], Awaitable[None]]
@@ -113,8 +114,10 @@ async def _handle_model_action(cb: CommandCallbacks, query: str) -> None:
     await cb.open_model_picker(cleaned)
 
 
-def _emit_session_stats(cb: CommandCallbacks) -> None:
+async def _emit_session_stats(cb: CommandCallbacks) -> None:
     st = cb.state
+    if isinstance(cb.runtime.catalog, CachedSessionInfo):
+        await cb.runtime.catalog.refresh_session_info(st.turn_state.session_id)
     info = cb.runtime.session_info(st.turn_state.session_id)
     ctx_used = (
         round(cb.stream.context_fraction * cb.stream.context_window_tokens)
@@ -161,9 +164,7 @@ async def _handle_modal_or_utility(cb: CommandCallbacks, action: CommandAction) 
     elif action.copy_last_assistant:
         cb.copy_last_response()
     elif action.show_session_stats:
-        if isinstance(cb.runtime.catalog, CachedSessionInfo):
-            await cb.runtime.catalog.refresh_session_info(st.turn_state.session_id)
-        _emit_session_stats(cb)
+        await _emit_session_stats(cb)
     elif action.export_path is not None:
         snapshot = await cb.runtime.load_messages_snapshot(st.turn_state.session_id)
         out_path = write_session_export(
@@ -175,6 +176,8 @@ async def _handle_modal_or_utility(cb: CommandCallbacks, action: CommandAction) 
             destination=action.export_path,
         )
         cb.append_notice(f"Exported session to: {out_path}")
+    elif action.open_trust:
+        cb.open_trust()
     elif action.trigger_reload:
         await cb.perform_reload()
     else:

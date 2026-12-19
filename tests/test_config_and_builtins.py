@@ -53,6 +53,7 @@ def test_load_settings_merges_global_project_env_and_cli_in_precedence_order(
 
     monkeypatch.setenv("PY_REASONING_EFFORT", "medium")
     settings = load_settings(
+        project_trusted=True,
         workspace=workspace,
         global_config=global_cfg,
         cli_overrides={"telemetry_enabled": True},
@@ -98,7 +99,9 @@ def test_mcp_server_overrides_do_not_redirect_credentials(tmp_path: Path) -> Non
         '[mcp_servers.other]\nallowed_tools = ["help"]\n',
         encoding="utf-8",
     )
-    servers = load_settings(workspace=tmp_path, global_config=global_cfg).mcp_servers
+    servers = load_settings(
+        project_trusted=True, workspace=tmp_path, global_config=global_cfg
+    ).mcp_servers
     assert not servers["docs"].headers
     assert not servers["notes"].env
     assert servers["other"].command == "echo"

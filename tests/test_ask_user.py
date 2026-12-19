@@ -83,7 +83,9 @@ def test_print_command_skips_builtin_discovery(settings: PySettings, extra: list
     directory.mkdir()
     (directory / "config.toml").write_text('enabled_plugins = ["ask_user", "plan"]\n')
     plugins = PluginRegistry()
-    args = build_parser().parse_args(["-w", str(settings.workspace), "-p", "test", *extra])
+    args = build_parser().parse_args(
+        ["--trust", "-w", str(settings.workspace), "-p", "test", *extra]
+    )
     build_settings_from_args(args, plugins=plugins)
     assert "ask_user" not in plugins.names
     assert "plan" in plugins.names
@@ -213,6 +215,7 @@ async def test_questions_stay_with_the_parent(settings: PySettings) -> None:
         else:
             yield "done"
 
+    settings.project_trusted = True
     settings.enabled_plugins = ("subagents", "ask_user")
     folder = settings.resolved_workspace / ".py" / "agents"
     folder.mkdir(parents=True)

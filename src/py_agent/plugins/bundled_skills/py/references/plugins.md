@@ -160,7 +160,7 @@ Private files starting with `_` or `.` are ignored. Py discovers plugins from ea
 
 A drop-in package can put `skills/` and `agents/` next to its `__init__.py`. Installed packages may set `resource_root` to the directory containing those folders. The explicit directory hooks still support nonstandard layouts.
 
-Discovery runs trusted Python code. `--no-plugins` and `enabled_plugins = []` skip it entirely. Py skips disabled filenames, package names and entry-point names before importing. If the exported plugin name differs from the source name, disabling only the exported name still lets that module execute during discovery.
+Discovery runs trusted Python code. Py skips project drop-ins until the operator grants [project trust](configuration.md#project-trust). `--no-plugins` and `enabled_plugins = []` skip it entirely. Py skips disabled filenames, package names and entry-point names before importing. If the exported plugin name differs from the source name, disabling only the exported name still lets that module execute during discovery.
 Run `/reload` in the TUI (or `self_reload` from the agent) to re-import edited drop-in files live in-process.
 
 ### 2. Installable Python Packages

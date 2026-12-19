@@ -30,11 +30,10 @@ from py_agent.interfaces.tui.lifecycle import (
     scroll_transcript,
 )
 from py_agent.interfaces.tui.modals_controller import (
-    PY_APP_BINDINGS,
     ModalHost,
     TuiModalController,
 )
-from py_agent.interfaces.tui.palette import PyCommandProvider
+from py_agent.interfaces.tui.palette import PY_APP_BINDINGS, PyCommandProvider
 from py_agent.interfaces.tui.session_ops import (
     edit_text_in_external_editor,
 )

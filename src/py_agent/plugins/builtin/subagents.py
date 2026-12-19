@@ -6,7 +6,7 @@ from typing import Annotated, Literal, TypedDict, Unpack
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 lazy from pydantic_ai import Agent, ModelSettings
-lazy from pydantic_ai.capabilities import AbstractCapability, Caching, LocalWorkspace, Thinking
+lazy from pydantic_ai.capabilities import AbstractCapability, Caching, Thinking
 lazy from pydantic_ai.models import Model
 lazy from pydantic_ai_harness import FileSystem, RepoContext, Shell
 lazy from pydantic_ai_harness.sub_agents import ModelOption, SubAgent, SubAgents, TaskControl
@@ -19,6 +19,7 @@ from py_agent.plugins.contracts import (
     ToolRenderer,
     TuiExtension,
 )
+from py_agent.plugins.workspace import local_workspace
 from py_agent.protocol import PanelSpec, PanelView
 lazy from py_agent.plugins.builtin.delegation import ChildRun, DelegationSession
 lazy from py_agent.plugins.builtin.subagent_view import task_panel
@@ -132,9 +133,9 @@ def _build_subagent_capabilities(
 ) -> list[AbstractCapability[None]]:
     fs_tools = READ_ONLY_FILESYSTEM_TOOLS if discovered.read_only else settings.filesystem_tools
     caps: list[AbstractCapability[None]] = [
-        LocalWorkspace(settings.resolved_workspace),
+        local_workspace(settings),
         FileSystem(tools=fs_tools),
-        RepoContext(),
+        RepoContext(extra_sources=settings.resolved_global_context_files),
         Caching(),
     ]
     if not discovered.read_only and len(settings.shell_tools) > 0:

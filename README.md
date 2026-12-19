@@ -51,6 +51,23 @@ Run `uv run py --no-plugins` to skip built-ins, installed entry points and drop-
 - The baseline includes loop detection, stale-file reporting, cross-model history labels and a wrap-up reminder for usage limits. `/session` separates model tools, Code Mode tools, native tools and deferred capabilities.
 - By default, above 70% estimated context use, Py tries clearing older tool results. Above 85%, Py tries provider-native compaction, a portable summary and a sliding window in order. `/compact [focus]` runs that strategy on the idle conversation with the selected model. Compaction runs inline. Py retains the source of native summaries in the session database so a different provider can resume a fork.
 
+## Project trust
+
+Py asks before loading a folder's `.py/config.toml`, Python plugins, YAML agents or skills in `.py/skills` and `.agents/skills`. A project can configure MCP servers and run Python on startup. Choose the folder, its parent and descendants, or just this session. You can also decline for this folder or just this session. Pressing Escape skips project resources for this session.
+
+Without trust, Py keeps global settings, installed plugins, built-ins and user resources. Harness treats project `AGENTS.md` and `CLAUDE.md` as repository data. Those files and Py's session state alone never trigger a prompt. Trust controls startup resources. **Shell and file tools still run with your permissions.**
+
+| Command | Effect |
+| --- | --- |
+| `py --trust` or `py --no-trust` | Override the local decision for this invocation, including reloads. |
+| `py trust` | Save approval for the current folder and descendants. Use `-w PATH` to choose a folder. |
+| `py trust --revoke` | Save a denial, even under a trusted parent. |
+| `py trust --forget` | Remove this folder's decision and inherit again. |
+| `py trust --list` | Show saved decisions. |
+| `/trust` | Inspect local trust and update future launches. Restart Py to apply changes. |
+
+The nearest saved folder in `~/.py/trust.json` wins after command-line overrides. Set `default_project_trust = "ask"` (default), `"always"` or `"never"` in the global `~/.py/config.toml` for folders with no decision. `PY_HOME` relocates both files. Print, JSON, listing and server modes never ask and skip undecided projects under `"ask"`. With `--connect`, the client and server each use their own local decision. Configure runtime trust on the server.
+
 ## Plugins
 
 The default built-ins are `git`, `skills`, `chatgpt`, `claude`, `google-ai` and `x`. The model picker labels the Codex subscription `chatgpt`. Both `chatgpt:` and `openai-codex:` select it. `openai:` uses the API. Pydantic AI can still resolve its own provider IDs when plugins are off.
@@ -61,7 +78,7 @@ uv run py plugins enable plan
 uv run py plugins enable web
 ```
 
-An explicit `enabled_plugins` list replaces the defaults. Existing configurations that set it to `["git"]` should add the plugins they want to keep. An empty list skips all discovery. With discovery on, installed and drop-in plugins load automatically unless disabled.
+An explicit `enabled_plugins` list replaces the defaults. Existing configurations that set it to `["git"]` should add the plugins they want to keep. An empty list skips all discovery. With discovery on, installed and global plugins load automatically unless disabled. Project drop-ins require folder trust.
 
 | Opt-in built-in | Behavior |
 | --- | --- |

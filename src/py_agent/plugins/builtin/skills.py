@@ -21,10 +21,6 @@ class SkillsPlugin(PyPlugin):
         return build_skills_capability(ctx.settings, extra_dirs=ctx.skill_dirs)
 
 
-def _merge_dirs(base: Sequence[Path], extra: Sequence[Path]) -> tuple[Path, ...]:
-    return tuple(dict.fromkeys(p.expanduser().resolve() for p in (*base, *extra)))
-
-
 def build_skills_capability(
     settings: PySettings,
     *,
@@ -32,7 +28,7 @@ def build_skills_capability(
 ) -> Skills:
     """Create the configured Harness Skills capability for Py's skill directories."""
     return Skills(
-        directories=_merge_dirs(settings.resolved_skill_dirs, extra_dirs),
+        directories=settings.skill_roots(extra_dirs),
         missing_directories="skip",
         duplicate_names="keep_first",
     )
@@ -57,7 +53,7 @@ def discover_skill_names(
     """Scan configured skill directories and return deduplicated skill names."""
     names: list[str] = []
     seen: set[str] = set()
-    for root in _merge_dirs(settings.resolved_skill_dirs, extra_dirs):
+    for root in settings.skill_roots(extra_dirs):
         if not root.is_dir():
             continue
         for entry in sorted(root.iterdir()):

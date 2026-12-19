@@ -15,18 +15,15 @@ lazy from pydantic_ai.exceptions import UserError
 
 lazy from py_agent.bootstrap.commands import (
     dispatch_subcommand,
-    print_local_agents,
-    print_local_sessions,
-    print_local_skills,
-    print_plugins,
-    print_provider_statuses,
     print_sessions,
     print_skills,
     resolve_session_target,
     run_headless_command,
     run_interactive_tui,
+    try_local_readonly_command,
 )
 lazy from py_agent.bootstrap.plugins import load_all_plugins
+lazy from py_agent.bootstrap.trust import add_trust_options, ask_local_trust, interactive_startup
 lazy from py_agent.config import PySettings, load_settings
 lazy from py_agent.core.agent import (
     apply_agent_spec_to_settings,
@@ -141,11 +138,13 @@ def build_parser() -> argparse.ArgumentParser:
     """Create the argument parser for the `py` CLI."""
     parser = argparse.ArgumentParser(
         prog="py",
+        epilog="Manage saved folder decisions with py trust [--list | --revoke | --forget].",
         description="Py: Textual TUI-based, AG-UI-powered Pydantic AI coding agent.",
     )
     _add_execution_options(parser)
     _add_session_options(parser)
     _add_network_options(parser)
+    add_trust_options(parser)
     parser.add_argument(
         "-m",
         "--model",
@@ -174,7 +173,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def build_settings_from_args(
-    args: argparse.Namespace, *, plugins: PluginRegistry | None = None
+    args: argparse.Namespace,
+    *,
+    plugins: PluginRegistry | None = None,
+    current: PySettings | None = None,
 ) -> PySettings:
     """Merge CLI flags onto layered TOML and PySettings environment defaults."""
     updates: dict[str, object] = {}
@@ -187,7 +189,12 @@ def build_settings_from_args(
         updates["no_plugins"] = True
     if args.telemetry:
         updates["telemetry_enabled"] = True
-    settings = load_settings(workspace=args.workspace, cli_overrides=updates)
+    settings = load_settings(
+        workspace=current.resolved_workspace if current else args.workspace,
+        project_trusted=current.project_trusted if current else args.project_trusted,
+        trust_prompt=ask_local_trust if current is None and interactive_startup(args) else None,
+        cli_overrides=updates,
+    )
     if args.prompt is not None:
         disabled = (*settings.disabled_plugins, "ask_user")
         settings = settings.model_copy(update={"disabled_plugins": disabled})
@@ -236,24 +243,6 @@ def _validate_args(args: argparse.Namespace) -> str | None:
     return None
 
 
-def _try_local_readonly_command(
-    args: argparse.Namespace,
-    settings: PySettings,
-    plugins: PluginRegistry,
-) -> int | None:
-    if args.plugins:
-        return print_plugins(plugins)
-    if args.providers:
-        return print_provider_statuses(settings, plugins)
-    if args.agents:
-        return print_local_agents(settings, plugins)
-    if args.connect_url is None and args.sessions:
-        return asyncio.run(print_local_sessions(settings))
-    if args.connect_url is None and args.skills:
-        return asyncio.run(print_local_skills(settings, plugins))
-    return None
-
-
 def _dispatch_runtime_command(
     args: argparse.Namespace,
     runtime: AgentRuntime,
@@ -288,7 +277,7 @@ def _execute_cli(args: argparse.Namespace) -> int:
     settings = build_settings_from_args(args, plugins=plugins)
     configure_telemetry(settings)
 
-    readonly_rc = _try_local_readonly_command(args, settings, plugins)
+    readonly_rc = try_local_readonly_command(args, settings, plugins)
     if readonly_rc is not None:
         return readonly_rc
 
@@ -300,7 +289,7 @@ def _execute_cli(args: argparse.Namespace) -> int:
 
     def reload_client() -> None:
         registry = PluginRegistry()
-        refreshed = build_settings_from_args(args, plugins=registry)
+        refreshed = build_settings_from_args(args, plugins=registry, current=settings)
         plugins.adopt(registry, refreshed)
 
     runtime: AgentRuntime = (
@@ -311,7 +300,7 @@ def _execute_cli(args: argparse.Namespace) -> int:
     return _dispatch_runtime_command(args, runtime, settings, plugins)
 
 
-_CLI_SUBCOMMANDS: frozenset[str] = frozenset({"plugins", "providers", "login"})
+_CLI_SUBCOMMANDS: frozenset[str] = frozenset({"plugins", "providers", "login", "trust"})
 
 
 def main(argv: Sequence[str] | None = None) -> int:

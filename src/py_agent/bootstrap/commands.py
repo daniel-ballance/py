@@ -8,6 +8,7 @@ from pathlib import Path
 
 from py_agent.bootstrap.plugins import load_all_plugins
 from py_agent.bootstrap.provider_commands import print_provider_statuses, run_login_subcommand
+from py_agent.bootstrap.trust import run_trust_subcommand
 from py_agent.config import (
     PySettings,
     load_settings,
@@ -23,6 +24,24 @@ from py_agent.plugins import (
 )
 from py_agent.protocol import AgentRuntime, RunRequest, SessionSummary
 lazy from py_agent.interfaces.tui import PyApp, decode_restart_handoff
+
+
+def try_local_readonly_command(
+    args: argparse.Namespace,
+    settings: PySettings,
+    plugins: PluginRegistry,
+) -> int | None:
+    if args.plugins:
+        return print_plugins(plugins)
+    if args.providers:
+        return print_provider_statuses(settings, plugins)
+    if args.agents:
+        return print_local_agents(settings, plugins)
+    if args.connect_url is None and args.sessions:
+        return asyncio.run(print_local_sessions(settings))
+    if args.connect_url is None and args.skills:
+        return asyncio.run(print_local_skills(settings, plugins))
+    return None
 
 
 def print_session_rows(sessions: Sequence[SessionSummary]) -> int:
@@ -232,10 +251,12 @@ def run_plugins_subcommand(sub_argv: Sequence[str]) -> int:
 
 
 def dispatch_subcommand(raw_argv: Sequence[str]) -> int | None:
-    """Dispatch `py plugins`, `py providers`, or `py login` subcommands if matched."""
+    """Dispatch plugin, provider and trust management commands."""
     if len(raw_argv) == 0:
         return None
     head = raw_argv[0]
+    if head == "trust":
+        return run_trust_subcommand(raw_argv[1:])
     if head == "plugins":
         return run_plugins_subcommand(raw_argv[1:])
     if head == "providers":
@@ -316,7 +337,7 @@ def run_interactive_tui(
             restart[1],
             workspace=settings.resolved_workspace,
             connect_url=args.connect_url,
-            flags=_restart_flags(args),
+            flags=[*_restart_flags(args), "--trust" if settings.project_trusted else "--no-trust"],
         )
     if isinstance(resumed_id, str) and len(resumed_id) > 0:
         print(f"\n{format_resume_hint(resumed_id, connect_url=args.connect_url)}")

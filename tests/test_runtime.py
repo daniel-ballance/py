@@ -130,6 +130,7 @@ async def test_local_runtime_discovers_and_renders_workspace_skills(tmp_path: Pa
         yield ",".join(tool_names)
 
     settings = PySettings(
+        project_trusted=True,
         workspace=tmp_path,
         session_db=tmp_path / ".py" / "sessions.db",
     )

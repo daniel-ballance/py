@@ -238,6 +238,7 @@ HELP_BUILTIN_LINES: tuple[str, ...] = (
     "  /tree                     Open the interactive session branch tree",
     "  /copy                     Copy the last assistant response to clipboard",
     "  /export [path]            Export session transcript to HTML or Markdown",
+    "  /trust                    Manage local folder trust for future launches",
     "  /reload                   Reload config, skills, agents, plugins, and context",
     "  /queue [clear]            Inspect or clear queued follow-up prompts",
     "  /compact [focus]          Compact conversation history",

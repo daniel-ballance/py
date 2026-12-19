@@ -6,7 +6,6 @@ from pydantic_ai import Agent, RunContext
 from pydantic_ai.capabilities import (
     AbstractCapability,
     Caching,
-    LocalWorkspace,
     Thinking,
     WrapperCapability,
 )
@@ -46,6 +45,7 @@ from py_agent.plugins.builtin.background_compaction import BackgroundCompaction
 from py_agent.plugins.contracts import AgentServices, ReloadHandler
 from py_agent.plugins.session import SessionExtension
 from py_agent.plugins.specs import READ_ONLY_FILESYSTEM_TOOLS, resolve_agent_spec
+from py_agent.plugins.workspace import local_workspace
 
 
 async def _mark_fold_into_code_mode(
@@ -162,7 +162,12 @@ def build_capabilities(
     host = active.configure(settings, registry, selected_model)
     observer = active.tools
     capabilities: list[AbstractCapability[None]] = [
-        LocalWorkspace(settings.resolved_workspace),
+        local_workspace(
+            settings,
+            skill_dirs=settings.skill_roots(registry.skill_dirs)
+            if "skills" in registry.names
+            else (),
+        ),
         FileSystem(tools=settings.filesystem_tools),
         RepoContext(extra_sources=settings.resolved_global_context_files),
         _code_mode(settings, registry, observer),

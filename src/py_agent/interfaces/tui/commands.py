@@ -43,6 +43,7 @@ class CommandAction:
     show_session_stats: bool = False
     copy_last_assistant: bool = False
     export_path: str | None = None
+    open_trust: bool = False
     trigger_reload: bool = False
     clear_transcript: bool = False
     should_quit: bool = False
@@ -169,6 +170,7 @@ class SlashCommandRouter:
             "scoped-model": CommandAction(open_scoped_models=True),
             "session": CommandAction(show_session_stats=True),
             "copy": CommandAction(copy_last_assistant=True),
+            "trust": CommandAction(open_trust=True),
             "reload": CommandAction(trigger_reload=True),
             "clear": CommandAction(clear_transcript=True),
             "quit": CommandAction(should_quit=True),

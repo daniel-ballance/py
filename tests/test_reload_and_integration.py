@@ -54,7 +54,9 @@ def test_config_writers_and_model_catalog_matching(
     update_scoped_models(cfg_path, ["claude:*", "openai-codex:gpt-6.3-astra"])
     update_theme(cfg_path, "nord")
 
-    loaded = load_settings(workspace=tmp_path, global_config=tmp_path / "missing.toml")
+    loaded = load_settings(
+        project_trusted=True, workspace=tmp_path, global_config=tmp_path / "missing.toml"
+    )
     assert loaded.model == "claude:claude-sonnet-5-5"
     assert loaded.reasoning_effort == "high"
     assert loaded.scoped_models == ("claude:*", "openai-codex:gpt-6.3-astra")

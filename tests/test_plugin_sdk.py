@@ -216,6 +216,7 @@ def test_cli_plugins_list_enable_disable_preserves_toml(
         encoding="utf-8",
     )
 
+    assert cli_main(["trust", "-w", str(ws)]) == 0
     rc_list = cli_main(["plugins", "list", "--workspace", str(ws)])
     assert rc_list == 0
     out_list = capsys.readouterr().out

@@ -70,6 +70,7 @@ def test_yaml_agent_discovery_precedence_and_errors(tmp_path: Path) -> None:
     )
 
     settings = PySettings(
+        project_trusted=True,
         workspace=project_ws,
         agent_dirs=(project_ws / ".py" / "agents", global_dir),
     )
@@ -119,7 +120,7 @@ def test_cli_agents_flag_readonly_and_unknown_agent_error(
         instructions: Audit security boundaries.
         """,
     )
-    code_list = cli_main(["--workspace", str(clean_ws), "--agents"])
+    code_list = cli_main(["--trust", "--workspace", str(clean_ws), "--agents"])
     assert code_list == 0
     assert "auditor\tSecurity auditor" in capsys.readouterr().out
 
@@ -177,6 +178,7 @@ async def test_subagents_delegation_end_to_end_and_tui_card(
         yield "Reviewer verdict: LGTM"
 
     settings = PySettings(
+        project_trusted=True,
         workspace=tmp_path,
         session_db=tmp_path / ".py" / "subagents.db",
         enabled_plugins=("subagents", "skills"),

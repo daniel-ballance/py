@@ -9,6 +9,8 @@ Py is a Python 3.15 + Pydantic AI + Pydantic AI Harness + AG-UI 1.0 + Textual TU
 It mirrors Pi's layered `~/.py/` (global) -> `.py/` (project) convention so customizations work
 globally across repos or locally per workspace, with project files taking precedence.
 
+Project settings, plugins, skills, YAML agents and MCP servers require [project trust](references/configuration.md#project-trust). The operator manages it with `/trust` or `py trust`. Reloads keep the startup decision. If project resources are skipped, explain how the operator can review the folder and restart Py.
+
 ## Directory Hierarchy (`~/.py/` -> `.py/`)
 
 | Path | Scope | Purpose |
@@ -17,7 +19,7 @@ globally across repos or locally per workspace, with project files taking preced
 | `~/.py/plugins/*.py` -> `.py/plugins/*.py` | Global -> Project | Drop-in `PyPlugin` extensions (hot-reloaded on `/reload`) |
 | `~/.py/skills/<name>/SKILL.md` -> `.py/skills/` & `.agents/skills/` | Global -> Project | Deferred Agent Skills (`load_capability` & `/skill:<name>`) |
 | `~/.py/agents/*.yaml` -> `.py/agents/*.yaml` | Global -> Project | Declarative YAML specialist agents & deferred `SubAgents` |
-| `~/.py/AGENTS.md` -> `AGENTS.md` | Global -> Project | Auto-injected workspace instructions via `RepoContext` |
+| `~/.py/AGENTS.md` -> `AGENTS.md` | Global -> Project | Global and trusted workspace instructions via `RepoContext` |
 | `~/.py/auth/` | Global | Owner-only (`0600`) subscription credential fallback |
 | `.py/sessions.db` | Project | SQLite `StepPersistence` conversation & branch history |
 
