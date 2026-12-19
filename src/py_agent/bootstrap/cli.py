@@ -188,6 +188,9 @@ def build_settings_from_args(
     if args.telemetry:
         updates["telemetry_enabled"] = True
     settings = load_settings(workspace=args.workspace, cli_overrides=updates)
+    if args.prompt is not None:
+        disabled = (*settings.disabled_plugins, "ask_user")
+        settings = settings.model_copy(update={"disabled_plugins": disabled})
     if plugins is not None:
         load_all_plugins(plugins, settings)
     agent_name = getattr(args, "agent_name", None)

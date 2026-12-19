@@ -36,7 +36,7 @@ Nested `[mcp_servers.<name>]` and `[plugins.<name>]` tables deep-merge across gl
 
 ## Opt-in built-ins
 
-Add `plan` for the conversation's to-do panel, `subagents` for [managed delegation](agents-and-skills.md#how-delegation-works), `mcp` for configured servers and `self_reload` for agent-requested interactive reloads. Existing explicit lists must include each desired built-in.
+Add `ask_user` for structured questions during interactive TUI turns. Headless requests never load this capability. Add `plan` for the conversation's to-do panel, `subagents` for [managed delegation](agents-and-skills.md#how-delegation-works), `mcp` for configured servers and `self_reload` for agent-requested interactive reloads. Existing explicit lists must include each desired built-in.
 
 `repair_tool_arguments` repairs invalid JSON at the tool boundary. It leaves the Python inside `run_code` alone. `eager` executes complete statements while the model streams them. This can perform irreversible actions even if generation is interrupted.
 

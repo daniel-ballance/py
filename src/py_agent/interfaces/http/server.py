@@ -1,10 +1,10 @@
 """Starlette HTTP/SSE server exposing any AgentRuntime over AG-UI 1.0."""
 
 import json
-from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 
-from ag_ui.core import BaseEvent, ContentPart, RunAgentInput, TextPart, UserMessage
+from ag_ui.core import ContentPart, RunAgentInput, TextPart, UserMessage
 from ag_ui.encoder import EventEncoder
 from pydantic import BaseModel, ValidationError
 from starlette.applications import Starlette
@@ -12,13 +12,16 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from py_agent.interfaces.http.events import encode_events
 from py_agent.protocol import (
     AgentRuntime,
     ConcurrentRunError,
     JsonValue,
+    QuestionReply,
     ReasoningLevel,
     RunRequest,
     SessionPanels,
+    SessionQuestions,
     parse_reasoning_level,
 )
 
@@ -69,7 +72,9 @@ def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
 
     model_override: str | None = None
     reasoning_effort: ReasoningLevel | None = None
+    interactive = False
     if isinstance(run_input.forwarded_props, dict):
+        interactive = run_input.forwarded_props.get("interactive") is True
         raw_override = run_input.forwarded_props.get("modelOverride")
         if isinstance(raw_override, str) and len(raw_override.strip()) > 0:
             model_override = raw_override
@@ -80,6 +85,7 @@ def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
         thread_id=run_input.thread_id.strip(),
         run_id=run_input.run_id,
         prompt=prompt,
+        interactive=interactive,
         model_override=model_override,
         reasoning_effort=reasoning_effort,
         state=state,
@@ -121,25 +127,16 @@ def _build_agent_routes(runtime: AgentRuntime) -> list[Route]:
             return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
 
         stream = runtime.run_stream(run_req)
-        first_event: BaseEvent | None = None
         try:
-            first_event = await anext(stream)
-        except StopAsyncIteration:
-            first_event = None
+            first_event = await anext(stream, None)
         except ConcurrentRunError as exc:
             return JSONResponse({"error": str(exc)}, status_code=HTTP_CONFLICT)
 
         accept_header = request.headers.get("accept") or "text/event-stream"
         encoder = EventEncoder(accept=accept_header)
 
-        async def event_generator() -> AsyncIterator[str]:
-            if first_event is not None:
-                yield encoder.encode(first_event)
-            async for event in stream:
-                yield encoder.encode(event)
-
         return StreamingResponse(
-            event_generator(),
+            encode_events(stream, first_event, encoder),
             media_type=encoder.get_content_type(),
             headers={"Cache-Control": "no-cache"},
         )
@@ -240,7 +237,20 @@ def _build_session_routes(runtime: AgentRuntime) -> list[Route]:
     ]
 
 
-def _build_panel_routes(runtime: AgentRuntime) -> list[Route]:
+def _build_interaction_routes(runtime: AgentRuntime) -> list[Route]:
+    async def answer_question(request: Request) -> JSONResponse:
+        catalog = runtime.catalog
+        if not isinstance(catalog, SessionQuestions):
+            return JSONResponse({"error": "No questions available."}, status_code=HTTP_NOT_FOUND)
+        try:
+            reply = QuestionReply.model_validate_json(await request.body())
+            await catalog.answer_question(request.path_params["thread_id"], reply)
+        except LookupError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_NOT_FOUND)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
+        return JSONResponse({"ok": True})
+
     async def session_panel(request: Request) -> JSONResponse:
         catalog = runtime.catalog
         if not isinstance(catalog, SessionPanels):
@@ -258,7 +268,10 @@ def _build_panel_routes(runtime: AgentRuntime) -> list[Route]:
             return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
         return JSONResponse(view.model_dump(mode="json"))
 
-    return [Route("/sessions/{thread_id}/panels/{plugin}", session_panel, methods=["POST"])]
+    return [
+        Route("/sessions/{thread_id}/panels/{plugin}", session_panel, methods=["POST"]),
+        Route("/sessions/{thread_id}/answers", answer_question, methods=["POST"]),
+    ]
 
 
 def _build_session_mutation_routes(runtime: AgentRuntime) -> list[Route]:
@@ -325,7 +338,7 @@ def create_http_app(runtime: AgentRuntime) -> Starlette:
         *_build_model_routes(runtime),
         *_build_session_routes(runtime),
         *_build_session_mutation_routes(runtime),
-        *_build_panel_routes(runtime),
+        *_build_interaction_routes(runtime),
         *_build_skill_routes(runtime),
     ]
     return Starlette(routes=routes, lifespan=lifespan)

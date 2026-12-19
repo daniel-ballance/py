@@ -10,6 +10,7 @@ from py_agent.plugins.builtin.plan import PlanPlugin
 from py_agent.plugins.builtin.skills import SkillsPlugin
 from py_agent.plugins.builtin.subagents import SubagentsPlugin
 from py_agent.plugins.builtin.tools import (
+    AskUserPlugin,
     EagerPlugin,
     McpPlugin,
     RepairToolArgumentsPlugin,
@@ -45,6 +46,7 @@ BUILTIN_PLUGIN_FACTORIES: dict[str, Callable[[], PyPlugin]] = {
     "google-ai": partial(SubscriptionPlugin, "google-ai"),
     "git": GitPlugin,
     "plan": PlanPlugin,
+    "ask_user": AskUserPlugin,
     "skills": SkillsPlugin,
     "eager": EagerPlugin,
     "background_compaction": _background_compaction,

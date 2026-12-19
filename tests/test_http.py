@@ -2,7 +2,9 @@
 
 import asyncio
 import socket
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing, asynccontextmanager
+from io import StringIO
 from pathlib import Path
 
 import httpx2
@@ -10,18 +12,22 @@ import pytest
 import uvicorn
 from ag_ui.core import (
     ActivitySnapshotEvent,
+    CustomEvent,
     RunFinishedEvent,
     RunStartedEvent,
     TextMessageContentEvent,
     ToolCallResultEvent,
     ToolMessage,
 )
+from ag_ui.encoder import EventEncoder
 from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from py_agent.config import PySettings
 from py_agent.core.session import COMPACTED_TOOL_PLACEHOLDER, LocalRuntime
+from py_agent.interfaces.cli import run_headless_stream
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
+from py_agent.interfaces.http import events as http_events
 from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
@@ -30,7 +36,13 @@ from py_agent.interfaces.tui.widgets import (
     ToolCallCard,
     UserMessageCard,
 )
-from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, ACTIVITY_CONTEXT_USAGE, RunRequest
+from py_agent.protocol import (
+    ACTIVITY_CODE_MODE_TOOL,
+    ACTIVITY_CONTEXT_USAGE,
+    EVENT_QUESTION,
+    QuestionReply,
+    RunRequest,
+)
 
 
 def _free_tcp_port() -> int:
@@ -214,6 +226,23 @@ class _NotifyingServer(uvicorn.Server):
         self.ready.set()
 
 
+@asynccontextmanager
+async def _tcp_runtime(local: LocalRuntime) -> AsyncGenerator[RemoteHttpRuntime]:
+    http_app = create_http_app(local)
+    port = _free_tcp_port()
+    config = uvicorn.Config(http_app, host="127.0.0.1", port=port, log_level="error")
+    server = _NotifyingServer(config)
+    serve_task = asyncio.create_task(server.serve())
+    try:
+        async with asyncio.timeout(5.0):
+            await server.ready.wait()
+        async with RemoteHttpRuntime(f"http://127.0.0.1:{port}") as remote:
+            yield remote
+    finally:
+        server.should_exit = True
+        await serve_task
+
+
 @pytest.mark.integration
 async def test_http_server_and_remote_runtime_over_real_tcp(tmp_path: Path) -> None:
     async def stream_fn(
@@ -224,21 +253,74 @@ async def test_http_server_and_remote_runtime_over_real_tcp(tmp_path: Path) -> N
 
     settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "tcp.db")
     local = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
-    http_app = create_http_app(local)
-    port = _free_tcp_port()
-    config = uvicorn.Config(http_app, host="127.0.0.1", port=port, log_level="error")
-    server = _NotifyingServer(config)
-    serve_task = asyncio.create_task(server.serve())
-    try:
-        async with asyncio.timeout(5.0):
-            await server.ready.wait()
-        async with RemoteHttpRuntime(f"http://127.0.0.1:{port}") as remote:
-            thread_id = await remote.new_session()
-            events = [
-                ev async for ev in remote.run_stream(RunRequest(thread_id=thread_id, prompt="ping"))
-            ]
-            text = "".join(ev.delta for ev in events if isinstance(ev, TextMessageContentEvent))
-            assert text == "TCP SSE OK"
-    finally:
-        server.should_exit = True
-        await serve_task
+    async with _tcp_runtime(local) as remote:
+        thread_id = await remote.new_session()
+        events = [
+            ev async for ev in remote.run_stream(RunRequest(thread_id=thread_id, prompt="ping"))
+        ]
+        text = "".join(ev.delta for ev in events if isinstance(ev, TextMessageContentEvent))
+        assert text == "TCP SSE OK"
+
+
+@pytest.mark.integration
+async def test_interactive_and_headless_clients_share_server(tmp_path: Path) -> None:
+    results: list[str] = []
+
+    async def stream_fn(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        tools = {tool.name for tool in info.function_tools}
+        if "ask_user_question" not in tools:
+            yield "headless"
+        elif len(messages) == 1:
+            args = (
+                '{"questions":[{"header":"Format","question":"Which?",'
+                '"options":[{"label":"CSV"},{"label":"PDF"}]}]}'
+            )
+            yield {0: DeltaToolCall(name="ask_user_question", json_args=args)}
+        else:
+            results.append(str(messages[-1]))
+            yield "done"
+
+    settings = PySettings(workspace=tmp_path, enabled_plugins=("ask_user",))
+    local = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
+    async with _tcp_runtime(local) as remote, asyncio.timeout(6):
+        req = RunRequest(thread_id="ui", prompt="ask", interactive=True)
+        async for event in remote.run_stream(req):
+            if isinstance(event, CustomEvent) and event.name == EVENT_QUESTION:
+                reply = QuestionReply(id=event.value["id"], answers={"Format": "JSON"})
+                with pytest.raises(LookupError):
+                    await remote.catalog.answer_question("wrong", reply)
+                with pytest.raises(ValueError, match="answer"):
+                    await remote.catalog.answer_question(
+                        "ui", QuestionReply(id=reply.id, answers={"Format": ["other"]})
+                    )
+                output = StringIO()
+                other = req.model_copy(update={"thread_id": "batch"})
+                assert await run_headless_stream(remote, other, stdout=output) == 0
+                assert output.getvalue().strip() == "headless"
+                await remote.catalog.answer_question("ui", reply)
+        assert len(results) == 1
+        assert "JSON" in results[0]
+        assert "ask_user_question" not in remote.session_info("batch").tool_names
+
+
+async def test_question_wait_keeps_sse_open_and_closes_on_disconnect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(http_events, "KEEPALIVE_SECONDS", 0.01)
+    closed = asyncio.Event()
+
+    async def stalled() -> AsyncIterator[CustomEvent]:
+        try:
+            await asyncio.Event().wait()
+            yield CustomEvent(name="unreachable", value={})
+        finally:
+            closed.set()
+
+    event = CustomEvent(name=EVENT_QUESTION, value={"id": "pending"})
+    stream = http_events.encode_events(stalled(), event, EventEncoder())
+    async with asyncio.timeout(2), aclosing(stream):
+        assert "py.question" in await anext(stream)
+        assert (await anext(stream)).startswith(":")
+    assert closed.is_set()

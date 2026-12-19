@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
     from pydantic_ai.capabilities import AbstractCapability
     from pydantic_ai.models import Model
+    from pydantic_ai_harness.ask_user import Answerer
 
     from py_agent.plugins.session import SessionExtension
 
@@ -180,6 +181,11 @@ class PyPlugin:
     def agent_capability(self, ctx: PluginContext) -> CoreCapability | None:
         """Return an optional Pydantic AI `AbstractCapability` to attach to the agent."""
         _ = ctx
+        return None
+
+    def interactive_capability(self, ctx: PluginContext, ask: Answerer) -> CoreCapability | None:
+        """Contribute a native capability only to a turn with an interactive client."""
+        _ = ctx, ask
         return None
 
     def agent_capabilities(self, ctx: PluginContext) -> Sequence[CoreCapability]:

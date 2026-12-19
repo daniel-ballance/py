@@ -19,6 +19,7 @@ from pydantic import TypeAdapter
 from py_agent.interfaces.http.catalog import (
     HTTP_BAD_REQUEST,
     HTTP_CONFLICT,
+    HTTP_NOT_FOUND,
     RemoteRuntimeCatalog,
     error_detail,
     quote_segment,
@@ -37,7 +38,6 @@ EVENT_ADAPTER: TypeAdapter[Event] = TypeAdapter(Event)
 SESSION_LIST_ADAPTER: TypeAdapter[list[SessionSummary]] = TypeAdapter(list[SessionSummary])
 SKILL_LIST_ADAPTER: TypeAdapter[list[SkillSummary]] = TypeAdapter(list[SkillSummary])
 DEFAULT_HTTP_TIMEOUT_SECONDS = 120.0
-HTTP_NOT_FOUND = 404
 
 
 class RemoteHttpRuntime:
@@ -125,7 +125,7 @@ class RemoteHttpRuntime:
         """POST an AG-UI 1.0 RunAgentInput and stream parsed BaseEvent instances over SSE."""
         client = self._require_client()
         run_id = request.run_id if request.run_id is not None else f"run-{uuid4().hex[:12]}"
-        forwarded: dict[str, str] = {}
+        forwarded: dict[str, str | bool] = {"interactive": request.interactive}
         if request.model_override is not None:
             forwarded["modelOverride"] = request.model_override
         if request.reasoning_effort is not None:

@@ -16,12 +16,14 @@ from py_agent.core.agent import (
     supported_reasoning_levels,
 )
 from py_agent.core.agent.builder import AgentBindings
+from py_agent.core.session.questions import InteractiveTurn
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import (
     EVENT_RELOAD_REQUESTED,
     ConcurrentRunError,
     ModelCatalogEntry,
     PanelView,
+    QuestionReply,
     ReloadRequest,
     ReloadSummary,
     SessionInfo,
@@ -42,12 +44,28 @@ class LocalRuntimeCatalog:
         delete_fn: Callable[[str], Awaitable[bool]],
         reload_fn: Callable[[], Awaitable[ReloadSummary]],
     ) -> None:
+        self._interactive: dict[str, InteractiveTurn] = {}
         self._is_busy = is_busy
         self._get_bindings = get_bindings
         self._rename_fn = rename_fn
         self._delete_fn = delete_fn
         self._reload_fn = reload_fn
         self._force_next_refresh = False
+
+    def start_interaction(self, thread_id: str) -> InteractiveTurn:
+        turn = InteractiveTurn()
+        self._interactive[thread_id] = turn
+        return turn
+
+    def end_interaction(self, thread_id: str) -> None:
+        if (turn := self._interactive.pop(thread_id, None)) is not None:
+            turn.cancel()
+
+    async def answer_question(self, thread_id: str, reply: QuestionReply) -> None:
+        if (turn := self._interactive.get(thread_id)) is None:
+            msg = "No interactive turn is active in this conversation."
+            raise LookupError(msg)
+        turn.answer(reply)
 
     async def session_panel(self, plugin: str, thread_id: str, argument: str = "") -> PanelView:
         if not thread_id.strip():

@@ -10,6 +10,7 @@ from py_agent.protocol import (
     ConcurrentRunError,
     ModelCatalogEntry,
     PanelView,
+    QuestionReply,
     ReloadSummary,
     SessionInfo,
     SessionSummary,
@@ -19,6 +20,7 @@ MODEL_LIST_ADAPTER: TypeAdapter[list[ModelCatalogEntry]] = TypeAdapter(list[Mode
 
 
 HTTP_BAD_REQUEST = 400
+HTTP_NOT_FOUND = 404
 
 HTTP_CONFLICT = 409
 
@@ -60,6 +62,18 @@ class RemoteRuntimeCatalog:
             self.thread_info[thread_id] = SessionInfo.model_validate(info.json())
         except httpx2.HTTPError, ValueError:
             return
+
+    async def answer_question(self, thread_id: str, reply: QuestionReply) -> None:
+        path = f"/sessions/{quote_segment(thread_id)}/answers"
+        try:
+            resp = await self._require_client().post(path, json=reply.model_dump(mode="json"))
+        except httpx2.HTTPError as exc:
+            msg = f"Could not send the answer: {exc}"
+            raise RuntimeError(msg) from exc
+        if resp.status_code == HTTP_NOT_FOUND:
+            raise LookupError(error_detail(resp, "Question no longer active."))
+        if resp.status_code >= HTTP_BAD_REQUEST:
+            raise ValueError(error_detail(resp, "Invalid answer."))
 
     async def session_panel(self, plugin: str, thread_id: str, argument: str = "") -> PanelView:
         path = f"/sessions/{quote_segment(thread_id)}/panels/{quote_segment(plugin)}"

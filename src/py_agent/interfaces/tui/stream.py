@@ -24,6 +24,7 @@ from ag_ui.core import (
 from pydantic import ValidationError
 from textual.containers import VerticalScroll
 
+from py_agent.interfaces.tui.questions import interactive_events
 from py_agent.interfaces.tui.session_ops import extract_context_usage, hydrate_snapshot_messages
 from py_agent.interfaces.tui.sources import mount_sources
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
@@ -125,10 +126,11 @@ class TranscriptStreamController:
         on_context_change: Callable[[], None],
         on_phase_change: Callable[[str], None] | None = None,
     ) -> None:
-        """Stream all AG-UI events for one turn onto the transcript and notify on updates."""
+        """Stream live events, routing questions to the connected interface."""
         self._on_phase_change = on_phase_change
         try:
-            async for event in runtime.run_stream(request):
+            events = interactive_events(runtime, request, transcript, self._notify_phase)
+            async for event in events:
                 previous_ctx = self.context_percent
                 await self.handle_event(transcript, event)
                 if self.context_percent != previous_ctx:

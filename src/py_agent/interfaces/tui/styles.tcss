@@ -354,18 +354,40 @@ Input:ansi .input--cursor {
     overflow-x: hidden;
 }
 
-PanelDetail, SessionTreeModal, ModelPickerModal, ScopedModelsModal, ThinkingPickerModal, SessionPickerModal {
+QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal, ScopedModelsModal, ThinkingPickerModal, SessionPickerModal {
     align: center middle;
     background: rgba(15, 16, 23, 0.75);
 }
 
-#panel-dialog, #tree-dialog, #model-dialog, #scoped-dialog, #thinking-dialog, #session-dialog {
+#question-dialog, #panel-dialog, #tree-dialog, #model-dialog, #scoped-dialog, #thinking-dialog, #session-dialog {
     width: 82%;
     max-width: 100;
     height: 72%;
     background: $surface;
     border: solid $primary;
     padding: 1 2;
+}
+
+#question-dialog {
+    height: 85%;
+    max-height: 19;
+    padding: 0 2;
+}
+
+#question-prompt {
+    height: auto;
+    max-height: 35%;
+    margin-bottom: 1;
+}
+
+#question-options {
+    height: 1fr;
+    background: $surface;
+    border: none;
+}
+
+#question-dialog .modal-title, #question-dialog .modal-hint {
+    padding: 0;
 }
 
 #thinking-dialog {

@@ -70,6 +70,10 @@ class FoldIntoCodeMode(WrapperCapability[None]):
         return inner
 
 
+class InteractiveCapability(WrapperCapability[None]):
+    """Keep interactive tools callable directly, outside speculative Code Mode."""
+
+
 class ParentSteps(StepPersistence[None]):
     """Managed children have their own Harness history outside the session picker."""
 
@@ -134,7 +138,10 @@ def _code_mode(
         speculate=speculative or None,
         eager=any(p.eager_code_mode for p in registry.plugins),
         tools=observer.select,
-        native_capabilities=tuple(cls for p in registry.plugins for cls in p.native_capabilities),
+        native_capabilities=(
+            InteractiveCapability,
+            *(cls for p in registry.plugins for cls in p.native_capabilities),
+        ),
     )
 
 

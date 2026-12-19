@@ -65,6 +65,7 @@ An explicit `enabled_plugins` list replaces the defaults. Existing configuration
 
 | Opt-in built-in | Behavior |
 | --- | --- |
+| `ask_user` | Offers structured questions during interactive parent turns only. |
 | `plan` | Harness Planning adds a live checklist, expandable change summaries and per-conversation tasks. |
 | `web` | Prefers provider-native search and fetch independently. The `web` extra supplies local fallbacks inside Code Mode. |
 | `mcp` | Attaches configured `[mcp_servers.*]` entries. |
@@ -75,6 +76,16 @@ An explicit `enabled_plugins` list replaces the defaults. Existing configuration
 | `background_compaction` | Prepares a summary during a run or between turns so a later request can use it immediately. |
 
 Package drop-ins may include `skills/` and `agents/` beside `__init__.py`. See the [plugin authoring guide](src/py_agent/plugins/bundled_skills/py/references/plugins.md) for provider, panel and TUI hooks.
+
+### Interactive questions
+
+Run `uv run py plugins enable ask_user` and use `/reload` or restart Py. For `--connect`, enable it on the runtime host. Harness exposes `ask_user_question` directly to the parent outside Code Mode. Each call can ask one to ten questions with two to six choices each. Children use `ask_parent` so the parent can decide when to involve you.
+
+- Use the arrow keys to navigate. Press Space to toggle multiple selections and Enter to submit.
+- Press Tab to type your own answer instead. Press Esc to decline the entire batch and let the turn continue.
+- Answers are saved with the conversation. Avoid entering secrets.
+
+Print mode (`-p`, including `--json`) and other headless runs omit the tool and its instructions. HTTP requests are headless by default. The connected TUI opts in per turn.
 
 ### Subagents
 

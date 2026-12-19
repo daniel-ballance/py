@@ -10,12 +10,14 @@ from ag_ui.core import (
     ActivitySnapshotEvent,
     AssistantMessage,
     BaseEvent,
+    CustomEvent,
     MessagesSnapshotEvent,
     RunAgentInput,
     TextMessageEndEvent,
     ToolMessage,
     UserMessage,
 )
+from pydantic import TypeAdapter
 from pydantic_ai.messages import (
     CapabilityEvent,
     CompactionEndEvent,
@@ -31,14 +33,17 @@ from pydantic_ai.messages import (
 from pydantic_ai.ui import NativeEvent, UIEventStream
 from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
 from pydantic_ai_harness.compaction import ContextUsageMeasuredEvent
+lazy from pydantic_ai_harness.ask_user import AskUserRequest, AskUserRequestedEvent
 
 from py_agent.core.agent import CodeModeToolActivityEvent
 from py_agent.core.agent.activity import REPLAY_SUMMARIES
+from py_agent.core.session.questions import InteractiveTurn
 from py_agent.plugins.session import PanelChangeEvent
 from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL,
     ACTIVITY_CONTEXT_USAGE,
     ACTIVITY_PANEL_CHANGE,
+    EVENT_QUESTION,
     RunRequest,
 )
 from py_agent.protocol.sources import SOURCES, WebSource, web_source
@@ -136,6 +141,7 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
     """Translates Py internal capability events into AG-UI 1.0 ActivitySnapshotEvents."""
 
     panel_events: tuple[str, ...] = ()
+    interaction: InteractiveTurn | None = None
 
     _sources: dict[str, WebSource] = field(default_factory=dict, init=False)
 
@@ -163,6 +169,11 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
         event: CapabilityEvent,
     ) -> AsyncIterator[BaseEvent]:
         """Forward context usage and nested CodeMode tool activity as AG-UI activities."""
+        if self.interaction is not None and isinstance(event, AskUserRequestedEvent):
+            self.interaction.register(event.request)
+            value = TypeAdapter(AskUserRequest).dump_python(event.request, mode="json")
+            yield CustomEvent(name=EVENT_QUESTION, value=value)
+            return
         if isinstance(event, ContextUsageMeasuredEvent):
             yield ActivitySnapshotEvent(
                 message_id=self.new_message_id(),
@@ -211,6 +222,7 @@ class PyAGUIAdapter[AgentDepsT, OutputDataT](AGUIAdapter[AgentDepsT, OutputDataT
     """AGUIAdapter subclass wiring PyAGUIEventStream for capability activity forwarding."""
 
     panel_events: tuple[str, ...] = ()
+    interaction: InteractiveTurn | None = None
 
     def build_event_stream(
         self,
@@ -220,6 +232,7 @@ class PyAGUIAdapter[AgentDepsT, OutputDataT](AGUIAdapter[AgentDepsT, OutputDataT
             self.run_input,
             accept=self.accept,
             panel_events=self.panel_events,
+            interaction=self.interaction,
             ag_ui_version=self.ag_ui_version,
             include_usage=self.include_usage,
             manage_system_prompt=self.manage_system_prompt,

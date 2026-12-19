@@ -43,7 +43,7 @@ async def _stream_events(
 ) -> tuple[bool, int]:
     wrote_text = False
     exit_code = 0
-    async for event in runtime.run_stream(request):
+    async for event in runtime.run_stream(request.model_copy(update={"interactive": False})):
         if json_events:
             out.write(event.model_dump_json(by_alias=True) + "\n")
             out.flush()

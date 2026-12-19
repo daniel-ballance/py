@@ -37,6 +37,18 @@ Subclass `PyPlugin`, set `name`, and override only the parts you use:
 - Set `PanelView.row_styles` to one role per line to style rows and truncate them to the terminal width. Roles are `heading`, `active`, `normal`, `done`, `cancelled` and `muted`. Leave the list empty for a plain panel.
 - Slash commands must be unique and may not shadow a built-in. The TUI refreshes command handlers, tool renderers, prompt hooks and badges together on `/reload`.
 
+### Asking the user
+
+Implement `interactive_capability(self, ctx, ask)` for tools that need an interactive client. The hook receives a `PluginContext` and a Harness `Answerer` scoped to the current turn. Py calls this hook only for interactive parent turns and keeps the returned capability outside Code Mode. The `ask_user` builtin returns `AskUser(answerer=ask)`. Enable it to reuse Harness's question tool. Register only one copy of that tool.
+
+The TUI opts in when the runtime catalog implements `SessionQuestions`. An HTTP client can opt in with `forwardedProps.interactive = true` on an AG-UI request or `interactive = true` on a Py `RunRequest`. Keep reading the event stream. A `py.question` custom event carries the Harness request ID and questions in its `value`. POST to `/sessions/{thread_id}/answers` with that ID and one entry per question header. Send selected labels as a list, or a custom answer as a string of up to 4,096 characters.
+
+```json
+{"id": "request-id", "answers": {"Format": ["CSV"], "Title": "Monthly report"}}
+```
+
+Send `"answers": null` to decline the whole request. A malformed response returns HTTP 400 and leaves the question open. Stale and cross-session responses return HTTP 404. Treat question text as model output and show it literally. Answers enter conversation history.
+
 ### Session state and transcript changes
 
 Return a `SessionExtension` from `session_extension(ctx)` when the plugin needs to restore conversation state. Import `SessionExtension` and `PanelChangeEvent` from `py_agent.plugins.session`. One extension serves multiple conversations, so key any state by thread. The runtime passes the same instance as `ctx.session` in panel calls. It participates in the agent's capability hooks and can implement the following async callbacks.

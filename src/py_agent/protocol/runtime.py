@@ -11,6 +11,7 @@ from py_agent.protocol.models import (
     ForkResult,
     ModelCatalogEntry,
     PanelView,
+    QuestionReply,
     ReloadSummary,
     RunRequest,
     SessionInfo,
@@ -24,6 +25,13 @@ class CachedSessionInfo(Protocol):
     """A client whose cached session details can change between turns."""
 
     async def refresh_session_info(self, thread_id: str) -> None: ...
+
+
+@runtime_checkable
+class SessionQuestions(Protocol):
+    """Optional reply channel for interactive turns."""
+
+    async def answer_question(self, thread_id: str, reply: QuestionReply) -> None: ...
 
 
 @runtime_checkable

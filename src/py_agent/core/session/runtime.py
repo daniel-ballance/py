@@ -175,7 +175,11 @@ class LocalRuntime:
         finished = False
         try:
             history = await load_thread_history(self._step_store, request.thread_id)
+            turn = (
+                self._catalog.start_interaction(request.thread_id) if request.interactive else None
+            )
             adapter = PyAGUIAdapter(
+                interaction=turn,
                 agent=self._agent,
                 run_input=build_run_input(request),
                 ag_ui_version=AG_UI_PROTOCOL_VERSION,
@@ -194,6 +198,7 @@ class LocalRuntime:
                 model=self._resolve_override_model(request.model_override),
                 model_settings=model_settings,
                 cancellation_token=token,
+                capabilities=turn.capabilities(self._plugins, self._settings) if turn else None,
             )
             async for event in self._reload_queue.iter_bound(request.thread_id, raw_stream):
                 finished = event.type == EventType.RUN_FINISHED and not token.cancelled
@@ -204,6 +209,7 @@ class LocalRuntime:
         finally:
             if not finished:
                 self._bindings.discard_compaction(request.thread_id)
+            self._catalog.end_interaction(request.thread_id)
             self._reload_queue.discard(request.thread_id)
             if self._active_tokens.get(request.thread_id) is token:
                 self._active_tokens.pop(request.thread_id, None)
@@ -226,6 +232,7 @@ class LocalRuntime:
         if (token := self._active_tokens.get(thread_id)) is None:
             return False
         token.cancel()
+        self._catalog.end_interaction(thread_id)
         return True
 
     async def list_sessions(self) -> list[SessionSummary]:

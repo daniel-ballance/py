@@ -1,9 +1,9 @@
 """Boundary models and activity constants for Py's AG-UI 1.0 runtime protocol."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
 type ReasoningLevel = Literal["minimal", "low", "medium", "high", "xhigh", "max", False]
@@ -32,6 +32,7 @@ def parse_reasoning_level(raw: object) -> ReasoningLevel | None:
 ACTIVITY_CONTEXT_USAGE = "py.context_usage"
 ACTIVITY_CODE_MODE_TOOL = "py.code_mode_tool"
 ACTIVITY_PANEL_CHANGE = "py.panel_change"
+EVENT_QUESTION = "py.question"
 EVENT_RELOAD_REQUESTED = "py.reload_requested"
 
 
@@ -60,11 +61,20 @@ class ReloadSummary(BaseModel):
     scoped_models: list[str] = Field(default_factory=list)
 
 
+class QuestionReply(BaseModel):
+    """One reply to a live request. Null answers decline the entire batch."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str = Field(min_length=1, max_length=128)
+    answers: dict[str, list[str] | Annotated[str, Field(max_length=4096)]] | None
+
+
 class RunRequest(BaseModel):
     """Input for a single agent turn over the AG-UI protocol boundary."""
 
     thread_id: str
     prompt: str
+    interactive: StrictBool = False
     run_id: str | None = None
     model_override: str | None = None
     reasoning_effort: ReasoningLevel | None = None

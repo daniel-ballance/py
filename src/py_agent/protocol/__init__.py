@@ -16,6 +16,7 @@ from py_agent.protocol.models import (
     ACTIVITY_CODE_MODE_TOOL,
     ACTIVITY_CONTEXT_USAGE,
     ACTIVITY_PANEL_CHANGE,
+    EVENT_QUESTION,
     EVENT_RELOAD_REQUESTED,
     BackgroundCompactionStats,
     CompactionSummary,
@@ -25,6 +26,7 @@ from py_agent.protocol.models import (
     PanelChange,
     PanelSpec,
     PanelView,
+    QuestionReply,
     ReasoningLevel,
     ReloadRequest,
     ReloadSummary,
@@ -34,12 +36,13 @@ from py_agent.protocol.models import (
     SkillSummary,
     parse_reasoning_level,
 )
-from py_agent.protocol.runtime import AgentRuntime, RuntimeCatalog, SessionPanels
+from py_agent.protocol.runtime import AgentRuntime, RuntimeCatalog, SessionPanels, SessionQuestions
 
 __all__ = [
     "ACTIVITY_CODE_MODE_TOOL",
     "ACTIVITY_CONTEXT_USAGE",
     "ACTIVITY_PANEL_CHANGE",
+    "EVENT_QUESTION",
     "EVENT_RELOAD_REQUESTED",
     "AgentRuntime",
     "BackgroundCompactionStats",
@@ -52,6 +55,7 @@ __all__ = [
     "PanelChange",
     "PanelSpec",
     "PanelView",
+    "QuestionReply",
     "ReasoningLevel",
     "ReloadRequest",
     "ReloadSummary",
@@ -59,6 +63,7 @@ __all__ = [
     "RuntimeCatalog",
     "SessionInfo",
     "SessionPanels",
+    "SessionQuestions",
     "SessionSummary",
     "SkillSummary",
     "TokenTotals",
