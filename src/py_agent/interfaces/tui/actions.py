@@ -57,6 +57,7 @@ class CommandCallbacks:
     open_model_picker: Callable[[str], Awaitable[None]]
     open_scoped_models: Callable[[], Awaitable[None]]
     open_thinking_picker: Callable[[], None]
+    set_thinking_hidden: Callable[[bool], None]
     open_session_picker: Callable[[], Awaitable[None]]
     copy_last_response: Callable[[], None]
     perform_reload: Callable[[], Awaitable[ReloadSummary | None]]
@@ -173,6 +174,26 @@ async def _handle_modal_or_utility(cb: CommandCallbacks, action: CommandAction) 
     return handled
 
 
+def _handle_reasoning_action(cb: CommandCallbacks, raw: str) -> None:
+    cleaned = raw.strip().lower()
+    if cleaned in {"show", "hide"}:
+        hide = cleaned == "hide"
+        cb.set_thinking_hidden(hide)
+        cb.append_notice(f"Thinking blocks: {'hidden' if hide else 'shown'} (saved default).")
+        return
+    st = cb.state
+    lvl, note, is_err = apply_reasoning_command(
+        raw,
+        current=st.reasoning_label,
+        allowed=st.reasoning_levels,
+        model=st.model,
+    )
+    if lvl is not None:
+        st.reasoning_label = lvl
+    _emit(cb, note, is_error=is_err)
+    cb.refresh_status()
+
+
 async def _apply_immediate(cb: CommandCallbacks, action: CommandAction) -> bool:
     st = cb.state
     handled = True
@@ -190,16 +211,7 @@ async def _apply_immediate(cb: CommandCallbacks, action: CommandAction) -> bool:
         cb.append_notice(apply_queue_command(st.queued_prompts, clear=action.clear_queue))
         cb.refresh_status()
     elif action.new_reasoning is not None:
-        lvl, note, is_err = apply_reasoning_command(
-            action.new_reasoning,
-            current=st.reasoning_label,
-            allowed=st.reasoning_levels,
-            model=st.model,
-        )
-        if lvl is not None:
-            st.reasoning_label = lvl
-        _emit(cb, note, is_error=is_err)
-        cb.refresh_status()
+        _handle_reasoning_action(cb, action.new_reasoning)
     elif action.new_theme is not None:
         theme, available_themes = cb.get_theme()
         chosen, note, is_err = apply_theme_command(

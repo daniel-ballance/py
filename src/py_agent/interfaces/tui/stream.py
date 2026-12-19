@@ -25,9 +25,9 @@ from pydantic import ValidationError
 from textual.containers import VerticalScroll
 
 from py_agent.interfaces.tui.session_ops import hydrate_snapshot_messages
+from py_agent.interfaces.tui.thinking_view import ThinkingBlock
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
-    ReasoningCard,
     StatusSnapshot,
     SystemNoticeCard,
     ToolCallCard,
@@ -67,10 +67,10 @@ class TranscriptStreamController:
         self.last_assistant_text = ""
         self.pending_reload: ReloadRequest | None = None
         self.default_tools_expanded = False
-        self.default_thinking_collapsed = True
+        self.default_thinking_collapsed = False
         self._tool_renderers: dict[str, ToolHeaderRenderer] = dict(tool_renderers or {})
         self._active_assistant: AssistantMessageView | None = None
-        self._active_reasoning: ReasoningCard | None = None
+        self._active_reasoning: ThinkingBlock | None = None
         self._tool_cards: dict[str, ToolCallCard] = {}
         self._active_code_mode_call_id: str | None = None
         self._pending_nested_activities: list[tuple[str, str]] = []
@@ -188,11 +188,17 @@ class TranscriptStreamController:
         return count
 
     async def finalize(self) -> None:
-        """Close any still-open streaming assistant or reasoning widgets."""
+        """Close any still-open streaming assistant or thinking widgets."""
         await self._finish_assistant()
-        if self._active_reasoning is not None:
-            self._active_reasoning.finish()
-            self._active_reasoning = None
+        await self._finish_reasoning()
+
+    async def _finish_reasoning(self) -> None:
+        if self._active_reasoning is None:
+            return
+        self._active_reasoning.finish()
+        if len(self._active_reasoning.full_text.strip()) == 0:
+            await self._active_reasoning.remove()
+        self._active_reasoning = None
 
     async def _handle_run_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         match event:
@@ -244,18 +250,18 @@ class TranscriptStreamController:
         match event:
             case ReasoningMessageStartEvent():
                 self._notify_phase("Thinking")
-                self._active_reasoning = ReasoningCard()
-                self._active_reasoning.collapsed = self.default_thinking_collapsed
+                self._active_reasoning = ThinkingBlock(hidden=self.default_thinking_collapsed)
                 await transcript.mount(self._active_reasoning)
                 return True
             case ReasoningMessageContentEvent(delta=delta):
+                if self._active_reasoning is None and len(delta) > 0:
+                    self._active_reasoning = ThinkingBlock(hidden=self.default_thinking_collapsed)
+                    await transcript.mount(self._active_reasoning)
                 if self._active_reasoning is not None:
                     self._active_reasoning.append_delta(delta)
                 return True
             case ReasoningMessageEndEvent():
-                if self._active_reasoning is not None:
-                    self._active_reasoning.finish()
-                    self._active_reasoning = None
+                await self._finish_reasoning()
                 return True
             case _:
                 return False

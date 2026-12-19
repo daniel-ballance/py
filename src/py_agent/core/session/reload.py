@@ -13,7 +13,7 @@ from py_agent.config import PySettings, load_settings
 from py_agent.core.agent import supported_reasoning_levels
 from py_agent.plugins import PluginRegistry, register_builtin_plugins
 from py_agent.protocol import ModelCatalogEntry, ReloadRequest, ReloadSummary, SessionSummary
-from py_agent.providers import discover_model_catalog
+from py_agent.providers import discover_model_catalog_async
 
 
 class LocalRuntimeCatalog:
@@ -31,10 +31,16 @@ class LocalRuntimeCatalog:
         self._rename_fn = rename_fn
         self._delete_fn = delete_fn
         self._reload_fn = reload_fn
+        self._force_next_refresh = False
 
     async def list_models(self) -> list[ModelCatalogEntry]:
-        """Return selectable models across authenticated subscription and API-key providers."""
-        catalog = discover_model_catalog(self._get_settings())
+        """Return selectable models auto-discovered from signed-in providers + API keys."""
+        force = self._force_next_refresh
+        self._force_next_refresh = False
+        catalog = await discover_model_catalog_async(
+            self._get_settings(),
+            force_refresh=force,
+        )
         return [
             ModelCatalogEntry(
                 spec=item.spec,
@@ -57,7 +63,8 @@ class LocalRuntimeCatalog:
         return await self._delete_fn(thread_id)
 
     async def reload(self) -> ReloadSummary:
-        """Reload settings, skills, agents, plugins, and rebuild the agent in place."""
+        """Reload settings, skills, agents, plugins, live models, and rebuild the agent."""
+        self._force_next_refresh = True
         return await self._reload_fn()
 
 

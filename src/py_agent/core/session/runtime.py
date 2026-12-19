@@ -180,16 +180,16 @@ class LocalRuntime:
                 ag_ui_version=AG_UI_PROTOCOL_VERSION,
                 include_usage=True,
             )
+            eff = request.reasoning_effort
             model_settings = (
-                ModelSettings(thinking=request.reasoning_effort)
-                if request.reasoning_effort is not None
-                else None
+                None
+                if eff is None
+                else ModelSettings(thinking=eff, thinking_summary=eff is not False)
             )
-            override_model = self._resolve_override_model(request.model_override)
             raw_stream = adapter.run_stream(
                 conversation_id=request.thread_id,
                 message_history=history,
-                model=override_model,
+                model=self._resolve_override_model(request.model_override),
                 model_settings=model_settings,
                 cancellation_token=token,
             )
@@ -215,10 +215,7 @@ class LocalRuntime:
         return resolved
 
     def _maybe_reload_event(
-        self,
-        thread_id: str,
-        event: BaseEvent,
-        token: CancellationToken,
+        self, thread_id: str, event: BaseEvent, token: CancellationToken
     ) -> CustomEvent | None:
         if event.type == EventType.RUN_ERROR:
             self._reload_queue.discard(thread_id)
@@ -226,14 +223,15 @@ class LocalRuntime:
         if event.type != EventType.RUN_FINISHED or token.cancelled:
             return None
         pending = self._reload_queue.pop(thread_id)
-        if pending is None:
-            return None
-        return CustomEvent(name=EVENT_RELOAD_REQUESTED, value=pending.model_dump(mode="json"))
+        return (
+            None
+            if pending is None
+            else CustomEvent(name=EVENT_RELOAD_REQUESTED, value=pending.model_dump(mode="json"))
+        )
 
     def cancel(self, thread_id: str) -> bool:
         """Cancel the active run on the thread if one is running."""
-        token = self._active_tokens.get(thread_id)
-        if token is None:
+        if (token := self._active_tokens.get(thread_id)) is None:
             return False
         token.cancel()
         return True

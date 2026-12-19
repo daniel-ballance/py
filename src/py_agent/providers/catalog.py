@@ -6,6 +6,10 @@ from fnmatch import fnmatchcase
 
 from py_agent._shims.pydantic_ai_oauth import lookup_context_window
 from py_agent.config import PySettings, configured_api_providers
+from py_agent.providers.discovery import (
+    discover_subscription_models_async,
+    load_cached_provider_models,
+)
 from py_agent.providers.registry import check_provider_status, parse_provider_model
 
 CLAUDE_DEFAULT_MODELS: tuple[str, ...] = (
@@ -135,21 +139,21 @@ def _append_extra_spec(
     )
 
 
-def discover_model_catalog(
-    settings: PySettings | None = None,
+def _build_catalog_entries(
+    cfg: PySettings,
     *,
-    include_unavailable: bool = False,
+    subscription_overrides: dict[str, tuple[str, ...]],
+    include_unavailable: bool,
 ) -> list[CatalogModel]:
-    """Return selectable models across authenticated subscription and API-key providers."""
-    cfg = settings or PySettings()
     entries: list[CatalogModel] = []
     seen: set[str] = set()
 
-    for prefix, slugs in SUBSCRIPTION_MODELS.items():
+    for prefix, defaults in SUBSCRIPTION_MODELS.items():
         status = check_provider_status(prefix, settings=cfg)
         ready = status.installed and status.signed_in and status.error is None
         if not ready and not include_unavailable:
             continue
+        slugs = subscription_overrides.get(prefix) or defaults
         for slug in slugs:
             spec = f"{prefix}:{slug}"
             if spec not in seen:
@@ -171,6 +175,48 @@ def discover_model_catalog(
     for pattern in cfg.scoped_models:
         _append_extra_spec(entries, seen, pattern)
     return entries
+
+
+def discover_model_catalog(
+    settings: PySettings | None = None,
+    *,
+    include_unavailable: bool = False,
+) -> list[CatalogModel]:
+    """Return selectable models using cached live lists + built-in fallback catalogs."""
+    cfg = settings or PySettings()
+    cached = load_cached_provider_models(max_age_seconds=None)
+    return _build_catalog_entries(
+        cfg,
+        subscription_overrides=cached,
+        include_unavailable=include_unavailable,
+    )
+
+
+async def discover_model_catalog_async(
+    settings: PySettings | None = None,
+    *,
+    include_unavailable: bool = False,
+    force_refresh: bool = False,
+) -> list[CatalogModel]:
+    """Auto-discover live models from signed-in subscription providers with disk caching."""
+    cfg = settings or PySettings()
+    ready_prefixes = [
+        prefix
+        for prefix in SUBSCRIPTION_MODELS
+        if (st := check_provider_status(prefix, settings=cfg)).installed
+        and st.signed_in
+        and st.error is None
+    ]
+    live = await discover_subscription_models_async(
+        cfg,
+        ready_prefixes,
+        force_refresh=force_refresh,
+    )
+    return _build_catalog_entries(
+        cfg,
+        subscription_overrides=live,
+        include_unavailable=include_unavailable,
+    )
 
 
 def match_scoped_models(

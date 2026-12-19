@@ -454,5 +454,5 @@ async def test_composer_collapses_large_paste_and_expands_on_double_ctrl_v(
 
         latest_card = list(app.query(UserMessageCard))[-1]
         child_types = {type(child).__name__ for child in latest_card.children}
-        assert "MarkdownFence" in child_types
+        assert "PyMarkdownFence" in child_types
         assert "MarkdownParagraph" in child_types

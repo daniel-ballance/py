@@ -39,6 +39,7 @@ class PySettings(BaseSettings):
 
     model: str = "openai-codex:gpt-6.3-astra"
     reasoning_effort: ReasoningEffort = "low"
+    hide_thinking: bool = False
     scoped_models: tuple[str, ...] = ()
     theme: str = "tokyo-night"
     workspace: Path = Field(default_factory=Path.cwd)

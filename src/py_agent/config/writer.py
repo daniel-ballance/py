@@ -98,6 +98,12 @@ def update_default_reasoning(config_path: Path, reasoning: str) -> str:
     return cleaned
 
 
+def update_hide_thinking(config_path: Path, *, hidden: bool) -> bool:
+    """Persist the `hide_thinking` display preference to `config.toml`."""
+    update_config_values(config_path, {"hide_thinking": hidden})
+    return hidden
+
+
 def update_scoped_models(config_path: Path, models: Sequence[str]) -> tuple[str, ...]:
     """Persist the ordered `scoped_models` cycle list to `config.toml`."""
     cleaned = tuple(dict.fromkeys(m.strip() for m in models if len(m.strip()) > 0))

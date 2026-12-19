@@ -166,7 +166,7 @@ def build_capabilities(
     if subagents is not None:
         capabilities.append(subagents)
     if settings.reasoning_effort is not False:
-        capabilities.append(Thinking(effort=settings.reasoning_effort))
+        capabilities.append(Thinking(effort=settings.reasoning_effort, summary=True))
     if step_store is not None:
         agent_name = settings.active_agent or "py"
         capabilities.append(StepPersistence(store=step_store, agent_name=agent_name))

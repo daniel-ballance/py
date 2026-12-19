@@ -24,10 +24,10 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp, PyCommandProvider
+from py_agent.interfaces.tui.thinking_view import ThinkingBlock
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
     Composer,
-    ReasoningCard,
     StatusBar,
     SystemNoticeCard,
     ToolCallCard,
@@ -416,9 +416,9 @@ async def test_tui_renders_reasoning_drawer_error_card_and_context_activity(tmp_
         await _wait_until_idle(app)
         await pilot.pause()
 
-        reasoning_cards = list(app.query(ReasoningCard))
-        assert len(reasoning_cards) == 1
-        assert "Reasoning (" in str(reasoning_cards[0].title)
+        thinking_blocks = list(app.query(ThinkingBlock))
+        assert len(thinking_blocks) == 1
+        assert "Inspecting [bracket] tokens" in str(thinking_blocks[0].render())
         notices = [str(card.render()) for card in app.query(SystemNoticeCard)]
         assert any("Synthetic failure [code]" in text for text in notices)
         assert "42.0%/100k (auto)" in str(app.query_one("#status-bar", StatusBar).render())

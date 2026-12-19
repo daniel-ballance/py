@@ -172,7 +172,7 @@ def _build_subagent_capabilities(
         else settings.reasoning_effort
     )
     if effort is not False:
-        caps.append(Thinking(effort=effort))
+        caps.append(Thinking(effort=effort, summary=True))
     return caps
 
 

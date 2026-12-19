@@ -7,13 +7,11 @@ from typing import ClassVar
 from textual import events, on
 from textual.app import App, ComposeResult
 from textual.binding import BindingType
-from textual.containers import VerticalScroll
 
 from py_agent.config import PySettings
 from py_agent.interfaces.tui.actions import (
     MountContext,
     TranscriptScroll,
-    TuiSessionState,
     TurnRunner,
     apply_command_action,
     execute_turn,
@@ -23,8 +21,13 @@ from py_agent.interfaces.tui.actions import (
 from py_agent.interfaces.tui.commands import SlashCommandRouter
 from py_agent.interfaces.tui.composer import Composer
 from py_agent.interfaces.tui.file_index import expand_at_file_references
-from py_agent.interfaces.tui.indicators import PendingQueueStrip, WorkingIndicator
-from py_agent.interfaces.tui.lifecycle import refresh_tui_chrome, restore_queue_to_composer
+from py_agent.interfaces.tui.indicators import JumpToEndBar, PendingQueueStrip, WorkingIndicator
+from py_agent.interfaces.tui.lifecycle import (
+    create_session_state,
+    refresh_tui_chrome,
+    restore_queue_to_composer,
+    scroll_transcript,
+)
 from py_agent.interfaces.tui.modals_controller import (
     PY_APP_BINDINGS,
     ModalHost,
@@ -77,24 +80,14 @@ class PyApp(App[str | None]):
     ) -> None:
         super().__init__(ansi_color=True)
         self.theme = settings.theme if settings.theme in self.available_themes else "tokyo-night"
-        self._runtime, self._settings = runtime, settings
-        self._plugins = plugins
+        self._runtime, self._settings, self._plugins = runtime, settings, plugins
         self._plugin_names: tuple[str, ...] = plugins.names if plugins is not None else ()
-        reasoning = "off" if settings.reasoning_effort is False else str(settings.reasoning_effort)
-        self._state = TuiSessionState(
-            turn_state=TurnState(session_id=thread_id if thread_id is not None else ""),
-            model=settings.model,
-            base_model=settings.model,
-            reasoning_label=reasoning,
-            base_reasoning_label=reasoning,
-            scoped_models=tuple(settings.scoped_models),
-        )
+        self._state = create_session_state(settings, thread_id)
         self._queued_prompts = self._state.queued_prompts
         self._bang = BangShellBuffer()
         self._initial_thread_requested = thread_id is not None and len(thread_id.strip()) > 0
-        self._open_session_picker = open_session_picker
+        self._open_session_picker, self._runtime_entered = open_session_picker, False
         self._startup_prompt: str | None = None
-        self._runtime_entered = False
         self._active_task: asyncio.Task[None] | None = None
         self._last_ctrl_c_at: float | None = None
         self._contributions = resolve_tui_contributions(plugins, settings)
@@ -102,17 +95,21 @@ class PyApp(App[str | None]):
         self._stream = TranscriptStreamController(
             tool_renderers=collect_tool_renderers(self._contributions)
         )
+        self._stream.default_thinking_collapsed = settings.hide_thinking
         self._commands = SlashCommandRouter(self._contributions)
         self._slash_menu = SlashCommandMenu()
         self._slash_menu.set_commands(build_slash_command_specs(self._contributions))
-        self._working_indicator = WorkingIndicator()
+        self._jump_to_end, self._working_indicator = JumpToEndBar(), WorkingIndicator()
         self._pending_queue = PendingQueueStrip()
         self._status_bar = StatusBar(collect_status_items(self._contributions))
-        self._modals = TuiModalController(
+        self._modals = self._build_modals()
+
+    def _build_modals(self) -> TuiModalController:
+        return TuiModalController(
             ModalHost(
                 app=self,
-                runtime=runtime,
-                settings=settings,
+                runtime=self._runtime,
+                settings=self._settings,
                 state=self._state,
                 stream=self._stream,
                 slash_menu=self._slash_menu,
@@ -156,6 +153,7 @@ class PyApp(App[str | None]):
         """Build the Pi-inspired TUI layout."""
         with TranscriptScroll():
             yield WelcomeBanner(str(self._settings.resolved_workspace))
+        yield self._jump_to_end
         yield self._working_indicator
         yield self._pending_queue
         yield self._slash_menu
@@ -210,11 +208,8 @@ class PyApp(App[str | None]):
 
     def action_ctrl_c(self) -> None:
         """Clear the composer on first Ctrl+C; exit on a quick second Ctrl+C."""
-        now = time.monotonic()
-        if (
-            self._last_ctrl_c_at is not None
-            and (now - self._last_ctrl_c_at) <= CTRL_C_EXIT_WINDOW_SECONDS
-        ):
+        now, prev = time.monotonic(), self._last_ctrl_c_at
+        if prev is not None and (now - prev) <= CTRL_C_EXIT_WINDOW_SECONDS:
             self.exit(self._state.turn_state.session_id or None)
             return
         self._last_ctrl_c_at = now
@@ -245,14 +240,12 @@ class PyApp(App[str | None]):
         if prompt.startswith("!"):
             cmd, include = parse_bang_input(prompt)
             if len(cmd) == 0:
-                self._append_notice(
-                    "Usage: !<cmd> (in context) or !!<cmd> (no context)", is_error=True
-                )
+                self._append_notice("Usage: !<cmd> (in context) or !!<cmd>", is_error=True)
                 return
             self._bang.launch(
                 cmd,
                 self._settings.resolved_workspace,
-                self.query_one("#transcript", VerticalScroll),
+                self.query_one("#transcript", TranscriptScroll),
                 include_in_context=include,
             )
             return
@@ -284,12 +277,24 @@ class PyApp(App[str | None]):
     def _on_composer_copy_last(self) -> None:
         self._modals.copy_last_response()
 
+    @on(Composer.ScrollRequested)
+    def _on_composer_scroll(self, message: Composer.ScrollRequested) -> None:
+        scroll_transcript(self.query_one("#transcript", TranscriptScroll), message.direction)
+
+    @on(TranscriptScroll.FollowChanged)
+    def _on_transcript_follow(self, message: TranscriptScroll.FollowChanged) -> None:
+        self._jump_to_end.display = message.show_jump
+
+    @on(JumpToEndBar.JumpRequested)
+    def _on_jump_to_end(self) -> None:
+        self.query_one("#transcript", TranscriptScroll).snap_to_bottom()
+        self.query_one("#composer", Composer).focus()
+
     async def _start_prompt_turn(self, prompt: str, *, display_text: str) -> None:
         if self._state.turn_state.is_active:
             self._state.queued_prompts.append((prompt, display_text))
-            self._append_notice(
-                f"Queued follow-up (#{len(self._state.queued_prompts)}): {display_text}"
-            )
+            idx = len(self._state.queued_prompts)
+            self._append_notice(f"Queued follow-up (#{idx}): {display_text}")
             self._refresh_status()
             return
         transcript = self.query_one("#transcript", TranscriptScroll)
@@ -314,9 +319,6 @@ class PyApp(App[str | None]):
             self.call_later(self._handle_slash_command, f"/resume {selected_thread}")
 
     async def _execute_turn(self, prompt: str) -> None:
-        def _drain() -> None:
-            self.call_later(self._drain_next_queued_prompt)
-
         runner = TurnRunner(
             runtime=self._runtime,
             state=self._state,
@@ -325,10 +327,10 @@ class PyApp(App[str | None]):
             append_notice=self._append_notice,
             append_error=lambda txt: self._append_notice(txt, is_error=True),
             refresh_status=self._refresh_status,
-            drain_queue=_drain,
+            drain_queue=lambda: self.call_later(self._drain_next_queued_prompt),
             handle_reload=self._modals.schedule_self_reload,
         )
-        await execute_turn(runner, self.query_one("#transcript", VerticalScroll), prompt)
+        await execute_turn(runner, self.query_one("#transcript", TranscriptScroll), prompt)
 
     async def _drain_next_queued_prompt(self) -> None:
         if not self._state.turn_state.is_active and len(self._state.queued_prompts) > 0:
@@ -336,15 +338,8 @@ class PyApp(App[str | None]):
             await self._start_prompt_turn(next_prompt, display_text=next_display)
 
     def _append_notice(self, text: str, *, is_error: bool = False) -> None:
-        self.call_later(
-            self.query_one("#transcript", VerticalScroll).mount,
-            SystemNoticeCard(text, is_error=is_error),
-        )
+        transcript = self.query_one("#transcript", TranscriptScroll)
+        self.call_later(transcript.mount, SystemNoticeCard(text, is_error=is_error))
 
     def _refresh_status(self) -> None:
-        refresh_tui_chrome(
-            app=self,
-            runtime=self._runtime,
-            state=self._state,
-            stream=self._stream,
-        )
+        refresh_tui_chrome(app=self, runtime=self._runtime, state=self._state, stream=self._stream)

@@ -246,3 +246,16 @@ def expand_at_file_references(
         remaining -= consumed
         blocks.append(f'<referenced_file path="{rel_path}">\n{body}\n</referenced_file>')
     return prompt if len(blocks) == 0 else f"{prompt}\n\n" + "\n\n".join(blocks)
+
+
+def offset_to_location(text: str, offset: int) -> tuple[int, int]:
+    """Convert a character offset in text into a (row, column) TextArea location."""
+    lines = text[:offset].split("\n")
+    return len(lines) - 1, len(lines[-1])
+
+
+def location_to_offset(text: str, location: tuple[int, int]) -> int:
+    """Convert a (row, column) TextArea location into a clamped character offset."""
+    lines = text.split("\n")
+    row = max(0, min(location[0], len(lines) - 1))
+    return sum(len(line) + 1 for line in lines[:row]) + min(location[1], len(lines[row]))

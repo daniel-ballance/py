@@ -21,7 +21,6 @@ from py_agent.interfaces.tui.lifecycle import (
     TranscriptScroll,
     TuiSessionState,
     scroll_transcript,
-    toggle_all_thinking,
     toggle_all_tools,
 )
 from py_agent.interfaces.tui.model_modal import (
@@ -43,6 +42,7 @@ from py_agent.interfaces.tui.session_ops import (
 )
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, build_slash_command_specs
 from py_agent.interfaces.tui.stream import TranscriptStreamController
+from py_agent.interfaces.tui.thinking_view import set_thinking_hidden, toggle_all_thinking
 from py_agent.interfaces.tui.tree_modal import SessionTreeModal
 from py_agent.plugins import TuiExtension
 from py_agent.protocol import (
@@ -140,7 +140,7 @@ class TuiModalController:
         elif name == "toggle_tools":
             toggle_all_tools(h.app, h.state, h.stream)
         elif name == "toggle_thinking":
-            toggle_all_thinking(h.app, h.state, h.stream)
+            toggle_all_thinking(h.app, h.state, h.stream, h.settings)
         elif name == "new_session":
             await self._start_new_session()
         else:
@@ -331,6 +331,9 @@ class TuiModalController:
             open_model_picker=self.open_model_picker,
             open_scoped_models=self.open_scoped_models,
             open_thinking_picker=self.open_thinking_picker,
+            set_thinking_hidden=lambda hide: set_thinking_hidden(
+                h.app, h.state, h.stream, h.settings, hidden=hide
+            ),
             open_session_picker=self.open_session_picker,
             copy_last_response=self.copy_last_response,
             perform_reload=self.perform_reload,

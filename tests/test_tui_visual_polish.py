@@ -146,7 +146,7 @@ async def test_tool_card_edit_file_renders_colored_unified_diff() -> None:
     assert "+new_val" in str(card_alt._result_view.render())
 
 
-async def test_tool_card_write_file_highlights_and_truncates_at_ten_lines() -> None:
+async def test_tool_card_write_file_highlights_and_truncates_compactly() -> None:
     lines = [f"value_{idx} = {idx}" for idx in range(1, 16)]
     card = ToolCallCard("write_file", "tc-write-1", collapsed=True)
     card.append_args(json.dumps({"path": "demo.py", "content": "\n".join(lines)}))
@@ -155,9 +155,9 @@ async def test_tool_card_write_file_highlights_and_truncates_at_ten_lines() -> N
     assert str(card._header_view.render()) == "write demo.py"
     collapsed_body = card._result_view.render()
     assert isinstance(collapsed_body, Content)
-    assert "value_10 = 10" in collapsed_body.plain
-    assert "value_11 = 11" not in collapsed_body.plain
-    assert "(+5 more lines, 15 total · ctrl+o to expand)" in collapsed_body.plain
+    assert "value_4 = 4" in collapsed_body.plain
+    assert "value_5 = 5" not in collapsed_body.plain
+    assert "(+11 more lines, 15 total · ctrl+o to expand)" in collapsed_body.plain
     assert len(collapsed_body.spans) > 0
 
     card.set_expanded(expanded=True)
@@ -208,7 +208,7 @@ async def test_tool_card_shell_tail_preview_keeps_error_lines_and_toggles() -> N
     card = ToolCallCard("shell", "tc-sh-1", collapsed=True)
     card.append_args(json.dumps({"command": "pytest -q"}))
     await card.finalize_args()
-    assert str(card._header_view.render()) == "$ pytest -q"
+    assert str(card._header_view.render()) == "shell\n$ pytest -q"
 
     output_lines = [f"step {idx}" for idx in range(1, 11)] + [
         "Traceback (most recent call last):",
@@ -218,7 +218,7 @@ async def test_tool_card_shell_tail_preview_keeps_error_lines_and_toggles() -> N
 
     assert card.has_class("tool-error")
     collapsed_text = str(card._result_view.render())
-    assert "… 4 earlier lines · ctrl+o to expand" in collapsed_text
+    assert "… 8 earlier lines · ctrl+o to expand" in collapsed_text
     assert "AssertionError: boom at the end" in collapsed_text
     assert "step 1\n" not in collapsed_text
 

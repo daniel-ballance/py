@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from textual.content import Content, Span
+from textual.message import Message
 from textual.timer import Timer
 from textual.widgets import Static
 
@@ -80,6 +81,49 @@ def clean_shell_output(raw: str) -> tuple[str, int | None]:
                 continue
         kept.append(line)
     return "\n".join(kept).strip(), exit_code
+
+
+def unwrap_code_mode_output(raw: str) -> str:
+    """Unwrap CodeMode JSON envelopes (`{"output": ..., "result": ...}`) into readable text."""
+    stripped = raw.strip()
+    if not stripped.startswith("{"):
+        return raw
+    parsed = parse_json_mapping(stripped)
+    if len(parsed) == 0 or not (set(parsed) <= {"output", "result", "error"}):
+        return raw
+    parts: list[str] = []
+    for key in ("output", "result", "error"):
+        val = parsed.get(key)
+        if val is None:
+            continue
+        text = val if isinstance(val, str) else json.dumps(val, ensure_ascii=False, indent=2)
+        cleaned = text.strip()
+        if len(cleaned) > 0:
+            if key == "error" and not cleaned.lower().startswith("error"):
+                cleaned = f"Error: {cleaned}"
+            parts.append(cleaned)
+    return "\n".join(parts) if len(parts) > 0 else raw
+
+
+def clip_preview_lines(
+    lines: Sequence[str],
+    max_lines: int,
+    *,
+    max_chars: int = 120,
+    tail: bool = False,
+) -> tuple[str, int, bool]:
+    """Return `(rendered_text, omitted_lines, any_line_clipped)` for collapsed previews."""
+    subset = lines[-max_lines:] if tail and len(lines) > max_lines else lines[:max_lines]
+    omitted = max(0, len(lines) - len(subset))
+    clipped_any = False
+    out_lines: list[str] = []
+    for line in subset:
+        if len(line) > max_chars:
+            out_lines.append(f"{line[: max_chars - 1]}…")
+            clipped_any = True
+        else:
+            out_lines.append(line)
+    return "\n".join(out_lines), omitted, clipped_any
 
 
 def highlight_python_code(code: str) -> Content:
@@ -248,3 +292,27 @@ class PendingQueueStrip(Static):
         rows.append(styled(hint, "#565f89"))
         self.display = True
         self.update(Content("\n").join(rows))
+
+
+class JumpToEndBar(Static):
+    """Clickable Pi-style pill shown when scrolled up to jump back to the latest message."""
+
+    can_focus = False
+
+    class JumpRequested(Message):
+        """Posted when the user clicks the Jump to latest pill."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            Content.assemble(
+                styled("↓ Jump to latest ", "bold #7aa2f7"),
+                styled("(ctrl+end)", "#565f89"),
+            ),
+            id="jump-to-end",
+            markup=False,
+        )
+        self.display = False
+
+    def on_click(self) -> None:
+        """Request scrolling the transcript back to the bottom."""
+        self.post_message(self.JumpRequested())

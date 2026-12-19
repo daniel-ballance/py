@@ -2,6 +2,7 @@
 
 from py_agent.config.loader import (
     configured_api_providers,
+    is_offline_models_mode,
     is_ssh_session,
     load_settings,
     resolve_external_editor,
@@ -28,6 +29,7 @@ from py_agent.config.writer import (
     update_default_model,
     update_default_reasoning,
     update_enabled_plugins,
+    update_hide_thinking,
     update_scoped_models,
     update_theme,
 )
@@ -41,6 +43,7 @@ __all__ = [
     "bundled_skills_dir",
     "configured_api_providers",
     "format_toml_document",
+    "is_offline_models_mode",
     "is_ssh_session",
     "load_settings",
     "resolve_config_target",
@@ -54,6 +57,7 @@ __all__ = [
     "update_default_model",
     "update_default_reasoning",
     "update_enabled_plugins",
+    "update_hide_thinking",
     "update_scoped_models",
     "update_theme",
 ]

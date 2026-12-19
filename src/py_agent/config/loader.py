@@ -22,6 +22,12 @@ def is_ssh_session() -> bool:
     return any(key in os.environ for key in ("SSH_CLIENT", "SSH_TTY", "SSH_CONNECTION"))
 
 
+def is_offline_models_mode() -> bool:
+    """Return True when live subscription model probing is disabled via `PY_OFFLINE_MODELS`."""
+    raw = os.environ.get("PY_OFFLINE_MODELS", "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
 def stripped_env(exclude_keys: tuple[str, ...]) -> dict[str, str]:
     """Return a copy of the process environment with the named keys removed."""
     env = dict(os.environ)

@@ -26,9 +26,9 @@ from py_agent.config import (
 )
 from py_agent.interfaces.tui.composer import write_system_clipboard
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
+from py_agent.interfaces.tui.thinking_view import ThinkingBlock
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
-    ReasoningCard,
     ToolCallCard,
     UserMessageCard,
     format_tool_result_content,
@@ -114,7 +114,11 @@ def refresh_slash_completions(
         "/model",
         [(m.spec, f"[{m.provider}] {m.model_id}") for m in data.models],
     )
-    level_items = [(lvl, f"Set thinking effort to {lvl}") for lvl in data.reasoning_levels]
+    level_items = [
+        *((lvl, f"Set thinking effort to {lvl}") for lvl in data.reasoning_levels),
+        ("show", "Show thinking blocks inline"),
+        ("hide", "Collapse thinking blocks to 1 line"),
+    ]
     slash_menu.set_arg_candidates("/thinking", level_items)
     slash_menu.set_arg_candidates("/reasoning", level_items)
     slash_menu.set_arg_candidates(
@@ -295,9 +299,8 @@ async def hydrate_snapshot_messages(
                 await transcript.mount(UserMessageCard(text))
                 rendered += 1
         elif isinstance(message, ReasoningMessage) and len(message.content.strip()) > 0:
-            card = ReasoningCard(message.content)
-            card.collapsed = default_thinking_collapsed
-            await transcript.mount(card)
+            block = ThinkingBlock(message.content, hidden=default_thinking_collapsed)
+            await transcript.mount(block)
             rendered += 1
         elif isinstance(message, AssistantMessage):
             if message.tool_calls is not None:

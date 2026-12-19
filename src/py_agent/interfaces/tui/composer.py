@@ -11,7 +11,11 @@ from textual import events
 from textual.message import Message
 from textual.widgets import TextArea
 
-from py_agent.interfaces.tui.file_index import complete_path_in_text
+from py_agent.interfaces.tui.file_index import (
+    complete_path_in_text,
+    location_to_offset,
+    offset_to_location,
+)
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
 
 PASTE_COLLAPSE_MIN_LINES = 3
@@ -72,17 +76,6 @@ async def write_system_clipboard(text: str) -> bool:
     return await _run_clipboard(_CLIPBOARD_WRITE, text.encode("utf-8")) is not None
 
 
-def _offset_to_location(text: str, offset: int) -> tuple[int, int]:
-    lines = text[:offset].split("\n")
-    return len(lines) - 1, len(lines[-1])
-
-
-def _location_to_offset(text: str, location: tuple[int, int]) -> int:
-    lines = text.split("\n")
-    row = max(0, min(location[0], len(lines) - 1))
-    return sum(len(line) + 1 for line in lines[:row]) + min(location[1], len(lines[row]))
-
-
 class Composer(TextArea):
     """Multi-line composer with Readline shortcuts, path/slash/@ completions, and pastes."""
 
@@ -108,6 +101,13 @@ class Composer(TextArea):
 
     class CopyLastRequested(Message):
         """Posted when Ctrl+X is pressed with no active text selection."""
+
+    class ScrollRequested(Message):
+        """Posted when PageUp/PageDown/Ctrl+Home/Ctrl+End scroll the transcript."""
+
+        def __init__(self, direction: str) -> None:
+            super().__init__()
+            self.direction = direction
 
     def __init__(
         self, *, slash_menu: SlashCommandMenu | None = None, workspace: Path | None = None
@@ -191,7 +191,7 @@ class Composer(TextArea):
         self._pastes.pop(marker, None)
         self._last_paste = None
         self.load_text(updated)
-        self.move_cursor(_offset_to_location(updated, idx + len(full_text)))
+        self.move_cursor(offset_to_location(updated, idx + len(full_text)))
         self.focus()
         return True
 
@@ -212,7 +212,7 @@ class Composer(TextArea):
             self.focus()
 
     def _completion_offset(self) -> int:
-        offset = _location_to_offset(self.text, self.cursor_location)
+        offset = location_to_offset(self.text, self.cursor_location)
         at_start_non_mention = offset == 0 and len(self.text) > 0 and not self.text.startswith("@")
         return len(self.text) if at_start_non_mention else offset
 
@@ -231,14 +231,15 @@ class Composer(TextArea):
         self._suppress_next_filter = True
         self.load_text(new_text)
         pos = len(new_text) if new_text.startswith("/") else offset + len(new_text) - len(old_text)
-        self.move_cursor(_offset_to_location(new_text, max(0, min(len(new_text), pos))))
+        self.move_cursor(offset_to_location(new_text, max(0, min(len(new_text), pos))))
 
     def _handle_slash_menu_key(self, event: events.Key) -> bool:
         menu = self._slash_menu
         if menu is None or not menu.is_open:
             return False
-        if event.key in {"down", "up"}:
-            menu.move_selection(1 if event.key == "down" else -1)
+        if event.key in {"down", "up", "pageup", "pagedown"}:
+            step = {"down": 1, "up": -1, "pagedown": 5, "pageup": -5}[event.key]
+            menu.move_selection(step)
         elif event.key == "escape":
             menu.close()
         elif event.key == "tab":
@@ -254,10 +255,10 @@ class Composer(TextArea):
     def _complete_workspace_path(self) -> None:
         if self._workspace is None:
             return
-        offset = _location_to_offset(self.text, self.cursor_location)
+        offset = location_to_offset(self.text, self.cursor_location)
         if (done := complete_path_in_text(self._workspace, self.text, offset)) is not None:
             self.load_text(done[0])
-            self.move_cursor(_offset_to_location(done[0], done[1]))
+            self.move_cursor(offset_to_location(done[0], done[1]))
 
     def _record_history(self, entry: str) -> None:
         if len(entry) > 0 and (len(self._history) == 0 or self._history[-1] != entry):
@@ -283,7 +284,7 @@ class Composer(TextArea):
                 text = self._history[self._history_index]
             else:
                 self._history_index, text = None, self._draft_text
-            cursor = _offset_to_location(text, len(text))
+            cursor = offset_to_location(text, len(text))
         self.load_text(text)
         self.move_cursor(cursor)
         return True
@@ -307,9 +308,12 @@ class Composer(TextArea):
             self.action_undo()
             return True
         norm = {"alt+left": "alt+b", "alt+right": "alt+f", "ctrl+j": "shift+enter"}.get(key, key)
-        post = self.post_message
-        has_sel = len(self.selected_text) > 0
+        post, has_sel = self.post_message, len(self.selected_text) > 0
         actions: dict[str, Callable[[], object]] = {
+            "pageup": lambda: post(self.ScrollRequested("page_up")),
+            "pagedown": lambda: post(self.ScrollRequested("page_down")),
+            "ctrl+home": lambda: post(self.ScrollRequested("scroll_home")),
+            "ctrl+end": lambda: post(self.ScrollRequested("scroll_end")),
             "ctrl+b": self.action_cursor_left,
             "ctrl+f": self.action_cursor_right,
             "alt+b": self.action_cursor_word_left,

@@ -4,6 +4,7 @@ from py_agent.providers._storage import JsonCredentialStore
 from py_agent.providers.catalog import (
     CatalogModel,
     discover_model_catalog,
+    discover_model_catalog_async,
     match_scoped_models,
 )
 from py_agent.providers.registry import (
@@ -27,6 +28,7 @@ __all__ = [
     "ProviderStatus",
     "check_provider_status",
     "discover_model_catalog",
+    "discover_model_catalog_async",
     "is_custom_subscription_model",
     "login_provider",
     "match_scoped_models",

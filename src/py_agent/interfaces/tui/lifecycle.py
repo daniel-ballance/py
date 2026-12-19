@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from textual.app import App
 from textual.containers import VerticalScroll
 from textual.geometry import Size
+from textual.message import Message
 from textual.widget import Widget
 
 from py_agent.config import PySettings, is_ssh_session
@@ -19,7 +20,7 @@ from py_agent.interfaces.tui.session_ops import CompletionCatalog, refresh_slash
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, build_slash_command_specs
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.tool_card import ToolCallCard
-from py_agent.interfaces.tui.widgets import ReasoningCard, StatusBar, WelcomeBanner
+from py_agent.interfaces.tui.widgets import StatusBar, WelcomeBanner
 from py_agent.plugins import PromptHook, TuiExtension
 from py_agent.protocol import (
     AgentRuntime,
@@ -36,10 +37,24 @@ from py_agent.protocol import (
 class TranscriptScroll(VerticalScroll):
     """Top-aligned transcript container that follows new output only while at the bottom."""
 
+    class FollowChanged(Message):
+        """Posted when the Jump-to-latest pill visibility should change."""
+
+        def __init__(self, *, show_jump: bool) -> None:
+            super().__init__()
+            self.show_jump = show_jump
+
     def __init__(self, *, widget_id: str = "transcript") -> None:
         super().__init__(id=widget_id)
         self._follow_bottom = True
         self._auto_scrolling = False
+        self._jump_visible = False
+
+    def _sync_jump_indicator(self) -> None:
+        should_show = self.max_scroll_y > 0 and not self._follow_bottom
+        if should_show != self._jump_visible:
+            self._jump_visible = should_show
+            self.post_message(self.FollowChanged(show_jump=should_show))
 
     def snap_to_bottom(self) -> None:
         """Re-engage bottom following and jump to the end when scrollable."""
@@ -50,6 +65,7 @@ class TranscriptScroll(VerticalScroll):
                 self.scroll_end(animate=False)
             finally:
                 self._auto_scrolling = False
+        self._sync_jump_indicator()
 
     def watch_scroll_y(self, old_value: float, new_value: float) -> None:
         """Pause following when the user scrolls up; resume once back at the bottom."""
@@ -60,6 +76,7 @@ class TranscriptScroll(VerticalScroll):
             self._follow_bottom = True
         else:
             self._follow_bottom = new_value >= self.max_scroll_y - 0.5
+        self._sync_jump_indicator()
 
     def watch_virtual_size(self, old_value: Size, new_value: Size) -> None:
         """Keep the viewport pinned to new streamed content only when following the bottom."""
@@ -70,6 +87,7 @@ class TranscriptScroll(VerticalScroll):
                 self.scroll_to(y=self.max_scroll_y, animate=False, immediate=True)
             finally:
                 self._auto_scrolling = False
+        self._sync_jump_indicator()
 
 
 @dataclass(slots=True)
@@ -84,12 +102,26 @@ class TuiSessionState:
     reasoning_levels: tuple[str, ...] = ("off", "low", "medium", "high")
     scoped_models: tuple[str, ...] = ()
     tools_expanded: bool = False
-    thinking_collapsed: bool = True
+    thinking_collapsed: bool = False
     session_label: str | None = None
     models_cache: list[ModelCatalogEntry] = field(default_factory=list)
     workspace_files: list[str] = field(default_factory=list)
     queued_prompts: deque[tuple[str, str]] = field(default_factory=deque)
     prompt_hooks: tuple[PromptHook, ...] = ()
+
+
+def create_session_state(settings: PySettings, thread_id: str | None) -> TuiSessionState:
+    """Initialize interactive TUI session state from settings and an optional thread ID."""
+    reasoning = "off" if settings.reasoning_effort is False else str(settings.reasoning_effort)
+    return TuiSessionState(
+        turn_state=TurnState(session_id=thread_id if thread_id is not None else ""),
+        model=settings.model,
+        base_model=settings.model,
+        reasoning_label=reasoning,
+        base_reasoning_label=reasoning,
+        scoped_models=tuple(settings.scoped_models),
+        thinking_collapsed=settings.hide_thinking,
+    )
 
 
 def build_run_request(state: TuiSessionState, prompt: str) -> RunRequest:
@@ -121,7 +153,7 @@ class TurnRunner:
     append_notice: Callable[[str], None]
     append_error: Callable[[str], None]
     refresh_status: Callable[[], None]
-    drain_queue: Callable[[], None]
+    drain_queue: Callable[[], object]
     handle_reload: Callable[[ReloadRequest], None]
 
 
@@ -268,18 +300,6 @@ def toggle_all_tools(
     stream.default_tools_expanded = state.tools_expanded
     for card in app.query(ToolCallCard):
         card.set_expanded(expanded=state.tools_expanded)
-
-
-def toggle_all_thinking(
-    app: App[str | None],
-    state: TuiSessionState,
-    stream: TranscriptStreamController,
-) -> None:
-    """Toggle collapsed state across all mounted and future ReasoningCards."""
-    state.thinking_collapsed = not state.thinking_collapsed
-    stream.default_thinking_collapsed = state.thinking_collapsed
-    for card in app.query(ReasoningCard):
-        card.collapsed = state.thinking_collapsed
 
 
 def restore_queue_to_composer(app: App[str | None], state: TuiSessionState) -> int:

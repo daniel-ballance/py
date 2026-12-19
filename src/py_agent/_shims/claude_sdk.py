@@ -70,3 +70,17 @@ def build_claude_agent_options(spec: ClaudeOptionsSpec) -> ClaudeAgentOptions:
         effort=cast("Any", spec.effort),
         thinking=cast("Any", spec.thinking),
     )
+
+
+def build_claude_discovery_options(cli_path: Path) -> ClaudeAgentOptions:
+    """Construct lightweight ClaudeAgentOptions for querying live model server info."""
+    return ClaudeAgentOptions(
+        cli_path=cli_path,
+        tools=[],
+        setting_sources=[],
+        skills=[],
+        plugins=[],
+        strict_mcp_config=True,
+        extra_args={"no-session-persistence": None},
+        env=claude_sdk_masked_env(),
+    )

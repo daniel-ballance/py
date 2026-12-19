@@ -49,18 +49,27 @@ MarkdownHorizontalRule {
     margin: 0 0 1 0;
 }
 
-MarkdownFence {
+MarkdownFence, MarkdownFence:ansi {
     padding: 0;
     margin: 0 0 1 0;
     background: $surface;
     border-left: solid $surface-lighten-2;
 }
 
-MarkdownFence:last-child {
+MarkdownFence:last-child, MarkdownFence:ansi:last-child {
     margin-bottom: 0;
 }
 
-MarkdownFence > Label {
+MarkdownFence > .code-lang-header {
+    color: #7aa2f7;
+    text-style: bold;
+    background: $surface;
+    padding: 0 1;
+    border-bottom: solid $surface-lighten-1;
+    width: 100%;
+}
+
+MarkdownFence > Label, MarkdownFence:ansi > Label {
     padding: 0 1;
 }
 
@@ -98,6 +107,17 @@ MarkdownFence > Label {
     background: transparent;
     margin: 0 0 1 0;
     padding: 0 1;
+}
+
+.thinking-block {
+    width: 100%;
+    margin: 0 0 1 0;
+    padding: 0 1;
+    border: none;
+    border-left: solid #3b4261;
+    background: transparent;
+    color: #7a84a8;
+    height: auto;
 }
 
 .reasoning-card {
@@ -166,6 +186,21 @@ MarkdownFence > Label {
     background: #2d1b24;
     padding: 1 1;
     margin: 0 0 1 0;
+}
+
+#jump-to-end {
+    height: 1;
+    width: 100%;
+    content-align: center middle;
+    text-align: center;
+    background: $surface;
+    color: $primary;
+    margin: 0 1;
+    padding: 0 1;
+}
+
+#jump-to-end:hover {
+    background: $surface-lighten-1;
 }
 
 #working-indicator {
