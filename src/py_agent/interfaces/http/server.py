@@ -18,6 +18,7 @@ from py_agent.protocol import (
     JsonValue,
     ReasoningLevel,
     RunRequest,
+    SessionPanels,
     parse_reasoning_level,
 )
 
@@ -27,12 +28,14 @@ HTTP_NOT_FOUND = 404
 HTTP_CONFLICT = 409
 
 
-class _RenderSkillBody(BaseModel):
+class _ArgumentsBody(BaseModel):
     arguments: str = ""
 
 
 class _CompactBody(BaseModel):
-    keep_recent_messages: int = 6
+    keep_recent_messages: int | None = None
+    focus: str | None = None
+    model_override: str | None = None
 
 
 class _ForkBody(BaseModel):
@@ -158,12 +161,38 @@ def _build_model_routes(runtime: AgentRuntime) -> list[Route]:
             summary = await runtime.catalog.reload()
         except ConcurrentRunError as exc:
             return JSONResponse({"error": str(exc)}, status_code=HTTP_CONFLICT)
+        except (ValueError, RuntimeError, ImportError, SyntaxError, TypeError, OSError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
         return JSONResponse(summary.model_dump(mode="json"))
 
     return [
         Route("/models", list_models, methods=["GET"]),
         Route("/reload", reload_runtime, methods=["POST"]),
     ]
+
+
+def _compact_route(runtime: AgentRuntime) -> Route:
+    async def compact_session(request: Request) -> JSONResponse:
+        thread_id = request.path_params["thread_id"]
+        raw = await request.body()
+        try:
+            body = _CompactBody.model_validate_json(raw) if len(raw.strip()) > 0 else _CompactBody()
+        except ValidationError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
+        try:
+            summary = await runtime.compact_session(
+                thread_id,
+                keep_recent_messages=body.keep_recent_messages,
+                focus=body.focus,
+                model_override=body.model_override,
+            )
+        except ConcurrentRunError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_CONFLICT)
+        except (ValueError, RuntimeError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
+        return JSONResponse(summary.model_dump(mode="json"))
+
+    return Route("/sessions/{thread_id}/compact", compact_session, methods=["POST"])
 
 
 def _build_session_routes(runtime: AgentRuntime) -> list[Route]:
@@ -179,19 +208,6 @@ def _build_session_routes(runtime: AgentRuntime) -> list[Route]:
         thread_id = request.path_params["thread_id"]
         snapshot = await runtime.load_messages_snapshot(thread_id)
         return JSONResponse(snapshot.model_dump(by_alias=True, mode="json"))
-
-    async def compact_session(request: Request) -> JSONResponse:
-        thread_id = request.path_params["thread_id"]
-        raw = await request.body()
-        try:
-            body = _CompactBody.model_validate_json(raw) if len(raw.strip()) > 0 else _CompactBody()
-        except ValidationError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
-        summary = await runtime.compact_session(
-            thread_id,
-            keep_recent_messages=body.keep_recent_messages,
-        )
-        return JSONResponse(summary.model_dump(mode="json"))
 
     async def fork_session(request: Request) -> JSONResponse:
         thread_id = request.path_params["thread_id"]
@@ -218,10 +234,31 @@ def _build_session_routes(runtime: AgentRuntime) -> list[Route]:
         Route("/sessions", list_sessions, methods=["GET"]),
         Route("/sessions", create_session, methods=["POST"]),
         Route("/sessions/{thread_id}/messages", get_messages, methods=["GET"]),
-        Route("/sessions/{thread_id}/compact", compact_session, methods=["POST"]),
+        _compact_route(runtime),
         Route("/sessions/{thread_id}/fork", fork_session, methods=["POST"]),
         Route("/sessions/{thread_id}/cancel", cancel_session, methods=["POST"]),
     ]
+
+
+def _build_panel_routes(runtime: AgentRuntime) -> list[Route]:
+    async def session_panel(request: Request) -> JSONResponse:
+        catalog = runtime.catalog
+        if not isinstance(catalog, SessionPanels):
+            return JSONResponse({"error": "No panels available."}, status_code=HTTP_NOT_FOUND)
+        try:
+            body = _ArgumentsBody.model_validate_json(await request.body())
+            view = await catalog.session_panel(
+                request.path_params["plugin"], request.path_params["thread_id"], body.arguments
+            )
+        except ConcurrentRunError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_CONFLICT)
+        except LookupError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_NOT_FOUND)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
+        return JSONResponse(view.model_dump(mode="json"))
+
+    return [Route("/sessions/{thread_id}/panels/{plugin}", session_panel, methods=["POST"])]
 
 
 def _build_session_mutation_routes(runtime: AgentRuntime) -> list[Route]:
@@ -255,9 +292,9 @@ def _build_skill_routes(runtime: AgentRuntime) -> list[Route]:
         raw = await request.body()
         try:
             body = (
-                _RenderSkillBody.model_validate_json(raw)
+                _ArgumentsBody.model_validate_json(raw)
                 if len(raw.strip()) > 0
-                else _RenderSkillBody()
+                else _ArgumentsBody()
             )
         except ValidationError as exc:
             return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
@@ -288,6 +325,7 @@ def create_http_app(runtime: AgentRuntime) -> Starlette:
         *_build_model_routes(runtime),
         *_build_session_routes(runtime),
         *_build_session_mutation_routes(runtime),
+        *_build_panel_routes(runtime),
         *_build_skill_routes(runtime),
     ]
     return Starlette(routes=routes, lifespan=lifespan)

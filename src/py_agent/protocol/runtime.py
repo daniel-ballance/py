@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from types import TracebackType
-from typing import Protocol, Self
+from typing import Protocol, Self, runtime_checkable
 
 from ag_ui.core import BaseEvent, MessagesSnapshotEvent
 
@@ -10,12 +10,20 @@ from py_agent.protocol.models import (
     CompactionSummary,
     ForkResult,
     ModelCatalogEntry,
+    PanelView,
     ReloadSummary,
     RunRequest,
     SessionInfo,
     SessionSummary,
     SkillSummary,
 )
+
+
+@runtime_checkable
+class SessionPanels(Protocol):
+    """Optional session actions exposed by local and HTTP catalogs."""
+
+    async def session_panel(self, plugin: str, thread_id: str, argument: str = "") -> PanelView: ...
 
 
 class RuntimeCatalog(Protocol):
@@ -83,9 +91,11 @@ class AgentRuntime(Protocol):
         self,
         thread_id: str,
         *,
-        keep_recent_messages: int = 6,
+        keep_recent_messages: int | None = None,
+        focus: str | None = None,
+        model_override: str | None = None,
     ) -> CompactionSummary:
-        """Compact older tool returns in persisted session history."""
+        """Compact idle history with the active model and optional focus."""
         ...
 
     async def fork_session(

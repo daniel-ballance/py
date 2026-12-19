@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from py_agent.bootstrap.plugins import load_all_plugins
+from py_agent.bootstrap.provider_commands import print_provider_statuses, run_login_subcommand
 from py_agent.config import (
     PySettings,
     load_settings,
@@ -21,7 +22,6 @@ from py_agent.plugins import (
     PluginRegistry,
 )
 from py_agent.protocol import AgentRuntime, RunRequest, SessionSummary
-from py_agent.providers import PROVIDERS, check_provider_status, login_provider
 lazy from py_agent.interfaces.tui import PyApp, decode_restart_handoff
 
 
@@ -66,6 +66,9 @@ async def print_local_skills(
     plugins: PluginRegistry | None = None,
 ) -> int:
     """Print local skills read-only without creating `.py/`."""
+    if plugins is not None and "skills" not in plugins.names:
+        print("Skills plugin is disabled.")
+        return 0
     extra = plugins.skill_dirs if plugins is not None else ()
     catalog = await load_skill_catalog(settings, extra_dirs=extra)
     if len(catalog.skills) == 0:
@@ -228,23 +231,6 @@ def run_plugins_subcommand(sub_argv: Sequence[str]) -> int:
     return 0
 
 
-def print_provider_statuses(settings: PySettings | None = None) -> int:
-    """Print installation and sign-in status for every subscription provider."""
-    for prefix, spec in PROVIDERS.items():
-        status = check_provider_status(prefix, settings=settings)
-        if status.error is not None:
-            state = f"error ({status.error})"
-        elif not status.installed:
-            state = f"not installed (uv sync --extra {spec.extra})"
-        elif status.signed_in:
-            suffix = f" ({status.source})" if status.source is not None else ""
-            state = f"signed in{suffix}"
-        else:
-            state = "installed, not signed in"
-        print(f"{prefix:<14}\t{state}\t{spec.display_name}")
-    return 0
-
-
 def dispatch_subcommand(raw_argv: Sequence[str]) -> int | None:
     """Dispatch `py plugins`, `py providers`, or `py login` subcommands if matched."""
     if len(raw_argv) == 0:
@@ -259,19 +245,18 @@ def dispatch_subcommand(raw_argv: Sequence[str]) -> int | None:
     return None
 
 
-def run_login_subcommand(sub_argv: Sequence[str]) -> int:
-    """Handle `py login <x|x@profile|claude|google-ai>`."""
-    parser = argparse.ArgumentParser(
-        prog="py login",
-        description="Sign in to a Py subscription provider (x, claude, or google-ai).",
-    )
-    parser.add_argument("provider", help="Subscription provider: x, x@<profile>, claude, google-ai")
-    parser.add_argument("-w", "--workspace", type=Path, default=None)
-    args = parser.parse_args(list(sub_argv))
-    settings = load_settings(workspace=args.workspace)
-    summary = asyncio.run(login_provider(str(args.provider), settings=settings))
-    print(summary)
-    return 0
+def _restart_flags(args: argparse.Namespace) -> list[str]:
+    flags = ["--no-plugins"] if args.no_plugins else []
+    for option, value in (
+        ("--model", args.model),
+        ("--reasoning", args.reasoning),
+        ("--agent", args.agent_name),
+    ):
+        if value is not None:
+            flags.extend([option, value])
+    if args.telemetry:
+        flags.append("--telemetry")
+    return flags
 
 
 def exec_restart_handoff(
@@ -280,12 +265,14 @@ def exec_restart_handoff(
     *,
     workspace: Path,
     connect_url: str | None = None,
+    flags: Sequence[str] = (),
 ) -> int:
     """Spawn a fresh `py` process resuming thread_id with continuation and return its exit code."""
     cmd = [
         sys.executable,
         "-m",
         "py_agent.bootstrap.cli",
+        *flags,
         "-w",
         str(workspace),
         "--resume",
@@ -329,6 +316,7 @@ def run_interactive_tui(
             restart[1],
             workspace=settings.resolved_workspace,
             connect_url=args.connect_url,
+            flags=_restart_flags(args),
         )
     if isinstance(resumed_id, str) and len(resumed_id) > 0:
         print(f"\n{format_resume_hint(resumed_id, connect_url=args.connect_url)}")

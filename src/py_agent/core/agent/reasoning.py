@@ -16,6 +16,7 @@ from pydantic_ai.profiles.openai_codex import openai_codex_model_profile
 from pydantic_ai.profiles.qwen import qwen_model_profile
 
 from py_agent.config import ReasoningEffort
+from py_agent.config.providers import canonical_provider
 
 ALL_REASONING_LABELS: tuple[str, ...] = (
     "off",
@@ -66,7 +67,7 @@ def split_model_spec(model_spec: str) -> tuple[str, str]:
         return "", model_spec.strip()
     head, name = model_spec.split(":", maxsplit=1)
     provider = head.split("@", maxsplit=1)[0].strip().lower()
-    return provider, name.strip()
+    return canonical_provider(provider), name.strip()
 
 
 def resolve_model_profile(model_spec: str) -> ModelProfile | None:

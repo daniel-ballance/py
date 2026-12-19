@@ -51,6 +51,9 @@ class ReloadSummary(BaseModel):
     models_count: int
     plugins: list[str] = Field(default_factory=list)
     tool_names: list[str] = Field(default_factory=list)
+    nested_tool_names: list[str] = Field(default_factory=list)
+    deferred_capabilities: list[str] = Field(default_factory=list)
+    native_tool_names: list[str] = Field(default_factory=list)
     model: str
     theme: str = "tokyo-night"
     scoped_models: list[str] = Field(default_factory=list)
@@ -89,6 +92,22 @@ class ForkResult(BaseModel):
     message_count: int
 
 
+class PanelSpec(BaseModel):
+    """Declare a session-bound view, slash command and capability event prefix."""
+
+    command: str
+    description: str
+    events: str
+
+
+class PanelView(BaseModel):
+    """Plain text rendered by the active runtime's plugin."""
+
+    text: str = ""
+    badge: str = ""
+    notice: str = ""
+
+
 class SessionInfo(BaseModel):
     """Read-only runtime status surfaced to interfaces."""
 
@@ -97,11 +116,16 @@ class SessionInfo(BaseModel):
     workspace: str
     skills_count: int
     tool_names: list[str] = Field(default_factory=list)
+    nested_tool_names: list[str] = Field(default_factory=list)
+    deferred_capabilities: list[str] = Field(default_factory=list)
+    native_tool_names: list[str] = Field(default_factory=list)
     reasoning_effort: str = "low"
     reasoning_levels: list[str] = Field(default_factory=lambda: ["off", "low", "medium", "high"])
     agent_name: str = "py"
     available_agents: list[str] = Field(default_factory=list)
     session_label: str | None = None
+    skills_enabled: bool = True
+    panels: dict[str, PanelSpec] = Field(default_factory=dict)
 
 
 class ModelCatalogEntry(BaseModel):

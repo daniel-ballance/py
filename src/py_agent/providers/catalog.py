@@ -6,6 +6,7 @@ from fnmatch import fnmatchcase
 
 from py_agent._shims.pydantic_ai_oauth import lookup_context_window
 from py_agent.config import PySettings, configured_api_providers
+from py_agent.config.providers import canonical_model_spec
 from py_agent.providers.discovery import (
     discover_subscription_models_async,
     load_cached_provider_models,
@@ -139,16 +140,24 @@ def _append_extra_spec(
     )
 
 
+def _subscriptions(enabled: frozenset[str] | None) -> dict[str, tuple[str, ...]]:
+    return {
+        p: models for p, models in SUBSCRIPTION_MODELS.items() if enabled is None or p in enabled
+    }
+
+
 def _build_catalog_entries(
     cfg: PySettings,
     *,
     subscription_overrides: dict[str, tuple[str, ...]],
     include_unavailable: bool,
+    subscriptions: frozenset[str] | None = None,
 ) -> list[CatalogModel]:
     entries: list[CatalogModel] = []
     seen: set[str] = set()
 
-    for prefix, defaults in SUBSCRIPTION_MODELS.items():
+    enabled = _subscriptions(subscriptions)
+    for prefix, defaults in enabled.items():
         status = check_provider_status(prefix, settings=cfg)
         ready = status.installed and status.signed_in and status.error is None
         if not ready and not include_unavailable:
@@ -197,12 +206,13 @@ async def discover_model_catalog_async(
     *,
     include_unavailable: bool = False,
     force_refresh: bool = False,
+    subscriptions: frozenset[str] | None = None,
 ) -> list[CatalogModel]:
     """Auto-discover live models from signed-in subscription providers with disk caching."""
     cfg = settings or PySettings()
     ready_prefixes = [
         prefix
-        for prefix in SUBSCRIPTION_MODELS
+        for prefix in _subscriptions(subscriptions)
         if (st := check_provider_status(prefix, settings=cfg)).installed
         and st.signed_in
         and st.error is None
@@ -215,6 +225,7 @@ async def discover_model_catalog_async(
     return _build_catalog_entries(
         cfg,
         subscription_overrides=live,
+        subscriptions=subscriptions,
         include_unavailable=include_unavailable,
     )
 
@@ -229,7 +240,7 @@ def match_scoped_models(
     selected: list[str] = []
     seen: set[str] = set()
     for raw_pattern in patterns:
-        pat = raw_pattern.strip()
+        pat = canonical_model_spec(raw_pattern.strip())
         if len(pat) == 0:
             continue
         matched_any = False

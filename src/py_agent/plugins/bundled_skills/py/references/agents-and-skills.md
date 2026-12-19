@@ -7,7 +7,7 @@ Py loads Pydantic AI `AgentSpec` YAML files in precedence order (first match by 
 1. Extra `agent_dirs` configured in `config.toml`
 2. Project `<workspace>/.py/agents/*.yaml` (or `.yml`)
 3. Global `~/.py/agents/*.yaml` (or `.yml`)
-4. `agent_dirs` bundled by active `PyPlugin`s
+4. Active plugins’ `agents/` directories and explicit `agent_dirs`
 
 ### Metadata Extensions Supported by Py
 
@@ -19,7 +19,7 @@ Under `metadata:` in an agent YAML file:
 
 ### How Delegation Works
 
-- When one or more eligible YAML specs exist and `enable_subagents = true`, Py attaches Harness `SubAgents` with `defer_loading=True` (`id="sub_agents"`).
+- With the `subagents` plugin enabled, when eligible YAML specs exist and `enable_subagents = true`, Py attaches Harness `SubAgents` with `defer_loading=True` (`id="sub_agents"`).
 - On turn 1, the main agent sees a single compact deferred entry listing available specialist names and loads `delegate_task` on demand via `load_capability(id="sub_agents")`.
 - Inspect discovered agents anytime with `py --agents` (CLI) or `/agents` (TUI), or launch directly into one with `py --agent reviewer`.
 
@@ -27,13 +27,13 @@ See [../assets/specialist_agent.yaml](../assets/specialist_agent.yaml) for a rea
 
 ## Agent Skills (`SKILL.md`)
 
-Py loads skills in precedence order (first match by directory/frontmatter `name` wins):
+The default `skills` plugin loads skills in precedence order (first match by directory/frontmatter `name` wins):
 
 1. Extra `skill_dirs` configured in `config.toml`
 2. Project `<workspace>/.py/skills/<name>/SKILL.md`
 3. Project `<workspace>/.agents/skills/<name>/SKILL.md`
 4. Global `~/.py/skills/<name>/SKILL.md`
-5. Bundled skills shipped by Py (including this `py` skill) and active `PyPlugin.skill_dirs`
+5. Bundled skills shipped by Py (including this `py` skill) and active plugins’ `skills/` directories or explicit `skill_dirs`
 
 ### Skill Anatomy
 

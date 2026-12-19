@@ -6,14 +6,14 @@ A Textual TUI-based, AG-UI 1.0-powered Pydantic AI coding agent system inspired 
 
 ## Architecture
 
-- [`src/py_agent/config`](src/py_agent/config) — Layered TOML config (`~/.config/py/config.toml` + `.py/config.toml`), `PySettings` (`PY_*` env vars), `McpServerConfig`, and plugin selection.
+- [`src/py_agent/config`](src/py_agent/config) — Layered TOML config (`~/.py/config.toml` + `.py/config.toml`), `PySettings` (`PY_*` env vars), `McpServerConfig`, and plugin selection.
 - [`src/py_agent/protocol`](src/py_agent/protocol) — Transport-agnostic `AgentRuntime` protocol and boundary models over AG-UI 1.0 (`ag_ui.core.BaseEvent`).
-- [`src/py_agent/plugins`](src/py_agent/plugins) — `PyPlugin` contract, `PluginRegistry`, and built-in `git` (`/status`, `/diff`, `git:<branch>*`) and `plan` (Harness `Planning` + `/plan`, `plan:done/total`) plugins.
-- [`src/py_agent/core/agent`](src/py_agent/core/agent) — Pydantic AI agent builder composing `LocalWorkspace`, `FileSystem`, `Shell`, `RepoContext`, `Skills`, `CodeMode` (with read-only speculative execution), `Caching`, `Thinking`, and `StepPersistence`.
+- [`src/py_agent/plugins`](src/py_agent/plugins) — `PyPlugin` contract, `PluginRegistry`, and built-in capabilities, providers and TUI extensions.
+- [`src/py_agent/core/agent`](src/py_agent/core/agent) — Pydantic AI agent builder composing `LocalWorkspace`, `FileSystem`, `Shell`, `RepoContext`, `CodeMode` (with read-only speculative execution), `Caching`, `Thinking`, and `StepPersistence`.
 - [`src/py_agent/core/session`](src/py_agent/core/session) — In-process `LocalRuntime` bridging `AGUIAdapter` (AG-UI 1.0 + usage) with SQLite `StepPersistence` history continuity and cancellation.
 - [`src/py_agent/interfaces/cli`](src/py_agent/interfaces/cli) — Headless print (`-p`) and AG-UI JSONL (`--json`) runner.
 - [`src/py_agent/interfaces/http`](src/py_agent/interfaces/http) — Starlette AG-UI 1.0 HTTP/SSE server (`--serve`) and `RemoteHttpRuntime` over `httpx2` (`--connect`).
-- [`src/py_agent/interfaces/tui`](src/py_agent/interfaces/tui) — Textual 8 TUI (`PyApp`) with `MarkdownStream`, collapsible reasoning/tool cards, nested `CodeMode` activity, live context gauge, `/resume` hydration, `/fork`, interactive `/tree` branch modal, mid-run follow-up queuing (`/queue`), `/compact`, `/skill:<name>`, Command Palette (`Ctrl+P`), and plugin hooks.
+- [`src/py_agent/interfaces/tui`](src/py_agent/interfaces/tui) — Textual 8 TUI (`PyApp`) with `MarkdownStream`, collapsible reasoning/tool cards, nested `CodeMode` activity, live context gauge, `/resume` hydration, `/fork`, interactive `/tree` branch modal, mid-run follow-up queuing (`/queue`), `/compact`, `/skill:<name>`, Command Palette (`F1`), and plugin hooks.
 - [`src/py_agent/bootstrap`](src/py_agent/bootstrap) — Composition root (`py` entrypoint) and `py.plugins` entry-point discovery.
 
 ## Usage
@@ -41,6 +41,39 @@ uv run py --sessions
 # Opt-in Logfire / OpenTelemetry instrumentation
 uv run py --telemetry
 ```
+
+## Agent baseline
+
+Run `uv run py --no-plugins` to skip built-ins, installed entry points and drop-ins for the process, including reloads. By default the model calls `run_code` to use the filesystem and shell. The shell runs with the user's permissions. Use trusted workspaces and plugins.
+
+- Code Mode can start `read_file`, `list_files` and `grep` while arguments stream. The optional `eager` plugin can also execute writes and shell commands before generation finishes. Those effects can survive cancellation.
+- Harness bounds the final `run_code` result. Code inside the snippet can process a large read and use `read_tool_result` or `grep_tool_result` to inspect overflow. Filesystem limits still apply.
+- The baseline includes loop detection, stale-file reporting, cross-model history labels and a wrap-up reminder for usage limits. `/session` separates model tools, Code Mode tools, native tools and deferred capabilities.
+- Above 70% estimated context use, Py tries clearing older tool results. Above 85%, Py tries provider-native compaction, a portable summary and a sliding window in order. `/compact [focus]` runs that strategy on the idle conversation with the selected model. Compaction runs inline. Py retains the source of native summaries in the session database so a different provider can resume a fork.
+
+## Plugins
+
+The default built-ins are `git`, `skills`, `chatgpt`, `claude`, `google-ai` and `x`. The model picker labels the Codex subscription `chatgpt`. Both `chatgpt:` and `openai-codex:` select it. `openai:` uses the API. Pydantic AI can still resolve its own provider IDs when plugins are off.
+
+```bash
+uv run py plugins list
+uv run py plugins enable plan
+uv run py plugins enable web
+```
+
+An explicit `enabled_plugins` list replaces the defaults. Existing configurations that set it to `["git"]` should add the plugins they want to keep. An empty list skips all discovery. With discovery on, installed and drop-in plugins load automatically unless disabled.
+
+| Opt-in built-in | Behavior |
+| --- | --- |
+| `plan` | Harness Planning drives a live to-do panel. `/plan` shows the current conversation's list and `/plan clear` clears it. |
+| `web` | Enables supported native search and fetch tools. Local fallback requires the `web` extra and `local = true` under `[plugins.web]`. |
+| `mcp` | Attaches configured `[mcp_servers.*]` entries. |
+| `subagents` | Offers eligible YAML profiles for delegation. Direct `--agent` selection works independently. |
+| `self_reload` | Lets the agent request an interactive reload or restart. Manual `/reload` stays available. |
+| `repair_tool_arguments` | Repairs malformed tool-call JSON, including the outer `run_code` arguments. Python errors inside the snippet still surface. |
+| `eager` | Starts complete statements during streaming, including side effects. |
+
+Package drop-ins may include `skills/` and `agents/` beside `__init__.py`. See the [plugin authoring guide](src/py_agent/plugins/bundled_skills/py/references/plugins.md) for provider, panel and TUI hooks.
 
 ## Verification
 

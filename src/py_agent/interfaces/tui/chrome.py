@@ -7,6 +7,7 @@ from pathlib import Path
 from textual.content import Content, Span
 from textual.widgets import Static
 
+from py_agent.config.providers import provider_label
 from py_agent.protocol import ReasoningLevel, parse_reasoning_level
 
 PY_BANNER_VERSION = "v0.1.0"
@@ -142,6 +143,7 @@ def _format_model_right(model: str, reasoning: str, *, include_provider: bool = 
     if ":" in model:
         provider, short_name = model.split(":", maxsplit=1)
         if include_provider:
+            provider = provider_label(provider)
             pieces = [
                 Content(f"({provider}) ", [Span(0, len(provider) + 3, "#565f89")]),
                 Content(short_name, [Span(0, len(short_name), "#7aa2f7")]),
@@ -176,13 +178,16 @@ def _format_context_usage(fraction: float, window_tokens: int | None) -> Content
     return Content(text, [Span(0, len(text), color)])
 
 
-def _build_top_left(ws: str, branch: str | None, label: str, extras: Sequence[str]) -> Content:
+def _build_top_left(ws: str, label: str, extras: Sequence[str]) -> Content:
     primary: Content | None = None
     if len(ws) > 0:
-        ws_label = f"{ws} ({branch})" if branch is not None else ws
-        primary = Content(ws_label, [Span(0, len(ws_label), "#565f89")])
-    elif branch is not None:
-        primary = Content(f"({branch})", [Span(0, len(branch) + 2, "#565f89")])
+        primary = Content(ws, [Span(0, len(ws), "#565f89")])
+    if extras:
+        badges = _join_spans(
+            [Content(extra, [Span(0, len(extra), "#e0af68")]) for extra in extras],
+            Content("  ", []),
+        )
+        primary = Content.assemble(primary, Content(" "), badges) if primary is not None else badges
     if len(label) > 0:
         lbl = Content(label, [Span(0, len(label), "#7aa2f7")])
         primary = (
@@ -190,19 +195,10 @@ def _build_top_left(ws: str, branch: str | None, label: str, extras: Sequence[st
             if primary is not None
             else lbl
         )
-    parts: list[Content] = [primary] if primary is not None else []
-    parts.extend(Content(extra, [Span(0, len(extra), "#e0af68")]) for extra in extras)
-    return _join_spans(parts, Content("  ", []))
+    return primary if primary is not None else Content("")
 
 
 def _format_footer_top_row(data: FooterRenderData, *, width: int) -> Content:
-    branch: str | None = None
-    extras: list[str] = []
-    for badge in data.plugin_badges:
-        if badge.startswith("git:") and branch is None:
-            branch = badge[len("git:") :]
-        else:
-            extras.append(badge)
     state_text = "● running…" if data.running else "idle"
     right_parts = [
         Content(state_text, [Span(0, len(state_text), "#e0af68" if data.running else "#565f89")])
@@ -215,13 +211,13 @@ def _format_footer_top_row(data: FooterRenderData, *, width: int) -> Content:
     top_right = _join_spans(right_parts, Content(" · ", [Span(0, 3, "#414868")]))
     short_ws = shorten_workspace_path(data.workspace) if len(data.workspace) > 0 else ""
     label = data.session_label.strip() if data.session_label is not None else ""
-    top_left = _build_top_left(short_ws, branch, label, extras)
+    top_left = _build_top_left(short_ws, label, data.plugin_badges)
     if width > 0 and len(short_ws) > MIN_LEFT_COLUMN:
         overflow = len(top_left) + MIN_FOOTER_GAP + len(top_right) - width
         if overflow > 0:
             budget = max(MIN_LEFT_COLUMN, len(short_ws) - overflow)
             short_ws = f"…{short_ws[-(budget - 1) :]}"
-            top_left = _build_top_left(short_ws, branch, label, extras)
+            top_left = _build_top_left(short_ws, label, data.plugin_badges)
     return _align_row(top_left, top_right, width)
 
 

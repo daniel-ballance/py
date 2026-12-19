@@ -31,3 +31,14 @@ def resolve_user_config_dir(app_name: str = "py") -> Path:
 def bundled_skills_dir() -> Path:
     """Return the package directory shipping Py's built-in skills (such as `py`)."""
     return Path(__file__).resolve().parent.parent / "plugins" / "bundled_skills"
+
+
+PY_GITIGNORE_CONTENT = "sessions.db*\nplans.db*\n*.db-wal\n*.db-shm\n"
+
+
+def ensure_database_directory(db_path: Path) -> None:
+    """Create Py state directories with the default database exclusions."""
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    gitignore = db_path.parent / ".gitignore"
+    if db_path.parent.name == ".py" and not gitignore.exists():
+        gitignore.write_text(PY_GITIGNORE_CONTENT, encoding="utf-8")

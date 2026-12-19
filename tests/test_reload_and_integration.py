@@ -145,7 +145,8 @@ async def test_local_and_http_catalog_rename_delete_and_reload(tmp_path: Path) -
         )
         reloaded = await remote.catalog.reload()
         assert reloaded.skills_count >= 1
-        assert "self_reload" in reloaded.tool_names
+        assert "self_reload" not in reloaded.tool_names
+        assert "load_capability" in reloaded.tool_names
 
         deleted = await remote.catalog.delete_session(thread_id)
         assert deleted is True
@@ -179,7 +180,9 @@ async def test_self_reload_tool_emits_event_and_discards_on_cancel(tmp_path: Pat
             return
         yield "Reload queued."
 
-    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "sr.db")
+    settings = PySettings(
+        workspace=tmp_path, session_db=tmp_path / ".py" / "sr.db", enabled_plugins=("self_reload",)
+    )
     runtime = LocalRuntime(settings, model=FunctionModel(stream_function=reload_stream))
     async with runtime:
         tid = await runtime.new_session()
@@ -364,7 +367,11 @@ async def test_tui_self_reload_in_process_continuation(tmp_path: Path) -> None:
             return
         yield "Continuation succeeded after reload."
 
-    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "tui-reload.db")
+    settings = PySettings(
+        workspace=tmp_path,
+        session_db=tmp_path / ".py" / "tui-reload.db",
+        enabled_plugins=("self_reload",),
+    )
     runtime = LocalRuntime(settings, model=FunctionModel(stream_function=reload_then_continue))
     app = PyApp(runtime, settings)
     async with app.run_test(size=(110, 32)) as pilot:
@@ -401,7 +408,11 @@ async def test_tui_self_reload_restart_handoff(tmp_path: Path) -> None:
             return
         yield "Restarting process."
 
-    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "tui-restart.db")
+    settings = PySettings(
+        workspace=tmp_path,
+        session_db=tmp_path / ".py" / "tui-restart.db",
+        enabled_plugins=("self_reload",),
+    )
     restart_runtime = LocalRuntime(settings, model=FunctionModel(stream_function=restart_stream))
     restart_app = PyApp(restart_runtime, settings)
     async with restart_app.run_test(size=(110, 32)) as pilot:

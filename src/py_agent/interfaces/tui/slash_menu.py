@@ -61,7 +61,9 @@ BUILTIN_SLASH_SPECS: tuple[SlashCommandSpec, ...] = (
     SlashCommandSpec(
         "/queue", "Inspect or clear queued follow-ups", takes_arg=True, usage="/queue [clear]"
     ),
-    SlashCommandSpec("/compact", "Compact older tool results in this session"),
+    SlashCommandSpec(
+        "/compact", "Compact conversation history", takes_arg=True, usage="/compact [focus]"
+    ),
     SlashCommandSpec("/skills", "List discovered skills"),
     SlashCommandSpec("/agents", "List active and discovered YAML agent specs"),
     SlashCommandSpec(
@@ -130,9 +132,11 @@ def collect_tool_renderers(
 def build_slash_command_specs(
     contributions: Sequence[TuiExtension],
     skills: Sequence[SkillSummary] = (),
+    *,
+    skills_enabled: bool = True,
 ) -> list[SlashCommandSpec]:
     """Assemble built-in, plugin, and user-invocable skill specs for the inline `/` menu."""
-    specs: list[SlashCommandSpec] = list(BUILTIN_SLASH_SPECS)
+    specs = [spec for spec in BUILTIN_SLASH_SPECS if skills_enabled or spec.command != "/skills"]
     for contrib in contributions:
         specs.extend(
             SlashCommandSpec(f"/{cmd.name.lstrip('/')}", cmd.description)

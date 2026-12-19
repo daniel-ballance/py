@@ -1,9 +1,9 @@
 """Core session package exports."""
 
+from py_agent.core.agent.context import COMPACTED_TOOL_PLACEHOLDER
 from py_agent.core.session.agui import PyAGUIAdapter, PyAGUIEventStream
 from py_agent.core.session.runtime import AG_UI_PROTOCOL_VERSION, LocalRuntime
 from py_agent.core.session.store import (
-    COMPACTED_TOOL_PLACEHOLDER,
     compact_thread_history,
     create_step_store,
     fork_thread_history,

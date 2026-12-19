@@ -20,6 +20,7 @@ from py_agent.core.agent import (
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui.commands import SlashCommandRouter
 from py_agent.interfaces.tui.tool_card import ToolCallCard
+from py_agent.plugins.builtin import builtin_registry
 from py_agent.protocol import RunRequest
 
 
@@ -178,6 +179,7 @@ async def test_subagents_delegation_end_to_end_and_tui_card(
     settings = PySettings(
         workspace=tmp_path,
         session_db=tmp_path / ".py" / "subagents.db",
+        enabled_plugins=("subagents", "skills"),
         reasoning_effort=False,
     )
     runtime = LocalRuntime(settings, model=FunctionModel(_model_fn, stream_function=_stream_fn))
@@ -185,7 +187,8 @@ async def test_subagents_delegation_end_to_end_and_tui_card(
     async with runtime:
         info = runtime.session_info("thread-sub")
         assert "reviewer" in info.available_agents
-        assert "delegate_task" in info.tool_names
+        assert "delegate_task" not in info.tool_names
+        assert "sub_agents" in info.deferred_capabilities
 
         router = SlashCommandRouter()
         action = await router.dispatch(
@@ -215,7 +218,9 @@ async def test_subagents_delegation_end_to_end_and_tui_card(
     results = [ev for ev in events if isinstance(ev, ToolCallResultEvent)]
     assert any("Reviewer verdict: LGTM" in str(ev.content) for ev in results)
 
-    card = ToolCallCard("delegate_task", "tc-sub-1")
+    assert "delegate_task" in runtime.session_info("thread-sub").tool_names
+    renderer = builtin_registry(settings).tui_extensions(settings)[0].tool_renderers[0]
+    card = ToolCallCard("delegate_task", "tc-sub-1", custom_renderer=renderer.render_header)
     for ev in args_events:
         card.append_args(ev.delta)
     await card.finalize_args()

@@ -59,6 +59,9 @@ class SessionStatsContext:
     context_used: int | None
     context_window: int | None
     tool_names: Sequence[str] = ()
+    nested_tool_names: Sequence[str] = ()
+    native_tool_names: Sequence[str] = ()
+    deferred_capabilities: Sequence[str] = ()
 
 
 class SessionExportOptions(TypedDict, total=False):
@@ -106,6 +109,13 @@ def format_session_stats(ctx: SessionStatsContext) -> str:
         f"Context:   {_format_context_line(ctx.context_used, ctx.context_window)}",
         f"Tools:     {tools_text}",
     ]
+    for title, names in (
+        ("Code Mode", ctx.nested_tool_names),
+        ("Native tools", ctx.native_tool_names),
+        ("Deferred", ctx.deferred_capabilities),
+    ):
+        if names:
+            lines.append(f"{title}: {', '.join(names)}")
     return "\n".join(lines)
 
 

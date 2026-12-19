@@ -6,20 +6,18 @@ from typing import Literal
 
 from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.messages import CapabilityEvent, ToolCallPart
+from pydantic_ai.messages import CapabilityEvent, ModelResponse, ToolCallPart
 from pydantic_ai.tools import ToolDefinition
-from pydantic_ai_harness import FOLD_INTO_CODE_MODE
 
-TOP_LEVEL_TOOLS: frozenset[str] = frozenset(
-    {"run_code", "shell", "load_capability", "delegate_task"}
-)
 MAX_SUMMARY_ARG_CHARS = 60
 
 
-def _is_nested_code_mode_tool(tool_name: str, tool_def: ToolDefinition) -> bool:
-    if (tool_def.metadata or {}).get(FOLD_INTO_CODE_MODE) is True:
-        return True
-    return tool_name not in TOP_LEVEL_TOOLS
+def _is_nested_code_mode_tool(ctx: RunContext[None], call: ToolCallPart) -> bool:
+    """Nested invocations have no corresponding model-generated call in this step."""
+    response = next((m for m in reversed(ctx.messages) if isinstance(m, ModelResponse)), None)
+    return response is None or all(
+        item.tool_call_id != call.tool_call_id for item in response.tool_calls
+    )
 
 
 @dataclass(kw_only=True)
@@ -66,7 +64,8 @@ class CodeModeActivityCapability(AbstractCapability[None]):
         args: dict[str, object],
     ) -> dict[str, object]:
         """Emit a started activity event for nested tools executed inside CodeMode."""
-        if _is_nested_code_mode_tool(call.tool_name, tool_def):
+        _ = tool_def
+        if _is_nested_code_mode_tool(ctx, call):
             await ctx.emit(
                 CodeModeToolActivityEvent(
                     nested_tool_name=call.tool_name,
@@ -87,7 +86,8 @@ class CodeModeActivityCapability(AbstractCapability[None]):
         result: object,
     ) -> object:
         """Emit a finished activity event for nested tools executed inside CodeMode."""
-        if _is_nested_code_mode_tool(call.tool_name, tool_def):
+        _ = tool_def
+        if _is_nested_code_mode_tool(ctx, call):
             await ctx.emit(
                 CodeModeToolActivityEvent(
                     nested_tool_name=call.tool_name,

@@ -227,7 +227,9 @@ async def hydrate_mounted_session(ctx: MountContext) -> None:
     st.workspace_files = scan_workspace_files(ctx.settings.resolved_workspace)
     skills = await ctx.runtime.list_skill_summaries()
     sessions = await ctx.runtime.list_sessions()
-    ctx.slash_menu.set_commands(build_slash_command_specs(ctx.contributions, skills))
+    ctx.slash_menu.set_commands(
+        build_slash_command_specs(ctx.contributions, skills, skills_enabled=info.skills_enabled)
+    )
     refresh_slash_completions(
         ctx.slash_menu,
         CompletionCatalog(

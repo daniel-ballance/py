@@ -119,15 +119,6 @@ def build_header_content(tool_name: str, raw_args: str, *, expanded: bool = Fals
         return fs_hdr
     if tool_name in {"run_code", "shell"}:
         return _code_or_shell_header(tool_name, parsed, expanded=expanded)
-    if tool_name == "delegate_task" and isinstance(parsed.get("agent_name"), str):
-        agent = str(parsed["agent_name"]).strip()
-        hdr = Content.assemble(styled("subagent ", "bold #bb9af7"), styled(agent, "bold #7aa2f7"))
-        task = parsed.get("task")
-        if isinstance(task, str) and len(task.strip()) > 0:
-            return Content.assemble(
-                hdr, styled(f"\n{task.strip().splitlines()[0][:120]}", "#a9b1d6")
-            )
-        return hdr
     if len(parsed) == 0:
         return styled(tool_name, "bold #c0caf5")
     items = [f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in list(parsed.items())[:4]]

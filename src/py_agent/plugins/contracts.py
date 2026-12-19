@@ -7,9 +7,11 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from py_agent.config import PySettings
+from py_agent.protocol import ModelCatalogEntry, PanelSpec, PanelView, ReloadRequest
 
 if TYPE_CHECKING:
     from pydantic_ai.capabilities import AbstractCapability
+    from pydantic_ai.models import Model
 
     type CoreCapability = AbstractCapability[None]
 else:
@@ -17,6 +19,7 @@ else:
 
 type SlashCommandResult = str | None
 type SlashCommandHandler = Callable[[str], Awaitable[SlashCommandResult] | SlashCommandResult]
+type ReloadHandler = Callable[[ReloadRequest], None]
 type PromptHook = Callable[[str], str]
 type ToolHeaderRenderer = Callable[[str, Mapping[str, object]], str | None]
 
@@ -26,11 +29,35 @@ def _empty_config() -> Mapping[str, object]:
 
 
 @dataclass(slots=True, frozen=True)
+class ProviderExtension:
+    """Resolve a model ID and optional account profile, with optional catalog and login hooks."""
+
+    prefix: str
+    resolve: Callable[[str, str | None], Model | str]
+    models: Callable[[bool], Awaitable[Sequence[ModelCatalogEntry]]] | None = None
+    status: Callable[[], str] | None = None
+    login: Callable[[str | None], Awaitable[str]] | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class AgentServices:
+    """Run-specific host services available during agent composition."""
+
+    model: Model | str
+    resolve: Callable[[str], Model | str]
+    request_reload: ReloadHandler | None = None
+
+
+@dataclass(slots=True, frozen=True)
 class PluginContext:
     """Trusted runtime context passed to plugins when building capabilities and extensions."""
 
     settings: PySettings
     config: Mapping[str, object] = field(default_factory=_empty_config)
+
+    agent: AgentServices | None = None
+    skill_dirs: tuple[Path, ...] = ()
+    agent_dirs: tuple[Path, ...] = ()
 
     @property
     def workspace(self) -> Path:
@@ -106,13 +133,35 @@ class PyPlugin:
 
     name: str = ""
     description: str = ""
+    panel: PanelSpec | None = None
+    eager_code_mode: bool = False
+    resource_root: Path | None = None
     skill_dirs: Sequence[Path] = ()
     agent_dirs: Sequence[Path] = ()
+
+    @property
+    def native_capabilities(self) -> tuple[type[CoreCapability], ...]:
+        """Capability classes whose tools stay callable outside Code Mode."""
+        return ()
+
+    async def session_panel(self, ctx: PluginContext, thread_id: str, argument: str) -> PanelView:
+        """Read or update this thread's panel when `panel` is declared."""
+        raise NotImplementedError
+
+    def provider(self, ctx: PluginContext) -> ProviderExtension | None:
+        """Contribute an optional model provider, scoped to this plugin's settings."""
+        _ = ctx
+        return None
 
     def agent_capability(self, ctx: PluginContext) -> CoreCapability | None:
         """Return an optional Pydantic AI `AbstractCapability` to attach to the agent."""
         _ = ctx
         return None
+
+    def agent_capabilities(self, ctx: PluginContext) -> Sequence[CoreCapability]:
+        """Contribute multiple capabilities, or use the single-capability hook."""
+        capability = self.agent_capability(ctx)
+        return () if capability is None else (capability,)
 
     def tui_extension(self, ctx: PluginContext) -> TuiExtension | None:
         """Return optional Textual TUI extensions (commands, badges, hooks, renderers)."""

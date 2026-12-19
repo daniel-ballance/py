@@ -26,6 +26,7 @@ from py_agent.interfaces.tui.widgets import (
     highlight_python_code,
 )
 from py_agent.plugins import GitPlugin, PluginRegistry
+from py_agent.plugins.builtin.skills import SkillsPlugin
 
 
 async def _wait_until_idle(app: PyApp) -> None:
@@ -66,7 +67,7 @@ async def test_slash_popup_filters_navigates_and_completes_commands(tmp_path: Pa
         encoding="utf-8",
     )
     settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "slash.db")
-    plugins = PluginRegistry([GitPlugin()])
+    plugins = PluginRegistry([GitPlugin(), SkillsPlugin()])
 
     async def stream_fn(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
         yield "ok"

@@ -8,12 +8,8 @@ from py_agent.core.agent.activity import (
 from py_agent.core.agent.builder import (
     build_agent,
     build_capabilities,
-    build_compaction_capability,
-    build_mcp_capabilities,
-    build_skills_capability,
-    discover_skill_names,
-    load_skill_catalog,
 )
+from py_agent.core.agent.context import build_compaction_capability
 from py_agent.core.agent.reasoning import (
     ALL_REASONING_LABELS,
     clamp_reasoning_for_model,
@@ -21,10 +17,16 @@ from py_agent.core.agent.reasoning import (
     reasoning_level_to_label,
     supported_reasoning_levels,
 )
-from py_agent.core.agent.specs import (
+from py_agent.plugins.builtin.skills import (
+    build_skills_capability,
+    discover_skill_names,
+    load_skill_catalog,
+)
+from py_agent.plugins.builtin.subagents import build_subagents_capability
+from py_agent.plugins.builtin.tools import build_mcp_capabilities
+from py_agent.plugins.specs import (
     DiscoveredAgentSpec,
     apply_agent_spec_to_settings,
-    build_subagents_capability,
     discover_agent_specs,
     load_agent_spec_file,
     resolve_agent_spec,

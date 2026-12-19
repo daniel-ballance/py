@@ -153,7 +153,7 @@ async def test_git_and_plan_builtin_plugins_integrate_with_core_and_tui(tmp_path
         plugins=plugins,
         model=FunctionModel(stream_function=stream_fn),
     )
-    app = PyApp(runtime, settings, plugins=plugins)
+    app = PyApp(runtime, settings, plugins=plugins, thread_id="default")
 
     async with app.run_test(size=(120, 36)) as pilot:
         status_text = str(app.query_one("#status-bar", StatusBar).render())

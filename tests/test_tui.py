@@ -42,6 +42,7 @@ from py_agent.plugins import (
     PyPlugin,
     SlashCommand,
     TuiExtension,
+    register_builtin_plugins,
 )
 from py_agent.protocol import (
     ACTIVITY_CONTEXT_USAGE,
@@ -119,9 +120,11 @@ class _ScriptedRuntime:
         self,
         thread_id: str,
         *,
-        keep_recent_messages: int = 6,
+        keep_recent_messages: int | None = None,
+        focus: str | None = None,
+        model_override: str | None = None,
     ) -> CompactionSummary:
-        _ = keep_recent_messages
+        _ = keep_recent_messages, focus, model_override
         return CompactionSummary(
             thread_id=thread_id,
             messages_before=0,
@@ -336,6 +339,7 @@ async def test_tui_slash_commands_and_plugin_commands(tmp_path: Path) -> None:
 
     settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "sessions.db")
     plugins = PluginRegistry([StatusAndCommandPlugin()])
+    register_builtin_plugins(plugins, ("skills",))
     runtime = LocalRuntime(
         settings,
         plugins=plugins,

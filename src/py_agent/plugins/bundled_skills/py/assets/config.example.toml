@@ -13,15 +13,15 @@ scoped_models = [
   "x:grok-4.7",
 ]
 
-# Built-in plugins (`git` is enabled by default; `plan` is opt-in)
-enabled_plugins = ["git"]
+# Default built-ins. Append opt-ins such as "plan", "web" or "mcp" here.
+enabled_plugins = ["git", "skills", "chatgpt", "claude", "google-ai", "x"]
 # disabled_plugins = ["some_dropin_plugin"]
 
 # Per-plugin config passed into PluginContext.config
 [plugins.notes]
 file = ".py/notes.md"
 
-# Deferred MCP server example (loaded on demand via load_capability)
+# Deferred MCP server example (requires the mcp plugin)
 # [mcp_servers.docs]
 # url = "https://docs.example.com/mcp"
 # defer_loading = true

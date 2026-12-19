@@ -3,16 +3,25 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
-from typing import Literal
-
-from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.toolsets import FunctionToolset
 
 from py_agent.config import PySettings, load_settings
-from py_agent.core.agent import supported_reasoning_levels
-from py_agent.plugins import PluginRegistry, register_builtin_plugins
-from py_agent.protocol import ModelCatalogEntry, ReloadRequest, ReloadSummary, SessionSummary
+from py_agent.config.providers import provider_label
+from py_agent.core.agent import (
+    apply_agent_spec_to_settings,
+    resolve_agent_spec,
+    supported_reasoning_levels,
+)
+from py_agent.core.agent.providers import ProviderBindings
+from py_agent.plugins import PluginRegistry
+from py_agent.protocol import (
+    ConcurrentRunError,
+    ModelCatalogEntry,
+    PanelView,
+    ReloadRequest,
+    ReloadSummary,
+    SessionInfo,
+    SessionSummary,
+)
 from py_agent.providers import discover_model_catalog_async
 
 
@@ -22,29 +31,47 @@ class LocalRuntimeCatalog:
     def __init__(
         self,
         *,
-        get_settings: Callable[[], PySettings],
+        is_busy: Callable[[str], bool],
+        get_providers: Callable[[], ProviderBindings],
         rename_fn: Callable[[str, str], Awaitable[SessionSummary]],
         delete_fn: Callable[[str], Awaitable[bool]],
         reload_fn: Callable[[], Awaitable[ReloadSummary]],
     ) -> None:
-        self._get_settings = get_settings
+        self._is_busy = is_busy
+        self._get_providers = get_providers
         self._rename_fn = rename_fn
         self._delete_fn = delete_fn
         self._reload_fn = reload_fn
         self._force_next_refresh = False
 
+    async def session_panel(self, plugin: str, thread_id: str, argument: str = "") -> PanelView:
+        if not thread_id.strip():
+            msg = "No active session."
+            raise ValueError(msg)
+        if argument and self._is_busy(thread_id):
+            msg = "Wait for this turn to finish before changing the panel."
+            raise ConcurrentRunError(msg)
+        providers = self._get_providers()
+        for item in providers.registry.plugins:
+            if item.name == plugin and item.panel is not None:
+                ctx = providers.registry.context_for(item, providers.settings)
+                return await item.session_panel(ctx, thread_id, argument)
+        msg = f"Unknown session panel: {plugin}"
+        raise LookupError(msg)
+
     async def list_models(self) -> list[ModelCatalogEntry]:
         """Return selectable models auto-discovered from signed-in providers + API keys."""
         force = self._force_next_refresh
         self._force_next_refresh = False
+        providers = self._get_providers()
+        settings = providers.settings
         catalog = await discover_model_catalog_async(
-            self._get_settings(),
-            force_refresh=force,
+            settings, force_refresh=force, subscriptions=providers.subscriptions
         )
-        return [
+        entries = [
             ModelCatalogEntry(
                 spec=item.spec,
-                provider=item.provider,
+                provider=provider_label(item.provider),
                 model_id=item.model_id,
                 available=item.available,
                 source=item.source,
@@ -53,6 +80,20 @@ class LocalRuntimeCatalog:
             )
             for item in catalog
         ]
+        by_spec = {entry.spec: entry for entry in entries}
+        for extension in providers.custom.values():
+            if extension.models is not None:
+                for entry in await extension.models(force):
+                    prefix = entry.spec.partition(":")[0]
+                    if (
+                        not entry.spec.endswith(f":{entry.model_id}")
+                        or prefix.partition("@")[0].lower() != extension.prefix
+                        or entry.provider.lower() != extension.prefix
+                    ):
+                        msg = f"Model {entry.spec} does not belong to {extension.prefix}."
+                        raise ValueError(msg)
+                    by_spec[entry.spec] = entry
+        return list(by_spec.values())
 
     async def rename_session(self, thread_id: str, label: str) -> SessionSummary:
         """Persist a display name for the thread and update in-memory label cache."""
@@ -114,73 +155,44 @@ class SelfReloadQueue:
         self._pending.pop(thread_id, None)
 
 
-@dataclass(kw_only=True)
-class SelfReload(AbstractCapability[None]):
-    """First-class deferred capability exposing `self_reload` for live agent iteration."""
-
-    queue: SelfReloadQueue
-    id: str | None = "self_reload"
-    description: str | None = (
-        "Reload Py config, skills, YAML agents, plugins, and context in-place "
-        "(or restart the Py process) after edits and automatically continue."
-    )
-    defer_loading: bool = True
-
-    def get_toolset(self) -> FunctionToolset[None]:
-        """Return the toolset providing the `self_reload` tool inside Code Mode."""
-        queue = self.queue
-        toolset: FunctionToolset[None] = FunctionToolset(id="self_reload")
-
-        @toolset.tool_plain
-        def self_reload(
-            continuation: str,
-            reason: str | None = None,
-            expected_tools: list[str] | None = None,
-            mode: Literal["reload", "restart"] = "reload",
-        ) -> str:
-            """Reload Py resources in-place or restart the process, then continue.
-
-            Call after saving changes and running checks. Preserves conversation history.
-            Use `mode="reload"` (default) for instant in-process reload, or `mode="restart"`
-            to restart Py after editing Py's own Python source code.
-            """
-            cleaned_cont = continuation.strip()
-            if len(cleaned_cont) == 0:
-                msg = "Provide a non-empty continuation instruction."
-                raise ValueError(msg)
-            cleaned_reason = (
-                reason.strip() if reason is not None and len(reason.strip()) > 0 else None
-            )
-            cleaned_tools = [t.strip() for t in (expected_tools or []) if len(t.strip()) > 0]
-            queue.enqueue(
-                ReloadRequest(
-                    continuation=cleaned_cont,
-                    reason=cleaned_reason,
-                    expected_tools=list(dict.fromkeys(cleaned_tools)),
-                    mode=mode,
-                )
-            )
-            return (
-                f"Self-{mode} queued. Conversation preserved. After this turn settles, "
-                "Py will reload resources, verify expected tools, and automatically continue."
-            )
-
-        _ = self_reload
-        return toolset
-
-
 def rebuild_settings_and_plugins(
     current_settings: PySettings,
     current_plugins: PluginRegistry,
 ) -> tuple[PySettings, PluginRegistry]:
     """Reload TOML/env settings and refresh plugins via any attached bootstrap reload hook."""
-    refreshed = load_settings(workspace=current_settings.resolved_workspace)
-    if current_settings.session_db is not None and refreshed.session_db is None:
+    refreshed = load_settings(
+        workspace=current_settings.resolved_workspace, cli_overrides=current_settings.cli_overrides
+    )
+    if current_settings.no_plugins:
+        refreshed = refreshed.model_copy(update={"no_plugins": True})
+    if current_settings.session_db is not None:
         refreshed = refreshed.model_copy(update={"session_db": current_settings.session_db})
     if current_settings.plan_db is not None and refreshed.plan_db is None:
         refreshed = refreshed.model_copy(update={"plan_db": current_settings.plan_db})
     rebuilt = current_plugins.reload(refreshed)
-    disabled = set(refreshed.disabled_plugins)
-    enabled_builtins = [name for name in refreshed.enabled_plugins if name not in disabled]
-    register_builtin_plugins(rebuilt, enabled_builtins)
+    if current_settings.active_agent is not None:
+        spec = resolve_agent_spec(
+            refreshed, current_settings.active_agent, extra_dirs=rebuilt.agent_dirs
+        )
+        refreshed = apply_agent_spec_to_settings(refreshed, spec).model_copy(
+            update=current_settings.cli_overrides
+        )
     return refreshed, rebuilt
+
+
+def reload_summary(
+    info: SessionInfo, model_count: int, settings: PySettings, plugins: PluginRegistry
+) -> ReloadSummary:
+    return ReloadSummary(
+        skills_count=info.skills_count,
+        agents_count=len(info.available_agents),
+        models_count=model_count,
+        plugins=list(plugins.names),
+        tool_names=list(info.tool_names),
+        nested_tool_names=info.nested_tool_names,
+        deferred_capabilities=info.deferred_capabilities,
+        native_tool_names=info.native_tool_names,
+        model=settings.model,
+        theme=settings.theme,
+        scoped_models=list(settings.scoped_models),
+    )

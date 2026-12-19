@@ -20,6 +20,8 @@ from py_agent.protocol.models import (
     ForkResult,
     JsonValue,
     ModelCatalogEntry,
+    PanelSpec,
+    PanelView,
     ReasoningLevel,
     ReloadRequest,
     ReloadSummary,
@@ -29,7 +31,7 @@ from py_agent.protocol.models import (
     SkillSummary,
     parse_reasoning_level,
 )
-from py_agent.protocol.runtime import AgentRuntime, RuntimeCatalog
+from py_agent.protocol.runtime import AgentRuntime, RuntimeCatalog, SessionPanels
 
 __all__ = [
     "ACTIVITY_CODE_MODE_TOOL",
@@ -42,12 +44,15 @@ __all__ = [
     "JsonValue",
     "LifecycleError",
     "ModelCatalogEntry",
+    "PanelSpec",
+    "PanelView",
     "ReasoningLevel",
     "ReloadRequest",
     "ReloadSummary",
     "RunRequest",
     "RuntimeCatalog",
     "SessionInfo",
+    "SessionPanels",
     "SessionSummary",
     "SkillSummary",
     "TokenTotals",

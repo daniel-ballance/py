@@ -1,6 +1,6 @@
 """AG-UI 1.0 event stream projection and MessagesSnapshot hydration for Textual."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 
 from ag_ui.core import (
     ActivitySnapshotEvent,
@@ -45,16 +45,6 @@ from py_agent.protocol import (
 )
 
 
-def _extract_context_usage(content: dict[str, object]) -> tuple[int | None, float | None]:
-    window = content.get("windowTokens")
-    resolved_window = window if isinstance(window, int) and window > 0 else None
-    fraction = content.get("fraction")
-    resolved_fraction = (
-        max(0.0, min(1.0, float(fraction))) if isinstance(fraction, (int, float)) else None
-    )
-    return resolved_window, resolved_fraction
-
-
 class TranscriptStreamController:
     """Projects AG-UI 1.0 streams and MessagesSnapshotEvents onto Textual transcript widgets."""
 
@@ -74,6 +64,7 @@ class TranscriptStreamController:
         self._tool_cards: dict[str, ToolCallCard] = {}
         self._active_code_mode_call_id: str | None = None
         self._pending_nested_activities: list[tuple[str, str]] = []
+        self.on_activity: Callable[[str], Awaitable[None]] | None = None
         self._on_phase_change: Callable[[str], None] | None = None
 
     def set_tool_renderers(self, renderers: Mapping[str, ToolHeaderRenderer]) -> None:
@@ -151,6 +142,13 @@ class TranscriptStreamController:
 
     async def handle_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         """Apply one AG-UI 1.0 event to the transcript, returning True when rendered."""
+        if (
+            isinstance(event, ActivitySnapshotEvent)
+            and event.activity_type == "py.capability"
+            and self.on_activity is not None
+        ):
+            await self.on_activity(str(event.content.get("kind", "")))
+            return True
         return (
             await self._handle_run_event(transcript, event)
             or self._handle_activity_event(event)
@@ -182,13 +180,13 @@ class TranscriptStreamController:
             transcript,
             snapshot,
             default_thinking_collapsed=self.default_thinking_collapsed,
+            tool_renderers=self._tool_renderers,
         )
         if len(last_text) > 0:
             self.last_assistant_text = last_text
         return count
 
     async def finalize(self) -> None:
-        """Close any still-open streaming assistant or thinking widgets."""
         await self._finish_assistant()
         await self._finish_reasoning()
 
@@ -223,12 +221,16 @@ class TranscriptStreamController:
     def _handle_activity_event(self, event: BaseEvent) -> bool:
         if not isinstance(event, ActivitySnapshotEvent) or not isinstance(event.content, dict):
             return False
+        if event.activity_type == "py.compaction":
+            phase = "Compacting" if event.content.get("status") == "started" else "Working"
+            self._notify_phase(phase)
+            return True
         if event.activity_type == ACTIVITY_CONTEXT_USAGE:
             fraction, window = event.content.get("fraction"), event.content.get("windowTokens")
             if isinstance(window, int) and window > 0:
                 self.context_window_tokens = window
             if isinstance(fraction, (int, float)):
-                clamped = max(0.0, min(1.0, float(fraction)))
+                clamped = max(0.0, min(1.0, fraction))
                 self.context_fraction, self.context_percent = clamped, round(clamped * 100)
                 return True
         if event.activity_type == ACTIVITY_CODE_MODE_TOOL:

@@ -122,9 +122,14 @@ class _ScriptedRuntime:
         return MessagesSnapshotEvent(messages=[])
 
     async def compact_session(
-        self, thread_id: str, *, keep_recent_messages: int = 6
+        self,
+        thread_id: str,
+        *,
+        keep_recent_messages: int | None = None,
+        focus: str | None = None,
+        model_override: str | None = None,
     ) -> CompactionSummary:
-        _ = keep_recent_messages
+        _ = keep_recent_messages, focus, model_override
         return CompactionSummary(
             thread_id=thread_id,
             messages_before=0,

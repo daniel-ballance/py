@@ -284,7 +284,7 @@ def test_footer_session_label_progressive_narrowing_and_thinking_off() -> None:
         context_fraction=0.42,
         context_window_tokens=200_000,
         queued_count=0,
-        plugin_badges=("git:main",),
+        plugin_badges=("(main)",),
         session_label="auth-refactor",
     )
 

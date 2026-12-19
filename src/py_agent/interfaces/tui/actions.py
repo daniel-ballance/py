@@ -136,6 +136,9 @@ def _emit_session_stats(cb: CommandCallbacks) -> None:
             context_used=ctx_used,
             context_window=cb.stream.context_window_tokens,
             tool_names=tuple(info.tool_names),
+            nested_tool_names=info.nested_tool_names,
+            native_tool_names=info.native_tool_names,
+            deferred_capabilities=info.deferred_capabilities,
         )
     )
     cb.append_notice(stats)

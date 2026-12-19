@@ -1,10 +1,12 @@
 """SQLite StepPersistence helpers, history hydration, compaction, and branching forks."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
+from pydantic_ai.models import Model, infer_model
+from pydantic_ai_harness.compaction import ClearToolResults, compact_now
 from pydantic_ai_harness.step_persistence import (
     ContinuableSnapshot,
     RunRecord,
@@ -15,19 +17,16 @@ from pydantic_ai_harness.step_persistence import (
 )
 
 from py_agent.config import PySettings
+from py_agent.config.paths import ensure_database_directory
+from py_agent.core.agent.context import COMPACTED_TOOL_PLACEHOLDER, build_compaction_capability
+from py_agent.core.agent.native_history import restore_history
 from py_agent.protocol import CompactionSummary, ForkResult, SessionSummary
-
-COMPACTED_TOOL_PLACEHOLDER = "[compacted tool result]"
-PY_GITIGNORE_CONTENT = "sessions.db*\nplans.db*\n*.db-wal\n*.db-shm\n"
 
 
 def create_step_store(settings: PySettings) -> SqliteStepStore:
     """Create the SQLite StepPersistence store, ensuring .py/.gitignore ignores DB files."""
     db_path = settings.resolved_session_db
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    gitignore = db_path.parent / ".gitignore"
-    if db_path.parent.name == ".py" and not gitignore.exists():
-        gitignore.write_text(PY_GITIGNORE_CONTENT, encoding="utf-8")
+    ensure_database_directory(db_path)
     return SqliteStepStore(database=db_path)
 
 
@@ -47,20 +46,14 @@ async def load_thread_history(
     return None
 
 
-def _compact_message_tool_returns(message: ModelMessage) -> tuple[ModelMessage, int]:
-    if not isinstance(message, ModelRequest):
-        return message, 0
-    cleared = 0
-    new_parts = []
-    for part in message.parts:
-        if isinstance(part, ToolReturnPart) and part.content != COMPACTED_TOOL_PLACEHOLDER:
-            new_parts.append(replace(part, content=COMPACTED_TOOL_PLACEHOLDER))
-            cleared += 1
-        else:
-            new_parts.append(part)
-    if cleared == 0:
-        return message, 0
-    return replace(message, parts=new_parts), cleared
+def _tool_returns(messages: list[ModelMessage]) -> list[ToolReturnPart]:
+    return [
+        part
+        for msg in messages
+        if isinstance(msg, ModelRequest)
+        for part in msg.parts
+        if isinstance(part, ToolReturnPart)
+    ]
 
 
 @dataclass(slots=True, frozen=True)
@@ -99,54 +92,44 @@ async def compact_thread_history(
     store: StepStore,
     thread_id: str,
     *,
-    keep_recent_messages: int = 6,
+    model: Model | str,
+    keep_recent_messages: int | None = None,
+    focus: str | None = None,
 ) -> CompactionSummary:
-    """Clear older tool return payloads while preserving recent messages and call/return pairs."""
-    history = await load_thread_history(store, thread_id)
-    if history is None or len(history) == 0:
-        return CompactionSummary(
-            thread_id=thread_id,
-            messages_before=0,
-            messages_after=0,
-            cleared_tool_returns=0,
-            compacted=False,
+    """Run the same strategy as automatic compaction and commit only changed histories."""
+    history = await load_thread_history(store, thread_id) or []
+    if history:
+        model = infer_model(model)
+        history = await restore_history(store, history, model)
+    strategy = build_compaction_capability(store)
+    if keep_recent_messages is not None:
+        recent = history[max(0, len(history) - max(0, keep_recent_messages)) :]
+        strategy = ClearToolResults(
+            keep_pairs=len(_tool_returns(recent)), placeholder=COMPACTED_TOOL_PLACEHOLDER
         )
-
-    cutoff = max(0, len(history) - max(0, keep_recent_messages))
-    cleared_total = 0
-    compacted_messages: list[ModelMessage] = []
-    for idx, msg in enumerate(history):
-        if idx < cutoff:
-            updated, cleared = _compact_message_tool_returns(msg)
-            cleared_total += cleared
-            compacted_messages.append(updated)
-        else:
-            compacted_messages.append(msg)
-
-    if cleared_total == 0:
-        return CompactionSummary(
-            thread_id=thread_id,
-            messages_before=len(history),
-            messages_after=len(history),
-            cleared_tool_returns=0,
-            compacted=False,
-        )
-
-    await _persist_snapshot(
-        store,
-        _SnapshotWrite(
-            run_id=f"py-compact-{uuid4().hex[:12]}",
-            thread_id=thread_id,
-            messages=compacted_messages,
-            metadata={"kind": "manual_compaction"},
-        ),
+    compacted = (
+        await compact_now(strategy, history, model=model, conversation_id=thread_id, focus=focus)
+        if history
+        else history
     )
+    if compacted != history:
+        await _persist_snapshot(
+            store,
+            _SnapshotWrite(
+                run_id=f"py-compact-{uuid4().hex[:12]}",
+                thread_id=thread_id,
+                messages=compacted,
+                metadata={"kind": "manual_compaction"},
+            ),
+        )
+    cleared = sum(p.content == COMPACTED_TOOL_PLACEHOLDER for p in _tool_returns(compacted))
+    previous = sum(p.content == COMPACTED_TOOL_PLACEHOLDER for p in _tool_returns(history))
     return CompactionSummary(
         thread_id=thread_id,
         messages_before=len(history),
-        messages_after=len(compacted_messages),
-        cleared_tool_returns=cleared_total,
-        compacted=True,
+        messages_after=len(compacted),
+        cleared_tool_returns=max(0, cleared - previous),
+        compacted=compacted != history,
     )
 
 

@@ -4,7 +4,6 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from types import TracebackType
 from typing import Self
-from urllib.parse import quote
 from uuid import uuid4
 
 import httpx2
@@ -17,12 +16,17 @@ from ag_ui.core import (
 )
 from pydantic import TypeAdapter
 
+from py_agent.interfaces.http.catalog import (
+    HTTP_BAD_REQUEST,
+    HTTP_CONFLICT,
+    RemoteRuntimeCatalog,
+    error_detail,
+    quote_segment,
+)
 from py_agent.protocol import (
     CompactionSummary,
     ConcurrentRunError,
     ForkResult,
-    ModelCatalogEntry,
-    ReloadSummary,
     RunRequest,
     SessionInfo,
     SessionSummary,
@@ -32,68 +36,8 @@ from py_agent.protocol import (
 EVENT_ADAPTER: TypeAdapter[Event] = TypeAdapter(Event)
 SESSION_LIST_ADAPTER: TypeAdapter[list[SessionSummary]] = TypeAdapter(list[SessionSummary])
 SKILL_LIST_ADAPTER: TypeAdapter[list[SkillSummary]] = TypeAdapter(list[SkillSummary])
-MODEL_LIST_ADAPTER: TypeAdapter[list[ModelCatalogEntry]] = TypeAdapter(list[ModelCatalogEntry])
-
 DEFAULT_HTTP_TIMEOUT_SECONDS = 120.0
-HTTP_BAD_REQUEST = 400
 HTTP_NOT_FOUND = 404
-HTTP_CONFLICT = 409
-
-
-def _quote_segment(segment: str) -> str:
-    return quote(segment, safe="")
-
-
-def _error_detail(resp: httpx2.Response, fallback: str) -> str:
-    try:
-        parsed = resp.json()
-    except ValueError:
-        text = resp.text.strip()
-        return text if len(text) > 0 else fallback
-    if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
-        return parsed["error"]
-    return fallback
-
-
-class _RemoteRuntimeCatalog:
-    """HTTP-backed model discovery and session metadata collaborator."""
-
-    def __init__(self, require_client: Callable[[], httpx2.AsyncClient]) -> None:
-        self._require_client = require_client
-
-    async def list_models(self) -> list[ModelCatalogEntry]:
-        """Fetch selectable models from the remote server."""
-        client = self._require_client()
-        resp = await client.get("/models")
-        resp.raise_for_status()
-        return MODEL_LIST_ADAPTER.validate_python(resp.json())
-
-    async def rename_session(self, thread_id: str, label: str) -> SessionSummary:
-        """Persist a display name for a remote session thread."""
-        client = self._require_client()
-        resp = await client.patch(
-            f"/sessions/{_quote_segment(thread_id)}",
-            json={"label": label},
-        )
-        if resp.status_code >= HTTP_BAD_REQUEST:
-            raise ValueError(_error_detail(resp, f"Failed to rename session '{thread_id}'."))
-        return SessionSummary.model_validate(resp.json())
-
-    async def delete_session(self, thread_id: str) -> bool:
-        """Hide/delete a remote persisted session thread."""
-        client = self._require_client()
-        resp = await client.delete(f"/sessions/{_quote_segment(thread_id)}")
-        resp.raise_for_status()
-        return bool(resp.json().get("deleted", False))
-
-    async def reload(self) -> ReloadSummary:
-        """Trigger a remote runtime reload and return the refreshed summary."""
-        client = self._require_client()
-        resp = await client.post("/reload")
-        if resp.status_code == HTTP_CONFLICT:
-            raise ConcurrentRunError(_error_detail(resp, "Cannot reload while a run is active."))
-        resp.raise_for_status()
-        return ReloadSummary.model_validate(resp.json())
 
 
 class RemoteHttpRuntime:
@@ -105,6 +49,7 @@ class RemoteHttpRuntime:
         *,
         timeout: float = DEFAULT_HTTP_TIMEOUT_SECONDS,
         transport: httpx2.AsyncBaseTransport | None = None,
+        on_reload: Callable[[], None] | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
@@ -118,9 +63,12 @@ class RemoteHttpRuntime:
             tool_names=[],
         )
         self._cached_skills: list[str] = []
+        self._thread_info: dict[str, SessionInfo] = {}
         self._cancel_flags: dict[str, asyncio.Event] = {}
         self._background_tasks: set[asyncio.Task[None]] = set()
-        self._catalog = _RemoteRuntimeCatalog(self._require_client)
+        self._catalog = RemoteRuntimeCatalog(
+            self._require_client, self._refresh_metadata, on_reload
+        )
 
     async def __aenter__(self) -> Self:
         """Open the httpx2 client and hydrate initial remote server metadata."""
@@ -163,13 +111,23 @@ class RemoteHttpRuntime:
         client = self._require_client()
         info_resp = await client.get("/info")
         info_resp.raise_for_status()
+        self._thread_info.clear()
         self._cached_info = SessionInfo.model_validate(info_resp.json())
         skills = await self.list_skill_summaries()
         self._cached_skills = [item.name for item in skills if item.user_invocable]
 
+    async def _refresh_thread(self, thread_id: str) -> None:
+        """Keep the last known inventory when a metadata refresh fails after a settled turn."""
+        try:
+            info = await self._require_client().get("/info", params={"thread_id": thread_id})
+            info.raise_for_status()
+            self._thread_info[thread_id] = SessionInfo.model_validate(info.json())
+        except httpx2.HTTPError, ValueError:
+            return
+
     def session_info(self, thread_id: str) -> SessionInfo:
         """Return cached remote session info scoped to the given thread ID."""
-        return self._cached_info.model_copy(
+        return self._thread_info.get(thread_id, self._cached_info).model_copy(
             update={"thread_id": thread_id, "skills_count": len(self._cached_skills)}
         )
 
@@ -206,7 +164,7 @@ class RemoteHttpRuntime:
                 if response.status_code == HTTP_CONFLICT:
                     await response.aread()
                     raise ConcurrentRunError(
-                        _error_detail(response, f"Active run conflict on '{request.thread_id}'.")
+                        error_detail(response, f"Active run conflict on '{request.thread_id}'.")
                     )
                 response.raise_for_status()
                 async for line in response.aiter_lines():
@@ -218,6 +176,8 @@ class RemoteHttpRuntime:
                     if len(data) == 0:
                         continue
                     yield EVENT_ADAPTER.validate_json(data)
+            if not cancel_event.is_set():
+                await self._refresh_thread(request.thread_id)
         except httpx2.HTTPError as exc:
             msg = f"Remote server request failed: {exc}"
             raise RuntimeError(msg) from exc
@@ -240,7 +200,7 @@ class RemoteHttpRuntime:
         if self._client is None:
             return
         try:
-            await self._client.post(f"/sessions/{_quote_segment(thread_id)}/cancel")
+            await self._client.post(f"/sessions/{quote_segment(thread_id)}/cancel")
         except httpx2.HTTPError:
             return
 
@@ -262,7 +222,7 @@ class RemoteHttpRuntime:
     async def load_messages_snapshot(self, thread_id: str) -> MessagesSnapshotEvent:
         """Fetch a persisted thread's AG-UI 1.0 MessagesSnapshotEvent."""
         client = self._require_client()
-        resp = await client.get(f"/sessions/{_quote_segment(thread_id)}/messages")
+        resp = await client.get(f"/sessions/{quote_segment(thread_id)}/messages")
         resp.raise_for_status()
         return MessagesSnapshotEvent.model_validate(resp.json())
 
@@ -270,15 +230,24 @@ class RemoteHttpRuntime:
         self,
         thread_id: str,
         *,
-        keep_recent_messages: int = 6,
+        keep_recent_messages: int | None = None,
+        focus: str | None = None,
+        model_override: str | None = None,
     ) -> CompactionSummary:
         """Request explicit history compaction on the remote server."""
         client = self._require_client()
         resp = await client.post(
-            f"/sessions/{_quote_segment(thread_id)}/compact",
-            json={"keep_recent_messages": keep_recent_messages},
+            f"/sessions/{quote_segment(thread_id)}/compact",
+            json={
+                "keep_recent_messages": keep_recent_messages,
+                "focus": focus,
+                "model_override": model_override,
+            },
         )
-        resp.raise_for_status()
+        if resp.status_code == HTTP_CONFLICT:
+            raise ConcurrentRunError(error_detail(resp, "Session busy."))
+        if resp.status_code >= HTTP_BAD_REQUEST:
+            raise ValueError(error_detail(resp, "Compaction failed."))
         return CompactionSummary.model_validate(resp.json())
 
     async def fork_session(
@@ -291,11 +260,11 @@ class RemoteHttpRuntime:
         """Fork a remote session branch from a persisted checkpoint."""
         client = self._require_client()
         resp = await client.post(
-            f"/sessions/{_quote_segment(thread_id)}/fork",
+            f"/sessions/{quote_segment(thread_id)}/fork",
             json={"run_id": run_id, "label": label},
         )
         if resp.status_code == HTTP_NOT_FOUND:
-            raise LookupError(_error_detail(resp, f"No checkpoint found for '{thread_id}'."))
+            raise LookupError(error_detail(resp, f"No checkpoint found for '{thread_id}'."))
         resp.raise_for_status()
         return ForkResult.model_validate(resp.json())
 
@@ -319,16 +288,16 @@ class RemoteHttpRuntime:
             raise LookupError(msg)
         client = self._require_client()
         resp = await client.post(
-            f"/skills/{_quote_segment(skill_name)}/render",
+            f"/skills/{quote_segment(skill_name)}/render",
             json={"arguments": arguments},
         )
         if resp.status_code == HTTP_NOT_FOUND:
-            raise LookupError(_error_detail(resp, f"Unknown skill: {skill_name}"))
+            raise LookupError(error_detail(resp, f"Unknown skill: {skill_name}"))
         if resp.status_code >= HTTP_BAD_REQUEST:
-            raise ValueError(_error_detail(resp, f"Failed to render skill '{skill_name}'."))
+            raise ValueError(error_detail(resp, f"Failed to render skill '{skill_name}'."))
         return str(resp.json()["prompt"])
 
     @property
-    def catalog(self) -> _RemoteRuntimeCatalog:
+    def catalog(self) -> RemoteRuntimeCatalog:
         """Return the remote model-discovery and session-metadata collaborator."""
         return self._catalog

@@ -14,6 +14,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
+from py_agent.config.providers import canonical_model_spec
 from py_agent.interfaces.tui.chrome import format_token_count
 from py_agent.protocol import ModelCatalogEntry
 
@@ -24,8 +25,6 @@ type _StrSeq = Sequence[str]
 
 @dataclass(frozen=True, slots=True)
 class ModelSelectionResult:
-    """Selection outcome returned by ModelPickerModal."""
-
     spec: str
     save_default: bool = False
     reasoning_levels: tuple[str, ...] = ()
@@ -65,7 +64,7 @@ def resolve_model_query(
     query: str, models: _Catalog
 ) -> tuple[ModelCatalogEntry | None, list[ModelCatalogEntry]]:
     """Resolve a model query to an exact/unique match and ranked candidate list."""
-    if not (low := query.strip().lower()):
+    if not (low := canonical_model_spec(query.strip().lower())):
         return None, list(models)
     if exact := next((m for m in models if m.spec.lower() == low), None):
         return exact, [exact]
@@ -85,7 +84,7 @@ def _resolve_scoped(models: _Catalog, patterns: _StrSeq) -> list[ModelCatalogEnt
     if not patterns:
         return list(models)
     ordered, seen = [], set[str]()
-    for pat in (raw.strip() for raw in patterns if raw.strip()):
+    for pat in map(canonical_model_spec, map(str.strip, patterns)):
         for m in models:
             if m.spec not in seen and (m.spec == pat or fnmatchcase(m.spec, pat)):
                 seen.add(m.spec)
@@ -99,7 +98,7 @@ def cycle_scoped_model(
     """Return the next or previous model in the resolved scoped cycle, wrapping around."""
     if not (ordered := _resolve_scoped(models, scoped_patterns)):
         return None
-    low = current.lower()
+    low = canonical_model_spec(current.lower())
     idx = next((i for i, m in enumerate(ordered) if m.spec.lower() == low), None)
     pos = (idx + delta) % len(ordered) if idx is not None else (0 if delta >= 0 else -1)
     return ordered[pos]
@@ -206,7 +205,8 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
     ) -> None:
         super().__init__()
         self._models = list(models)
-        self._current, self._scoped = current_model, tuple(scoped_models)
+        self._current = canonical_model_spec(current_model)
+        self._scoped = tuple(scoped_models)
         scoped = _resolve_scoped(self._models, self._scoped) if self._scoped else []
         self._scoped_specs = {m.spec for m in scoped}
         self._scoped_only, self._initial_query = False, initial_query

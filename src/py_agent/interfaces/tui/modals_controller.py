@@ -47,7 +47,6 @@ from py_agent.interfaces.tui.tree_modal import SessionTreeModal
 from py_agent.plugins import TuiExtension
 from py_agent.protocol import (
     AgentRuntime,
-    ConcurrentRunError,
     ReloadRequest,
     ReloadSummary,
     switch_session,
@@ -87,7 +86,7 @@ class ModalHost:
     reset_session: Callable[[], None]
     on_session_selected: Callable[[str | None], None]
     start_turn: Callable[[str, str], Awaitable[None]]
-    reload_extensions: Callable[[], None]
+    reload_extensions: Callable[[], PySettings]
 
 
 class TuiModalController:
@@ -242,21 +241,29 @@ class TuiModalController:
         self._host.app.push_screen(modal, self._host.on_session_selected)
 
     async def perform_reload(self) -> ReloadSummary | None:
-        """Reload runtime config, skills, agents, plugins, models, and TUI completions."""
         try:
             summary = await self._host.runtime.catalog.reload()
-        except (ConcurrentRunError, RuntimeError, OSError, ValueError) as exc:
+            self._host.settings = self._host.reload_extensions()
+        except (RuntimeError, OSError, ValueError, ImportError, SyntaxError, TypeError) as exc:
             self._host.append_error(f"Reload failed: {exc}")
             return None
         st = self._host.state
-        self._host.reload_extensions()
+        info = self._host.runtime.session_info(st.turn_state.session_id)
+        if st.model == st.base_model:
+            apply_model_change(st, summary.model, reasoning_levels=info.reasoning_levels)
+        st.base_model = summary.model
+        if st.reasoning_label == st.base_reasoning_label:
+            st.reasoning_label = info.reasoning_effort
+        st.base_reasoning_label = info.reasoning_effort
         st.scoped_models = tuple(summary.scoped_models)
         st.models_cache = await self._host.runtime.catalog.list_models()
         st.workspace_files = scan_workspace_files(self._host.settings.resolved_workspace)
         skills = await self._host.runtime.list_skill_summaries()
         sessions = await self._host.runtime.list_sessions()
         self._host.slash_menu.set_commands(
-            build_slash_command_specs(self._host.contributions, skills)
+            build_slash_command_specs(
+                self._host.contributions, skills, skills_enabled=info.skills_enabled
+            )
         )
         refresh_slash_completions(
             self._host.slash_menu,
@@ -278,7 +285,6 @@ class TuiModalController:
         return summary
 
     def schedule_self_reload(self, request: ReloadRequest) -> None:
-        """Handle a post-turn `self_reload` request (in-process reload or process restart)."""
         if request.mode == "restart":
             token = encode_restart_handoff(
                 self._host.state.turn_state.session_id, request.continuation

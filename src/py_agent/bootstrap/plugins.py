@@ -1,13 +1,14 @@
 """Entry-point and drop-in `~/.py/plugins` -> `.py/plugins` discovery in the bootstrap layer."""
 
 import importlib.util
+import sys
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from importlib.machinery import SourceFileLoader
 from importlib.metadata import entry_points
 from pathlib import Path
-from types import ModuleType
+from types import CodeType, ModuleType
 from typing import Literal
-from uuid import uuid4
 
 from py_agent.config import PySettings
 from py_agent.plugins import (
@@ -44,14 +45,34 @@ def _iter_plugin_files(directory: Path) -> list[Path]:
     return candidates
 
 
+class _DropInLoader(SourceFileLoader):
+    """Compile the current entry file even for same-size edits within a timestamp tick."""
+
+    def get_code(self, fullname: str) -> CodeType:
+        path = self.get_filename(fullname)
+        return self.source_to_code(self.get_data(path), path)
+
+
 def _load_module_fresh(path: Path) -> ModuleType:
-    module_name = f"_py_dropin_{path.stem}_{uuid4().hex[:10]}"
+    module_name = f"_py_dropin_{abs(hash(path.resolve()))}"
+    loader = _DropInLoader(module_name, str(path))
     spec = importlib.util.spec_from_file_location(module_name, path)
-    if spec is None or spec.loader is None:
+    if spec is None:
         msg = f"Cannot import drop-in plugin module: {path}"
         raise ImportError(msg)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    previous = {
+        key: sys.modules.pop(key)
+        for key in tuple(sys.modules)
+        if key == module_name or key.startswith(f"{module_name}.")
+    }
+    sys.modules[module_name] = module
+    try:
+        loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(module_name, None)
+        sys.modules.update(previous)
+        raise
     return module
 
 
@@ -89,12 +110,16 @@ def load_directory_plugins(
     loaded: list[tuple[PyPlugin, Path]] = []
     for directory in plugin_dirs:
         for file_path in _iter_plugin_files(directory):
+            package = file_path.name == "__init__.py"
+            source_name = file_path.parent.name if package else file_path.stem
+            if source_name in disabled_set:
+                continue
             module = _load_module_fresh(file_path)
-            loaded.extend(
-                (plugin, file_path)
-                for plugin in _extract_plugins_from_module(module, file_path)
-                if plugin.name not in disabled_set
-            )
+            for plugin in _extract_plugins_from_module(module, file_path):
+                if package and plugin.resource_root is None:
+                    plugin.resource_root = file_path.parent
+                if plugin.name not in disabled_set:
+                    loaded.append((plugin, file_path))
     return loaded
 
 
@@ -107,6 +132,8 @@ def load_installed_plugins(
     disabled_set = set(disabled)
     loaded: list[str] = []
     for ep in entry_points(group=PLUGIN_ENTRY_POINT_GROUP):
+        if ep.name in disabled_set:
+            continue
         factory = ep.load()
         plugin = factory() if callable(factory) else factory
         if not isinstance(plugin, PyPlugin) or plugin.name in disabled_set:
@@ -123,11 +150,18 @@ def load_all_plugins(
     include_entry_points: bool = True,
 ) -> list[LoadedPluginRecord]:
     """Register built-in, entry-point, `~/.py/plugins`, and `.py/plugins` plugins."""
+
+    def _reload(target: PluginRegistry, refreshed: PySettings) -> None:
+        load_all_plugins(target, refreshed, include_entry_points=include_entry_points)
+
+    registry.set_reload_hook(_reload)
+    registry.settings = settings
+    if settings.no_plugins or not settings.enabled_plugins:
+        return []
     disabled = set(settings.disabled_plugins)
     records_by_name: dict[str, LoadedPluginRecord] = {}
 
-    enabled_builtins = [name for name in settings.enabled_plugins if name not in disabled]
-    for name in register_builtin_plugins(registry, enabled_builtins):
+    for name in register_builtin_plugins(registry, settings.active_builtins):
         match = next(item for item in registry.plugins if item.name == name)
         records_by_name[name] = LoadedPluginRecord(name, match.description, "builtin")
 
@@ -147,8 +181,4 @@ def load_all_plugins(
             plugin.name, plugin.description, source, file_path
         )
 
-    def _reload(target: PluginRegistry, refreshed: PySettings) -> None:
-        load_all_plugins(target, refreshed, include_entry_points=include_entry_points)
-
-    registry.set_reload_hook(_reload)
     return [records_by_name[name] for name in registry.names if name in records_by_name]

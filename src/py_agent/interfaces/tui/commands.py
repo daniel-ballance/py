@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from py_agent.interfaces.tui.export import format_hotkeys_reference
+from py_agent.interfaces.tui.extensions import index_commands
 from py_agent.interfaces.tui.session_ops import (
     HELP_BUILTIN_LINES,
     apply_reasoning_command,
@@ -14,7 +15,7 @@ from py_agent.plugins import SlashCommand, TuiExtension
 from py_agent.protocol import AgentRuntime
 
 ACTIVE_TURN_BLOCKED_COMMANDS: frozenset[str] = frozenset(
-    {"new", "fork", "resume", "tree", "clear", "reload"}
+    {"new", "fork", "resume", "tree", "clear", "reload", "compact"}
 )
 
 
@@ -52,17 +53,16 @@ class SlashCommandRouter:
 
     def __init__(self, contributions: Sequence[TuiExtension] = ()) -> None:
         self._plugin_commands: dict[str, SlashCommand] = {}
+        self.skills_enabled = True
         self.set_contributions(contributions)
 
     def set_contributions(self, contributions: Sequence[TuiExtension]) -> None:
         """Replace plugin slash commands (used at startup and on `/reload`)."""
-        self._plugin_commands = {
-            cmd.name.lstrip("/"): cmd for contrib in contributions for cmd in contrib.commands
-        }
+        self._plugin_commands = index_commands(contributions)
 
     def help_text(self) -> str:
         """Return formatted help for all built-in and plugin slash commands."""
-        lines = list(HELP_BUILTIN_LINES)
+        lines = [line for line in HELP_BUILTIN_LINES if self.skills_enabled or "/skill" not in line]
         lines.extend(
             f"  /{name:<24} {cmd.description}"
             for name, cmd in sorted(self._plugin_commands.items())
@@ -107,9 +107,12 @@ class SlashCommandRouter:
         )
 
     async def _run_plugin_command(self, cmd: SlashCommand, arg: str) -> CommandAction:
-        result = cmd.handler(arg)
-        if inspect.isawaitable(result):
-            result = await result
+        try:
+            result = cmd.handler(arg)
+            if inspect.isawaitable(result):
+                result = await result
+        except (RuntimeError, OSError, ValueError, LookupError) as exc:
+            return CommandAction(notice=str(exc), is_error=True)
         return CommandAction(notice=result)
 
     async def _run_builtin(
@@ -132,7 +135,7 @@ class SlashCommandRouter:
             case "sessions":
                 action = await self._format_sessions(runtime)
             case "compact":
-                action = await self._handle_compact(runtime, current_thread_id)
+                action = await self._handle_compact(runtime, current_thread_id, arg, current_model)
             case "fork":
                 action = await self._handle_fork(runtime, current_thread_id, arg)
             case "resume":
@@ -282,10 +285,17 @@ class SlashCommandRouter:
             clear_transcript=True,
         )
 
-    async def _handle_compact(self, runtime: AgentRuntime, thread_id: str) -> CommandAction:
+    async def _handle_compact(
+        self, runtime: AgentRuntime, thread_id: str, focus: str, model: str
+    ) -> CommandAction:
         if len(thread_id) == 0:
             return CommandAction(notice="No active session to compact.", is_error=True)
-        summary = await runtime.compact_session(thread_id)
+        try:
+            summary = await runtime.compact_session(
+                thread_id, focus=focus or None, model_override=model or None
+            )
+        except (ValueError, RuntimeError, OSError) as exc:
+            return CommandAction(notice=f"Compaction failed: {exc}", is_error=True)
         if not summary.compacted:
             return CommandAction(
                 notice=(
@@ -294,8 +304,8 @@ class SlashCommandRouter:
             )
         return CommandAction(
             notice=(
-                f"Compacted {thread_id}: cleared {summary.cleared_tool_returns} older tool "
-                f"return(s) across {summary.messages_after} messages."
+                f"Compacted {thread_id} from {summary.messages_before} "
+                f"to {summary.messages_after} messages."
             )
         )
 

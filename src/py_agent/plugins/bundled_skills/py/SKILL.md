@@ -42,5 +42,5 @@ Load only the reference you need:
 ## Live Self-Iteration Workflow
 
 1. Edit or create a file under `.py/plugins/`, `.py/skills/`, `.py/agents/`, or `.py/config.toml`.
-2. In the TUI, run `/reload` — or as the agent, call `load_capability(id="self_reload")` and then `await self_reload(continuation="...", reason="...", expected_tools=[...])` inside `run_code`.
+2. In the TUI, run `/reload`. With the optional `self_reload` plugin enabled, the agent can call `load_capability(id="self_reload")` and then `await self_reload(continuation="...", reason="...", expected_tools=[...])` inside `run_code`.
 3. Use `mode="reload"` (default) for instant in-process reloads of config, drop-in plugins, skills, agents, and MCP; use `mode="restart"` after editing Py's own Python source code.

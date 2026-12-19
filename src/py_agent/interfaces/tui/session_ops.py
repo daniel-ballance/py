@@ -4,7 +4,7 @@ import asyncio
 import json
 import shlex
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,9 +19,7 @@ from textual.app import App
 from textual.containers import VerticalScroll
 
 from py_agent.config import (
-    PySettings,
     is_ssh_session,
-    load_settings,
     resolve_external_editor,
 )
 from py_agent.interfaces.tui.composer import write_system_clipboard
@@ -33,7 +31,7 @@ from py_agent.interfaces.tui.widgets import (
     UserMessageCard,
     format_tool_result_content,
 )
-from py_agent.plugins import PluginRegistry, TuiExtension, register_builtin_plugins
+from py_agent.plugins import ToolHeaderRenderer
 from py_agent.protocol import ModelCatalogEntry, ReloadRequest, ReloadSummary, SessionSummary
 
 RESTART_SENTINEL_PREFIX = "__py_restart__:"
@@ -182,7 +180,11 @@ def build_reload_continuation_prompt(
     summary: ReloadSummary,
 ) -> str:
     """Build the post-reload continuation prompt checking expected_tools against active tools."""
-    active_tools = set(summary.tool_names)
+    active_tools = {
+        *summary.tool_names,
+        *summary.nested_tool_names,
+        *summary.native_tool_names,
+    }
     missing = [name for name in request.expected_tools if name not in active_tools]
     if len(request.expected_tools) == 0:
         availability = "Tool availability was not explicitly checked."
@@ -190,6 +192,8 @@ def build_reload_continuation_prompt(
         availability = f"Expected tools not active: {', '.join(missing)}."
     else:
         availability = "All expected tools are active."
+    if summary.deferred_capabilities:
+        availability += f" Deferred capabilities: {', '.join(summary.deferred_capabilities)}."
     guidance = (
         "Investigate the missing tools before proceeding. Do not automatically reload again.\n\n"
         if len(missing) > 0
@@ -233,7 +237,7 @@ HELP_BUILTIN_LINES: tuple[str, ...] = (
     "  /export [path]            Export session transcript to HTML or Markdown",
     "  /reload                   Reload config, skills, agents, plugins, and context",
     "  /queue [clear]            Inspect or clear queued follow-up prompts",
-    "  /compact                  Compact older tool results in this session",
+    "  /compact [focus]          Compact conversation history",
     "  /skills                   List discovered skills",
     "  /agents                   List active and discovered YAML agent specs",
     "  /skill:<name> [args]      Invoke a skill with optional arguments",
@@ -287,6 +291,7 @@ async def hydrate_snapshot_messages(
     snapshot: MessagesSnapshotEvent,
     *,
     default_thinking_collapsed: bool = True,
+    tool_renderers: Mapping[str, ToolHeaderRenderer] | None = None,
 ) -> tuple[int, str]:
     """Mount persisted AG-UI messages into transcript, returning `(count, last_assistant_text)`."""
     hydrated_tools: dict[str, ToolCallCard] = {}
@@ -305,7 +310,12 @@ async def hydrate_snapshot_messages(
         elif isinstance(message, AssistantMessage):
             if message.tool_calls is not None:
                 for call in message.tool_calls:
-                    tool_card = ToolCallCard(call.function.name, call.id, collapsed=True)
+                    tool_card = ToolCallCard(
+                        call.function.name,
+                        call.id,
+                        collapsed=True,
+                        custom_renderer=(tool_renderers or {}).get(call.function.name),
+                    )
                     tool_card.append_args(call.function.arguments)
                     await transcript.mount(tool_card)
                     await tool_card.finalize_args()
@@ -323,15 +333,11 @@ async def hydrate_snapshot_messages(
     return rendered, last_assistant
 
 
-def reload_tui_extensions(
-    settings: PySettings,
-    existing_plugins: PluginRegistry | None,
-) -> tuple[PySettings, PluginRegistry, list[TuiExtension]]:
-    """Reload settings plus active plugins (including drop-ins) for the running TUI."""
-    refreshed = load_settings(workspace=settings.resolved_workspace)
-    rebuilt = (
-        existing_plugins.reload(refreshed) if existing_plugins is not None else PluginRegistry()
+def extract_context_usage(content: dict[str, object]) -> tuple[int | None, float | None]:
+    window = content.get("windowTokens")
+    resolved_window = window if isinstance(window, int) and window > 0 else None
+    fraction = content.get("fraction")
+    resolved_fraction = (
+        max(0.0, min(1.0, float(fraction))) if isinstance(fraction, (int, float)) else None
     )
-    disabled = set(refreshed.disabled_plugins)
-    register_builtin_plugins(rebuilt, [n for n in refreshed.enabled_plugins if n not in disabled])
-    return refreshed, rebuilt, rebuilt.tui_extensions(refreshed)
+    return resolved_window, resolved_fraction

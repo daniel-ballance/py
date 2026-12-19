@@ -10,6 +10,7 @@ Import everything from one flat namespace:
 from py_agent.plugins import (
     PluginContext,
     PyPlugin,
+    ProviderExtension,
     SlashCommand,
     ToolRenderer,
     TuiExtension,
@@ -25,6 +26,13 @@ Subclass `PyPlugin`, set `name`, and override only the parts you use:
 - `agent_capability(self, ctx: PluginContext) -> AbstractCapability[None] | None` — return a standard Pydantic AI `AbstractCapability` (or `CombinedCapability` if bundling multiple capabilities). Return `None` for UI-only plugins.
 - `tui_extension(self, ctx: PluginContext) -> TuiExtension | None` — return Textual TUI hooks.
 - `interface_extension(self, interface: str, ctx: PluginContext) -> object | None` — general multi-interface hook; by default routes `"tui"` to `self.tui_extension(ctx)`.
+
+### Providers, tools and session panels
+
+- `agent_capabilities(ctx)` can return several capabilities. The default implementation calls `agent_capability(ctx)`. Use the `native_capabilities` property for a tuple of capability classes whose tools stay outside Code Mode.
+- `provider(ctx)` returns a `ProviderExtension` scoped to this configuration. Its resolver receives the model ID and optional profile from `prefix@profile:model`. It returns a Pydantic AI model or model spec. Optional callbacks include synchronous `status()`, asynchronous `login(profile)` and asynchronous `models(force_refresh)` returning protocol `ModelCatalogEntry` values. Each model spec must belong to the extension prefix.
+- Declare `panel = PanelSpec(command="tasks", description="Show tasks", events="tasks.")` and implement `async session_panel(ctx, thread_id, argument)` returning a `PanelView`. Import both models from `py_agent.protocol`. Use the supplied thread ID for all reads and changes. The TUI requests the view on session changes and matching capability events. It renders `text` as plain text, `badge` in the footer, and `notice` as the command reply. The same hook serves HTTP clients.
+- Slash commands must be unique and may not shadow a built-in. The TUI refreshes command handlers, tool renderers, prompt hooks and badges together on `/reload`.
 
 ### `PluginContext`
 
@@ -95,7 +103,9 @@ Private files starting with `_` or `.` are ignored. Py discovers plugins from ea
 2. A module-level `create_plugin()` factory returning a `PyPlugin`.
 3. Any concrete `PyPlugin` subclass defined in that file with a non-empty `name` (instantiated with no args).
 
-Drop-in plugins are enabled automatically unless their `name` appears in `disabled_plugins`.
+A drop-in package can put `skills/` and `agents/` next to its `__init__.py`. Installed packages may set `resource_root` to the directory containing those folders. The explicit directory hooks still support nonstandard layouts.
+
+Discovery runs trusted Python code. `--no-plugins` and `enabled_plugins = []` skip it entirely. Py skips disabled filenames, package names and entry-point names before importing. If the exported plugin name differs from the source name, disabling only the exported name still lets that module execute during discovery.
 Run `/reload` in the TUI (or `self_reload` from the agent) to re-import edited drop-in files live in-process.
 
 ### 2. Installable Python Packages

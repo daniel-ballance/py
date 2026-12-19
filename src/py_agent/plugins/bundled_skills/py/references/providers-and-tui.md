@@ -6,7 +6,7 @@ Py uses `<provider>:<model_id>` syntax everywhere (`config.toml`, `-m/--model`, 
 
 | Prefix | Backing | Sign-in / Env |
 |---|---|---|
-| `openai-codex:` | ChatGPT Pro / Plus Codex OAuth | `py login openai-codex` |
+| `chatgpt:` or `openai-codex:` | ChatGPT subscription via Codex OAuth | Codex sign-in |
 | `claude:` | Claude subscription via Claude Agent SDK (`py[claude]`) | `py login claude` |
 | `google-ai:` | Google AI Ultra via `agy acp` (`py[google-ai]`) | `py login google-ai` |
 | `x:` / `x@profile:` | The X Subscription OAuth (`py[x]`) | `py login x` |
@@ -21,7 +21,9 @@ Check status anytime via `py providers`. Fallback credential files are stored wi
 - `/thinking [level]` (alias `/reasoning`) — open thinking effort picker or set directly (`Shift+Tab` cycles).
 - `/resume [id]` — open interactive session picker (`Ctrl+R` rename, `Ctrl+D` delete, `Ctrl+S` sort, `Ctrl+N` named-only) or resume a thread ID directly.
 - `/new`, `/fork [label]`, `/tree`, `/name <label>`, `/session`, `/sessions` — thread lifecycle & branching.
-- `/compact`, `/queue [clear]` — history compaction & queued follow-up management.
+- `/compact [focus]` runs native compaction, summarization or a sliding window on the idle thread. Automatic clearing starts above 70% estimated context use and full compaction above 85%.
+- `/plan [clear]` displays or clears the current thread’s Harness plan when the `plan` plugin is enabled.
+- `/queue [clear]` manages queued follow-ups.
 - `/reload` — hot-reload config, drop-in plugins, skills, agents, models, and agent runtime in-place.
 - `/copy`, `/export [path]`, `/theme [name]`, `/skills`, `/agents`, `/hotkeys`, `/clear`, `/quit`.
 - `!<cmd>` runs a shell command and includes its output in the next turn's context; `!!<cmd>` runs it out-of-context.

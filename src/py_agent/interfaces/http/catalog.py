@@ -1,0 +1,100 @@
+"""Remote model and session catalog and shared HTTP helpers."""
+
+from collections.abc import Awaitable, Callable
+from urllib.parse import quote
+
+import httpx2
+from pydantic import TypeAdapter
+
+from py_agent.protocol import (
+    ConcurrentRunError,
+    ModelCatalogEntry,
+    PanelView,
+    ReloadSummary,
+    SessionSummary,
+)
+
+MODEL_LIST_ADAPTER: TypeAdapter[list[ModelCatalogEntry]] = TypeAdapter(list[ModelCatalogEntry])
+
+
+HTTP_BAD_REQUEST = 400
+
+HTTP_CONFLICT = 409
+
+
+def quote_segment(segment: str) -> str:
+    return quote(segment, safe="")
+
+
+def error_detail(resp: httpx2.Response, fallback: str) -> str:
+    try:
+        parsed = resp.json()
+    except ValueError:
+        text = resp.text.strip()
+        return text if len(text) > 0 else fallback
+    if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
+        return parsed["error"]
+    return fallback
+
+
+class RemoteRuntimeCatalog:
+    """HTTP-backed model discovery and session metadata collaborator."""
+
+    def __init__(
+        self,
+        require_client: Callable[[], httpx2.AsyncClient],
+        refresh: Callable[[], Awaitable[None]],
+        on_reload: Callable[[], None] | None = None,
+    ) -> None:
+        self._refresh = refresh
+        self._on_reload = on_reload
+        self._require_client = require_client
+
+    async def session_panel(self, plugin: str, thread_id: str, argument: str = "") -> PanelView:
+        path = f"/sessions/{quote_segment(thread_id)}/panels/{quote_segment(plugin)}"
+        try:
+            resp = await self._require_client().post(path, json={"arguments": argument})
+        except httpx2.HTTPError as exc:
+            msg = f"Cannot load panel: {exc}"
+            raise RuntimeError(msg) from exc
+        if resp.status_code >= HTTP_BAD_REQUEST:
+            raise ValueError(error_detail(resp, "Cannot load panel."))
+        return PanelView.model_validate(resp.json())
+
+    async def list_models(self) -> list[ModelCatalogEntry]:
+        """Fetch selectable models from the remote server."""
+        client = self._require_client()
+        resp = await client.get("/models")
+        resp.raise_for_status()
+        return MODEL_LIST_ADAPTER.validate_python(resp.json())
+
+    async def rename_session(self, thread_id: str, label: str) -> SessionSummary:
+        """Persist a display name for a remote session thread."""
+        client = self._require_client()
+        resp = await client.patch(
+            f"/sessions/{quote_segment(thread_id)}",
+            json={"label": label},
+        )
+        if resp.status_code >= HTTP_BAD_REQUEST:
+            raise ValueError(error_detail(resp, f"Failed to rename session '{thread_id}'."))
+        return SessionSummary.model_validate(resp.json())
+
+    async def delete_session(self, thread_id: str) -> bool:
+        """Hide/delete a remote persisted session thread."""
+        client = self._require_client()
+        resp = await client.delete(f"/sessions/{quote_segment(thread_id)}")
+        resp.raise_for_status()
+        return bool(resp.json().get("deleted", False))
+
+    async def reload(self) -> ReloadSummary:
+        """Trigger a remote runtime reload and return the refreshed summary."""
+        client = self._require_client()
+        resp = await client.post("/reload")
+        if resp.status_code == HTTP_CONFLICT:
+            raise ConcurrentRunError(error_detail(resp, "Cannot reload while a run is active."))
+        if resp.status_code >= HTTP_BAD_REQUEST:
+            raise ValueError(error_detail(resp, "Cannot reload."))
+        await self._refresh()
+        if self._on_reload is not None:
+            self._on_reload()
+        return ReloadSummary.model_validate(resp.json())

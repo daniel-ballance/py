@@ -12,6 +12,7 @@ lazy import fastmcp
 lazy import openai
 
 from py_agent.config import PySettings
+from py_agent.config.providers import canonical_model_spec, canonical_provider
 from py_agent.providers._storage import JsonCredentialStore
 lazy from py_agent.providers.claude import build_model as build_claude_model
 lazy from py_agent.providers.claude import (
@@ -91,7 +92,8 @@ def parse_provider_model(model_ref: str) -> tuple[str, str | None, str] | None:
         return None
     provider, sep, profile = head.strip().partition("@")
     clean_profile = profile.strip() if sep and len(profile.strip()) > 0 else None
-    return provider.lower(), clean_profile, model_name.strip()
+    prefix = provider.lower()
+    return canonical_provider(prefix), clean_profile, model_name.strip()
 
 
 def is_custom_subscription_model(model_ref: str) -> bool:
@@ -111,7 +113,7 @@ def resolve_model(
         return model_ref
     parsed = parse_provider_model(model_ref)
     if parsed is None or parsed[0] not in CUSTOM_SUBSCRIPTION_PREFIXES:
-        return model_ref
+        return canonical_model_spec(model_ref)
     prefix, profile, model_name = parsed
     spec = PROVIDERS[prefix]
     try:

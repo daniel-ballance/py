@@ -10,6 +10,7 @@ import anyio
 import httpx2
 from pydantic_ai.messages import (
     BinaryContent,
+    CompactionPart,
     InstructionPart,
     ModelMessage,
     ModelRequest,
@@ -159,7 +160,11 @@ def extract_latest_user_prompt(messages: Sequence[ModelMessage]) -> str:
 
 
 def _format_history_message(msg: ModelMessage) -> list[str]:
-    lines: list[str] = []
+    lines = [
+        f"Conversation summary: {part.content}"
+        for part in msg.parts
+        if isinstance(part, CompactionPart) and part.content is not None
+    ]
     if isinstance(msg, ModelRequest):
         for part in msg.parts:
             if isinstance(part, UserPromptPart):

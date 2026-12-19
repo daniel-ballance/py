@@ -160,4 +160,5 @@ def load_settings(
         toml_for_init.update(cli_overrides)
     if workspace is not None:
         toml_for_init["workspace"] = resolved_workspace
+    toml_for_init["cli_overrides"] = dict(cli_overrides or {})
     return PySettings.model_validate(toml_for_init)

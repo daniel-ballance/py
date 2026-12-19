@@ -27,8 +27,12 @@ lazy from py_agent.bootstrap.commands import (
     run_interactive_tui,
 )
 lazy from py_agent.bootstrap.plugins import load_all_plugins
-lazy from py_agent.config import PySettings, ReasoningEffort, load_settings
-lazy from py_agent.core.agent import apply_agent_spec_to_settings, resolve_agent_spec
+lazy from py_agent.config import PySettings, load_settings
+lazy from py_agent.core.agent import (
+    apply_agent_spec_to_settings,
+    label_to_reasoning_level,
+    resolve_agent_spec,
+)
 lazy from py_agent.core.session import LocalRuntime
 lazy from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 lazy from py_agent.plugins import PluginRegistry
@@ -42,16 +46,8 @@ CLI_USAGE_ERROR = 2
 
 
 def _add_execution_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--startup-prompt",
-        default=None,
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--version",
-        action="store_true",
-        help="Print Py version and exit without loading runtime dependencies.",
-    )
+    parser.add_argument("--startup-prompt", help=argparse.SUPPRESS)
+    parser.add_argument("--version", action="store_true", help="Print Py version and exit.")
     parser.add_argument(
         "-p",
         "--print",
@@ -94,6 +90,9 @@ def _add_session_options(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--sessions", action="store_true", help="List persisted sessions and exit.")
     parser.add_argument("--skills", action="store_true", help="List discovered skills and exit.")
+    parser.add_argument(
+        "--no-plugins", action="store_true", help="Skip all plugin discovery, including on reload."
+    )
     parser.add_argument("--plugins", action="store_true", help="List enabled plugins and exit.")
     parser.add_argument(
         "--providers",
@@ -109,7 +108,7 @@ def _add_session_options(parser: argparse.ArgumentParser) -> None:
         "--agent",
         dest="agent_name",
         default=None,
-        help="Run using a named YAML agent spec from .py/agents/ or ~/.config/py/agents/.",
+        help="Run a named project, user or plugin YAML agent spec.",
     )
 
 
@@ -174,40 +173,31 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _parse_reasoning(value: str | None) -> ReasoningEffort | None:
-    if value is None:
-        return None
-    mapping: dict[str, ReasoningEffort] = {
-        "off": False,
-        "minimal": "minimal",
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": "xhigh",
-        "max": "max",
-    }
-    return mapping.get(value)
-
-
-def build_settings_from_args(args: argparse.Namespace) -> PySettings:
+def build_settings_from_args(
+    args: argparse.Namespace, *, plugins: PluginRegistry | None = None
+) -> PySettings:
     """Merge CLI flags onto layered TOML and PySettings environment defaults."""
     updates: dict[str, object] = {}
     if args.model is not None:
         updates["model"] = args.model
-    reasoning = _parse_reasoning(args.reasoning)
+    reasoning = label_to_reasoning_level(args.reasoning) if args.reasoning else None
     if reasoning is not None:
         updates["reasoning_effort"] = reasoning
+    if args.no_plugins:
+        updates["no_plugins"] = True
     if args.telemetry:
         updates["telemetry_enabled"] = True
     settings = load_settings(workspace=args.workspace, cli_overrides=updates)
+    if plugins is not None:
+        load_all_plugins(plugins, settings)
     agent_name = getattr(args, "agent_name", None)
     if isinstance(agent_name, str) and len(agent_name.strip()) > 0:
-        discovered = resolve_agent_spec(settings, agent_name)
-        settings = apply_agent_spec_to_settings(settings, discovered)
-        if args.model is not None:
-            settings = settings.model_copy(update={"model": args.model})
-        if reasoning is not None:
-            settings = settings.model_copy(update={"reasoning_effort": reasoning})
+        discovered = resolve_agent_spec(
+            settings, agent_name, extra_dirs=plugins.agent_dirs if plugins is not None else ()
+        )
+        settings = apply_agent_spec_to_settings(settings, discovered).model_copy(update=updates)
+    if plugins is not None:
+        plugins.settings = settings
     return settings
 
 
@@ -251,7 +241,7 @@ def _try_local_readonly_command(
     if args.plugins:
         return print_plugins(plugins)
     if args.providers:
-        return print_provider_statuses(settings)
+        return print_provider_statuses(settings, plugins)
     if args.agents:
         return print_local_agents(settings, plugins)
     if args.connect_url is None and args.sessions:
@@ -291,10 +281,9 @@ def _dispatch_runtime_command(
 
 
 def _execute_cli(args: argparse.Namespace) -> int:
-    settings = build_settings_from_args(args)
-    configure_telemetry(settings)
     plugins = PluginRegistry()
-    load_all_plugins(plugins, settings)
+    settings = build_settings_from_args(args, plugins=plugins)
+    configure_telemetry(settings)
 
     readonly_rc = _try_local_readonly_command(args, settings, plugins)
     if readonly_rc is not None:
@@ -306,10 +295,15 @@ def _execute_cli(args: argparse.Namespace) -> int:
         uvicorn.run(http_app, host=args.host, port=args.port)
         return 0
 
+    def reload_client() -> None:
+        registry = PluginRegistry()
+        refreshed = build_settings_from_args(args, plugins=registry)
+        plugins.adopt(registry, refreshed)
+
     runtime: AgentRuntime = (
-        RemoteHttpRuntime(args.connect_url)
+        RemoteHttpRuntime(args.connect_url, on_reload=reload_client)
         if args.connect_url is not None
-        else LocalRuntime(settings, plugins=plugins)
+        else LocalRuntime(settings, plugins=plugins, allow_self_reload=args.prompt is None)
     )
     return _dispatch_runtime_command(args, runtime, settings, plugins)
 
@@ -346,3 +340,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

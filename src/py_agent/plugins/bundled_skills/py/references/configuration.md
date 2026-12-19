@@ -20,17 +20,27 @@ Nested `[mcp_servers.<name>]` and `[plugins.<name>]` tables deep-merge across gl
 | `fold_shell_into_code_mode` | `bool` | `true` | Fold `shell` into `run_code` via `FOLD_INTO_CODE_MODE`; set `false` to keep `shell` native |
 | `scoped_models` | `list[str]` | `[]` | Ordered model specs or globs (e.g. `"claude:*"`) cycled via `Ctrl+P` / `Alt+P` |
 | `theme` | `str` | `"tokyo-night"` | Active Textual theme name |
-| `enabled_plugins` | `list[str]` | `["git"]` | Enabled built-in plugins (`"git"`, `"plan"`) |
+| `enabled_plugins` | `list[str]` | `["git", "skills", "chatgpt", "claude", "google-ai", "x"]` | Replaces the default built-in list. An empty list skips all discovery. |
+| `no_plugins` | `bool` | `false` | Skip built-ins, entry points and drop-ins. The CLI flag `--no-plugins` persists across reloads. |
+| `speculative_tools` | `list[str]` | `["read_file", "list_files", "grep"]` | Subset of these read-only tools that can start during streaming |
 | `disabled_plugins` | `list[str]` | `[]` | Plugin names explicitly disabled (applies to built-in, drop-in, and entry-point plugins) |
 | `plugins.<name>` | `table` | `{}` | Arbitrary per-plugin configuration exposed as `ctx.config` |
 | `mcp_servers.<name>` | `table` | `{}` | MCP server definitions (`url`, `headers`, `allowed_tools`, `tool_prefix`, `defer_loading`, `native`, `local`) |
 | `skill_dirs` | `list[str]` | `[]` | Extra skill directories prepended ahead of default search paths |
 | `agent_dirs` | `list[str]` | `[]` | Extra YAML agent directories prepended ahead of default search paths |
-| `enable_subagents` | `bool` | `true` | Expose discovered YAML agents via deferred `SubAgents` |
+| `enable_subagents` | `bool` | `true` | Allow the opt-in `subagents` plugin to expose YAML agents |
 | `telemetry_enabled` | `bool` | `false` | Opt-in Logfire / OpenTelemetry instrumentation |
 | `logfire_service_name` | `str` | `"py"` | Service name reported to Logfire when telemetry is enabled |
 | `claude_cli_path` | `str \| null` | `null` | Optional explicit path to the `claude` CLI binary |
 | `google_ai_cli_path` | `str \| null` | `null` | Optional explicit path to the `agy` CLI binary |
+
+## Opt-in built-ins
+
+Add `plan` for the conversation's to-do panel, `subagents` for YAML delegation, `mcp` for configured servers and `self_reload` for agent-requested interactive reloads. Existing explicit lists must include each desired built-in.
+
+`repair_tool_arguments` repairs invalid JSON at the tool boundary. It leaves the Python inside `run_code` alone. `eager` executes complete statements while the model streams them. This can perform irreversible actions even if generation is interrupted.
+
+The `web` plugin offers native tools supported by the current model. Both `search` and `fetch` default to true. Set `local = true` under `[plugins.web]` and install the `web` extra to allow local fallback. Domain restrictions can be supplied with `allowed_domains` or `blocked_domains`.
 
 ## Managing Plugins from the CLI
 

@@ -5,7 +5,13 @@ from pathlib import Path
 from types import MappingProxyType
 
 from py_agent.config import PySettings
-from py_agent.plugins.contracts import CoreCapability, PluginContext, PyPlugin, TuiExtension
+from py_agent.plugins.contracts import (
+    AgentServices,
+    CoreCapability,
+    PluginContext,
+    PyPlugin,
+    TuiExtension,
+)
 
 PLUGIN_ENTRY_POINT_GROUP = "py.plugins"
 
@@ -23,6 +29,7 @@ class PluginRegistry:
     ) -> None:
         self._plugins: list[PyPlugin] = []
         self._reload_hook = reload_hook
+        self.settings: PySettings | None = None
         for plugin in plugins:
             self.register(plugin)
 
@@ -50,11 +57,20 @@ class PluginRegistry:
         rebuilt = PluginRegistry(reload_hook=self._reload_hook)
         if self._reload_hook is not None:
             self._reload_hook(rebuilt, settings)
+            return rebuilt
+        if settings.no_plugins:
+            return rebuilt
         disabled = set(settings.disabled_plugins)
         for plugin in self._plugins:
             if plugin.name not in rebuilt.names and plugin.name not in disabled:
                 rebuilt.register(plugin)
         return rebuilt
+
+    def adopt(self, rebuilt: PluginRegistry, settings: PySettings) -> None:
+        """Publish a successful reload to every local consumer of this registry."""
+        self._plugins = rebuilt._plugins
+        self._reload_hook = rebuilt._reload_hook
+        self.settings = settings
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -66,46 +82,45 @@ class PluginRegistry:
         """Return registered plugin instances in load order."""
         return tuple(self._plugins)
 
+    def _resource_dirs(self, name: str) -> tuple[Path, ...]:
+        paths: list[Path] = []
+        for plugin in self._plugins:
+            declared = plugin.skill_dirs if name == "skills" else plugin.agent_dirs
+            paths.extend(raw.expanduser().resolve() for raw in declared)
+            if plugin.resource_root is not None:
+                bundled = plugin.resource_root / name
+                if bundled.is_dir():
+                    paths.append(bundled.resolve())
+        return tuple(dict.fromkeys(paths))
+
     @property
     def skill_dirs(self) -> tuple[Path, ...]:
-        """Return deduplicated skill directories bundled by active plugins."""
-        ordered: list[Path] = []
-        seen: set[Path] = set()
-        for plugin in self._plugins:
-            for raw in plugin.skill_dirs:
-                resolved = raw.expanduser().resolve()
-                if resolved not in seen:
-                    seen.add(resolved)
-                    ordered.append(resolved)
-        return tuple(ordered)
+        return self._resource_dirs("skills")
 
     @property
     def agent_dirs(self) -> tuple[Path, ...]:
-        """Return deduplicated YAML agent directories bundled by active plugins."""
-        ordered: list[Path] = []
-        seen: set[Path] = set()
-        for plugin in self._plugins:
-            for raw in plugin.agent_dirs:
-                resolved = raw.expanduser().resolve()
-                if resolved not in seen:
-                    seen.add(resolved)
-                    ordered.append(resolved)
-        return tuple(ordered)
+        return self._resource_dirs("agents")
 
-    def context_for(self, plugin: PyPlugin, settings: PySettings) -> PluginContext:
-        """Build a PluginContext with settings and that plugin's `[plugins.<name>]` config."""
-        raw = settings.plugins.get(plugin.name)
-        scoped = MappingProxyType(dict(raw)) if isinstance(raw, dict) else MappingProxyType({})
-        return PluginContext(settings=settings, config=scoped)
+    def context_for(
+        self, plugin: PyPlugin, settings: PySettings, *, agent: AgentServices | None = None
+    ) -> PluginContext:
+        """Scope configuration and resources to the registered plugins."""
+        return PluginContext(
+            settings=settings,
+            config=MappingProxyType(dict(settings.plugins.get(plugin.name, {}))),
+            skill_dirs=self.skill_dirs,
+            agent_dirs=self.agent_dirs,
+            agent=agent,
+        )
 
-    def agent_capabilities(self, settings: PySettings) -> list[CoreCapability]:
-        """Collect all agent capabilities contributed by registered plugins."""
-        capabilities: list[CoreCapability] = []
-        for plugin in self._plugins:
-            cap = plugin.agent_capability(self.context_for(plugin, settings))
-            if cap is not None:
-                capabilities.append(cap)
-        return capabilities
+    def agent_capabilities(
+        self, settings: PySettings, *, agent: AgentServices | None = None
+    ) -> list[CoreCapability]:
+        return [
+            cap
+            for plugin in self._plugins
+            for cap in plugin.agent_capabilities(self.context_for(plugin, settings, agent=agent))
+        ]
 
     def interface_extensions(self, interface: str, settings: PySettings) -> list[object]:
         """Collect non-None extensions targeting `interface` across registered plugins."""

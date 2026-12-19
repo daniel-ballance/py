@@ -39,9 +39,9 @@ def _git_branch_badge(workspace: Path) -> str:
     prefix = "ref: refs/heads/"
     if raw.startswith(prefix):
         branch = raw[len(prefix) :].strip()
-        return f"git:{branch}" if len(branch) > 0 else ""
+        return f"({branch})" if len(branch) > 0 else ""
     if len(raw) >= SHORT_SHA_LEN:
-        return f"git:{raw[:SHORT_SHA_LEN]}"
+        return f"({raw[:SHORT_SHA_LEN]})"
     return ""
 
 

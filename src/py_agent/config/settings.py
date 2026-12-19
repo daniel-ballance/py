@@ -37,6 +37,7 @@ class PySettings(BaseSettings):
         extra="ignore",
     )
 
+    cli_overrides: dict[str, object] = Field(default_factory=dict, exclude=True, repr=False)
     model: str = "openai-codex:gpt-6.3-astra"
     reasoning_effort: ReasoningEffort = "low"
     hide_thinking: bool = False
@@ -49,7 +50,8 @@ class PySettings(BaseSettings):
     agent_dirs: tuple[Path, ...] = ()
     active_agent: str | None = None
     enable_subagents: bool = True
-    enabled_plugins: tuple[str, ...] = ("git",)
+    enabled_plugins: tuple[str, ...] = ("git", "skills", "chatgpt", "claude", "google-ai", "x")
+    no_plugins: bool = False
     disabled_plugins: tuple[str, ...] = ()
     plugins: dict[str, dict[str, object]] = Field(default_factory=dict)
     mcp_servers: dict[str, McpServerConfig] = Field(default_factory=dict)
@@ -73,6 +75,12 @@ class PySettings(BaseSettings):
     claude_cli_path: Path | None = None
     google_ai_cli_path: Path | None = None
     google_ai_disable_telemetry: bool = True
+
+    @property
+    def active_builtins(self) -> tuple[str, ...]:
+        if self.no_plugins:
+            return ()
+        return tuple(name for name in self.enabled_plugins if name not in self.disabled_plugins)
 
     @property
     def resolved_workspace(self) -> Path:

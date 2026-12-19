@@ -390,3 +390,10 @@ SessionTreeModal, ModelPickerModal, ScopedModelsModal, ThinkingPickerModal, Sess
 #model-search, #scoped-search, #session-search {
     margin-bottom: 1;
 }
+
+#plugin-panels {
+    height: auto;
+    max-height: 40%;
+    padding: 0 2;
+    color: $text;
+}

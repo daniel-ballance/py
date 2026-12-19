@@ -20,6 +20,7 @@ from py_agent.interfaces.tui.actions import (
 )
 from py_agent.interfaces.tui.commands import SlashCommandRouter
 from py_agent.interfaces.tui.composer import Composer
+from py_agent.interfaces.tui.extensions import TuiExtensions
 from py_agent.interfaces.tui.file_index import expand_at_file_references
 from py_agent.interfaces.tui.indicators import JumpToEndBar, PendingQueueStrip, WorkingIndicator
 from py_agent.interfaces.tui.lifecycle import (
@@ -36,16 +37,10 @@ from py_agent.interfaces.tui.modals_controller import (
 from py_agent.interfaces.tui.palette import PyCommandProvider
 from py_agent.interfaces.tui.session_ops import (
     edit_text_in_external_editor,
-    reload_tui_extensions,
 )
 from py_agent.interfaces.tui.shell_exec import BangShellBuffer, parse_bang_input
 from py_agent.interfaces.tui.slash_menu import (
     SlashCommandMenu,
-    build_slash_command_specs,
-    collect_prompt_hooks,
-    collect_status_items,
-    collect_tool_renderers,
-    resolve_tui_contributions,
 )
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.widgets import (
@@ -90,18 +85,16 @@ class PyApp(App[str | None]):
         self._startup_prompt: str | None = None
         self._active_task: asyncio.Task[None] | None = None
         self._last_ctrl_c_at: float | None = None
-        self._contributions = resolve_tui_contributions(plugins, settings)
-        self._state.prompt_hooks = collect_prompt_hooks(self._contributions)
-        self._stream = TranscriptStreamController(
-            tool_renderers=collect_tool_renderers(self._contributions)
-        )
-        self._stream.default_thinking_collapsed = settings.hide_thinking
-        self._commands = SlashCommandRouter(self._contributions)
+        self._stream = TranscriptStreamController()
+        self._commands = SlashCommandRouter()
         self._slash_menu = SlashCommandMenu()
-        self._slash_menu.set_commands(build_slash_command_specs(self._contributions))
+        self._extensions = TuiExtensions(
+            runtime, self._state, self._stream, self._commands, self._refresh_status
+        )
+        self._contributions = self._extensions.contributions
         self._jump_to_end, self._working_indicator = JumpToEndBar(), WorkingIndicator()
         self._pending_queue = PendingQueueStrip()
-        self._status_bar = StatusBar(collect_status_items(self._contributions))
+        self._status_bar = StatusBar((self._extensions.badges,))
         self._modals = self._build_modals()
 
     def _build_modals(self) -> TuiModalController:
@@ -124,13 +117,12 @@ class PyApp(App[str | None]):
             )
         )
 
-    def _reload_tui_extensions(self) -> None:
-        self._settings, self._plugins, exts = reload_tui_extensions(self._settings, self._plugins)
-        self._plugin_names = self._plugins.names
-        self._contributions[:] = exts
-        self._commands.set_contributions(exts)
-        self._stream.set_tool_renderers(collect_tool_renderers(exts))
-        self._state.prompt_hooks = collect_prompt_hooks(exts)
+    def _reload_tui_extensions(self) -> PySettings:
+        if self._plugins is not None:
+            self._settings = self._plugins.settings or self._settings
+        self._extensions.configure(self._plugins, self._settings)
+        self.call_later(self._extensions.panels.refresh_views)
+        return self._settings
 
     @property
     def _turn_state(self) -> TurnState:
@@ -156,6 +148,7 @@ class PyApp(App[str | None]):
         yield self._jump_to_end
         yield self._working_indicator
         yield self._pending_queue
+        yield self._extensions.panels
         yield self._slash_menu
         yield Composer(slash_menu=self._slash_menu)
         yield self._status_bar
@@ -164,6 +157,7 @@ class PyApp(App[str | None]):
         """Acquire runtime resources, hydrate session, and focus the composer."""
         await self._runtime.__aenter__()
         self._runtime_entered = True
+        self._extensions.configure(self._plugins, self._settings)
         transcript = self.query_one("#transcript", TranscriptScroll)
         transcript.can_focus = False
         composer = self.query_one("#composer", Composer)
@@ -183,6 +177,7 @@ class PyApp(App[str | None]):
                 initial_thread_requested=self._initial_thread_requested,
             )
         )
+        await self._extensions.panels.refresh_views()
         self._refresh_status()
         composer.focus()
         if self._open_session_picker:
@@ -233,6 +228,8 @@ class PyApp(App[str | None]):
     def _reset_session_buffers(self) -> None:
         self._bang.clear_context()
         self._stream.reset_session()
+        self._extensions.panels.reset()
+        self.call_later(self._extensions.panels.refresh_views)
 
     @on(Composer.Submitted)
     async def _on_composer_submitted(self, message: Composer.Submitted) -> None:

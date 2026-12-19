@@ -5,16 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import ValidationError
-from pydantic_ai import Agent
 from pydantic_ai.agent.spec import AgentSpec
-from pydantic_ai.capabilities import AbstractCapability, Caching, LocalWorkspace, Thinking
 from pydantic_ai.exceptions import UserError
-from pydantic_ai.models import Model
-from pydantic_ai_harness import FileSystem, RepoContext, Shell
-from pydantic_ai_harness.sub_agents import SubAgent, SubAgents
 
 from py_agent.config import PySettings, ReasoningEffort
-from py_agent.providers import resolve_model
 
 READ_ONLY_FILESYSTEM_TOOLS: tuple[str, ...] = ("read_file", "list_files", "grep")
 DEFAULT_SUBAGENT_MAX_DEPTH = 2
@@ -151,76 +145,3 @@ def apply_agent_spec_to_settings(
         updates["filesystem_tools"] = READ_ONLY_FILESYSTEM_TOOLS
         updates["shell_tools"] = ()
     return settings.model_copy(update=updates)
-
-
-def _build_subagent_capabilities(
-    settings: PySettings,
-    discovered: DiscoveredAgentSpec,
-) -> list[AbstractCapability[None]]:
-    fs_tools = READ_ONLY_FILESYSTEM_TOOLS if discovered.read_only else settings.filesystem_tools
-    caps: list[AbstractCapability[None]] = [
-        LocalWorkspace(settings.resolved_workspace),
-        FileSystem(tools=fs_tools),
-        RepoContext(),
-        Caching(),
-    ]
-    if not discovered.read_only and len(settings.shell_tools) > 0:
-        caps.append(Shell(tools=settings.shell_tools, denied_commands=[]))
-    effort = (
-        discovered.reasoning_effort
-        if discovered.reasoning_effort is not None
-        else settings.reasoning_effort
-    )
-    if effort is not False:
-        caps.append(Thinking(effort=effort, summary=True))
-    return caps
-
-
-def build_subagents_capability(
-    settings: PySettings,
-    *,
-    default_model: Model | str,
-    exclude_name: str | None = None,
-    extra_dirs: Sequence[Path] = (),
-) -> SubAgents[None] | None:
-    """Build a Harness SubAgents capability from discovered YAML specialist profiles."""
-    if not settings.enable_subagents:
-        return None
-    discovered = discover_agent_specs(settings, extra_dirs=extra_dirs)
-    delegates: list[SubAgent[None]] = []
-    for item in discovered:
-        if not item.include_in_subagents:
-            continue
-        if exclude_name is not None and item.name == exclude_name:
-            continue
-        raw_child_model: Model | str = (
-            default_model if isinstance(default_model, Model) else (item.model or default_model)
-        )
-        child_model = resolve_model(raw_child_model, py_settings=settings)
-        child_caps = _build_subagent_capabilities(settings, item)
-        child_agent: Agent[None, str] = Agent.from_spec(
-            item.spec,
-            model=child_model,
-            name=item.name,
-            capabilities=child_caps,
-            defer_model_check=True,
-        )
-        description = item.description or f"Specialist subagent '{item.name}'."
-        delegates.append(
-            SubAgent(
-                child_agent,
-                name=item.name,
-                description=description,
-                read_only=item.read_only,
-            )
-        )
-    if len(delegates) == 0:
-        return None
-    names = ", ".join(item.name for item in delegates if item.name is not None)
-    return SubAgents(
-        delegates,
-        description=f"Delegate focused tasks to specialist subagents ({names}).",
-        defer_loading=True,
-        forward_usage=True,
-        max_depth=DEFAULT_SUBAGENT_MAX_DEPTH,
-    )
