@@ -62,6 +62,20 @@ Each session uses the client's working directory and its Py history. Py honors s
 
 Py negotiates ACP v2 or v1. It accepts text, images, workspace file links and embedded text. One workspace per session is supported. Model controls reflect the runtime catalog. Use `/compact` to summarize history or `/skill:<name>` to run a skill. T3 can cancel a turn, reopen saved sessions and, on v2, fork a session or remove it from Py’s session list. Deletion keeps the underlying SQLite records. Audio and additional working directories are unsupported.
 
+### Following local `main` in T3 Code
+
+**This is version selection at launch, not hot reload.** The direct `.venv/bin/py` setup above uses your checkout. To run only committed versions while developing Py, point T3’s Local ACP command at the absolute path of a separate launcher such as `~/.local/bin/py-t3-main`, with `acp` as its argument. This launcher is local to the machine, not installed by Py.
+
+On each launch, `py-t3-main`:
+
+1. Resolves `refs/heads/main` in the Py repository without fetching, switching branches or including uncommitted edits.
+2. Creates or reuses a `git archive` snapshot in `~/.cache/py-t3-main/<commit>/` and runs `uv sync --locked --no-dev --extra acp --extra subscriptions` in that snapshot’s own environment.
+3. Starts the snapshot’s `.venv/bin/py acp` in T3’s original working directory. Running processes keep their snapshots until they exit.
+
+After merging into local `main`, start a fresh ACP process to pick up the change. T3 can resume a saved conversation in that new process, so the same thread can span Py versions. A new message alone does not guarantee a new process. Refreshing the provider catalog can update picker labels without changing the running agent. Neither `/reload` nor the `self_reload` plugin is involved.
+
+To check which commit is running on Linux, compare `git rev-parse refs/heads/main` in the Py checkout with the last directory name in `readlink /proc/<pid>/fd/9` (replace `<pid>` with the Py process ID). This launcher holds its snapshot lock on file descriptor 9.
+
 ## Which workspace does the TUI use?
 
 With `--connect`, the runtime owns the agent's workspace. The client owns your terminal.
