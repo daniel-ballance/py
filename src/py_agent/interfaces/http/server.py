@@ -4,7 +4,7 @@ import json
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 
-from ag_ui.core import ContentPart, RunAgentInput, TextPart, UserMessage
+from ag_ui.core import ContentPart, DataSource, ImagePart, RunAgentInput, TextPart, UserMessage
 from ag_ui.encoder import EventEncoder
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from starlette.applications import Starlette
@@ -56,11 +56,20 @@ def _extract_user_content(content: str | Sequence[ContentPart]) -> str:
 
 def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
     prompt = ""
+    images = ()
+    message_id = None
     for message in reversed(run_input.messages):
         if isinstance(message, UserMessage):
             prompt = _extract_user_content(message.content)
+            message_id = message.id
+            if isinstance(message.content, list):
+                images = tuple(
+                    part.source
+                    for part in message.content
+                    if isinstance(part, ImagePart) and isinstance(part.source, DataSource)
+                )
             break
-    if len(prompt.strip()) == 0:
+    if not images and len(prompt.strip()) == 0:
         msg = "AG-UI RunAgentInput must include a non-empty user message."
         raise ValueError(msg)
     if len(run_input.thread_id.strip()) == 0:
@@ -89,6 +98,8 @@ def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
         thread_id=run_input.thread_id.strip(),
         run_id=run_input.run_id,
         prompt=prompt,
+        user_message_id=message_id,
+        images=images,
         interactive=interactive,
         file_references=references,
         model_override=model_override,
@@ -108,8 +119,8 @@ def parse_agent_payload(raw_body: bytes) -> RunRequest:
 
     if isinstance(parsed_json, dict) and "prompt" in parsed_json:
         req = RunRequest.model_validate(parsed_json)
-        if len(req.thread_id.strip()) == 0 or len(req.prompt.strip()) == 0:
-            msg = "thread_id and prompt must be non-empty."
+        if not req.thread_id.strip() or (not req.prompt.strip() and not req.images):
+            msg = "A thread_id and either prompt text or images are required."
             raise ValueError(msg)
         return req.model_copy(update={"thread_id": req.thread_id.strip()})
     run_input = RunAgentInput.model_validate(parsed_json)

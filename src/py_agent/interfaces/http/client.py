@@ -12,7 +12,6 @@ from ag_ui.core import (
     Event,
     MessagesSnapshotEvent,
     RunAgentInput,
-    UserMessage,
 )
 from pydantic import TypeAdapter
 
@@ -146,7 +145,7 @@ class RemoteHttpRuntime:
             thread_id=request.thread_id,
             run_id=run_id,
             state=request.state,
-            messages=[UserMessage(id=f"user-{uuid4().hex[:12]}", content=request.prompt)],
+            messages=[request.user_message(request.prompt)],
             tools=[],
             context=[],
             forwarded_props=_forwarded_props(request),

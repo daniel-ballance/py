@@ -11,6 +11,7 @@ A Textual TUI-based, AG-UI 1.0-powered Pydantic AI coding agent system inspired 
 - [`src/py_agent/plugins`](src/py_agent/plugins) — `PyPlugin` contract, `PluginRegistry`, and built-in capabilities, providers and TUI extensions.
 - [`src/py_agent/core/agent`](src/py_agent/core/agent) — Pydantic AI agent builder composing `LocalWorkspace`, `FileSystem`, `Shell`, `RepoContext`, `CodeMode` (with read-only speculative execution), `Caching`, `Thinking`, and `StepPersistence`.
 - [`src/py_agent/core/session`](src/py_agent/core/session) — In-process `LocalRuntime` bridging `AGUIAdapter` (AG-UI 1.0 + usage) with SQLite `StepPersistence` history continuity and cancellation.
+- [`src/py_agent/interfaces/acp`](src/py_agent/interfaces/acp) — Agent Client Protocol (ACP) over stdio, translating prompts, AG-UI events and persisted conversations for T3 Code and other ACP clients.
 - [`src/py_agent/interfaces/cli`](src/py_agent/interfaces/cli) — Headless print (`-p`) and AG-UI JSONL (`--json`) runner.
 - [`src/py_agent/interfaces/http`](src/py_agent/interfaces/http) — Starlette AG-UI 1.0 HTTP/SSE server (`--serve`) and `RemoteHttpRuntime` over `httpx2` (`--connect`).
 - [`src/py_agent/interfaces/tui`](src/py_agent/interfaces/tui) — Textual 8 TUI (`PyApp`) with `MarkdownStream`, collapsible reasoning/tool cards, nested `CodeMode` activity, live context gauge, `/resume` hydration, `/fork`, interactive `/tree` branch modal, mid-run follow-up queuing (`/queue`), `/compact`, `/skill:<name>`, Command Palette (`F1`), and plugin hooks.
@@ -41,6 +42,25 @@ uv run py --sessions
 # Opt-in Logfire / OpenTelemetry instrumentation
 uv run py --telemetry
 ```
+
+## T3 Code and ACP
+
+Run these commands in the Py checkout to install the ACP extra and print the executable path.
+
+```bash
+uv sync --locked --extra acp
+printf '%s\n' "$PWD/.venv/bin/py"
+```
+
+In [T3 Code](https://t3.codes/docs/providers-acp), open **Settings → Providers → Add provider → Show more → Local ACP command**. Name it **Py**, enter the printed absolute path as the executable and add **one argument**, `acp`. Test the provider, then choose a Py model in a new thread. Keep the checkout and its virtual environment available to the machine running T3 Code.
+
+Py uses its own provider credentials and configuration. For the default ChatGPT subscription, run `codex login` on that machine if you have not already signed in. To pin the initial model, add `--model` and the model spec as two more arguments. For a CLI smoke test, `uv run --locked --extra acp py acp` waits for ACP JSON-RPC on stdin.
+
+**Py runs tools without approval by default.** Enable the [permissions plugin](#tool-permissions) with `py plugins enable permissions --global` to receive permission requests in T3. Set `mode = "read-only"` under `[plugins.permissions]` to ask before shell commands and writes. Enable `ask_user` for questions and `plan` for plan updates with the same plugin command. Restart the ACP agent after changing settings.
+
+Each session uses the client's working directory and its Py history. Py honors saved [project trust](#project-trust) decisions without opening a terminal prompt. Add `--workspace` and an absolute directory to limit sessions to that root. Only connect trusted clients. A client can supply session-specific stdio or HTTP MCP servers, including commands that run as your user. Disabling `mcp` explicitly or using `--no-plugins` disables these servers.
+
+Py negotiates ACP v2 or v1. It accepts text, images, workspace file links and embedded text. One workspace per session is supported. Model controls reflect the runtime catalog. Use `/compact` to summarize history or `/skill:<name>` to run a skill. T3 can cancel a turn, reopen saved sessions and, on v2, fork a session or remove it from Py’s session list. Deletion keeps the underlying SQLite records. Audio and additional working directories are unsupported.
 
 ## Which workspace does the TUI use?
 

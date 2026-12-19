@@ -15,6 +15,32 @@ MAX_COLD_START_MS = 1000.0
 MIN_FLAMEGRAPH_BYTES = 100
 
 
+def _check_acp_entrypoints(env: BuiltWheelEnv) -> dict[str, int]:
+    """Check that the base wheel keeps ACP stdout clean without the extra."""
+    exits = {}
+    for command in ("acp", "--acp"):
+        result = subprocess.run(
+            [str(env.py_bin), command],
+            cwd=env.tmp_dir,
+            env=clean_env(),
+            input="",
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if (
+            result.returncode != 1
+            or result.stdout
+            or "uv run --extra acp py acp" not in result.stderr
+            or "Traceback" in result.stderr
+        ):
+            msg = f"Expected an ACP installation hint on stderr only: {result!r}"
+            raise AssertionError(msg)
+        exits[command] = result.returncode
+    return exits
+
+
 def run_cli_smoke(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:
     clean = clean_env()
     t0 = time.perf_counter()
@@ -89,6 +115,7 @@ def run_cli_smoke(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:
         "skills_found": [line for line in skills.stdout.splitlines() if len(line.strip()) > 0],
         "bad_flag_exit_code": bad.returncode,
         "conflict_flag_exit_code": conflict.returncode,
+        "acp_missing_extra_exit_codes": _check_acp_entrypoints(env),
     }
 
 

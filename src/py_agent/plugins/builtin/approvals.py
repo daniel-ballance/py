@@ -32,6 +32,7 @@ async def handle_approvals(
             agent=child.agent_name if child else parent or "py",
             child_id=DelegationTasks.child_id(),
             tool=call.tool_name,
+            tool_call_id=key,
             arguments=call.args_as_dict(),
             reason=item.reason if item else str(reason or "This tool requires approval."),
             remember_subject=item.subject if item and not item.person_only else None,

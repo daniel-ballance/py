@@ -32,6 +32,7 @@ class CodeModeToolActivityEvent(CapabilityEvent, namespace="py_code_mode"):
     nested_tool_call_id: str
     status: Literal["started", "finished"]
     summary: str
+    path: str | None = None
 
 
 def summarize_tool_call(tool_name: str, args: Mapping[str, object]) -> str:
@@ -114,6 +115,7 @@ class CodeModeActivityCapability(AbstractCapability[None]):
                     nested_tool_name=call.tool_name,
                     nested_tool_call_id=call.tool_call_id,
                     status="started",
+                    path=path if isinstance(path := args.get("path"), str) else None,
                     summary=self._summary(call.tool_name, args),
                 )
             )

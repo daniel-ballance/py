@@ -267,3 +267,51 @@ def run_interactive_tui(
     if isinstance(resumed_id, str) and len(resumed_id) > 0:
         print(f"\n{format_resume_hint(resumed_id, connect_url=args.connect_url)}")
     return 0
+
+
+def validate_args(args: argparse.Namespace) -> str | None:
+    session_flags = sum(
+        (
+            args.thread_id is not None,
+            args.resume_thread_id is not None,
+            bool(args.continue_latest),
+        )
+    )
+    checks = (
+        (
+            args.acp
+            and (
+                session_flags
+                or args.serve
+                or args.connect_url is not None
+                or args.prompt is not None
+                or args.sessions
+                or args.skills
+                or args.plugins
+                or args.agents
+                or args.providers
+                or args.startup_prompt
+            ),
+            "ACP owns the transport, prompts and session selection.",
+        ),
+        (args.serve and args.connect_url is not None, "Cannot combine --serve and --connect."),
+        (
+            args.connect_url is not None
+            and not args.connect_url.startswith(("http://", "https://")),
+            "--connect URL must start with http:// or https://.",
+        ),
+        (session_flags > 1, "Cannot combine --session, --resume, and --continue."),
+        (
+            args.resume_thread_id == "" and args.prompt is not None,
+            "--resume without a session ID requires TUI mode (pass an ID or use --continue).",
+        ),
+        (
+            args.prompt is not None and len(args.prompt.strip()) == 0,
+            "Prompt (-p/--print) must not be empty.",
+        ),
+        (args.json_events and args.prompt is None, "--json requires -p/--print."),
+    )
+    for failed, message in checks:
+        if failed:
+            return message
+    return None

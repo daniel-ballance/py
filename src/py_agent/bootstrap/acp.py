@@ -1,0 +1,74 @@
+"""Create a Py runtime only once the ACP client has supplied a workspace."""
+
+import argparse
+import asyncio
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from importlib.util import find_spec
+from pathlib import Path
+
+lazy from acp import RequestError
+lazy from pydantic_ai.exceptions import UserError
+
+from py_agent.config import McpServerConfig, PySettings
+from py_agent.plugins import PluginRegistry, register_builtin_plugins
+from py_agent.protocol import AgentRuntime, SessionSummary
+lazy from py_agent.core.session import LocalRuntime, list_persisted_sessions_readonly
+lazy from py_agent.interfaces.acp import serve
+lazy from py_agent.telemetry import configure_telemetry
+
+
+@dataclass
+class AcpHost:
+    args: argparse.Namespace
+    build_settings: Callable[..., PySettings]
+
+    def _settings(self, cwd: Path, plugins: PluginRegistry | None = None) -> PySettings:
+        local = argparse.Namespace(**vars(self.args))
+        local.workspace = cwd
+        return self.build_settings(local, plugins=plugins)
+
+    async def list_sessions(self, cwd: Path) -> list[SessionSummary]:
+        return await list_persisted_sessions_readonly(self._settings(cwd))
+
+    def runtime(self, cwd: Path, servers: dict[str, McpServerConfig]) -> AgentRuntime:
+        plugins = PluginRegistry()
+        settings = self._settings(cwd, plugins)
+        if servers and not settings.no_plugins and "mcp" not in settings.disabled_plugins:
+            configured = settings.mcp_servers if "mcp" in plugins.names else {}
+            if settings.mcp_servers.keys() & servers.keys():
+                raise RequestError(
+                    -32602, "An ACP server conflicts with a configured Py MCP server."
+                )
+            register_builtin_plugins(plugins, ["mcp"])
+            settings = settings.model_copy(update={"mcp_servers": {**configured, **servers}})
+            plugins.settings = settings
+        configure_telemetry(settings)
+        try:
+            return LocalRuntime(settings, plugins=plugins, allow_self_reload=False)
+        except UserError as exc:
+            detail = str(exc).lower()
+            if "codex login" in detail:
+                raise RequestError(
+                    -32000, "Run `codex login` on the Py host, then reconnect."
+                ) from exc
+            if any(
+                term in detail for term in ("credential", "api_key", "api key", "sign in", "login")
+            ):
+                raise RequestError(
+                    -32000, "Sign in to the configured model provider on the Py host."
+                ) from exc
+            raise RequestError(
+                -32602, "Check the Py model configuration and installed providers."
+            ) from exc
+
+
+def run_acp_command(
+    args: argparse.Namespace, build_settings: Callable[..., PySettings], version: str
+) -> int:
+    if find_spec("acp") is None or find_spec("fastmcp") is None:
+        print("Install Py's acp extra or run `uv run --extra acp py acp`.", file=sys.stderr)
+        return 1
+    asyncio.run(serve(AcpHost(args, build_settings), version=version, workspace=args.workspace))
+    return 0

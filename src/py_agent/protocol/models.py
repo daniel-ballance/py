@@ -2,7 +2,9 @@
 
 from datetime import datetime
 from typing import Annotated, Literal
+from uuid import uuid4
 
+from ag_ui.core import DataSource, ImagePart, TextPart, UserMessage
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
@@ -98,6 +100,7 @@ class ApprovalRequest(BaseModel):
     agent: str
     child_id: str | None = None
     tool: str
+    tool_call_id: str | None = None
     arguments: dict[str, JsonValue]
     reason: str
     remember_subject: str | None = None
@@ -129,6 +132,8 @@ class RunRequest(BaseModel):
 
     thread_id: str
     prompt: str
+    user_message_id: str | None = None
+    images: tuple[DataSource, ...] = ()
     file_references: tuple[Annotated[str, Field(max_length=MAX_REFERENCE_PATH)], ...] = Field(
         default=(), max_length=MAX_REFERENCES
     )
@@ -138,6 +143,15 @@ class RunRequest(BaseModel):
     fast_mode: StrictBool | None = None
     reasoning_effort: ReasoningLevel | None = None
     state: dict[str, JsonValue] = Field(default_factory=dict)
+
+    def user_message(self, prompt: str) -> UserMessage:
+        message_id = self.user_message_id or f"user-{uuid4().hex[:12]}"
+        if not self.images:
+            return UserMessage(id=message_id, content=prompt)
+        return UserMessage(
+            id=message_id,
+            content=[TextPart(text=prompt), *(ImagePart(source=image) for image in self.images)],
+        )
 
 
 class SessionSummary(BaseModel):
@@ -191,12 +205,18 @@ class PanelView(BaseModel):
     )
 
 
+class PlanStep(BaseModel):
+    content: str
+    status: Literal["pending", "in_progress", "completed", "blocked", "cancelled"]
+
+
 class PanelChange(BaseModel):
     """Plain text for a single tool card, including its details at the time of the call."""
 
     summary: str
     detail: str
     compact: bool = False
+    plan: list[PlanStep] | None = None
 
 
 class BackgroundCompactionStats(BaseModel):

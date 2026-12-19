@@ -3,9 +3,9 @@ service: py
 flows:
   - id: built_wheel_cli_smoke
     kind: cli
-    entrypoint: "py --version, --plugins, --skills, --sessions, --serve --connect, and --bad-flag in isolated built-wheel venv"
-    description: "Build wheel + locked production requirements (--require-hashes), install outside checkout, verify read-only commands create zero .py/ side effects, validate CLI errors produce no tracebacks, and enforce cold-start latency."
-    proof: "Wheel SHA-256, uv.lock SHA-256, readonly_zero_side_effects, exit codes, and startup_ms recorded in report.json"
+    entrypoint: "py --version, --plugins, --skills, --sessions, --serve --connect, --bad-flag, acp, and --acp in isolated built-wheel venv"
+    description: "Build wheel + locked production requirements (--require-hashes), install outside checkout, verify read-only commands create zero .py/ side effects, validate CLI errors produce no tracebacks, and enforce cold-start latency. Without the ACP extra both entry points must print setup instructions on stderr and leave stdout empty."
+    proof: "Wheel SHA-256, uv.lock SHA-256, readonly_zero_side_effects, exit codes including acp_missing_extra_exit_codes, and cold_start_ms recorded in report.json"
 
   - id: headless_cli_print_and_json
     kind: cli

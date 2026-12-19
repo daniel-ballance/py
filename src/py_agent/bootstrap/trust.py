@@ -32,6 +32,7 @@ def interactive_startup(args: argparse.Namespace) -> bool:
     noninteractive = (
         args.prompt is not None,
         args.serve,
+        args.acp,
         args.json_events,
         args.agents,
         args.plugins,

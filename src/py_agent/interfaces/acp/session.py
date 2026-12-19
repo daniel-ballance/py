@@ -1,0 +1,167 @@
+"""A single ACP session owns its runtime, selection and foreground turn."""
+
+import asyncio
+import logging
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import AsyncExitStack, aclosing
+from dataclasses import dataclass
+from pathlib import Path
+from uuid import uuid4
+
+from acp import RequestError
+from acp.experimental.v2 import schema as acp
+from ag_ui.core import CustomEvent, RunErrorEvent, RunFinishedEvent
+
+from py_agent.interfaces.acp.config import Controls
+from py_agent.interfaces.acp.content import Block, make_request
+from py_agent.interfaces.acp.events import Projection, Update, usage
+from py_agent.interfaces.acp.interaction import Peer, interact
+from py_agent.protocol import AgentRuntime, RunRequest
+
+
+@dataclass
+class Session:
+    runtime: AgentRuntime
+    controls: Controls
+    client: Peer
+    forms: bool
+    commands: list[acp.AvailableCommand]
+    task: asyncio.Task[acp.IdleSessionStateUpdate] | None = None
+    cancelled: bool = False
+    started: bool = False
+
+    @property
+    def thread(self) -> str:
+        return self.controls.info.thread_id
+
+    async def send(self, update: Update) -> None:
+        await self.client.session_update(self.thread, update)
+
+    def require_idle(self) -> None:
+        if self.task is not None and not self.task.done():
+            raise RequestError(-32600, "Session already has an active turn.")
+
+    def start(
+        self, blocks: Sequence[Block]
+    ) -> tuple[str, asyncio.Task[acp.IdleSessionStateUpdate]]:
+        self.require_idle()
+        message_id = f"user-{uuid4().hex}"
+        request = make_request(self.controls, blocks, message_id=message_id)
+        echo = acp.UserMessageUpdate(message_id=message_id, content=list(blocks))
+        self.cancelled = self.started = False
+        self.task = asyncio.create_task(self._drive(request, echo))
+        return message_id, self.task
+
+    def cancel(self) -> None:
+        if not self.cancelled and self.task is not None and not self.task.done():
+            self.cancelled = True
+            self.runtime.cancel(self.thread)
+            if self.started:
+                self.task.cancel()
+
+    async def close(self) -> None:
+        self.cancel()
+        if self.task is not None:
+            await asyncio.gather(self.task, return_exceptions=True)
+        await self.runtime.__aexit__(None, None, None)
+
+    async def _drive(
+        self, request: RunRequest, echo: acp.UserMessageUpdate
+    ) -> acp.IdleSessionStateUpdate:
+        projection = Projection(Path(self.controls.info.workspace))
+        idle = acp.IdleSessionStateUpdate(stop_reason="cancelled")
+        self.started = True
+        try:
+            await self.send(acp.RunningSessionStateUpdate())
+            await self.send(echo)
+            if not self.cancelled:
+                idle = await self._turn(request, projection)
+        except asyncio.CancelledError:
+            if not self.cancelled:
+                self.runtime.cancel(self.thread)
+        except Exception as exc:
+            logging.getLogger(__name__).exception("ACP turn failed")
+            await self.send(
+                acp.SessionNotice(
+                    severity="error",
+                    title=f"Py could not complete the turn ({type(exc).__name__}).",
+                )
+            )
+            idle = acp.IdleSessionStateUpdate(stop_reason="error")
+        finally:
+            self.started = False
+        if self.cancelled:
+            idle = acp.IdleSessionStateUpdate(stop_reason="cancelled")
+        for update in projection.finish(
+            "cancelled" if idle.stop_reason == "cancelled" else "failed"
+        ):
+            await self.send(update)
+        await self.send(idle)
+        return idle
+
+    async def _turn(
+        self, request: RunRequest, projection: Projection
+    ) -> acp.IdleSessionStateUpdate:
+        parts = request.prompt.split(maxsplit=1)
+        command, args = (parts[0] if parts else ""), (parts[1] if len(parts) > 1 else "")
+        if command == "/compact":
+            return await self._compact(args, projection)
+        if command.startswith("/skill:") and any(command == f"/{c.name}" for c in self.commands):
+            request.prompt = await self.runtime.render_skill_prompt(
+                command.removeprefix("/skill:"), args
+            )
+        idle = None
+        async with AsyncExitStack() as stack:
+            stream = self.runtime.run_stream(request)
+            if isinstance(stream, AsyncGenerator):
+                await stack.enter_async_context(aclosing(stream))
+            async for event in stream:
+                if isinstance(event, (RunErrorEvent, RunFinishedEvent)):
+                    idle = await self._terminal(event)
+                elif isinstance(event, CustomEvent):
+                    await interact(self.client, self.runtime, self.thread, event, forms=self.forms)
+                else:
+                    for update in projection.event(event):
+                        await self.send(update)
+        if idle is None:
+            msg = "AG-UI stream ended without a terminal event."
+            raise RuntimeError(msg)
+        return idle
+
+    async def _terminal(
+        self, event: RunErrorEvent | RunFinishedEvent
+    ) -> acp.IdleSessionStateUpdate:
+        if isinstance(event, RunErrorEvent):
+            error = event.message
+        elif event.outcome is not None and event.outcome.type == "interrupt":
+            error = "The runtime requested an unsupported interrupt."
+        else:
+            cancelled = event.outcome is not None and event.outcome.type == "cancelled"
+            return acp.IdleSessionStateUpdate(
+                stop_reason="cancelled" if cancelled else "end_turn", usage=usage(event)
+            )
+        await self.send(acp.SessionNotice(severity="error", title=error))
+        return acp.IdleSessionStateUpdate(stop_reason="error", usage=usage(event))
+
+    async def _compact(self, focus: str, projection: Projection) -> acp.IdleSessionStateUpdate:
+        key = uuid4().hex
+        projection.compaction_id = key
+        await self.send(acp.SessionCompactionUpdate(compaction_id=key, status="in_progress"))
+        summary = await self.runtime.compact_session(
+            self.thread,
+            focus=focus or None,
+            model_override=self.controls.override,
+            fast_mode=self.controls.fast,
+        )
+        text = (
+            f"History compacted to {summary.messages_after} messages."
+            if summary.compacted
+            else "No compaction needed."
+        )
+        await self.send(
+            acp.SessionCompactionUpdate(
+                compaction_id=key, status="completed", summary=[acp.TextContentBlock(text=text)]
+            )
+        )
+        projection.compaction_id = None
+        return acp.IdleSessionStateUpdate(stop_reason="end_turn")

@@ -4,6 +4,7 @@ from collections import Counter
 from typing import TYPE_CHECKING, Literal
 
 from py_agent.protocol import PanelChange, PanelView
+from py_agent.protocol.models import PlanStep
 
 if TYPE_CHECKING:
     from pydantic_ai_harness.planning import PlanItem
@@ -93,4 +94,5 @@ def describe_change(before: list[PlanItem], items: list[PlanItem], *, compact: b
         summary=label,
         detail=render_tasks(items).notice,
         compact=compact,
+        plan=[PlanStep(content=item.content, status=item.status.value) for item in items],
     )

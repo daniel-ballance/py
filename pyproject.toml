@@ -26,6 +26,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+acp = ["agent-client-protocol==1.1.0", "py[mcp]"]
 mcp = ["fastmcp>=4.2.10,<5"]
 web = ["pydantic-ai-slim[duckduckgo,web-fetch]>=2.82.0"]
 x = [
@@ -301,7 +302,7 @@ tests = ["test_switching_models_invalidates_ready_candidate", "test_active_cutov
 [[tool.slop-guard-verification.areas]]
 id = "transport"
 paths = ["src/py_agent/interfaces/acp", "tests/test_acp", "src/py_agent/interfaces/http", "src/py_agent/protocol", "src/py_agent/plugins/workspace_files.py", "tests/test_http.py", "tests/test_workspace_boundary.py"]
-tests = ["test_connected_prompt_and_client_shell_have_independent_workspaces", "test_http_server_and_remote_runtime_over_real_tcp"]
+tests = ["test_t3_setup_prompt_controls_restart_and_replay", "test_busy_cancel_errors_and_unknown_sessions", "test_questions_denial_and_plans", "test_connected_prompt_and_client_shell_have_independent_workspaces", "test_http_server_and_remote_runtime_over_real_tcp"]
 checks = ["connected_workspaces"]
 scenarios = [
     "Verify py --connect against a separate server workspace keeps ! shell output local, excludes !! output, attaches server @files, and persists only on the server.",
@@ -404,6 +405,7 @@ paths = [
 checks = ["built_wheel_cli_smoke", "headless_cli_print_and_json", "live_tachyon_profile"]
 scenarios = [
     "Run built-wheel py --version, py -p, and py -p --json outside the checkout and confirm fast cold start and zero unexpected .py/ side effects.",
+    "Run py acp and py --acp without the ACP extra and verify the install hint goes to stderr while protocol stdout stays empty.",
 ]
 
 [[tool.slop-guard-verification.areas]]

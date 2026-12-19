@@ -13,6 +13,7 @@ lazy import uvicorn
 lazy from pydantic import ValidationError
 lazy from pydantic_ai.exceptions import UserError
 
+lazy from py_agent.bootstrap.acp import run_acp_command
 lazy from py_agent.bootstrap.commands import (
     dispatch_subcommand,
     print_sessions,
@@ -21,6 +22,7 @@ lazy from py_agent.bootstrap.commands import (
     run_headless_command,
     run_interactive_tui,
     try_local_readonly_command,
+    validate_args,
 )
 lazy from py_agent.bootstrap.plugins import load_all_plugins
 lazy from py_agent.bootstrap.trust import add_trust_options, ask_local_trust, interactive_startup
@@ -110,6 +112,9 @@ def _add_session_options(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_network_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--acp", action="store_true", help="Run as an Agent Client Protocol agent over stdio."
+    )
     parser.add_argument(
         "--serve",
         action="store_true",
@@ -215,38 +220,6 @@ def build_settings_from_args(
     return settings
 
 
-def _validate_args(args: argparse.Namespace) -> str | None:
-    session_flags = sum(
-        (
-            args.thread_id is not None,
-            args.resume_thread_id is not None,
-            bool(args.continue_latest),
-        )
-    )
-    checks = (
-        (args.serve and args.connect_url is not None, "Cannot combine --serve and --connect."),
-        (
-            args.connect_url is not None
-            and not args.connect_url.startswith(("http://", "https://")),
-            "--connect URL must start with http:// or https://.",
-        ),
-        (session_flags > 1, "Cannot combine --session, --resume, and --continue."),
-        (
-            args.resume_thread_id == "" and args.prompt is not None,
-            "--resume without a session ID requires TUI mode (pass an ID or use --continue).",
-        ),
-        (
-            args.prompt is not None and len(args.prompt.strip()) == 0,
-            "Prompt (-p/--print) must not be empty.",
-        ),
-        (args.json_events and args.prompt is None, "--json requires -p/--print."),
-    )
-    for failed, message in checks:
-        if failed:
-            return message
-    return None
-
-
 def _dispatch_runtime_command(
     args: argparse.Namespace,
     runtime: AgentRuntime,
@@ -277,6 +250,8 @@ def _dispatch_runtime_command(
 
 
 def _execute_cli(args: argparse.Namespace) -> int:
+    if args.acp:
+        return run_acp_command(args, build_settings_from_args, PY_VERSION)
     plugins = PluginRegistry()
     settings = build_settings_from_args(args, plugins=plugins)
     configure_telemetry(settings)
@@ -310,6 +285,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Entry point for the `py` command."""
     raw_argv = list(argv) if argv is not None else sys.argv[1:]
     try:
+        if raw_argv[:1] == ["acp"]:
+            raw_argv[0] = "--acp"
         if raw_argv and not raw_argv[0].startswith("-"):
             sub_rc = dispatch_subcommand(raw_argv)
             if sub_rc is not None:
@@ -318,7 +295,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.version:
             print(f"py {PY_VERSION}")
             return 0
-        error = _validate_args(args)
+        error = validate_args(args)
         if error is not None:
             print(f"Error: {error}", file=sys.stderr)
             return CLI_USAGE_ERROR

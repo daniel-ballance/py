@@ -1,0 +1,162 @@
+"""Check installation, workspace boundaries and session errors on the ACP wire."""
+
+import asyncio
+import json
+import socket
+
+import pytest
+from acp import RequestError
+from pydantic_ai.exceptions import UserError
+
+from py_agent.bootstrap import acp as bootstrap
+from py_agent.bootstrap.cli import build_parser, build_settings_from_args, main
+from py_agent.interfaces import acp
+from py_agent.interfaces.acp.config import Controls
+
+
+def test_missing_acp_extra(monkeypatch, capsys):
+    monkeypatch.setattr(bootstrap, "find_spec", lambda _name: None)
+    assert main(["acp"]) == 1
+    output = capsys.readouterr()
+    assert not output.out
+    assert "--extra acp" in output.err
+
+
+@pytest.mark.integration
+async def test_stdio_entrypoint_enforces_workspace(tmp_path, monkeypatch):
+    left, right = socket.socketpair()
+    reader, writer = await asyncio.open_connection(sock=left)
+
+    async def streams(*, limit):
+        return await asyncio.open_connection(sock=right, limit=limit)
+
+    monkeypatch.setattr(acp, "stdio_streams", streams)
+    task = asyncio.create_task(asyncio.to_thread(main, ["acp", "--workspace", str(tmp_path)]))
+    frames = [
+        ("initialize", {"protocolVersion": 2, "info": {"name": "test", "version": "1"}}),
+        ("session/list", {"cwd": str(tmp_path.parent)}),
+        ("session/list", {}),
+    ]
+    results = []
+    try:
+        for i, (method, params) in enumerate(frames, 1):
+            frame = {"jsonrpc": "2.0", "id": i, "method": method, "params": params}
+            writer.write(json.dumps(frame).encode() + b"\n")
+            await writer.drain()
+            results.append(json.loads(await asyncio.wait_for(reader.readline(), 5)))
+    finally:
+        writer.close()
+        await writer.wait_closed()
+        assert await asyncio.wait_for(task, 5) == 0
+    assert results[0]["result"]["protocolVersion"] == 2
+    assert results[1]["error"]["code"] == -32602
+    assert results[2]["result"]["sessions"] == []
+
+
+@pytest.mark.parametrize(
+    ("reason", "code"), [("Missing API key", -32000), ("Invalid model", -32602)]
+)
+def test_model_setup_errors_are_sanitized(tmp_path, monkeypatch, reason, code):
+    def unavailable(*args, **kwargs):
+        raise UserError(reason + " (private details)")
+
+    monkeypatch.setattr(bootstrap, "LocalRuntime", unavailable)
+    args = build_parser().parse_args(["--acp"])
+    host = bootstrap.AcpHost(args, build_settings_from_args)
+    with pytest.raises(RequestError) as exc:
+        host.runtime(tmp_path, {})
+    assert exc.value.code == code
+    assert "private details" not in str(exc.value)
+
+
+async def test_mcp_name_conflict(tmp_path, agent):
+    async with agent(tmp_path) as wire:
+        config = tmp_path / "py-home/config.toml"
+        with config.open("a") as settings:
+            settings.write('[mcp_servers.docs]\ncommand="existing"\n')
+        key = await wire.send(
+            "session/new",
+            cwd=str(tmp_path),
+            mcpServers=[{"name": "docs", "type": "stdio", "command": "replacement"}],
+        )
+        error = (await wire.response(key))["error"]
+        assert error["code"] == -32602
+        assert "conflicts" in error["message"]
+
+
+@pytest.mark.parametrize("version", [1, 2])
+async def test_session_params_rejected_before_open(tmp_path, agent, version):
+    async with agent(tmp_path, version) as wire:
+        for method, args in (
+            ("session/list", {"cursor": "bad"}),
+            ("session/list", {"cwd": "relative"}),
+            (
+                "session/new",
+                {
+                    "cwd": str(tmp_path),
+                    "mcpServers": [],
+                    "additionalDirectories": [str(tmp_path.parent)],
+                },
+            ),
+        ):
+            key = await wire.send(method, **args)
+            assert (await wire.response(key))["error"]["code"] == -32602
+        assert not (tmp_path / ".py").exists()
+
+
+async def test_duplicate_session_unsupported_replay_and_missing_id(tmp_path, agent, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    async with agent(tmp_path) as wire:
+        thread = (await wire.rpc("session/new", cwd=str(tmp_path)))["sessionId"]
+        request = {"sessionId": thread, "cwd": str(tmp_path)}
+        duplicate = await wire.send("session/resume", **request)
+        assert (await wire.response(duplicate))["error"]["code"] == -32600
+        await wire.rpc("session/close", sessionId=thread)
+        replay = await wire.send("session/resume", replayFrom={"type": "unknown"}, **request)
+        assert (await wire.response(replay))["error"]["code"] == -32602
+        for method in ("session/close", "session/delete"):
+            key = await wire.send(method, sessionId="missing")
+            assert (await wire.response(key))["error"]["code"] == -32002
+
+
+async def test_model_discovery_failure_keeps_configured_model(tmp_path):
+    async def offline():
+        raise TimeoutError
+
+    args = build_parser().parse_args(["--acp", "--model", "test"])
+    host = bootstrap.AcpHost(args, build_settings_from_args)
+    async with host.runtime(tmp_path, {}) as runtime:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(runtime.catalog, "list_models", offline)
+            controls = await Controls.discover(runtime, "id")
+        assert controls.options()[0].current_value == "test"
+        assert list(controls.models) == ["test"]
+
+
+@pytest.mark.integration
+async def test_skill_is_rendered_for_model(tmp_path, agent):
+    async with agent(tmp_path) as wire:
+        folder = tmp_path / "py-home/skills/sample-plan"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text(
+            "---\nname: sample-plan\ndescription: Example skill.\n---\n"
+            "\nmake a plan for $ARGUMENTS\n"
+        )
+        created = await wire.rpc("session/new", cwd=str(tmp_path))
+        assert any(c["name"] == "skill:sample-plan" for c in created["availableCommands"])
+        await wire.prompt(created["sessionId"], "/skill:sample-plan testing")
+        assert (await wire.idle())["stopReason"] == "end_turn"
+        assert any(u["sessionUpdate"] == "plan_update" for u in wire.updates)
+
+
+async def test_v1_turn_error_and_unadvertised_compaction(tmp_path, agent):
+    async with agent(tmp_path, 1) as wire:
+        thread = (await wire.rpc("session/new", cwd=str(tmp_path), mcpServers=[]))["sessionId"]
+        turn = await wire.send(
+            "session/prompt", sessionId=thread, prompt=[{"type": "text", "text": "fail now"}]
+        )
+        error = (await wire.response(turn))["error"]
+        assert error["code"] == -32603
+        assert "deliberate failure" in error["message"]
+        assert (await wire.prompt(thread, "/compact"))["stopReason"] == "end_turn"
+        assert not any("compactionId" in u for u in wire.updates)

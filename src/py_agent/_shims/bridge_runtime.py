@@ -2,7 +2,8 @@
 
 uvicorn.Config lacks a flag to skip process-wide SIGINT/SIGTERM capture, FastMCP's Tool base
 class validates arbitrary fields via Pydantic requiring an untyped coordinator slot, and
-agent-client-protocol's spawn_agent_process types client against its full Client protocol.
+agent-client-protocol types both sides of a connection against full protocols,
+including unsupported RPCs.
 
 Remove when: review-by: 2027-06-01
 """
@@ -108,3 +109,8 @@ def has_antigravity_auth_dir() -> bool:
     """Check whether `~/.gemini/antigravity-cli` contains local Antigravity auth state."""
     app_dir = Path.home() / ".gemini" / "antigravity-cli"
     return app_dir.is_dir() and any(app_dir.iterdir())
+
+
+def acp_v1_handler(handler: object) -> acp.Agent:
+    """Adapt a partial agent to the SDK, which discovers optional RPCs at runtime."""
+    return cast("acp.Agent", handler)

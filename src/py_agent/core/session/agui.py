@@ -16,14 +16,15 @@ from ag_ui.core import (
     MessagesSnapshotEvent,
     RunAgentInput,
     TextMessageEndEvent,
+    ToolCallResultEvent,
     ToolMessage,
-    UserMessage,
 )
 from pydantic import TypeAdapter
 from pydantic_ai.messages import (
     CapabilityEvent,
     CompactionEndEvent,
     CompactionStartEvent,
+    FunctionToolResultEvent,
     ModelMessage,
     ModelRequest,
     ModelResponse,
@@ -137,7 +138,7 @@ async def build_run_input(request: RunRequest, workspace: Path) -> RunAgentInput
         thread_id=request.thread_id,
         run_id=run_id,
         state=request.state,
-        messages=[UserMessage(id=f"user-{uuid4().hex[:12]}", content=prompt)],
+        messages=[request.user_message(prompt)],
         tools=[],
         context=[],
         forwarded_props={},
@@ -172,6 +173,15 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
                 self._sources.clear()
             yield item
 
+    async def handle_function_tool_result(
+        self, event: FunctionToolResultEvent
+    ) -> AsyncIterator[BaseEvent]:
+        """Expose the public outcome without forwarding private return metadata."""
+        async for item in super().handle_function_tool_result(event):
+            if isinstance(item, ToolCallResultEvent) and event.part.outcome != "success":
+                item.metadata = {**(item.metadata or {}), "py.tool_outcome": event.part.outcome}
+            yield item
+
     async def handle_capability_event(
         self,
         event: CapabilityEvent,
@@ -203,6 +213,7 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
                     "toolCallId": event.nested_tool_call_id,
                     "status": event.status,
                     "summary": event.summary,
+                    **({"path": event.path} if event.path is not None else {}),
                 },
             )
             return
