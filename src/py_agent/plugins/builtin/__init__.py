@@ -92,10 +92,18 @@ def builtin_registry(settings: PySettings) -> PluginRegistry:
     return registry
 
 
+def resolve_registry(settings: PySettings, supplied: PluginRegistry | None) -> PluginRegistry:
+    """Use the host registry when enabled, with built-ins as the embedded default."""
+    return (
+        supplied if supplied is not None and not settings.no_plugins else builtin_registry(settings)
+    )
+
+
 __all__ = [
     "BUILTIN_PLUGIN_FACTORIES",
     "GitPlugin",
     "PlanPlugin",
     "builtin_registry",
     "register_builtin_plugins",
+    "resolve_registry",
 ]

@@ -1,114 +1,141 @@
-"""Built-in Git PyPlugin with non-blocking status badge and async /diff, /status commands."""
+"""Read-only Git commands and branch badge for the runtime workspace."""
 
 import asyncio
 import shutil
+from contextlib import suppress
 from pathlib import Path
 
-from py_agent.plugins.contracts import PluginContext, PyPlugin, SlashCommand, TuiExtension
+from py_agent.config import stripped_env
+from py_agent.plugins.contracts import PluginContext, PyPlugin
+from py_agent.protocol import PanelSpec, PanelView
 
 GIT_TIMEOUT_SECONDS = 5.0
-MAX_DIFF_CHARS = 4000
-SHORT_SHA_LEN = 7
+MAX_OUTPUT_BYTES = 128 * 1024
+MAX_OUTPUT_LINES = 2000
+_USAGE = "Usage: /status or /diff [staged] [stat|full]"
+_GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY")
 
 
-def _find_git_head(workspace: Path) -> Path | None:
-    current = workspace.resolve()
-    for candidate in (current, *current.parents):
-        dot_git = candidate / ".git"
-        if dot_git.is_dir():
-            head = dot_git / "HEAD"
-            return head if head.is_file() else None
-        if dot_git.is_file():
-            content = dot_git.read_text(encoding="utf-8", errors="replace").strip()
-            if content.startswith("gitdir:"):
-                git_dir = Path(content[len("gitdir:") :].strip())
-                resolved = git_dir if git_dir.is_absolute() else (candidate / git_dir).resolve()
-                head = resolved / "HEAD"
-                return head if head.is_file() else None
-    return None
-
-
-def _git_branch_badge(workspace: Path) -> str:
-    head = _find_git_head(workspace)
-    if head is None:
-        return ""
+async def _read_output(proc: asyncio.subprocess.Process) -> tuple[int, str]:
+    """Keep memory bounded even when Git produces an unusually large patch."""
+    if proc.stdout is None:
+        msg = "Missing Git output stream."
+        raise RuntimeError(msg)
     try:
-        raw = head.read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
-        return ""
-    prefix = "ref: refs/heads/"
-    if raw.startswith(prefix):
-        branch = raw[len(prefix) :].strip()
-        return f"({branch})" if len(branch) > 0 else ""
-    if len(raw) >= SHORT_SHA_LEN:
-        return f"({raw[:SHORT_SHA_LEN]})"
-    return ""
+        data = await proc.stdout.readexactly(MAX_OUTPUT_BYTES + 1)
+    except asyncio.IncompleteReadError as exc:
+        data = exc.partial
+        code = await proc.wait()
+    else:
+        code = 0
+    finally:
+        if proc.returncode is None:
+            with suppress(ProcessLookupError):
+                proc.kill()
+            await proc.communicate()
+    lines = data[:MAX_OUTPUT_BYTES].decode("utf-8", errors="replace").splitlines()
+    if len(data) > MAX_OUTPUT_BYTES or len(lines) > MAX_OUTPUT_LINES:
+        lines = [*lines[:MAX_OUTPUT_LINES], "… Git output truncated."]
+    return code, "\n".join(lines)
 
 
-async def _run_git_async(workspace: Path, *args: str) -> str | None:
-    git_bin = shutil.which("git")
-    if git_bin is None:
-        return None
+async def _git(workspace: Path, *args: str) -> tuple[int, str]:
+    executable = shutil.which("git")
+    if executable is None:
+        msg = "Git is unavailable on the runtime host."
+        raise ValueError(msg)
     try:
-        proc = await asyncio.create_subprocess_exec(
-            git_bin,
-            *args,
-            cwd=workspace,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
         async with asyncio.timeout(GIT_TIMEOUT_SECONDS):
-            stdout, _ = await proc.communicate()
-    except OSError, TimeoutError:
-        return None
-    if proc.returncode != 0:
-        return None
-    return stdout.decode("utf-8", errors="replace")
+            proc = await asyncio.create_subprocess_exec(
+                executable,
+                "--no-pager",
+                "--no-optional-locks",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "color.status=false",
+                *args,
+                cwd=workspace,
+                env=stripped_env(_GIT_ENV),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            return await _read_output(proc)
+    except TimeoutError as exc:
+        msg = "Git timed out in the runtime workspace."
+        raise ValueError(msg) from exc
+    except OSError as exc:
+        msg = "Unable to run Git in the runtime workspace."
+        raise ValueError(msg) from exc
 
 
-async def _format_git_diff(workspace: Path, arg: str) -> str:
-    mode = arg.strip().lower()
-    args = ("diff", "--stat") if mode in {"", "stat"} else ("diff",)
-    output = await _run_git_async(workspace, *args)
-    if output is None:
-        return "Not inside a git repository."
-    stripped = output.strip()
-    if len(stripped) == 0:
-        return "Working tree has no unstaged diff."
-    if len(stripped) > MAX_DIFF_CHARS:
-        return f"{stripped[:MAX_DIFF_CHARS]}\n… ({len(stripped) - MAX_DIFF_CHARS} chars omitted)"
-    return stripped
+async def _badge(workspace: Path) -> str:
+    code, branch = await _git(workspace, "symbolic-ref", "--quiet", "--short", "HEAD")
+    if code == 1:
+        code, branch = await _git(workspace, "rev-parse", "--short", "HEAD")
+    return f"({branch})" if not code and branch else ""
 
 
-async def _format_git_status(workspace: Path) -> str:
-    output = await _run_git_async(workspace, "status", "--short", "--branch")
-    if output is None:
-        return "Not inside a git repository."
-    stripped = output.strip()
-    return stripped if len(stripped) > 0 else "Clean working tree."
+async def _diff(workspace: Path, args: list[str]) -> PanelView:
+    staged = "staged" in args
+    mode = [arg for arg in args if arg != "staged"]
+    if args.count("staged") > 1 or mode not in ([], ["stat"], ["full"]):
+        raise ValueError(_USAGE)
+    code, output = await _git(
+        workspace,
+        "diff",
+        "--patch-with-stat",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        *(["--cached"] if staged else []),
+        "--",
+    )
+    if code:
+        return PanelView(notice="Unable to read the Git diff.")
+    if not output:
+        return PanelView(
+            notice="No staged changes." if staged else "Working tree has no unstaged diff."
+        )
+    stats, _, patch = output.partition("\n\n")
+    title = "Staged changes" if staged else "Unstaged changes"
+    return PanelView(
+        notice=f"{title}\n{stats}",
+        detail=patch,
+        detail_format="diff",
+        expanded=mode == ["full"],
+    )
 
 
 class GitPlugin(PyPlugin):
-    """Built-in plugin surfacing Git branch state and async /diff, /status commands in the TUI."""
+    """Serve one workspace badge and two user commands without adding agent tools."""
 
     name = "git"
-    description = "Git branch badge and async /diff, /status commands."
+    description = "Git branch, status and expandable staged or unstaged diffs."
+    panel = PanelSpec(
+        command="status",
+        description="Show the runtime repository's branch and working tree status.",
+        extra_commands={"diff": "Show changes with /diff [staged] [stat|full]."},
+        events="py.workspace",
+        live_commands=True,
+    )
 
-    def tui_extension(self, ctx: PluginContext) -> TuiExtension:
-        """Provide Git branch badge and async /diff, /status commands for the TUI."""
+    async def session_panel(self, ctx: PluginContext, thread_id: str, argument: str) -> PanelView:
+        _ = thread_id
         workspace = ctx.workspace
-        return TuiExtension(
-            commands=[
-                SlashCommand(
-                    name="diff",
-                    description="Show git diff (--stat by default, or `/diff full`).",
-                    handler=lambda arg: _format_git_diff(workspace, arg),
-                ),
-                SlashCommand(
-                    name="status",
-                    description="Show short git branch and working tree status.",
-                    handler=lambda _arg: _format_git_status(workspace),
-                ),
-            ],
-            status_items=[lambda: _git_branch_badge(workspace)],
-        )
+        badge = await _badge(workspace)
+        if not argument:
+            return PanelView(badge=badge)
+        if not badge:
+            return PanelView(notice="Not inside a git repository.")
+        match argument.lower().split():
+            case ["status"]:
+                code, status = await _git(workspace, "status", "--short", "--branch")
+                view = PanelView(notice="Unable to read Git status." if code else status)
+            case ["diff", *args]:
+                view = await _diff(workspace, args)
+            case _:
+                raise ValueError(_USAGE)
+        view.badge = badge
+        return view

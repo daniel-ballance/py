@@ -21,6 +21,11 @@ class SkillsPlugin(PyPlugin):
         return build_skills_capability(ctx.settings, extra_dirs=ctx.skill_dirs)
 
 
+def skills_enabled(registry: PluginRegistry) -> bool:
+    """Only the skills plugin activates the catalog and its workspace authority."""
+    return any(isinstance(plugin, SkillsPlugin) for plugin in registry.plugins)
+
+
 def build_skills_capability(
     settings: PySettings,
     *,
@@ -68,7 +73,7 @@ class SkillIndex:
 
     def __init__(self, settings: PySettings, plugins: PluginRegistry) -> None:
         self._settings = settings
-        self.enabled = any(isinstance(plugin, SkillsPlugin) for plugin in plugins.plugins)
+        self.enabled = skills_enabled(plugins)
         self._dirs = plugins.skill_dirs
         self.names = discover_skill_names(settings, extra_dirs=self._dirs) if self.enabled else []
 

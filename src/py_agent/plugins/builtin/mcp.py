@@ -36,7 +36,6 @@ class McpPlugin(PyPlugin):
     panel = PanelSpec(
         command="mcp",
         description="Inspect MCP servers, /mcp <server> or /mcp refresh [server].",
-        events="mcp.",
     )
 
     def session_extension(self, ctx: PluginContext) -> McpSession | None:

@@ -1,6 +1,6 @@
 # py-project-info
 
-This Py plugin summarizes the workspace's Python package without running its build backend. Both the terminal command and the agent read the same metadata from the workspace root.
+This Py plugin summarizes the workspace's Python package without running its build backend. Both the terminal command and the agent read the runtime workspace. With `--connect`, install the plugin on the server. The command uses a session panel without an event subscription, so it reads the manifest only when invoked.
 
 ## Try it
 

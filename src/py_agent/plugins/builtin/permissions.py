@@ -123,7 +123,6 @@ class PermissionsPlugin(PyPlugin):
     panel = PanelSpec(
         command="permissions",
         description="Inspect the effective tool policy.",
-        events="py_permissions.",
         live_commands=True,
     )
 

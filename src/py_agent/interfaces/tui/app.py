@@ -241,11 +241,14 @@ class PyApp(App[str | None]):
             if len(cmd) == 0:
                 self._append_notice("Usage: !<cmd> (in context) or !!<cmd>", is_error=True)
                 return
-            self._bang.launch(
+            task = self._bang.launch(
                 cmd,
                 self._settings.resolved_workspace,
                 self.query_one("#transcript", TranscriptScroll),
                 include_in_context=include,
+            )
+            task.add_done_callback(
+                lambda _: self.call_later(self._extensions.panels.refresh_views, "py.workspace")
             )
             return
         if prompt.startswith("/"):
@@ -330,6 +333,7 @@ class PyApp(App[str | None]):
             handle_reload=self._modals.schedule_self_reload,
         )
         await execute_turn(runner, self.query_one("#transcript", TranscriptScroll), prompt)
+        await self._extensions.panels.refresh_views("py.workspace")
 
     async def _drain_next_queued_prompt(self) -> None:
         if not self._state.turn_state.is_active and len(self._state.queued_prompts) > 0:

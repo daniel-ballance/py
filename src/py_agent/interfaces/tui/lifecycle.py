@@ -16,6 +16,7 @@ from py_agent.interfaces.tui.chrome import reasoning_label_to_level
 from py_agent.interfaces.tui.composer import Composer, write_system_clipboard
 from py_agent.interfaces.tui.file_index import scan_workspace_files
 from py_agent.interfaces.tui.indicators import PendingQueueStrip, WorkingIndicator
+from py_agent.interfaces.tui.panels import DiffNotice
 from py_agent.interfaces.tui.session_ops import CompletionCatalog, refresh_slash_completions
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, build_slash_command_specs
 from py_agent.interfaces.tui.sources import SourceList
@@ -301,9 +302,7 @@ def toggle_all_tools(
     """Toggle expanded/collapsed state across all mounted and future ToolCallCards."""
     state.tools_expanded = not state.tools_expanded
     stream.default_tools_expanded = state.tools_expanded
-    for sources in app.query(SourceList):
-        sources.set_expanded(expanded=state.tools_expanded)
-    for card in app.query(ToolCallCard):
+    for card in (*app.query(SourceList), *app.query(ToolCallCard), *app.query(DiffNotice)):
         card.set_expanded(expanded=state.tools_expanded)
 
 

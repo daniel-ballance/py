@@ -8,6 +8,7 @@ import tomllib
 from collections.abc import AsyncIterator
 from pathlib import Path
 
+import httpx2
 import pytest
 from ag_ui.core import EventType
 from pydantic_ai.messages import ModelMessage, ToolReturnPart
@@ -15,10 +16,12 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 
 from py_agent.bootstrap import build_parser, build_settings_from_args, main
 from py_agent.bootstrap.plugins import load_all_plugins
-from py_agent.config import load_settings, resolve_py_home, update_enabled_plugins
+from py_agent.config import PySettings, load_settings, resolve_py_home, update_enabled_plugins
 from py_agent.core.session import LocalRuntime
-from py_agent.interfaces.tui import SlashCommandRouter
+from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
+from py_agent.interfaces.tui import PyApp
 from py_agent.plugins import PluginRegistry
+from py_agent.plugins.registry import panel_specs
 from py_agent.protocol import RunRequest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -170,15 +173,12 @@ def test_disabling_package_hides_all_contributions(workspace, capsys):
     assert "project_info" not in registry.names
     assert not registry.skill_dirs
     assert not registry.agent_dirs
-    assert all(
-        cmd.name != "project-info"
-        for ext in registry.tui_extensions(settings)
-        for cmd in ext.commands
-    )
+    assert "project_info" not in panel_specs(registry)
     assert all(c.id != "project_info" for c in registry.agent_capabilities(settings))
 
 
 @pytest.mark.integration
+@pytest.mark.tui
 @pytest.mark.parametrize("show_extras", [True, False])
 async def test_package_shares_config_across_tui_and_deferred_code_mode(workspace, show_extras):
     (workspace / "pyproject.toml").write_text(
@@ -212,8 +212,15 @@ async def test_package_shares_config_across_tui_and_deferred_code_mode(workspace
         assert "project_info" in runtime.session_info("demo").deferred_capabilities
         assert "project-brief" in runtime.list_skills()
         assert "project_info" in await runtime.render_skill_prompt("project-brief")
-        router = SlashCommandRouter(registry.tui_extensions(settings))
-        action = await router.dispatch("/project-info", runtime=runtime, current_model="test")
+        transport = httpx2.ASGITransport(app=create_http_app(runtime))
+        remote = RemoteHttpRuntime("http://test", transport=transport)
+        client = PySettings(workspace=workspace.parent, no_plugins=True)
+        app = PyApp(remote, client, thread_id="demo")
+        async with app.run_test():
+            assert "project_info" not in app._extensions.panels._views
+            action = await app._commands.dispatch(
+                "/project-info", runtime=remote, current_model="test", current_thread_id="demo"
+            )
         assert action.notice is not None
         assert "demo · version dynamic" in action.notice
         assert ">=3.12" in action.notice

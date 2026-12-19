@@ -42,8 +42,9 @@ from py_agent.core.agent.reasoning import (
 )
 from py_agent.core.agent.tools import ObserveTools, initial_inventory
 from py_agent.plugins import PluginRegistry
-from py_agent.plugins.builtin import builtin_registry
+from py_agent.plugins.builtin import resolve_registry
 from py_agent.plugins.builtin.background_compaction import BackgroundCompaction
+from py_agent.plugins.builtin.skills import skills_enabled
 from py_agent.plugins.contracts import AgentServices, ReloadHandler
 from py_agent.plugins.session import SessionExtension
 from py_agent.plugins.specs import READ_ONLY_FILESYSTEM_TOOLS, resolve_agent_spec
@@ -194,9 +195,7 @@ def build_capabilities(
     bindings: AgentBindings | None = None,
 ) -> list[AbstractCapability[None]]:
     """Compose Py's default Pydantic AI and Harness capability stack."""
-    registry = (
-        plugins if plugins is not None and not settings.no_plugins else builtin_registry(settings)
-    )
+    registry = resolve_registry(settings, plugins)
     selected_model = model if model is not None else settings.model
     active = bindings or AgentBindings(ProviderBindings(settings, registry))
     host = active.configure(settings, registry, selected_model)
@@ -209,7 +208,7 @@ def build_capabilities(
         local_workspace(
             settings,
             skill_dirs=settings.skill_roots(registry.skill_dirs)
-            if "skills" in registry.names
+            if skills_enabled(registry)
             else (),
         ),
         FileSystem(tools=settings.filesystem_tools),
@@ -257,9 +256,7 @@ def build_agent(
 ) -> Agent[None, str]:
     """Build the configured Pydantic AI coding agent (or YAML AgentSpec profile)."""
     raw_model = model if model is not None else settings.model
-    registry = (
-        plugins if plugins is not None and not settings.no_plugins else builtin_registry(settings)
-    )
+    registry = resolve_registry(settings, plugins)
     active = bindings or AgentBindings(ProviderBindings(settings, registry))
     selected_model = active.providers.resolve(raw_model)
     capabilities = build_capabilities(

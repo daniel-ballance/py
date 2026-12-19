@@ -23,13 +23,14 @@ Check status anytime via `py providers`. Fallback credential files are stored wi
 - `/new`, `/fork [label]`, `/tree`, `/name <label>`, `/session`, `/sessions` — thread lifecycle & branching.
 - `/permissions` shows the effective [tool policy](configuration.md#tool-permissions) when enabled. The approval prompt defaults to Deny. Choose Allow once, remember an eligible command or path for the conversation, or Tab to deny with feedback. Escape denies. No `ask_user` plugin is needed.
 - `/compact [focus]` runs native compaction, summarization or a sliding window on the idle thread. By default, automatic clearing starts above 70% estimated context use and full compaction above 85%. With `background_compaction`, defaults are 75% for clearing, 80% for preparing and 90% for applying. Manual compaction discards any prepared summary. `/session` shows background status and reported token use since the last runtime start or reload.
+- The default `git` plugin shows the runtime branch or detached commit. `/status` shows short status. `/diff` and `/diff staged` show unstaged and staged summaries. Click to expand a saved patch, or start with `/diff full` or `/diff staged full`. With `--connect`, these commands use the server checkout. The agent never receives their output.
 - With the `plan` plugin enabled, `/plan` shows every task in order and `/plan clear` clears this thread's list. The checklist prioritizes unfinished tasks and counts completed and cancelled steps as resolved. Click a change in the transcript to expand its saved checklist. Forks inherit the plan and then track changes independently.
 - `/queue [clear]` manages queued follow-ups.
 - `/trust` shows local folder trust and changes saved decisions for future launches.
 - `/plugins` shows plugin names, sources, descriptions and diagnostics. With `--connect` it separates the server and client inventories.
 - `/reload` refreshes settings, plugins, skills, agents and models. Reports added, removed and changed plugins. Failed discovery keeps the previous registry active on that host.
 - `/copy`, `/export [path]`, `/theme [name]`, `/skills`, `/agents`, `/hotkeys`, `/clear`, `/quit`.
-- `!<cmd>` runs a shell command and includes its output in the next turn's context; `!!<cmd>` runs it out-of-context.
+- `!<cmd>` runs a shell command on the client and includes its output in the next turn. `!!<cmd>` keeps the output local. File references such as `@README.md` also read from the client and send the expanded text with the prompt.
 
 ## Keybindings
 
@@ -39,7 +40,7 @@ Check status anytime via `py providers`. Fallback credential files are stored wi
 | `Ctrl+L` | Open `/model` picker |
 | `Ctrl+P` / `Alt+P` | Cycle scoped models forward / backward |
 | `Shift+Tab` | Cycle thinking effort |
-| `Ctrl+O` / `Ctrl+T` | Toggle all tool cards / thinking cards |
+| `Ctrl+O` / `Ctrl+T` | Toggle all tool and diff cards / thinking cards |
 | `Ctrl+C` (1x / 2x) | Copy selection or clear input / quit with resume hint |
 | `Ctrl+D` | Quit when composer is empty |
 | `Ctrl+X` | Cut selection or copy last assistant response |

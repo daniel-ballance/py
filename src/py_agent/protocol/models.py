@@ -155,12 +155,17 @@ class ForkResult(BaseModel):
 
 
 class PanelSpec(BaseModel):
-    """Declare a session-bound view, slash command and capability event prefix."""
+    """Declare a session view, its slash commands and the event prefix that refreshes it."""
 
     command: str
     description: str
-    events: str
+    events: str = ""
     live_commands: bool = False
+    extra_commands: dict[str, str] = Field(default_factory=dict)
+
+    def command_arguments(self, command: str, argument: str) -> str:
+        """Multi-command panels receive the verb. An empty request only refreshes the view."""
+        return f"{command} {argument}".strip() if self.extra_commands else argument
 
 
 class PanelView(BaseModel):
@@ -168,6 +173,8 @@ class PanelView(BaseModel):
 
     text: str = ""
     detail: str = ""
+    detail_format: Literal["text", "diff"] = "text"
+    expanded: bool = False
     refresh: bool = False
     badge: str = ""
     notice: str = ""

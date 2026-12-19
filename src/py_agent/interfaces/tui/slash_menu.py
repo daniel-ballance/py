@@ -8,10 +8,8 @@ from typing import Literal
 from textual.content import Content, Span
 from textual.widgets import Static
 
-from py_agent.config import PySettings
 from py_agent.interfaces.tui.file_index import extract_at_token, fuzzy_filter_paths
 from py_agent.plugins import (
-    PluginRegistry,
     PromptHook,
     ToolHeaderRenderer,
     TuiExtension,
@@ -99,15 +97,6 @@ BUILTIN_SLASH_SPECS: tuple[SlashCommandSpec, ...] = (
     SlashCommandSpec("/clear", "Clear the transcript view"),
     SlashCommandSpec("/quit", "Exit Py"),
 )
-
-
-def resolve_tui_contributions(
-    plugins: PluginRegistry | None, settings: PySettings
-) -> list[TuiExtension]:
-    """Collect typed TUI plugin extensions for the active settings."""
-    if plugins is None:
-        return []
-    return plugins.tui_extensions(settings)
 
 
 def collect_status_items(contributions: Sequence[TuiExtension]) -> tuple[Callable[[], str], ...]:

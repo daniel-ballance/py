@@ -42,8 +42,9 @@ from py_agent.core.session.store import (
     summarize_sessions,
 )
 from py_agent.plugins import PluginRegistry
-from py_agent.plugins.builtin import builtin_registry
+from py_agent.plugins.builtin import resolve_registry
 from py_agent.plugins.builtin.skills import SkillIndex
+from py_agent.plugins.registry import panel_specs
 from py_agent.protocol import (
     CompactionSummary,
     ConcurrentRunError,
@@ -69,11 +70,7 @@ class LocalRuntime:
         allow_self_reload: bool = True,
     ) -> None:
         self._settings = settings
-        self._plugins = (
-            plugins
-            if plugins is not None and not settings.no_plugins
-            else builtin_registry(settings)
-        )
+        self._plugins = resolve_registry(settings, plugins)
         self._explicit_model = model
         self._allow_self_reload = allow_self_reload
         self._entered = False
@@ -161,7 +158,7 @@ class LocalRuntime:
             agent_name=self._settings.active_agent or "py",
             available_agents=available_agents,
             session_label=self._thread_labels.get(thread_id),
-            panels={p.name: p.panel for p in self._plugins.plugins if p.panel is not None},
+            panels=panel_specs(self._plugins),
         )
 
     async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
@@ -183,7 +180,9 @@ class LocalRuntime:
                 run_input=build_run_input(request),
                 ag_ui_version=AG_UI_PROTOCOL_VERSION,
                 include_usage=True,
-                panel_events=tuple(p.panel.events for p in self._plugins.plugins if p.panel),
+                panel_events=tuple(
+                    p.events for p in panel_specs(self._plugins).values() if p.events
+                ),
             )
             eff = request.reasoning_effort
             model_settings = (

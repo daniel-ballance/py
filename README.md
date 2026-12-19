@@ -99,6 +99,19 @@ An explicit `enabled_plugins` list replaces the defaults. Existing configuration
 
 Package drop-ins may include `skills/` and `agents/` beside `__init__.py`. See the [plugin authoring guide](src/py_agent/plugins/bundled_skills/py/references/plugins.md) for provider, panel and TUI hooks.
 
+### Git in the TUI
+
+The default `git` plugin shows the branch or detached commit in the footer. With `--connect`, the server's plugin settings and checkout control both the badge and the commands. Git adds no agent tools. Command output stays out of model history.
+
+| Command | What you see |
+| --- | --- |
+| `/status` | Short branch and working tree status, including untracked files. |
+| `/diff` or `/diff stat` | Unstaged changes against the index, initially summarized by file. |
+| `/diff staged` | Staged changes for the next commit. |
+| `/diff full` or `/diff staged full` | The corresponding patch, already expanded. |
+
+Click a summary to toggle the patch captured with it. `Ctrl+O` expands or collapses all tool and diff cards. Run the command again for fresh changes. Py marks output truncated at 128 KiB or 2,000 lines.
+
 ### Installable plugins
 
 The [project info example](examples/py-project-info) is an independent Python package. From this checkout, try it in Py's virtual environment with `uv` available on your path.

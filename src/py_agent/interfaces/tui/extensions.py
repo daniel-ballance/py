@@ -10,11 +10,11 @@ from py_agent.interfaces.tui.slash_menu import (
     collect_prompt_hooks,
     collect_status_items,
     collect_tool_renderers,
-    resolve_tui_contributions,
 )
 from py_agent.plugins import PluginRegistry, SlashCommand, TuiExtension
-from py_agent.plugins.builtin import builtin_registry
+from py_agent.plugins.builtin import resolve_registry
 from py_agent.plugins.inventory import PluginInventory
+from py_agent.plugins.registry import panel_specs
 from py_agent.protocol import AgentRuntime
 from py_agent.protocol.runtime import CachedSessionInfo
 
@@ -61,22 +61,22 @@ class TuiExtensions:
 
     def _prepare(self, candidate: PluginRegistry, settings: PySettings) -> None:
         """Check command ownership before swapping registries. Run TUI factories only once."""
-        exts = resolve_tui_contributions(candidate, settings)
+        exts = candidate.tui_extensions(settings)
         if isinstance(self._runtime.catalog, CachedSessionInfo):
             panels = self._runtime.session_info(self._state.turn_state.session_id).panels
         else:
-            panels = {p.name: p.panel for p in candidate.plugins if p.panel is not None}
+            panels = panel_specs(candidate)
         index_commands([*exts, self.panels.extension(panels)])
         self._prepared = candidate.inventory, exts
 
     def configure(self, plugins: PluginRegistry | None, settings: PySettings) -> None:
-        registry = plugins if plugins is not None else builtin_registry(settings)
+        registry = resolve_registry(settings, plugins)
         registry.validate_reload = self._prepare
         prepared, self._prepared = self._prepared, None
         exts = (
             prepared[1]
             if prepared is not None and prepared[0] is registry.inventory
-            else resolve_tui_contributions(registry, settings)
+            else registry.tui_extensions(settings)
         )
         info = self._runtime.session_info(self._state.turn_state.session_id)
         exts.append(self.panels.extension(info.panels))

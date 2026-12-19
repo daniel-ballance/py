@@ -11,7 +11,8 @@ from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
-from py_agent.interfaces.tui.indicators import styled
+from py_agent.interfaces.tui.indicators import highlight_diff, styled
+from py_agent.interfaces.tui.widgets import SystemNoticeCard
 from py_agent.plugins import SlashCommand, TuiExtension
 from py_agent.protocol import AgentRuntime, PanelSpec, PanelView, SessionPanels
 
@@ -33,6 +34,32 @@ def panel_lines(view: PanelView, width: int) -> list[Content]:
         row = styled(line, style) if style is not None else Content(line)
         rows.append(row.truncate(width, ellipsis=True) if view.row_styles else row)
     return rows
+
+
+class DiffNotice(SystemNoticeCard):
+    """Expand the patch captured with this summary without another workspace read."""
+
+    def __init__(self, view: PanelView) -> None:
+        super().__init__("")
+        self._summary = view.notice
+        self._patch = view.detail
+        self.set_expanded(expanded=view.expanded)
+
+    def set_expanded(self, *, expanded: bool) -> None:
+        self._expanded = expanded
+        title, _, stats = self._summary.partition("\n")
+        marker, action = ("▾", "collapse") if expanded else ("▸", "expand")
+        body = Content.assemble(
+            styled(f"{marker} {title}", "bold #7aa2f7"),
+            styled(f"  ·  Click to {action}  ·  Ctrl+O toggles all", _STYLES["muted"]),
+            Content(f"\n{stats}"),
+        )
+        if expanded:
+            body = Content.assemble(body, Content("\n\n"), highlight_diff(self._patch.splitlines()))
+        self.update(body)
+
+    def on_click(self) -> None:
+        self.set_expanded(expanded=not self._expanded)
 
 
 class PanelDetail(ModalScreen[None]):
@@ -73,8 +100,12 @@ class PluginPanels(Static):
     def extension(self, specs: dict[str, PanelSpec]) -> TuiExtension:
         return TuiExtension(
             commands=[
-                SlashCommand(spec.command, spec.description, partial(self._invoke, name))
+                SlashCommand(command, description, partial(self._invoke, name, command=command))
                 for name, spec in specs.items()
+                for command, description in (
+                    (spec.command, spec.description),
+                    *spec.extra_commands.items(),
+                )
             ]
         )
 
@@ -91,7 +122,7 @@ class PluginPanels(Static):
 
     async def refresh_views(self, kind: str = "") -> None:
         for name, spec in self._specs.items():
-            if not kind or kind.startswith(spec.events):
+            if spec.events and (not kind or kind.startswith(spec.events)):
                 await self._invoke(name, "")
 
     def on_resize(self) -> None:
@@ -118,17 +149,22 @@ class PluginPanels(Static):
         if view is not None and view.refresh:
             await self._invoke(name, "")
 
-    async def _invoke(self, name: str, argument: str) -> str:
+    async def _invoke(self, name: str, argument: str, *, command: str = "") -> str | None:
+        specs = self._specs
+        spec = specs.get(name)
+        if spec is None:
+            return None
         catalog = self._runtime.catalog
         thread = self._thread()
         if not thread or not isinstance(catalog, SessionPanels):
             return "Session actions unavailable."
         try:
-            view = await catalog.session_panel(name, thread, argument)
+            args = spec.command_arguments(command, argument)
+            view = await catalog.session_panel(name, thread, args)
         except (OSError, RuntimeError, ValueError, LookupError) as exc:
             return str(exc)
-        if thread != self._thread() or name not in self._specs:
-            return ""
+        if thread != self._thread() or self._specs is not specs:
+            return None
         self._views[name] = view.model_copy(update={"detail": "", "notice": ""})
         if view.refresh and name not in self._scheduled:
             self._scheduled.add(name)
@@ -136,7 +172,10 @@ class PluginPanels(Static):
         self.display = any(v.text for v in self._views.values())
         self._render_views()
         self._refresh_status()
-        if argument and view.detail:
-            self.app.push_screen(PanelDetail(self._specs[name].command, view.detail))
-            return ""
-        return view.notice
+        if command and view.detail:
+            if view.detail_format == "diff":
+                await self.app.query_one("#transcript", VerticalScroll).mount(DiffNotice(view))
+            else:
+                self.app.push_screen(PanelDetail(command, view.detail))
+            return None
+        return view.notice or None

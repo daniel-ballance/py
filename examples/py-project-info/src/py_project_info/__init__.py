@@ -1,12 +1,14 @@
 """Share one read-only operation between an agent tool and a terminal command."""
 
+import asyncio
 import tomllib
 from pathlib import Path
 
 lazy from pydantic_ai.capabilities import Toolset
 lazy from pydantic_ai.toolsets import FunctionToolset
 
-from py_agent.plugins import CoreCapability, PluginContext, PyPlugin, SlashCommand, TuiExtension
+from py_agent.plugins import CoreCapability, PluginContext, PyPlugin
+from py_agent.protocol import PanelSpec, PanelView
 
 
 def _summary(ctx: PluginContext) -> str:
@@ -38,6 +40,7 @@ class ProjectInfoPlugin(PyPlugin):
     name = "project_info"
     description = "Inspect Python project metadata with /project-info or Code Mode."
     resource_root = Path(__file__).parent
+    panel = PanelSpec(command="project-info", description="Show Python package metadata")
 
     def agent_capability(self, ctx: PluginContext) -> CoreCapability:
         def project_info() -> str:
@@ -51,8 +54,6 @@ class ProjectInfoPlugin(PyPlugin):
             defer_loading=True,
         )
 
-    def tui_extension(self, ctx: PluginContext) -> TuiExtension:
-        command = SlashCommand(
-            "project-info", "Show Python package metadata", lambda _: _summary(ctx)
-        )
-        return TuiExtension(commands=[command])
+    async def session_panel(self, ctx: PluginContext, thread_id: str, argument: str) -> PanelView:
+        _ = thread_id, argument
+        return PanelView(notice=await asyncio.to_thread(_summary, ctx))

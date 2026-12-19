@@ -4,13 +4,18 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
-from pydantic_ai.capabilities import Capability
+from pydantic_ai.capabilities import Capability, LocalWorkspace
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from py_agent.bootstrap.plugins import load_all_plugins
 from py_agent.config import PySettings, bundled_skills_dir, load_settings
-from py_agent.core.agent import discover_agent_specs, discover_skill_names, load_skill_catalog
+from py_agent.core.agent import (
+    build_capabilities,
+    discover_agent_specs,
+    discover_skill_names,
+    load_skill_catalog,
+)
 from py_agent.core.session import LocalRuntime
 from py_agent.plugins import (
     CoreCapability,
@@ -20,6 +25,7 @@ from py_agent.plugins import (
     SlashCommand,
     TuiExtension,
 )
+from py_agent.plugins.builtin.skills import SkillIndex, SkillsPlugin
 from py_agent.protocol import RunRequest
 
 
@@ -62,6 +68,20 @@ def test_plugin_registry_splits_agent_and_interface_extensions(tmp_path: Path) -
     ctx = registry.context_for(SamplePlugin(), settings)
     assert ctx.workspace == tmp_path.resolve()
     assert ctx.config["prefix"] == "Active"
+
+
+def test_skill_catalog_and_workspace_authority_require_the_same_plugin(tmp_path: Path) -> None:
+    class OtherPlugin(PyPlugin):
+        name = "skills"
+
+    settings = PySettings(workspace=tmp_path, project_trusted=False)
+    for plugin, enabled in ((OtherPlugin(), False), (SkillsPlugin(), True)):
+        registry = PluginRegistry([plugin])
+        caps = build_capabilities(settings, plugins=registry)
+        workspace = next(cap for cap in caps if isinstance(cap, LocalWorkspace))
+        assert SkillIndex(settings, registry).enabled is enabled
+        assert workspace.path_authority is not None
+        assert (str(bundled_skills_dir()) in workspace.path_authority) is enabled
 
 
 def test_plugin_registry_duplicate_and_empty_name_validation() -> None:

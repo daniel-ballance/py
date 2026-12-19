@@ -168,6 +168,20 @@ def highlight_code_by_path(code: str, path: str) -> Content:
     return Content(code, spans)
 
 
+def highlight_diff(lines: Sequence[str]) -> Content:
+    """Color literal unified diff lines from files or a runtime panel."""
+    rows = [
+        styled(
+            line,
+            "#565f89"
+            if line.startswith(("+++", "---", "@@"))
+            else _DIFF_COLORS.get(line[:1], "#565f89"),
+        )
+        for line in lines
+    ]
+    return Content("\n").join(rows)
+
+
 def render_unified_diff(
     old_text: str, new_text: str, *, path: str = "", max_lines: int | None = None
 ) -> tuple[Content, int]:
@@ -179,16 +193,7 @@ def render_unified_diff(
     if total == 0:
         return Content(""), 0
     shown = raw[:max_lines] if max_lines is not None else raw
-    rows = [
-        styled(
-            ln,
-            "#565f89"
-            if ln.startswith(("+++", "---", "@@"))
-            else _DIFF_COLORS.get(ln[:1], "#565f89"),
-        )
-        for ln in shown
-    ]
-    body = Content("\n").join(rows)
+    body = highlight_diff(shown)
     if max_lines is not None and total > max_lines:
         hint = styled(f"\n… (+{total - max_lines} more lines · ctrl+o to expand)", "#565f89")
         return Content.assemble(body, hint), total

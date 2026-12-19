@@ -150,7 +150,8 @@ class PyPlugin:
 
     Subclass `PyPlugin`, set `name`, and override only the hooks you need:
     - `agent_capability(ctx)` for tools/instructions/hooks via Pydantic AI `AbstractCapability`
-    - `tui_extension(ctx)` for TUI commands, status badges, prompt hooks, and tool renderers
+    - `panel` and `session_panel(ctx, thread_id, argument)` for runtime commands and badges
+    - `tui_extension(ctx)` for client commands, status badges, prompt hooks, and tool renderers
     - `interface_extension(interface, ctx)` for custom interfaces beyond `"tui"`
     - `resource_root` for bundled `skills/` and `agents/` directories
     - `skill_dirs` / `agent_dirs` for additional or nonstandard resource locations

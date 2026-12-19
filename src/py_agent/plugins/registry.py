@@ -14,7 +14,7 @@ from py_agent.plugins.contracts import (
     TuiExtension,
 )
 from py_agent.plugins.inventory import PluginInventory
-from py_agent.protocol import PluginInfo, PluginSource
+from py_agent.protocol import PanelSpec, PluginInfo, PluginSource
 
 PLUGIN_ENTRY_POINT_GROUP = "py.plugins"
 
@@ -165,3 +165,8 @@ class PluginRegistry:
         """Collect typed Textual TUI extensions across registered plugins."""
         raw = self.interface_extensions("tui", settings)
         return [item for item in raw if isinstance(item, TuiExtension)]
+
+
+def panel_specs(registry: PluginRegistry) -> dict[str, PanelSpec]:
+    """Share panel declarations between session metadata, event routing and reload validation."""
+    return {p.name: p.panel for p in registry.plugins if p.panel is not None}
