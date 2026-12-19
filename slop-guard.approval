@@ -1,8 +1,8 @@
 # Written by `slop-guard approve`. An owner records approval here; do not edit by hand.
 
 [python]
-digest = "sha256:13b991cf25fe9e5b96877bebf7959e566295ed8e329f33ff781e291b9b5791f8"
+digest = "sha256:ec3cba1737d6c83cf0501ee18a9d3f2d4142f0f9cc429815a030ac7267ee07d5"
 paths = [
+    "examples/py-project-info/pyproject.toml",
     "pyproject.toml",
-    "uv.lock",
 ]

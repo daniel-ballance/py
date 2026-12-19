@@ -6,15 +6,16 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from py_agent.bootstrap.packages import PACKAGE_COMMANDS, run_package_command
 from py_agent.bootstrap.plugin_commands import run_plugins_subcommand
-from py_agent.bootstrap.provider_commands import print_provider_statuses, run_login_subcommand
 from py_agent.bootstrap.trust import run_trust_subcommand
 from py_agent.config import PySettings, load_settings
-from py_agent.core.agent import discover_agent_specs, load_skill_catalog
-from py_agent.core.session import list_persisted_sessions_readonly
-from py_agent.interfaces.cli import run_headless_stream
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import AgentRuntime, RunRequest, SessionSummary
+lazy from py_agent.bootstrap.provider_commands import print_provider_statuses, run_login_subcommand
+lazy from py_agent.core.agent import discover_agent_specs, load_skill_catalog
+lazy from py_agent.core.session import list_persisted_sessions_readonly
+lazy from py_agent.interfaces.cli import run_headless_stream
 lazy from py_agent.interfaces.tui import PyApp, decode_restart_handoff
 
 
@@ -176,9 +177,9 @@ async def run_headless_command(
 
 def dispatch_subcommand(raw_argv: Sequence[str]) -> int | None:
     """Dispatch plugin, provider and trust management commands."""
-    if len(raw_argv) == 0:
-        return None
-    head = raw_argv[0]
+    head = raw_argv[0] if raw_argv else ""
+    if head in PACKAGE_COMMANDS:
+        return run_package_command(head, raw_argv[1:])
     if head == "trust":
         return run_trust_subcommand(raw_argv[1:])
     if head == "plugins":

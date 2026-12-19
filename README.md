@@ -98,6 +98,26 @@ An explicit `enabled_plugins` list replaces the defaults. Existing configuration
 
 Package drop-ins may include `skills/` and `agents/` beside `__init__.py`. See the [plugin authoring guide](src/py_agent/plugins/bundled_skills/py/references/plugins.md) for provider, panel and TUI hooks.
 
+### Installable plugins
+
+The [project info example](examples/py-project-info) is an independent Python package. From this checkout, try it in Py's virtual environment with `uv` available on your path.
+
+```bash
+uv run py install ./examples/py-project-info
+uv run py list
+uv run py plugins list
+uv run py
+```
+
+Run `/project-info` for the workspace's Python metadata. The package also supplies the deferred `project_info` Code Mode capability, the `project-brief` skill and the read-only `packaging-reviewer` agent.
+
+- `py list` reads installed distribution names, versions and entry points without importing plugin code. `py plugins list` shows which plugins will run in this workspace.
+- `py plugins disable project_info --global` turns off the plugin across workspaces. Use `enable` to restore it. Omit `--global` for a project setting that applies when the project is trusted.
+- `py update py-project-info --from ./examples/py-project-info` rebuilds the local package. For an index installation, use `py update DISTRIBUTION`.
+- `py remove py-project-info` uninstalls the distribution and leaves your settings intact.
+
+Only install trusted packages. Installation can run build code and installed entry points load even in untrusted projects. Package changes use `uv pip` against the interpreter running Py. They affect every workspace using that environment and leave dependency manifests and lockfiles untouched. An exact `uv sync` can remove manually installed packages. Restart running sessions after replacing package code.
+
 ### Interactive questions
 
 Run `uv run py plugins enable ask_user` and use `/reload` or restart Py. For `--connect`, enable it on the runtime host. Harness exposes `ask_user_question` directly to the parent outside Code Mode. Each call can ask one to ten questions with two to six choices each. Children use `ask_parent` so the parent can decide when to involve you.

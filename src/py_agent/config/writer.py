@@ -126,9 +126,14 @@ def update_enabled_plugins(
     *,
     action: Literal["enable", "disable"],
     plugin_name: str,
-    current_enabled: Sequence[str],
+    current_enabled: Sequence[str] | None,
+    current_disabled: Sequence[str] = (),
 ) -> tuple[str, ...]:
-    """Atomically enable or disable a plugin in `config.toml`, preserving all other keys."""
+    """Edit plugin activation while preserving unrelated settings.
+
+    Pass current_enabled=None to toggle an auto-discovered entry point via disabled_plugins.
+    An explicit empty enabled_plugins list stops discovery and needs a name to restart it.
+    """
     cleaned = plugin_name.strip()
     if len(cleaned) == 0:
         msg = "Plugin name must not be empty."
@@ -138,29 +143,24 @@ def update_enabled_plugins(
         if config_path.is_file()
         else {}
     )
-    raw_plugins = existing.get("enabled_plugins")
-    plugins_list: list[str] = (
-        [str(item) for item in raw_plugins]
-        if isinstance(raw_plugins, list)
-        else [str(item) for item in current_enabled]
-    )
-    raw_disabled = existing.get("disabled_plugins")
-    disabled_list: list[str] = (
-        [str(item) for item in raw_disabled] if isinstance(raw_disabled, list) else []
-    )
-    if action == "enable":
-        if cleaned not in plugins_list:
-            plugins_list.append(cleaned)
-        disabled_list = [item for item in disabled_list if item != cleaned]
-    else:
-        plugins_list = [item for item in plugins_list if item != cleaned]
-        if cleaned not in disabled_list:
-            disabled_list.append(cleaned)
 
-    existing["enabled_plugins"] = plugins_list
-    if len(disabled_list) > 0:
+    def names(key: str, fallback: Sequence[str]) -> list[str]:
+        raw = existing.get(key)
+        return [str(item) for item in raw] if isinstance(raw, list) else list(fallback)
+
+    plugins_list = names("enabled_plugins", current_enabled or ())
+    disabled_list = names("disabled_plugins", current_disabled)
+    if current_enabled is not None or existing.get("enabled_plugins") == []:
+        if action == "enable" and cleaned not in plugins_list:
+            plugins_list.append(cleaned)
+        elif action == "disable":
+            plugins_list = [item for item in plugins_list if item != cleaned]
+        existing["enabled_plugins"] = plugins_list
+    if action == "enable" and cleaned in disabled_list:
+        disabled_list = [item for item in disabled_list if item != cleaned]
         existing["disabled_plugins"] = disabled_list
-    else:
-        existing.pop("disabled_plugins", None)
+    elif action == "disable" and cleaned not in disabled_list:
+        disabled_list.append(cleaned)
+        existing["disabled_plugins"] = disabled_list
     _atomic_write_config(config_path, existing)
     return tuple(plugins_list)

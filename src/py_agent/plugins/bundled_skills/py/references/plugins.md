@@ -21,8 +21,8 @@ Subclass `PyPlugin`, set `name`, and override only the parts you use:
 
 - `name: str` — unique plugin identifier (required).
 - `description: str = ""` — short human description shown in `py plugins list`.
-- `skill_dirs: Sequence[Path] = ()` — optional directories containing companion `<skill>/SKILL.md` folders.
-- `agent_dirs: Sequence[Path] = ()` — optional directories containing companion YAML specialist agents.
+- `resource_root: Path | None` — the package directory containing optional `skills/<name>/SKILL.md` and `agents/*.yaml` resources. For installed packages, set `resource_root = Path(__file__).parent` in the package root.
+- `skill_dirs` and `agent_dirs` — optional additional paths for nonstandard layouts. Py checks these before that plugin's conventional folders and deduplicates resolved paths.
 - `agent_capability(self, ctx: PluginContext) -> AbstractCapability[None] | None` — return a standard Pydantic AI `AbstractCapability` (or `CombinedCapability` if bundling multiple capabilities). Return `None` for UI-only plugins.
 - `tui_extension(self, ctx: PluginContext) -> TuiExtension | None` — return Textual TUI hooks.
 - `interface_extension(self, interface: str, ctx: PluginContext) -> object | None` — general multi-interface hook; by default routes `"tui"` to `self.tui_extension(ctx)`.
@@ -82,7 +82,6 @@ Return a `SessionExtension` from `session_extension(ctx)` when the plugin needs 
 
 - `close()` drains plugin-owned work on shutdown and reload, before releasing model resources.
 - `delete_session(thread_id)` releases state for a deleted conversation.
-
 - `fork_session(source, target, messages, *, current)` initializes the child before its first checkpoint. For historical forks use the selected messages. Only a current fork can use the parent's live state.
 - `after_compaction(thread, messages, kept_from)` runs when a compacted history is adopted. Insert any missing context before the unchanged tail and return its new start index. Keep the user's request last.
 
@@ -175,6 +174,10 @@ Export your `PyPlugin` class (or factory) via `pyproject.toml`:
 notes = "my_notes_plugin:NotesPlugin"
 ```
 
-Install the package in Py's environment (`uv pip install ...`) and Py discovers it automatically unless listed in `disabled_plugins`.
+Keep the entry-point key and `PyPlugin.name` identical so Py can skip a disabled plugin before importing it. The Python distribution can have a different name. In the repository's `examples/py-project-info`, the distribution is `py-project-info`, the import package is `py_project_info` and the plugin is `project_info`. The example uses `uv_build` to ship the Python module, skill and agent together.
+
+Use `py install SOURCE` with a trusted local path, wheel or Python requirement. Py runs `uv pip` in its own virtual environment and discovers installed `py.plugins` entry points automatically. `py list` reads metadata even if an import would fail. Verify activation with `py plugins list`, `py --skills` and `py --agents`.
+
+Use `py update DISTRIBUTION` for index packages. For a local directory or wheel, use `py update DISTRIBUTION --from PATH` to reinstall from that source. For another direct URL, use `py install SOURCE` again. Restart Py to pick up updated Python modules. `py remove DISTRIBUTION` removes all of that distribution's entry points and bundled resources. Configuration is preserved.
 
 See [../assets/minimal_tui_plugin.py.example](../assets/minimal_tui_plugin.py.example) and [../assets/hybrid_plugin.py.example](../assets/hybrid_plugin.py.example) for complete copy-paste templates.

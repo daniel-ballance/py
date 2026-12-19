@@ -138,7 +138,11 @@ def build_parser() -> argparse.ArgumentParser:
     """Create the argument parser for the `py` CLI."""
     parser = argparse.ArgumentParser(
         prog="py",
-        epilog="Manage saved folder decisions with py trust [--list | --revoke | --forget].",
+        epilog=(
+            "Manage plugin packages with py install, list, update or remove. "
+            "Use py plugins for activation and py trust [--list | --revoke | --forget] "
+            "for saved folder decisions."
+        ),
         description="Py: Textual TUI-based, AG-UI-powered Pydantic AI coding agent.",
     )
     _add_execution_options(parser)
@@ -302,14 +306,11 @@ def _execute_cli(args: argparse.Namespace) -> int:
     return _dispatch_runtime_command(args, runtime, settings, plugins)
 
 
-_CLI_SUBCOMMANDS: frozenset[str] = frozenset({"plugins", "providers", "login", "trust"})
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point for the `py` command."""
     raw_argv = list(argv) if argv is not None else sys.argv[1:]
     try:
-        if len(raw_argv) > 0 and raw_argv[0] in _CLI_SUBCOMMANDS:
+        if raw_argv and not raw_argv[0].startswith("-"):
             sub_rc = dispatch_subcommand(raw_argv)
             if sub_rc is not None:
                 return sub_rc

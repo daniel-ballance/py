@@ -151,7 +151,8 @@ class PyPlugin:
     - `agent_capability(ctx)` for tools/instructions/hooks via Pydantic AI `AbstractCapability`
     - `tui_extension(ctx)` for TUI commands, status badges, prompt hooks, and tool renderers
     - `interface_extension(interface, ctx)` for custom interfaces beyond `"tui"`
-    - `skill_dirs` / `agent_dirs` to bundle companion `SKILL.md` skills or YAML agents
+    - `resource_root` for bundled `skills/` and `agents/` directories
+    - `skill_dirs` / `agent_dirs` for additional or nonstandard resource locations
     - `mcp_servers` to supply named, lazy FastMCP factories for the MCP plugin
     """
 

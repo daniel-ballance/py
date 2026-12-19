@@ -70,6 +70,7 @@ Use `/mcp` for connection state, `/mcp <server>` for tools and schemas and `/mcp
 ## Managing Plugins from the CLI
 
 ```bash
+py list                          # Installed packages and entry points, without importing plugins
 py plugins list                  # Show effective states, origins, descriptions and diagnostics
 py plugins list --no-trust       # Skip project settings and code for this invocation
 py plugins enable plan           # Enable a plugin in .py/config.toml
@@ -78,6 +79,8 @@ py plugins enable plan --global  # Write to ~/.py/config.toml instead
 ```
 
 Project edits are saved even when trust is withheld. In that case `py plugins list` identifies the skipped paths. It cannot identify individual names inside an unopened file. The operator can inspect a reviewed project with `py plugins list --trust`, which executes plugin code without saving the choice.
+
+Use [package commands](plugins.md#2-installable-python-packages) to manage distributions in Py's environment. Use the plugin's entry-point name to enable or disable it. With discovery active, enabling an installed entry point clears its disabled flag. An explicit name in `enabled_plugins` remains a requirement and will show as missing after uninstall.
 
 ## Context Files (`AGENTS.md` / `CLAUDE.md`)
 

@@ -2,12 +2,13 @@
 
 import argparse
 from collections.abc import Sequence
+from importlib.metadata import entry_points
 from pathlib import Path
 
 from py_agent.bootstrap.plugins import load_all_plugins
 from py_agent.bootstrap.trust import add_trust_options
 from py_agent.config import PySettings, load_settings, resolve_config_target, update_enabled_plugins
-from py_agent.plugins import BUILTIN_PLUGIN_FACTORIES, PluginRegistry
+from py_agent.plugins import BUILTIN_PLUGIN_FACTORIES, PLUGIN_ENTRY_POINT_GROUP, PluginRegistry
 from py_agent.protocol import PluginInfo
 
 
@@ -73,11 +74,18 @@ def run_plugins_subcommand(sub_argv: Sequence[str]) -> int:
         settings.resolved_workspace,
         global_scope=bool(args.global_scope),
     )
-    updated = update_enabled_plugins(
+    name = args.name.strip()
+    installed = name not in BUILTIN_PLUGIN_FACTORIES and bool(
+        entry_points(group=PLUGIN_ENTRY_POINT_GROUP, name=name)
+    )
+    update_enabled_plugins(
         target,
         action="enable" if action == "enable" else "disable",
-        plugin_name=str(args.name),
-        current_enabled=settings.enabled_plugins,
+        plugin_name=name,
+        current_enabled=None
+        if installed and settings.enabled_plugins
+        else settings.enabled_plugins,
+        current_disabled=settings.disabled_plugins,
     )
     if not args.global_scope and not settings.project_trusted:
         print(f"Saved the request to {action} '{args.name}' in {target}.")
@@ -87,6 +95,5 @@ def run_plugins_subcommand(sub_argv: Sequence[str]) -> int:
         )
     else:
         verb = "Enabled" if action == "enable" else "Disabled"
-        listed = ", ".join(updated) if len(updated) > 0 else "none"
-        print(f"{verb} plugin '{args.name}' in {target} (enabled: {listed})")
+        print(f"{verb} plugin '{name}' in {target}.")
     return 0

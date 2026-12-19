@@ -205,12 +205,13 @@ addopts = [
 ]
 
 [tool.slop-guard]
-source_roots = ["src"]
+source_roots = ["src", "examples/py-project-info/src"]
 test_roots = ["tests"]
 bootstrap_paths = ["src/py_agent/bootstrap"]
 shim_paths = ["src/py_agent/_shims"]
 allowed_tool_configs = [
     ".pre-commit-config.yaml",
+    "examples/py-project-info/pyproject.toml",
     "pyproject.toml",
     "sgconfig.yml",
     "tach.toml",
