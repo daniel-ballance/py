@@ -1,19 +1,17 @@
 Screen {
     layout: vertical;
+    overflow: hidden;
     background: ansi_default;
     color: $text;
 }
 
 #transcript {
+    width: 100%;
     height: 1fr;
-    padding: 1 1 0 1;
+    padding: 0;
     overflow-y: auto;
     background: ansi_default;
-    scrollbar-size: 1 1;
-    scrollbar-background: ansi_default;
-    scrollbar-color: $surface-lighten-1;
-    scrollbar-color-hover: $primary;
-    scrollbar-color-active: $accent;
+    scrollbar-size: 0 0;
 }
 
 .welcome-banner {
@@ -229,7 +227,7 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
     text-align: center;
     background: $surface;
     color: $primary;
-    margin: 0 1;
+    margin: 0;
     padding: 0 1;
 }
 
@@ -242,7 +240,7 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
     background: ansi_default;
     color: $warning;
     padding: 0 1;
-    margin: 0 1;
+    margin: 0;
 }
 
 #pending-queue-strip {
@@ -252,7 +250,7 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
     border-left: solid $accent;
     color: $text-muted;
     padding: 0 1;
-    margin: 0 1;
+    margin: 0;
 }
 
 #slash-menu {
@@ -261,7 +259,7 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
     background: $surface;
     border-top: solid $surface-lighten-1;
     padding: 0 1;
-    margin: 0 1;
+    margin: 0;
 }
 
 #composer {
@@ -274,7 +272,7 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
     border-top: solid $surface-lighten-2;
     border-bottom: solid $surface-lighten-2;
     padding: 0;
-    margin: 0 1;
+    margin: 0;
     scrollbar-size: 1 1;
     scrollbar-background: ansi_default;
     scrollbar-color: $surface-lighten-1;
@@ -345,7 +343,7 @@ Input:ansi .input--cursor {
     height: 2;
     background: ansi_default;
     color: $text-muted;
-    padding: 0 1;
+    padding: 0;
     margin: 0;
     text-wrap: nowrap;
     text-overflow: ellipsis;

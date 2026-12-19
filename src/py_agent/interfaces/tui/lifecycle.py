@@ -84,7 +84,7 @@ class TranscriptScroll(VerticalScroll):
         if self._follow_bottom and self.max_scroll_y > 0:
             self._auto_scrolling = True
             try:
-                self.scroll_to(y=self.max_scroll_y, animate=False, immediate=True)
+                self.scroll_to(y=self.max_scroll_y, animate=False, immediate=True, force=True)
             finally:
                 self._auto_scrolling = False
         self._sync_jump_indicator()

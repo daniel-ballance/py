@@ -265,8 +265,10 @@ async def test_markdown_fence_displays_language_header_only_when_specified(tmp_p
         assert user_card.styles.border_bottom[0] == "block"
         assert fences[0].styles.border_top[0] == "block"
         assert fences[0].styles.border_bottom[0] == "block"
-        assert user_card.region.x == fences[0].region.x
-        assert user_card.region.width == fences[0].region.width
+        assert user_card.region.x == 0
+        assert user_card.region.right == composer.region.right == app.screen.region.width
+        assert fences[0].region.x == user_card.region.x
+        assert fences[0].region.right == composer.region.right
         intro_para = app.query_one(".assistant-view MarkdownParagraph", MarkdownBlock)
         assert intro_para.styles.padding == (0, 1, 0, 1)
 
