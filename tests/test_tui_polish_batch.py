@@ -20,6 +20,7 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from textual.widgets import Static
+from textual.widgets.markdown import MarkdownBlock
 
 from py_agent.config import PySettings, load_settings
 from py_agent.interfaces.tui import PyApp
@@ -34,6 +35,7 @@ from py_agent.interfaces.tui.markdown_view import PyMarkdown, PyMarkdownFence, p
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
 from py_agent.interfaces.tui.tool_card import ToolCallCard
+from py_agent.interfaces.tui.widgets import UserMessageCard
 from py_agent.protocol import (
     CompactionSummary,
     ForkResult,
@@ -225,7 +227,10 @@ async def test_markdown_fence_displays_language_header_only_when_specified(tmp_p
     assert parse_fence_language("python title='demo'") == "python"
     assert parse_fence_language("   ") == ""
 
-    md = "```python\ndef add(a: int, b: int) -> int:\n    return a + b\n```\n\n```\nplain\n```"
+    md = (
+        "Intro:\n\n```python\ndef add(a: int, b: int) -> int:\n    return a + b\n"
+        "```\n\n```\nplain\n```"
+    )
     events: list[BaseEvent] = [
         RunStartedEvent(thread_id="s1", run_id="r1"),
         TextMessageStartEvent(message_id="m1", role="assistant"),
@@ -254,6 +259,16 @@ async def test_markdown_fence_displays_language_header_only_when_specified(tmp_p
 
         markdowns = list(app.query(PyMarkdown))
         assert len(markdowns) >= 1
+
+        user_card = app.query_one(UserMessageCard)
+        assert user_card.styles.border_top[0] == "block"
+        assert user_card.styles.border_bottom[0] == "block"
+        assert fences[0].styles.border_top[0] == "block"
+        assert fences[0].styles.border_bottom[0] == "block"
+        assert user_card.region.x == fences[0].region.x
+        assert user_card.region.width == fences[0].region.width
+        intro_para = app.query_one(".assistant-view MarkdownParagraph", MarkdownBlock)
+        assert intro_para.styles.padding == (0, 1, 0, 1)
 
 
 @pytest.mark.tui

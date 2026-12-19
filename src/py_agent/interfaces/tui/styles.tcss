@@ -37,7 +37,7 @@ Markdown > MarkdownParagraph:last-child {
     margin-bottom: 0;
 }
 
-MarkdownH1, MarkdownH2, MarkdownH3 {
+MarkdownH1, MarkdownH2, MarkdownH3, MarkdownH4, MarkdownH5, MarkdownH6 {
     color: $primary;
     text-style: bold;
     margin: 0 0 1 0;
@@ -50,10 +50,12 @@ MarkdownHorizontalRule {
 }
 
 MarkdownFence, MarkdownFence:ansi {
-    padding: 0;
+    padding: 0 1;
     margin: 0 0 1 0;
     background: $surface;
-    border-left: solid $surface-lighten-2;
+    border: none;
+    border-top: block $surface;
+    border-bottom: block $surface;
 }
 
 MarkdownFence:last-child, MarkdownFence:ansi:last-child {
@@ -64,33 +66,39 @@ MarkdownFence > .code-lang-header {
     color: #7aa2f7;
     text-style: bold;
     background: $surface;
-    padding: 0 1;
-    border-bottom: solid $surface-lighten-1;
+    padding: 0;
+    margin: 0;
+    border: none;
     width: 100%;
 }
 
 MarkdownFence > Label, MarkdownFence:ansi > Label {
-    padding: 0 1;
+    padding: 0;
 }
 
 .user-card {
     width: 100%;
     background: #242d4c;
     color: $text;
-    padding: 1 1;
-    margin: 0 0 1 0;
+    border: none;
+    border-top: block #242d4c;
+    border-bottom: block #242d4c;
+    padding: 0 1;
+    margin: 0;
     height: auto;
 }
 
 .user-card MarkdownFence {
     background: $surface;
-    border-left: solid $primary;
+    border: none;
+    border-top: block $surface;
+    border-bottom: block $surface;
 }
 
 .assistant-view {
     width: 100%;
     padding: 0;
-    margin: 0 0 1 0;
+    margin: 1 0;
     height: auto;
     background: transparent;
 }
@@ -101,17 +109,34 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
     margin: 0;
 }
 
+.assistant-view Markdown > MarkdownParagraph,
+.assistant-view Markdown > MarkdownH1,
+.assistant-view Markdown > MarkdownH2,
+.assistant-view Markdown > MarkdownH3,
+.assistant-view Markdown > MarkdownH4,
+.assistant-view Markdown > MarkdownH5,
+.assistant-view Markdown > MarkdownH6,
+.assistant-view Markdown > MarkdownBulletList,
+.assistant-view Markdown > MarkdownOrderedList,
+.assistant-view Markdown > MarkdownTable {
+    padding: 0 1;
+}
+
+.assistant-view Markdown > MarkdownHorizontalRule {
+    margin: 0 1 1 1;
+}
+
 .assistant-view MarkdownBlockQuote {
     border-left: solid $warning;
     color: $text-muted;
     background: transparent;
-    margin: 0 0 1 0;
+    margin: 0 1 1 1;
     padding: 0 1;
 }
 
 .thinking-block {
     width: 100%;
-    margin: 0 0 1 0;
+    margin: 1 0;
     padding: 0 1;
     border: none;
     border-left: solid #3b4261;
@@ -138,9 +163,11 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
 
 .tool-card {
     width: 100%;
-    margin: 0 0 1 0;
-    padding: 1 1;
+    margin: 0;
+    padding: 0 1;
     border: none;
+    border-top: block $surface;
+    border-bottom: block $surface;
     background: $surface;
     color: $text;
     height: auto;
@@ -148,10 +175,14 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
 
 .tool-card.tool-done {
     background: #1d2e28;
+    border-top: block #1d2e28;
+    border-bottom: block #1d2e28;
 }
 
 .tool-card.tool-error {
     background: #2d1b24;
+    border-top: block #2d1b24;
+    border-bottom: block #2d1b24;
 }
 
 .tool-header {
@@ -176,16 +207,19 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
     width: 100%;
     color: $text-muted;
     background: transparent;
-    padding: 0;
-    margin: 0 0 1 0;
+    padding: 0 1;
+    margin: 1 0;
 }
 
 .error-card {
     width: 100%;
     color: $error;
     background: #2d1b24;
-    padding: 1 1;
-    margin: 0 0 1 0;
+    border: none;
+    border-top: block #2d1b24;
+    border-bottom: block #2d1b24;
+    padding: 0 1;
+    margin: 0;
 }
 
 #jump-to-end {
