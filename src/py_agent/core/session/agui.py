@@ -2,15 +2,29 @@
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from uuid import uuid4
 
-from ag_ui.core import ActivitySnapshotEvent, BaseEvent, RunAgentInput
+from ag_ui.core import ActivitySnapshotEvent, BaseEvent, RunAgentInput, UserMessage
 from pydantic_ai.messages import CapabilityEvent, CompactionEndEvent, CompactionStartEvent
 from pydantic_ai.ui import NativeEvent, UIEventStream
 from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
 from pydantic_ai_harness.compaction import ContextUsageMeasuredEvent
 
 from py_agent.core.agent import CodeModeToolActivityEvent
-from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, ACTIVITY_CONTEXT_USAGE
+from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, ACTIVITY_CONTEXT_USAGE, RunRequest
+
+
+def build_run_input(request: RunRequest) -> RunAgentInput:
+    run_id = request.run_id if request.run_id is not None else f"run-{uuid4().hex[:12]}"
+    return RunAgentInput(
+        thread_id=request.thread_id,
+        run_id=run_id,
+        state=request.state,
+        messages=[UserMessage(id=f"user-{uuid4().hex[:12]}", content=request.prompt)],
+        tools=[],
+        context=[],
+        forwarded_props={},
+    )
 
 
 @dataclass(kw_only=True)
@@ -21,11 +35,11 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
 
     async def handle_event(self, event: NativeEvent) -> AsyncIterator[BaseEvent]:
         if isinstance(event, (CompactionStartEvent, CompactionEndEvent)):
-            content = (
-                {"status": "started"}
-                if isinstance(event, CompactionStartEvent)
-                else {"status": "finished", "handler": event.record.handler}
-            )
+            content: dict[str, object] = {"status": "started"}
+            if isinstance(event, CompactionEndEvent):
+                content = {"status": "finished", "handler": event.record.handler}
+                if (event.record.metadata or {}).get("background"):
+                    content["background"] = True
             yield ActivitySnapshotEvent(
                 message_id=self.new_message_id(), activity_type="py.compaction", content=content
             )

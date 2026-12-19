@@ -10,11 +10,9 @@ from ag_ui.core import (
     CustomEvent,
     EventType,
     MessagesSnapshotEvent,
-    RunAgentInput,
-    UserMessage,
 )
 from pydantic_ai import Agent, CancellationToken, ModelSettings
-from pydantic_ai.models import Model
+from pydantic_ai.models import Model, infer_model
 from pydantic_ai_harness.step_persistence import StepStore
 
 from py_agent.config import PySettings
@@ -27,7 +25,7 @@ from py_agent.core.agent import (
 )
 from py_agent.core.agent.builder import AgentBindings
 from py_agent.core.agent.providers import ProviderBindings
-from py_agent.core.session.agui import PyAGUIAdapter
+from py_agent.core.session.agui import PyAGUIAdapter, build_run_input
 from py_agent.core.session.reload import (
     LocalRuntimeCatalog,
     SelfReloadQueue,
@@ -131,6 +129,8 @@ class LocalRuntime:
         /,
     ) -> None:
         """Exit the underlying Pydantic AI agent and close cached override models."""
+        if self._bindings.background is not None:
+            await self._bindings.background.close()
         for override_model in self._override_models.values():
             await override_model.__aexit__(exc_type, exc_val, exc_tb)
         self._override_models.clear()
@@ -148,7 +148,9 @@ class LocalRuntime:
         effort = clamp_reasoning_for_model(
             self._settings.model, reasoning_level_to_label(self._settings.reasoning_effort)
         )
+        bg = self._bindings.background
         return SessionInfo(
+            background_compaction=bg.stats(thread_id) if bg is not None else None,
             thread_id=thread_id,
             model=self._settings.model,
             workspace=str(self._settings.resolved_workspace),
@@ -173,21 +175,12 @@ class LocalRuntime:
             raise ConcurrentRunError(msg)
         token = CancellationToken()
         self._active_tokens[request.thread_id] = token
+        finished = False
         try:
             history = await load_thread_history(self._step_store, request.thread_id)
-            run_id = request.run_id if request.run_id is not None else f"run-{uuid4().hex[:12]}"
-            run_input = RunAgentInput(
-                thread_id=request.thread_id,
-                run_id=run_id,
-                state=request.state,
-                messages=[UserMessage(id=f"user-{uuid4().hex[:12]}", content=request.prompt)],
-                tools=[],
-                context=[],
-                forwarded_props={},
-            )
             adapter = PyAGUIAdapter(
                 agent=self._agent,
-                run_input=run_input,
+                run_input=build_run_input(request),
                 ag_ui_version=AG_UI_PROTOCOL_VERSION,
                 include_usage=True,
                 panel_events=tuple(p.panel.events for p in self._plugins.plugins if p.panel),
@@ -206,11 +199,14 @@ class LocalRuntime:
                 cancellation_token=token,
             )
             async for event in self._reload_queue.iter_bound(request.thread_id, raw_stream):
+                finished = event.type == EventType.RUN_FINISHED and not token.cancelled
                 reload_ev = self._maybe_reload_event(request.thread_id, event, token)
                 if reload_ev is not None:
                     yield reload_ev
                 yield event
         finally:
+            if not finished:
+                self._bindings.discard_compaction(request.thread_id)
             self._reload_queue.discard(request.thread_id)
             if self._active_tokens.get(request.thread_id) is token:
                 self._active_tokens.pop(request.thread_id, None)
@@ -222,6 +218,8 @@ class LocalRuntime:
         if cached is not None:
             return cached
         resolved = self._bindings.providers.resolve(model_override)
+        if self._bindings.background is not None and isinstance(resolved, str):
+            resolved = infer_model(resolved)
         if isinstance(resolved, Model):
             self._override_models[model_override] = resolved
         return resolved
@@ -277,6 +275,7 @@ class LocalRuntime:
             msg = f"Thread '{thread_id}' is busy."
             raise ConcurrentRunError(msg)
         self._compacting.add(thread_id)
+        self._bindings.discard_compaction(thread_id)
         try:
             override = model_override if model_override != self._settings.model else None
             model = (
@@ -318,6 +317,7 @@ class LocalRuntime:
         return summary
 
     async def _delete_session_impl(self, thread_id: str) -> bool:
+        self._bindings.discard_compaction(thread_id)
         self._thread_labels.pop(thread_id, None)
         self._bindings.tools.by_thread.pop(thread_id, None)
         return await delete_thread(self._step_store, thread_id)
@@ -331,6 +331,8 @@ class LocalRuntime:
         if self._entered:
             await new_agent.__aenter__()
         old_agent = self._agent
+        if self._bindings.background is not None:
+            await self._bindings.background.close()
         self._plugins.adopt(new_plugins, new_settings)
         self._settings, self._bindings, self._agent = new_settings, bindings, new_agent
         self._skills = SkillIndex(new_settings, new_plugins)

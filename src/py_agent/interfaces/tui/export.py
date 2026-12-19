@@ -19,6 +19,7 @@ from ag_ui.core import (
 
 from py_agent.interfaces.tui.chrome import format_token_count, shorten_workspace_path
 from py_agent.interfaces.tui.tool_card import format_tool_result_content
+from py_agent.protocol import BackgroundCompactionStats
 
 _HTML_STYLES = """
 body {
@@ -62,6 +63,7 @@ class SessionStatsContext:
     nested_tool_names: Sequence[str] = ()
     native_tool_names: Sequence[str] = ()
     deferred_capabilities: Sequence[str] = ()
+    background_compaction: BackgroundCompactionStats | None = None
 
 
 class SessionExportOptions(TypedDict, total=False):
@@ -109,6 +111,12 @@ def format_session_stats(ctx: SessionStatsContext) -> str:
         f"Context:   {_format_context_line(ctx.context_used, ctx.context_window)}",
         f"Tools:     {tools_text}",
     ]
+    if (bg := ctx.background_compaction) is not None:
+        lines.append(
+            f"Background compaction: {bg.state} · applied {bg.applied}"
+            f" · discarded {bg.discarded} · in {format_token_count(bg.input_tokens)}"
+            f" · out {format_token_count(bg.output_tokens)}"
+        )
     for title, names in (
         ("Code Mode", ctx.nested_tool_names),
         ("Native tools", ctx.native_tool_names),

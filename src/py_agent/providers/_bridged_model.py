@@ -123,13 +123,13 @@ class BridgedAgentModel(Model):
         exc_tb: TracebackType | None = None,
     ) -> bool | None:
         """Shut down the underlying bridged session and FastMCP server cleanly."""
-        _ = (exc_type, exc_val, exc_tb)
         async with self._step_lock:
             try:
                 await self._session.reset()
             finally:
                 self._prompt_owner = None
                 self._prompt_run_id = None
+                await super().__aexit__(exc_type, exc_val, exc_tb)
         return None
 
     def _build_streamed_response(

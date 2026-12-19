@@ -22,17 +22,23 @@ class StoredNativeCompaction(NativeCompaction):
         self, ctx: RunContext[None], request: CompactionRequest
     ) -> CompactionResult | None:
         result = await super().compact_history(ctx, request)
-        if result is None or result.kept_from is None:
-            return result
-        kept = len(result.messages) - result.kept_from
-        original = request.messages[: len(request.messages) - kept]
-        key = f"py-context-{uuid4().hex}"
-        await self.store.register_run(RunRecord(run_id=key, metadata={"kind": "compaction_source"}))
-        await self.store.save_snapshot(
-            ContinuableSnapshot(run_id=key, step_index=0, messages=original)
-        )
-        result.part.metadata = {**(result.part.metadata or {}), _ARCHIVE_KEY: key}
+        if result is not None:
+            await archive_native(self.store, request, result)
         return result
+
+
+async def archive_native(
+    store: StepStore, request: CompactionRequest, result: CompactionResult
+) -> None:
+    """Write the original messages only when serving a provider-native compaction."""
+    if result.part.provider_name is None or result.kept_from is None:
+        return
+    kept = len(result.messages) - result.kept_from
+    original = request.messages[: len(request.messages) - kept]
+    key = f"py-context-{uuid4().hex}"
+    await store.register_run(RunRecord(run_id=key, metadata={"kind": "compaction_source"}))
+    await store.save_snapshot(ContinuableSnapshot(run_id=key, step_index=0, messages=original))
+    result.part.metadata = {**(result.part.metadata or {}), _ARCHIVE_KEY: key}
 
 
 def _foreign_item(messages: list[ModelMessage], model: Model) -> tuple[int, CompactionPart] | None:

@@ -40,6 +40,8 @@ Add `plan` for the conversation's to-do panel, `subagents` for YAML delegation, 
 
 `repair_tool_arguments` repairs invalid JSON at the tool boundary. It leaves the Python inside `run_code` alone. `eager` executes complete statements while the model streams them. This can perform irreversible actions even if generation is interrupted.
 
+Enable `background_compaction` to prepare a summary during a run or between turns. Set `clear_at`, `prepare_at` and `compact_at` under `[plugins.background_compaction]` to whole percentages in strictly increasing order between 0 and 100. Defaults are 75, 80 and 90. Preparation may consume tokens even when the summary is discarded. `/session` shows background usage separately.
+
 The `web` plugin offers native tools supported by the current model. Both `search` and `fetch` default to true. Set `local = true` under `[plugins.web]` and install the `web` extra to allow local fallback. Domain restrictions can be supplied with `allowed_domains` or `blocked_domains`.
 
 ## Managing Plugins from the CLI

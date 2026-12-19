@@ -20,6 +20,13 @@ from py_agent.protocol.models import (
 
 
 @runtime_checkable
+class CachedSessionInfo(Protocol):
+    """A client whose cached session details can change between turns."""
+
+    async def refresh_session_info(self, thread_id: str) -> None: ...
+
+
+@runtime_checkable
 class SessionPanels(Protocol):
     """Optional session actions exposed by local and HTTP catalogs."""
 

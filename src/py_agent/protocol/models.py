@@ -108,6 +108,16 @@ class PanelView(BaseModel):
     notice: str = ""
 
 
+class BackgroundCompactionStats(BaseModel):
+    """Runtime-local background usage, including candidates that were never applied."""
+
+    state: Literal["idle", "preparing", "ready", "failed"] = "idle"
+    applied: int = 0
+    discarded: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
 class SessionInfo(BaseModel):
     """Read-only runtime status surfaced to interfaces."""
 
@@ -126,6 +136,7 @@ class SessionInfo(BaseModel):
     session_label: str | None = None
     skills_enabled: bool = True
     panels: dict[str, PanelSpec] = Field(default_factory=dict)
+    background_compaction: BackgroundCompactionStats | None = None
 
 
 class ModelCatalogEntry(BaseModel):

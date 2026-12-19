@@ -188,7 +188,17 @@ class ClaudeModel(BridgedAgentModel):
             profile=profile,
             settings=settings,
         )
+        self._session_provider = resolved_provider
         self._claude_session = session
+
+    def independent_session(self) -> ClaudeModel:
+        """Open a separate subprocess on demand with the same account and model options."""
+        return ClaudeModel(
+            self.model_name,
+            provider=self._session_provider,
+            profile=self.profile,
+            settings=self.settings,
+        )
 
     def _build_streamed_response(
         self,

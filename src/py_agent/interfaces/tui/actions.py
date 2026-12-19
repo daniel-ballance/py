@@ -36,6 +36,7 @@ from py_agent.interfaces.tui.slash_menu import apply_queue_command
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.tree_modal import SessionTreeModal
 from py_agent.protocol import AgentRuntime, LifecycleError, ReloadSummary, switch_session
+from py_agent.protocol.runtime import CachedSessionInfo
 
 
 @dataclass(slots=True)
@@ -139,6 +140,7 @@ def _emit_session_stats(cb: CommandCallbacks) -> None:
             nested_tool_names=info.nested_tool_names,
             native_tool_names=info.native_tool_names,
             deferred_capabilities=info.deferred_capabilities,
+            background_compaction=info.background_compaction,
         )
     )
     cb.append_notice(stats)
@@ -158,6 +160,8 @@ async def _handle_modal_or_utility(cb: CommandCallbacks, action: CommandAction) 
     elif action.copy_last_assistant:
         cb.copy_last_response()
     elif action.show_session_stats:
+        if isinstance(cb.runtime.catalog, CachedSessionInfo):
+            await cb.runtime.catalog.refresh_session_info(st.turn_state.session_id)
         _emit_session_stats(cb)
     elif action.export_path is not None:
         snapshot = await cb.runtime.load_messages_snapshot(st.turn_state.session_id)

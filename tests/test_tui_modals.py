@@ -35,7 +35,7 @@ from py_agent.interfaces.tui.model_modal import (
     resolve_model_query,
 )
 from py_agent.interfaces.tui.session_modal import SessionPickerModal
-from py_agent.protocol import ModelCatalogEntry, SessionSummary
+from py_agent.protocol import BackgroundCompactionStats, ModelCatalogEntry, SessionSummary
 
 
 def _sample_models() -> list[ModelCatalogEntry]:
@@ -476,6 +476,9 @@ def test_session_stats_and_hotkeys_formatting(tmp_path: Path) -> None:
         context_used=50_000,
         context_window=200_000,
         tool_names=("run_code", "shell"),
+        background_compaction=BackgroundCompactionStats(
+            state="ready", applied=1, discarded=2, input_tokens=654, output_tokens=12
+        ),
     )
     stats = format_session_stats(ctx)
     assert "thread-7 (Sprint Polish)" in stats
@@ -484,6 +487,7 @@ def test_session_stats_and_hotkeys_formatting(tmp_path: Path) -> None:
     assert "cached 8.0k" in stats
     assert "25.0%" in stats
     assert "run_code, shell" in stats
+    assert "Background compaction: ready · applied 1 · discarded 2 · in 654 · out 12" in stats
 
     hotkeys = format_hotkeys_reference()
     for section in (

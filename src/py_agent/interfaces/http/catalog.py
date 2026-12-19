@@ -11,6 +11,7 @@ from py_agent.protocol import (
     ModelCatalogEntry,
     PanelView,
     ReloadSummary,
+    SessionInfo,
     SessionSummary,
 )
 
@@ -49,6 +50,16 @@ class RemoteRuntimeCatalog:
         self._refresh = refresh
         self._on_reload = on_reload
         self._require_client = require_client
+        self.thread_info: dict[str, SessionInfo] = {}
+
+    async def refresh_session_info(self, thread_id: str) -> None:
+        """Keep the last known inventory when a metadata refresh fails after a settled turn."""
+        try:
+            info = await self._require_client().get("/info", params={"thread_id": thread_id})
+            info.raise_for_status()
+            self.thread_info[thread_id] = SessionInfo.model_validate(info.json())
+        except httpx2.HTTPError, ValueError:
+            return
 
     async def session_panel(self, plugin: str, thread_id: str, argument: str = "") -> PanelView:
         path = f"/sessions/{quote_segment(thread_id)}/panels/{quote_segment(plugin)}"

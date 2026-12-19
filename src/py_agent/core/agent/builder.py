@@ -30,7 +30,7 @@ from pydantic_ai_harness.step_persistence import StepStore
 
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import CodeModeActivityCapability
-from py_agent.core.agent.context import context_capabilities
+from py_agent.core.agent.context import build_background, context_capabilities
 from py_agent.core.agent.providers import ProviderBindings
 from py_agent.core.agent.reasoning import (
     clamp_reasoning_for_model,
@@ -40,6 +40,7 @@ from py_agent.core.agent.reasoning import (
 from py_agent.core.agent.tools import ObserveTools, initial_inventory
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.builtin import builtin_registry
+from py_agent.plugins.builtin.background_compaction import BackgroundCompaction
 from py_agent.plugins.contracts import AgentServices, ReloadHandler
 from py_agent.plugins.specs import READ_ONLY_FILESYSTEM_TOOLS, resolve_agent_spec
 
@@ -71,6 +72,11 @@ class AgentBindings:
     providers: ProviderBindings
     tools: ObserveTools = field(default_factory=ObserveTools)
     request_reload: ReloadHandler | None = None
+    background: BackgroundCompaction | None = None
+
+    def discard_compaction(self, thread_id: str) -> None:
+        if self.background is not None:
+            self.background.discard(thread_id)
 
 
 def _code_mode(
@@ -107,6 +113,7 @@ def build_capabilities(
     active = bindings or AgentBindings(ProviderBindings(settings, registry))
     host = AgentServices(selected_model, active.providers.resolve, active.request_reload)
     observer = active.tools
+    active.background = build_background(settings, registry)
     capabilities: list[AbstractCapability[None]] = [
         LocalWorkspace(settings.resolved_workspace),
         FileSystem(tools=settings.filesystem_tools),
@@ -118,7 +125,7 @@ def build_capabilities(
         WrapUpAtLimits(),
         ReportStaleFiles(),
         LabelCrossModelHistory(),
-        *context_capabilities(step_store),
+        *context_capabilities(step_store, active.background),
         Caching(),
     ]
     if len(settings.shell_tools) > 0:

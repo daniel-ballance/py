@@ -4,12 +4,14 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from py_agent.config import PySettings
 from py_agent.protocol import ModelCatalogEntry, PanelSpec, PanelView, ReloadRequest
 
 if TYPE_CHECKING:
+    from contextlib import AbstractAsyncContextManager
+
     from pydantic_ai.capabilities import AbstractCapability
     from pydantic_ai.models import Model
 
@@ -26,6 +28,13 @@ type ToolHeaderRenderer = Callable[[str, Mapping[str, object]], str | None]
 
 def _empty_config() -> Mapping[str, object]:
     return MappingProxyType({})
+
+
+@runtime_checkable
+class IndependentSessions(Protocol):
+    """Optional model hook for concurrent work requiring its own provider session."""
+
+    def independent_session(self) -> AbstractAsyncContextManager[Model]: ...
 
 
 @dataclass(slots=True, frozen=True)

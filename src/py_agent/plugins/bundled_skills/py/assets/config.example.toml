@@ -21,6 +21,12 @@ enabled_plugins = ["git", "skills", "chatgpt", "claude", "google-ai", "x"]
 [plugins.notes]
 file = ".py/notes.md"
 
+# Optional thresholds after adding "background_compaction" to enabled_plugins
+# [plugins.background_compaction]
+# clear_at = 75
+# prepare_at = 80
+# compact_at = 90
+
 # Deferred MCP server example (requires the mcp plugin)
 # [mcp_servers.docs]
 # url = "https://docs.example.com/mcp"

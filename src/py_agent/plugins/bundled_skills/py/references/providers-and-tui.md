@@ -21,7 +21,7 @@ Check status anytime via `py providers`. Fallback credential files are stored wi
 - `/thinking [level]` (alias `/reasoning`) — open thinking effort picker or set directly (`Shift+Tab` cycles).
 - `/resume [id]` — open interactive session picker (`Ctrl+R` rename, `Ctrl+D` delete, `Ctrl+S` sort, `Ctrl+N` named-only) or resume a thread ID directly.
 - `/new`, `/fork [label]`, `/tree`, `/name <label>`, `/session`, `/sessions` — thread lifecycle & branching.
-- `/compact [focus]` runs native compaction, summarization or a sliding window on the idle thread. Automatic clearing starts above 70% estimated context use and full compaction above 85%.
+- `/compact [focus]` runs native compaction, summarization or a sliding window on the idle thread. By default, automatic clearing starts above 70% estimated context use and full compaction above 85%. With `background_compaction`, defaults are 75% for clearing, 80% for preparing and 90% for applying. Manual compaction discards any prepared summary. `/session` shows background status and reported token use since the last runtime start or reload.
 - `/plan [clear]` displays or clears the current thread’s Harness plan when the `plan` plugin is enabled.
 - `/queue [clear]` manages queued follow-ups.
 - `/reload` — hot-reload config, drop-in plugins, skills, agents, models, and agent runtime in-place.

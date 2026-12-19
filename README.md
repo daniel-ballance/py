@@ -49,7 +49,7 @@ Run `uv run py --no-plugins` to skip built-ins, installed entry points and drop-
 - Code Mode can start `read_file`, `list_files` and `grep` while arguments stream. The optional `eager` plugin can also execute writes and shell commands before generation finishes. Those effects can survive cancellation.
 - Harness bounds the final `run_code` result. Code inside the snippet can process a large read and use `read_tool_result` or `grep_tool_result` to inspect overflow. Filesystem limits still apply.
 - The baseline includes loop detection, stale-file reporting, cross-model history labels and a wrap-up reminder for usage limits. `/session` separates model tools, Code Mode tools, native tools and deferred capabilities.
-- Above 70% estimated context use, Py tries clearing older tool results. Above 85%, Py tries provider-native compaction, a portable summary and a sliding window in order. `/compact [focus]` runs that strategy on the idle conversation with the selected model. Compaction runs inline. Py retains the source of native summaries in the session database so a different provider can resume a fork.
+- By default, above 70% estimated context use, Py tries clearing older tool results. Above 85%, Py tries provider-native compaction, a portable summary and a sliding window in order. `/compact [focus]` runs that strategy on the idle conversation with the selected model. Compaction runs inline. Py retains the source of native summaries in the session database so a different provider can resume a fork.
 
 ## Plugins
 
@@ -72,8 +72,24 @@ An explicit `enabled_plugins` list replaces the defaults. Existing configuration
 | `self_reload` | Lets the agent request an interactive reload or restart. Manual `/reload` stays available. |
 | `repair_tool_arguments` | Repairs malformed tool-call JSON, including the outer `run_code` arguments. Python errors inside the snippet still surface. |
 | `eager` | Starts complete statements during streaming, including side effects. |
+| `background_compaction` | Prepares a summary during a run or between turns so a later request can use it immediately. |
 
 Package drop-ins may include `skills/` and `agents/` beside `__init__.py`. See the [plugin authoring guide](src/py_agent/plugins/bundled_skills/py/references/plugins.md) for provider, panel and TUI hooks.
+
+### Background compaction
+
+Run `uv run py plugins enable background_compaction` to opt in. At 75% estimated window use Py tries to clear older tool results. At 80% it can prepare one summary per conversation, starting with native compaction and falling back to a portable summary. The worker keeps its result in memory. At 90% the foreground request can adopt it if the serving model and the summarized messages still match. Py keeps all newer messages and saves the source of an adopted native summary for provider switches.
+
+A slow, stale or failed preparation falls back to the usual inline strategy without waiting for the worker. `/compact [focus]` discards pending work and runs the selected strategy immediately. Background requests can consume tokens even if discarded. `/session` shows their state and reported usage separately for the current runtime.
+
+To try later thresholds, set these whole percentages in `.py/config.toml` after enabling the plugin. Keep them strictly increasing between 0 and 100. A 95% cutover leaves half the default headroom for the next tool result or an underestimate.
+
+```toml
+[plugins.background_compaction]
+clear_at = 80
+prepare_at = 85
+compact_at = 95
+```
 
 ## Verification
 

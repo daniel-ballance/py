@@ -17,6 +17,7 @@ from py_agent.plugins.builtin.tools import (
 )
 from py_agent.plugins.contracts import PyPlugin
 from py_agent.plugins.registry import PluginRegistry
+lazy from py_agent.plugins.builtin.background_compaction import BackgroundCompactionPlugin
 lazy from py_agent.plugins.builtin.self_reload import SelfReloadPlugin
 
 
@@ -27,6 +28,10 @@ class SubscriptionPlugin(PyPlugin):
         self.prefix = prefix
         self.name = provider_label(prefix)
         self.description = f"Subscription provider ({prefix})."
+
+
+def _background_compaction() -> PyPlugin:
+    return BackgroundCompactionPlugin()
 
 
 def _self_reload() -> PyPlugin:
@@ -42,6 +47,7 @@ BUILTIN_PLUGIN_FACTORIES: dict[str, Callable[[], PyPlugin]] = {
     "plan": PlanPlugin,
     "skills": SkillsPlugin,
     "eager": EagerPlugin,
+    "background_compaction": _background_compaction,
     "repair_tool_arguments": RepairToolArgumentsPlugin,
     "web": WebPlugin,
     "mcp": McpPlugin,

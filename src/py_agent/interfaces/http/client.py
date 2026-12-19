@@ -63,7 +63,6 @@ class RemoteHttpRuntime:
             tool_names=[],
         )
         self._cached_skills: list[str] = []
-        self._thread_info: dict[str, SessionInfo] = {}
         self._cancel_flags: dict[str, asyncio.Event] = {}
         self._background_tasks: set[asyncio.Task[None]] = set()
         self._catalog = RemoteRuntimeCatalog(
@@ -111,23 +110,14 @@ class RemoteHttpRuntime:
         client = self._require_client()
         info_resp = await client.get("/info")
         info_resp.raise_for_status()
-        self._thread_info.clear()
+        self._catalog.thread_info.clear()
         self._cached_info = SessionInfo.model_validate(info_resp.json())
         skills = await self.list_skill_summaries()
         self._cached_skills = [item.name for item in skills if item.user_invocable]
 
-    async def _refresh_thread(self, thread_id: str) -> None:
-        """Keep the last known inventory when a metadata refresh fails after a settled turn."""
-        try:
-            info = await self._require_client().get("/info", params={"thread_id": thread_id})
-            info.raise_for_status()
-            self._thread_info[thread_id] = SessionInfo.model_validate(info.json())
-        except httpx2.HTTPError, ValueError:
-            return
-
     def session_info(self, thread_id: str) -> SessionInfo:
         """Return cached remote session info scoped to the given thread ID."""
-        return self._thread_info.get(thread_id, self._cached_info).model_copy(
+        return self._catalog.thread_info.get(thread_id, self._cached_info).model_copy(
             update={"thread_id": thread_id, "skills_count": len(self._cached_skills)}
         )
 
@@ -177,7 +167,7 @@ class RemoteHttpRuntime:
                         continue
                     yield EVENT_ADAPTER.validate_json(data)
             if not cancel_event.is_set():
-                await self._refresh_thread(request.thread_id)
+                await self._catalog.refresh_session_info(request.thread_id)
         except httpx2.HTTPError as exc:
             msg = f"Remote server request failed: {exc}"
             raise RuntimeError(msg) from exc

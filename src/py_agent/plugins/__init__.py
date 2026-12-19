@@ -8,6 +8,7 @@ from py_agent.plugins.builtin import (
 )
 from py_agent.plugins.contracts import (
     CoreCapability,
+    IndependentSessions,
     PluginContext,
     PromptHook,
     ProviderExtension,
@@ -26,6 +27,7 @@ __all__ = [
     "PLUGIN_ENTRY_POINT_GROUP",
     "CoreCapability",
     "GitPlugin",
+    "IndependentSessions",
     "PlanPlugin",
     "PluginContext",
     "PluginRegistry",
