@@ -5,7 +5,7 @@ from pathlib import Path
 
 import httpx2
 import pytest
-from pydantic_ai import ModelMessage
+from pydantic_ai import ModelMessage, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai_harness.step_persistence import InMemoryStepStore
 
@@ -137,7 +137,8 @@ async def test_references_are_explicit_bounded_and_workspace_relative(tmp_path: 
     received = []
 
     async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
-        received.append(str(messages[-1]))
+        prompt = next(part for part in messages[-1].parts if isinstance(part, UserPromptPart))
+        received.append(str(prompt.content))
         yield "ok"
 
     async with LocalRuntime(

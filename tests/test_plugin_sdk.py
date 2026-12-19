@@ -135,8 +135,9 @@ class _ToolEchoRuntime:
         keep_recent_messages: int | None = None,
         focus: str | None = None,
         model_override: str | None = None,
+        fast_mode: bool | None = None,
     ) -> CompactionSummary:
-        _ = keep_recent_messages, focus, model_override
+        _ = keep_recent_messages, focus, model_override, fast_mode
         return CompactionSummary(
             thread_id=thread_id,
             messages_before=0,

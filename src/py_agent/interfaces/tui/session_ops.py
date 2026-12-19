@@ -82,27 +82,24 @@ def clamp_reasoning_label(current: str, allowed: Sequence[str]) -> str:
     )
 
 
-def lookup_model_reasoning_levels(
-    spec: str,
-    catalog: Sequence[ModelCatalogEntry],
-    fallback: Sequence[str],
-) -> tuple[str, ...]:
-    """Resolve supported reasoning levels for a model spec from the cached catalog."""
-    for entry in catalog:
-        if entry.spec == spec:
-            return tuple(entry.reasoning_levels)
-    return tuple(fallback)
-
-
 @dataclass(frozen=True, slots=True)
 class CompletionCatalog:
     """Bundled completion data pushed into SlashCommandMenu on mount and reload."""
 
     models: Sequence[ModelCatalogEntry]
-    reasoning_levels: Sequence[str]
     available_themes: Sequence[str]
     sessions: Sequence[SessionSummary]
     workspace_files: Sequence[str]
+
+
+def refresh_effort_completions(slash_menu: SlashCommandMenu, levels: Sequence[str]) -> None:
+    level_items = [
+        *((lvl, f"Set thinking effort to {lvl}") for lvl in levels),
+        ("show", "Show thinking blocks inline"),
+        ("hide", "Collapse thinking blocks to 1 line"),
+    ]
+    slash_menu.set_arg_candidates("/thinking", level_items)
+    slash_menu.set_arg_candidates("/reasoning", level_items)
 
 
 def refresh_slash_completions(
@@ -114,13 +111,6 @@ def refresh_slash_completions(
         "/model",
         [(m.spec, f"[{m.provider}] {m.model_id}") for m in data.models],
     )
-    level_items = [
-        *((lvl, f"Set thinking effort to {lvl}") for lvl in data.reasoning_levels),
-        ("show", "Show thinking blocks inline"),
-        ("hide", "Collapse thinking blocks to 1 line"),
-    ]
-    slash_menu.set_arg_candidates("/thinking", level_items)
-    slash_menu.set_arg_candidates("/reasoning", level_items)
     slash_menu.set_arg_candidates(
         "/theme",
         [(name, "Textual theme") for name in sorted(data.available_themes)],

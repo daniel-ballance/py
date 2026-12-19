@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from py_agent.interfaces.tui.export import format_hotkeys_reference
 from py_agent.interfaces.tui.extensions import index_commands
+from py_agent.interfaces.tui.model_modal import ModelSelectionResult
 from py_agent.interfaces.tui.plugin_view import inspect_plugins
 from py_agent.interfaces.tui.session_ops import (
     HELP_BUILTIN_LINES,
@@ -29,7 +30,6 @@ class CommandAction:
     is_error: bool = False
     new_thread_id: str | None = None
     hydrate_thread: bool = False
-    new_model: str | None = None
     open_model_picker: str | None = None
     open_scoped_models: bool = False
     open_thinking_picker: bool = False
@@ -78,7 +78,7 @@ class SlashCommandRouter:
         raw_input: str,
         *,
         runtime: AgentRuntime,
-        current_model: str,
+        current_model: str | ModelSelectionResult,
         current_thread_id: str = "",
         is_active: bool = False,
     ) -> CommandAction:
@@ -125,7 +125,7 @@ class SlashCommandRouter:
         arg: str,
         *,
         runtime: AgentRuntime,
-        current_model: str,
+        current_model: str | ModelSelectionResult,
         current_thread_id: str,
     ) -> CommandAction:
         match name:
@@ -277,13 +277,17 @@ class SlashCommandRouter:
         )
 
     async def _handle_compact(
-        self, runtime: AgentRuntime, thread_id: str, focus: str, model: str
+        self, runtime: AgentRuntime, thread_id: str, focus: str, model: str | ModelSelectionResult
     ) -> CommandAction:
         if len(thread_id) == 0:
             return CommandAction(notice="No active session to compact.", is_error=True)
         try:
+            choice = ModelSelectionResult(model) if isinstance(model, str) else model
             summary = await runtime.compact_session(
-                thread_id, focus=focus or None, model_override=model or None
+                thread_id,
+                focus=focus or None,
+                model_override=choice.spec or None,
+                fast_mode=choice.fast_mode,
             )
         except (ValueError, RuntimeError, OSError) as exc:
             return CommandAction(notice=f"Compaction failed: {exc}", is_error=True)

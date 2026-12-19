@@ -2,9 +2,10 @@
 
 from collections.abc import AsyncIterator
 from types import TracebackType
-from typing import Protocol, Self, runtime_checkable
+from typing import Protocol, Self, TypedDict, runtime_checkable
 
 from ag_ui.core import BaseEvent, MessagesSnapshotEvent
+from pydantic import StrictBool
 
 from py_agent.protocol.models import (
     ApprovalReply,
@@ -76,6 +77,15 @@ class RuntimeCatalog(Protocol):
         ...
 
 
+class CompactionOptions(TypedDict, total=False):
+    """Optional parameters shared by the local and HTTP compaction interfaces."""
+
+    keep_recent_messages: int | None
+    focus: str | None
+    model_override: str | None
+    fast_mode: StrictBool | None
+
+
 class AgentRuntime(Protocol):
     """Abstract runtime boundary producing AG-UI 1.0 events for any interface."""
 
@@ -124,6 +134,7 @@ class AgentRuntime(Protocol):
         keep_recent_messages: int | None = None,
         focus: str | None = None,
         model_override: str | None = None,
+        fast_mode: bool | None = None,
     ) -> CompactionSummary:
         """Compact idle history with the active model and optional focus."""
         ...

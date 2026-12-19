@@ -17,9 +17,14 @@ from ag_ui.core import (
     UserMessage,
 )
 
-from py_agent.interfaces.tui.chrome import format_token_count, shorten_workspace_path
+from py_agent.interfaces.tui.chrome import (
+    format_context_line,
+    format_token_count,
+    shorten_workspace_path,
+)
+from py_agent.interfaces.tui.model_choices import model_details
 from py_agent.interfaces.tui.tool_card import format_tool_result_content
-from py_agent.protocol import BackgroundCompactionStats
+from py_agent.protocol import BackgroundCompactionStats, ModelCatalogEntry
 from py_agent.protocol.sources import source_text
 
 _HTML_STYLES = """
@@ -66,6 +71,9 @@ class SessionStatsContext:
     tool_notes: Sequence[str] = ()
     deferred_capabilities: Sequence[str] = ()
     background_compaction: BackgroundCompactionStats | None = None
+    tools_pending: bool = False
+    selection: ModelCatalogEntry | None = None
+    fast_requested: bool = False
 
 
 class SessionExportOptions(TypedDict, total=False):
@@ -75,32 +83,22 @@ class SessionExportOptions(TypedDict, total=False):
     destination: str
 
 
-def _format_context_line(used: int | None, window: int | None) -> str:
-    if used is not None and window is not None and window > 0:
-        pct = (used / window) * 100.0
-        return f"{format_token_count(used)} / {format_token_count(window)} ({pct:.1f}%)"
-    if window is not None and window > 0:
-        return f"window {format_token_count(window)}"
-    if used is not None:
-        return format_token_count(used)
-    return "n/a"
-
-
 def format_session_stats(ctx: SessionStatsContext) -> str:
     """Render a concise Pi-style `/session` status summary."""
     has_label = ctx.label is not None and len(ctx.label) > 0
     session_label = f"{ctx.thread_id} ({ctx.label})" if has_label else ctx.thread_id
-    total_tokens = ctx.input_tokens + ctx.output_tokens
     token_parts = [
         f"in {format_token_count(ctx.input_tokens)}",
         f"out {format_token_count(ctx.output_tokens)}",
-        f"total {format_token_count(total_tokens)}",
+        f"total {format_token_count(ctx.input_tokens + ctx.output_tokens)}",
     ]
     if ctx.cached_tokens > 0:
         token_parts.append(f"cached {format_token_count(ctx.cached_tokens)}")
     tools_text = (
         f"{len(ctx.tool_names)} ({', '.join(ctx.tool_names)})" if ctx.tool_names else "none"
     )
+    if ctx.tools_pending:
+        tools_text = "Pending first request with this model"
     reasoning_text = f" · thinking: {ctx.reasoning}" if ctx.reasoning else ""
     lines = [
         f"Session:   {session_label}",
@@ -110,15 +108,19 @@ def format_session_stats(ctx: SessionStatsContext) -> str:
         f"Agent:     {ctx.agent_name}",
         f"Turns:     {ctx.completed_turns}",
         f"Tokens:    {' · '.join(token_parts)}",
-        f"Context:   {_format_context_line(ctx.context_used, ctx.context_window)}",
+        f"Context:   {format_context_line(ctx.context_used, ctx.context_window)}",
         f"Tools:     {tools_text}",
     ]
+    if ctx.selection and (details := model_details(ctx.selection, fast=ctx.fast_requested)):
+        lines.insert(4, "Options:   " + details.replace("\n", "\n           "))
     if (bg := ctx.background_compaction) is not None:
         lines.append(
             f"Background compaction: {bg.state} · applied {bg.applied}"
             f" · discarded {bg.discarded} · in {format_token_count(bg.input_tokens)}"
             f" · out {format_token_count(bg.output_tokens)}"
         )
+    if ctx.tools_pending:
+        return "\n".join(lines)
     for title, names in (
         ("Code Mode", ctx.nested_tool_names),
         ("Native tools", ctx.native_tool_names),

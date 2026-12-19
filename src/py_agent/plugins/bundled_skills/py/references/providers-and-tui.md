@@ -22,7 +22,8 @@ Only ChatGPT accepts `service_tier = "fast"` or `"default"`. Only Claude accepts
 
 ## TUI Slash Commands
 
-- `/model [query]` — open searchable model picker (`Ctrl+L`) or switch directly; `Ctrl+S` saves default to `~/.py/config.toml`, `Tab` toggles scoped/all.
+- `/model [query]` opens the searchable model picker (`Ctrl+L`) or switches directly. Highlight a model to see effort and provider options. `Tab` toggles scoped/all. `Ctrl+F` stages a standard or premium Fast request on supported models. `Enter` applies it, `Esc` discards it, and `Ctrl+S` saves only the model ID.
+- `Fast*` indicates a premium request. Switch models or start a new session to return to configured speeds. Daybreak availability is read-only and Claude workflows are disabled.
 - `/scoped-models` — multi-select & reorder models for `Ctrl+P` / `Alt+P` cycling.
 - `/thinking [level]` (alias `/reasoning`) — open thinking effort picker or set directly (`Shift+Tab` cycles).
 - `/resume [id]` — open interactive session picker (`Ctrl+R` rename, `Ctrl+D` delete, `Ctrl+S` sort, `Ctrl+N` named-only) or resume a thread ID directly.

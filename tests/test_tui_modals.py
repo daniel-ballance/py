@@ -121,6 +121,8 @@ def test_fuzzy_score_and_resolve_model_query() -> None:
     subseq = fuzzy_match_score("cop4", "claude-opus-4")
     miss = fuzzy_match_score("zzz", "claude-opus-4")
     assert exact > prefix > substr > subseq > miss == 0
+    assert fuzzy_match_score("", "claude") == 1
+    assert fuzzy_match_score("claude", "") == 0
 
     hit, cands = resolve_model_query("ANTHROPIC:CLAUDE-OPUS-4", models)
     assert hit is not None

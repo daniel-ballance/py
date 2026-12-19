@@ -3,7 +3,7 @@
 import asyncio
 import json
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack, suppress
 from pathlib import Path
 
@@ -17,6 +17,12 @@ lazy from pydantic_ai.providers.openai_codex import OpenAICodexProvider
 from py_agent._shims.bridge_runtime import spawn_acp_agent_process
 from py_agent._shims.claude_sdk import build_claude_discovery_options
 from py_agent.config import PySettings, is_offline_models_mode, resolve_py_home
+from py_agent.providers.metadata import (
+    DiscoveredModel,
+    ModelListing,
+    parse_claude_models_payload,
+    parse_codex_models_payload,
+)
 lazy from py_agent.providers.claude.provider import ClaudeProvider
 lazy from py_agent.providers.google_ai.acp_config import (
     ACPConnection,
@@ -33,15 +39,6 @@ _SUBPROCESS_TIMEOUT_SECONDS = 15.0
 _X_EXCLUDED_TAGS: tuple[str, ...] = ("image", "video", "imagine", "embed")
 
 
-class _CodexModelItem(BaseModel):
-    slug: str = ""
-    visibility: str | None = None
-
-
-class _CodexModelsPayload(BaseModel):
-    models: list[_CodexModelItem] = Field(default_factory=list)
-
-
 class _XModelItem(BaseModel):
     id: str = ""
 
@@ -52,7 +49,7 @@ class _XModelsPayload(BaseModel):
 
 class _CachedProviderEntry(BaseModel):
     updated_at: float
-    models: list[str] = Field(default_factory=list)
+    models: list[ModelListing] = Field(default_factory=list)
 
 
 class _ModelsCacheFile(BaseModel):
@@ -64,20 +61,6 @@ class _DiscoveryACPClient:
 
     async def session_update(self, session_id: str, update: object, **kwargs: object) -> None:
         _ = (session_id, update, kwargs)
-
-
-def parse_codex_models_payload(raw: bytes | str) -> list[str]:
-    """Parse `/models` JSON returned by the ChatGPT/Codex backend into ordered slugs."""
-    try:
-        parsed = _CodexModelsPayload.model_validate_json(raw)
-    except ValidationError:
-        return []
-    slugs = [
-        item.slug.strip()
-        for item in parsed.models
-        if len(item.slug.strip()) > 0 and item.visibility in {None, "list"}
-    ]
-    return list(dict.fromkeys(slugs))
 
 
 def parse_x_models_payload(raw: bytes | str) -> list[str]:
@@ -94,25 +77,6 @@ def parse_x_models_payload(raw: bytes | str) -> list[str]:
     return list(dict.fromkeys(slugs))
 
 
-def parse_claude_models_payload(server_info: object) -> list[str]:
-    """Parse `ClaudeSDKClient.get_server_info()` into deduplicated canonical Claude IDs."""
-    if not isinstance(server_info, Mapping):
-        return []
-    raw_models = server_info.get("models")
-    if not isinstance(raw_models, list):
-        return []
-    names: list[str] = []
-    for entry in raw_models:
-        slug: object = None
-        if isinstance(entry, str):
-            slug = entry
-        elif isinstance(entry, Mapping):
-            slug = entry.get("resolvedModel") or entry.get("value") or entry.get("id")
-        if isinstance(slug, str) and slug.strip().startswith("claude-"):
-            names.append(slug.strip())
-    return list(dict.fromkeys(names))
-
-
 def _models_cache_path() -> Path:
     return resolve_py_home() / "cache" / "models.json"
 
@@ -120,7 +84,7 @@ def _models_cache_path() -> Path:
 def load_cached_provider_models(
     *,
     max_age_seconds: float | None = CACHE_TTL_SECONDS,
-) -> dict[str, tuple[str, ...]]:
+) -> dict[str, tuple[ModelListing, ...]]:
     """Read cached live subscription model lists from `~/.py/cache/models.json`."""
     path = _models_cache_path()
     if not path.is_file():
@@ -130,7 +94,7 @@ def load_cached_provider_models(
     except OSError, ValidationError:
         return {}
     now = time.time()
-    fresh: dict[str, tuple[str, ...]] = {}
+    fresh: dict[str, tuple[ModelListing, ...]] = {}
     for prefix, entry in parsed.providers.items():
         if len(entry.models) == 0:
             continue
@@ -140,7 +104,7 @@ def load_cached_provider_models(
     return fresh
 
 
-def save_cached_provider_models(updates: Mapping[str, list[str] | tuple[str, ...]]) -> None:
+def save_cached_provider_models(updates: Mapping[str, Sequence[ModelListing]]) -> None:
     """Atomically merge discovered provider model lists into `~/.py/cache/models.json`."""
     if len(updates) == 0:
         return
@@ -155,7 +119,13 @@ def save_cached_provider_models(updates: Mapping[str, list[str] | tuple[str, ...
             existing_providers = {}
     now = time.time()
     for prefix, slugs in updates.items():
-        cleaned = list(dict.fromkeys(s.strip() for s in slugs if len(s.strip()) > 0))
+        cleaned = list(
+            dict.fromkeys(
+                s.strip() if isinstance(s, str) else s
+                for s in slugs
+                if not isinstance(s, str) or s.strip()
+            )
+        )
         if len(cleaned) > 0:
             existing_providers[prefix] = _CachedProviderEntry(updated_at=now, models=cleaned)
     try:
@@ -168,7 +138,7 @@ def save_cached_provider_models(updates: Mapping[str, list[str] | tuple[str, ...
         return
 
 
-async def discover_openai_codex_models() -> list[str]:
+async def discover_openai_codex_models() -> list[DiscoveredModel]:
     """Query ChatGPT/Codex backend `/models` using the signed-in OpenAICodexProvider."""
     try:
         async with OpenAICodexProvider() as prov:
@@ -203,7 +173,7 @@ async def discover_x_models(
     return parse_x_models_payload(raw)
 
 
-async def discover_claude_models(settings: PySettings) -> list[str]:
+async def discover_claude_models(settings: PySettings) -> list[DiscoveredModel]:
     """Query live Claude Code model catalog via `ClaudeSDKClient.get_server_info()`."""
     try:
         prov = ClaudeProvider(cli_path=settings.claude_cli_path)
@@ -264,12 +234,12 @@ async def discover_subscription_models_async(
     ready_prefixes: list[str],
     *,
     force_refresh: bool = False,
-) -> dict[str, tuple[str, ...]]:
+) -> dict[str, tuple[ModelListing, ...]]:
     """Concurrently discover live models for all signed-in subscription providers with caching."""
     cached = {} if force_refresh else load_cached_provider_models()
     if is_offline_models_mode():
         return cached
-    probes: dict[str, Callable[[], Awaitable[list[str]]]] = {
+    probes: dict[str, Callable[[], Awaitable[Sequence[ModelListing]]]] = {
         "openai-codex": discover_openai_codex_models,
         "x": lambda: discover_x_models(settings),
         "claude": lambda: discover_claude_models(settings),
@@ -280,7 +250,7 @@ async def discover_subscription_models_async(
         return cached
     results = await asyncio.gather(*(probes[p]() for p in to_fetch), return_exceptions=True)
     merged = dict(cached)
-    fresh_updates: dict[str, list[str]] = {}
+    fresh_updates: dict[str, Sequence[ModelListing]] = {}
     for prefix, outcome in zip(to_fetch, results, strict=True):
         if isinstance(outcome, list) and len(outcome) > 0:
             merged[prefix] = tuple(outcome)

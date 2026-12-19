@@ -14,7 +14,7 @@ from py_agent.config import (
     update_scoped_models,
 )
 from py_agent.config.trust import project_resources
-from py_agent.interfaces.tui.actions import CommandCallbacks, apply_model_change
+from py_agent.interfaces.tui.actions import CommandCallbacks
 from py_agent.interfaces.tui.chrome import cycle_reasoning_label
 from py_agent.interfaces.tui.file_index import runtime_paths
 from py_agent.interfaces.tui.lifecycle import (
@@ -143,7 +143,7 @@ class TuiModalController:
         if target is None:
             self._host.append_error("No models available to cycle.")
             return
-        apply_model_change(st, target.spec, reasoning_levels=target.reasoning_levels)
+        st.select(target.spec, self._host.stream)
         self._host.append_notice(f"Switched model to: {target.spec}")
         self._host.refresh_status()
 
@@ -156,24 +156,22 @@ class TuiModalController:
             st.model,
             scoped_models=st.scoped_models,
             initial_query=initial_query,
+            fast_mode=st.fast_mode,
         )
         self._host.app.push_screen(modal, self._on_model_picked)
 
     def _on_model_picked(self, result: ModelSelectionResult | None) -> None:
         if result is None:
             return
-        apply_model_change(
-            self._host.state,
-            result.spec,
-            reasoning_levels=result.reasoning_levels if len(result.reasoning_levels) > 0 else None,
-        )
-        suffix = ""
+        state = self._host.state
+        state.select(result.spec, self._host.stream, fast_mode=result.fast_mode)
+        suffix = " · Fast requested (premium usage)" if state.fast_requested else ""
         if result.save_default:
             target = resolve_config_target(
                 self._host.settings.resolved_workspace, global_scope=True
             )
             update_default_model(target, result.spec)
-            suffix = f" (saved default to {target})"
+            suffix += f" (saved default model to {target})"
         self._host.append_notice(f"Switched model to: {result.spec}{suffix}")
         self._host.refresh_status()
 
@@ -240,14 +238,14 @@ class TuiModalController:
             return None
         st = self._host.state
         info = self._host.runtime.session_info(st.turn_state.session_id)
-        if st.model == st.base_model:
-            apply_model_change(st, summary.model, reasoning_levels=info.reasoning_levels)
+        target = summary.model if st.model == st.base_model else st.model
         st.base_model = summary.model
         if st.reasoning_label == st.base_reasoning_label:
             st.reasoning_label = info.reasoning_effort
         st.base_reasoning_label = info.reasoning_effort
         st.scoped_models = tuple(summary.scoped_models)
         st.models_cache = await self._host.runtime.catalog.list_models()
+        st.select(target, self._host.stream, fast_mode=st.fast_mode if target == st.model else None)
         st.workspace_files = await runtime_paths(self._host.runtime.catalog)
         skills = await self._host.runtime.list_skill_summaries()
         sessions = await self._host.runtime.list_sessions()
@@ -260,7 +258,6 @@ class TuiModalController:
             self._host.slash_menu,
             CompletionCatalog(
                 models=st.models_cache,
-                reasoning_levels=st.reasoning_levels,
                 available_themes=list(self._host.app.available_themes),
                 sessions=sessions,
                 workspace_files=st.workspace_files,

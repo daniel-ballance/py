@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from py_agent.config import PySettings, resolve_config_target, update_theme
+from py_agent.config.providers import canonical_model_spec
 from py_agent.interfaces.tui.commands import (
     CommandAction,
     apply_reasoning_command,
@@ -28,9 +29,7 @@ from py_agent.interfaces.tui.model_modal import resolve_model_query
 from py_agent.interfaces.tui.session_ops import (
     build_reload_continuation_prompt,
     build_reload_failure_prompt,
-    clamp_reasoning_label,
     encode_restart_handoff,
-    lookup_model_reasoning_levels,
 )
 from py_agent.interfaces.tui.slash_menu import apply_queue_command
 from py_agent.interfaces.tui.stream import TranscriptStreamController
@@ -75,23 +74,6 @@ def _emit(cb: CommandCallbacks, text: str, *, is_error: bool) -> None:
         cb.append_notice(text)
 
 
-def apply_model_change(
-    state: TuiSessionState,
-    spec: str,
-    *,
-    reasoning_levels: Sequence[str] | None = None,
-) -> None:
-    """Switch active model and refresh/clamp reasoning levels for the new model."""
-    state.model = spec
-    if reasoning_levels is not None:
-        state.reasoning_levels = tuple(reasoning_levels)
-    else:
-        state.reasoning_levels = lookup_model_reasoning_levels(
-            spec, state.models_cache, state.reasoning_levels
-        )
-    state.reasoning_label = clamp_reasoning_label(state.reasoning_label, state.reasoning_levels)
-
-
 async def _handle_model_action(cb: CommandCallbacks, query: str) -> None:
     st = cb.state
     cleaned = query.strip()
@@ -102,12 +84,12 @@ async def _handle_model_action(cb: CommandCallbacks, query: str) -> None:
         st.models_cache = await cb.runtime.catalog.list_models()
     exact, matches = resolve_model_query(cleaned, st.models_cache)
     if exact is not None:
-        apply_model_change(st, exact.spec, reasoning_levels=exact.reasoning_levels)
+        st.select(exact.spec, cb.stream)
         cb.append_notice(f"Switched model to: {exact.spec}")
         cb.refresh_status()
         return
     if ":" in cleaned and len(matches) == 0:
-        apply_model_change(st, cleaned)
+        st.select(cleaned, cb.stream)
         cb.append_notice(f"Switched model to: {cleaned}")
         cb.refresh_status()
         return
@@ -132,6 +114,10 @@ async def _emit_session_stats(cb: CommandCallbacks) -> None:
             db_path=info.session_db or "Managed by runtime",
             model=st.model,
             reasoning=st.reasoning_label,
+            selection=st.selected,
+            fast_requested=st.fast_requested,
+            tools_pending=canonical_model_spec(st.model)
+            != (info.tool_model or canonical_model_spec(info.model)),
             agent_name=info.agent_name,
             completed_turns=st.turn_state.completed_turns,
             input_tokens=st.turn_state.tokens.input_tokens,
@@ -251,8 +237,6 @@ async def apply_command_action(cb: CommandCallbacks, action: CommandAction) -> N
         except LifecycleError as exc:
             cb.append_error(str(exc))
             return
-    if action.new_model is not None:
-        apply_model_change(st, action.new_model)
     if action.new_session_label is not None:
         st.session_label = action.new_session_label
     if action.clear_transcript:
@@ -274,7 +258,6 @@ __all__ = [
     "TuiSessionState",
     "TurnRunner",
     "apply_command_action",
-    "apply_model_change",
     "build_reload_continuation_prompt",
     "build_reload_failure_prompt",
     "build_run_request",

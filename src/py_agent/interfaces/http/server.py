@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 
 from ag_ui.core import ContentPart, RunAgentInput, TextPart, UserMessage
 from ag_ui.encoder import EventEncoder
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
@@ -23,6 +23,7 @@ from py_agent.protocol import (
     SessionWorkspace,
     parse_reasoning_level,
 )
+from py_agent.protocol.runtime import CompactionOptions
 
 HTTP_CREATED = 201
 HTTP_BAD_REQUEST = 400
@@ -34,10 +35,7 @@ class _ArgumentsBody(BaseModel):
     arguments: str = ""
 
 
-class _CompactBody(BaseModel):
-    keep_recent_messages: int | None = None
-    focus: str | None = None
-    model_override: str | None = None
+_COMPACT_OPTIONS = TypeAdapter(CompactionOptions)
 
 
 class _ForkBody(BaseModel):
@@ -72,10 +70,15 @@ def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
     model_override: str | None = None
     reasoning_effort: ReasoningLevel | None = None
     interactive = False
+    fast_mode = None
     references: tuple[str, ...] = ()
     if isinstance(run_input.forwarded_props, dict):
         interactive = run_input.forwarded_props.get("interactive") is True
         references = run_input.forwarded_props.get("fileReferences", ())
+        fast_mode = run_input.forwarded_props.get("fastMode")
+        if fast_mode is not None and not isinstance(fast_mode, bool):
+            msg = "fastMode must be a boolean"
+            raise ValueError(msg)
         raw_override = run_input.forwarded_props.get("modelOverride")
         if isinstance(raw_override, str) and len(raw_override.strip()) > 0:
             model_override = raw_override
@@ -89,6 +92,7 @@ def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
         interactive=interactive,
         file_references=references,
         model_override=model_override,
+        fast_mode=fast_mode,
         reasoning_effort=reasoning_effort,
         state=state,
     )
@@ -181,16 +185,11 @@ def _compact_route(runtime: AgentRuntime) -> Route:
         thread_id = request.path_params["thread_id"]
         raw = await request.body()
         try:
-            body = _CompactBody.model_validate_json(raw) if len(raw.strip()) > 0 else _CompactBody()
+            options = _COMPACT_OPTIONS.validate_json(raw.strip() or b"{}")
         except ValidationError as exc:
             return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
         try:
-            summary = await runtime.compact_session(
-                thread_id,
-                keep_recent_messages=body.keep_recent_messages,
-                focus=body.focus,
-                model_override=body.model_override,
-            )
+            summary = await runtime.compact_session(thread_id, **options)
         except ConcurrentRunError as exc:
             return JSONResponse({"error": str(exc)}, status_code=HTTP_CONFLICT)
         except (ValueError, RuntimeError) as exc:

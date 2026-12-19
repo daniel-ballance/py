@@ -433,6 +433,32 @@ ApprovalDialog, QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal,
     margin-bottom: 1;
 }
 
+#model-dialog {
+    width: 94%;
+    height: 90%;
+    max-height: 32;
+    padding: 0 1;
+}
+
+#model-dialog .modal-title, #model-dialog .modal-hint {
+    padding: 0;
+}
+
+#model-dialog #model-search {
+    margin-bottom: 0;
+}
+
+#model-dialog #model-list {
+    border: none;
+    padding: 0;
+}
+
+#model-details {
+    height: auto;
+    border-top: solid $primary-darken-2;
+    color: $text;
+}
+
 #plugin-panels {
     height: auto;
     max-height: 40%;

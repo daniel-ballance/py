@@ -10,10 +10,12 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.profiles import ModelProfile, merge_profile
 
 from py_agent.config import PySettings
+from py_agent.config.providers import canonical_model_spec
 from py_agent.plugins import PluginRegistry, ProviderExtension
 from py_agent.plugins.builtin import SubscriptionPlugin
 from py_agent.plugins.contracts import IndependentSessions
 from py_agent.providers import PROVIDERS, parse_provider_model, resolve_model
+from py_agent.providers.metadata import DiscoveredModel, with_speed
 
 
 class _WindowModel(WrapperModel):
@@ -45,6 +47,7 @@ class ProviderBindings:
 
     def __init__(self, settings: PySettings, plugins: PluginRegistry) -> None:
         self.settings = settings
+        self.metadata: dict[str, DiscoveredModel] = {}
         self.registry = plugins
         self.subscriptions = frozenset(
             p.prefix for p in plugins.plugins if isinstance(p, SubscriptionPlugin)
@@ -60,9 +63,16 @@ class ProviderBindings:
                 raise ValueError(msg)
             self.custom[prefix] = replace(provider, prefix=prefix)
 
-    def resolve(self, model_ref: Model | str) -> Model | str:
+    def discovered_window(self, spec: str) -> int | None:
+        details = self.metadata.get(canonical_model_spec(spec))
+        return details.context_window if details else None
+
+    def resolve(self, model_ref: Model | str, *, fast_mode: bool | None = None) -> Model | str:
         if not isinstance(model_ref, str):
             return model_ref
+        settings = self.settings
+        if fast_mode is not None:
+            settings = with_speed(settings, model_ref, fast=fast_mode)
         parsed = parse_provider_model(model_ref)
         if parsed is None:
             return model_ref
@@ -73,6 +83,6 @@ class ProviderBindings:
         if (extension := self.custom.get(prefix)) is not None:
             model = extension.resolve(model_id, profile)
         else:
-            model = resolve_model(model_ref, py_settings=self.settings)
-        window = self.settings.context_window(model_ref)
+            model = resolve_model(model_ref, py_settings=settings)
+        window = settings.context_window(model_ref) or self.discovered_window(model_ref)
         return _WindowModel(model, window) if window is not None else model

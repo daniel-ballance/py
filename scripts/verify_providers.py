@@ -62,9 +62,9 @@ def require(condition: object, message: str) -> None:
 async def live_models(provider: str, settings: PySettings) -> list[str]:
     match provider:
         case "openai-codex":
-            return await discovery.discover_openai_codex_models()
+            return [m.id for m in await discovery.discover_openai_codex_models()]
         case "claude":
-            return await discovery.discover_claude_models(settings)
+            return [m.id for m in await discovery.discover_claude_models(settings)]
         case "google-ai":
             return await discovery.discover_google_ai_models(settings)
         case "x":

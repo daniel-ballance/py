@@ -197,7 +197,7 @@ async def test_filtered_fetch_applies_filters_after_switching_models(
             yield "done"
 
     async with LocalRuntime(settings, model=SearchOnly(stream_function=_answer)) as runtime:
-        runtime._override_models["test:other"] = Both(stream_function=fetch)
+        runtime._override_models.cache["test:other", None, None] = Both(stream_function=fetch)
         request = RunRequest(thread_id="main", prompt="go")
         _ = [e async for e in runtime.run_stream(request)]
         assert runtime.session_info("main").native_tool_names == ["web_search"]
@@ -335,7 +335,9 @@ async def test_cli_citations(settings: PySettings, cited_model: SearchOnly) -> N
 @pytest.mark.usefixtures("local_tools")
 async def test_switch_back_to_native_removes_both_local_tools(settings: PySettings) -> None:
     async with LocalRuntime(settings, model=Both(stream_function=_answer)) as runtime:
-        runtime._override_models["test:offline"] = Neither(stream_function=_answer)
+        runtime._override_models.cache["test:offline", None, None] = Neither(
+            stream_function=_answer
+        )
         for override in (None, "test:offline", None):
             req = RunRequest(thread_id="swap", prompt="hi", model_override=override)
             events = [event async for event in runtime.run_stream(req)]

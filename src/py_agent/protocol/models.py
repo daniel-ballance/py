@@ -135,6 +135,7 @@ class RunRequest(BaseModel):
     interactive: StrictBool = False
     run_id: str | None = None
     model_override: str | None = None
+    fast_mode: StrictBool | None = None
     reasoning_effort: ReasoningLevel | None = None
     state: dict[str, JsonValue] = Field(default_factory=dict)
 
@@ -228,6 +229,7 @@ class SessionInfo(BaseModel):
     skills_enabled: bool = True
     panels: dict[str, PanelSpec] = Field(default_factory=dict)
     plugin_inventory: list[PluginInfo] = Field(default_factory=list)
+    tool_model: str | None = None
     tool_notes: list[str] = Field(default_factory=list)
     background_compaction: BackgroundCompactionStats | None = None
 
@@ -242,6 +244,10 @@ class ModelCatalogEntry(BaseModel):
     source: str = "subscription"
     reasoning_levels: list[str] = Field(default_factory=list)
     context_window: int | None = None
+    max_context_window: int | None = None
+    fast_supported: bool | None = None
+    fast_mode: bool = False
+    daybreak_available: bool | None = None
 
 
 class SkillSummary(BaseModel):

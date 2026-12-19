@@ -12,6 +12,7 @@ from pydantic_ai import CancellationToken
 from py_agent.config import PySettings, load_settings
 from py_agent.config.providers import provider_label
 from py_agent.core.agent import (
+    ALL_REASONING_LABELS,
     apply_agent_spec_to_settings,
     resolve_agent_spec,
     supported_reasoning_levels,
@@ -33,7 +34,26 @@ from py_agent.protocol import (
     SessionInfo,
     SessionSummary,
 )
-from py_agent.providers import discover_model_catalog_async
+from py_agent.providers import CatalogModel, discover_model_catalog_async
+
+
+def _catalog_entry(item: CatalogModel) -> ModelCatalogEntry:
+    details = item.metadata
+    reported = details.efforts if details else ()
+    levels = [level for level in ALL_REASONING_LABELS if level in reported]
+    return ModelCatalogEntry(
+        spec=item.spec,
+        provider=provider_label(item.provider),
+        model_id=item.model_id,
+        available=item.available,
+        source=item.source,
+        reasoning_levels=levels or list(supported_reasoning_levels(item.spec)),
+        context_window=item.context_window,
+        max_context_window=details.max_context_window if details else None,
+        fast_supported=details.fast_supported if details else None,
+        fast_mode=item.fast_mode,
+        daybreak_available=details.daybreak_available if details else None,
+    )
 
 
 class LocalRuntimeCatalog:
@@ -107,19 +127,8 @@ class LocalRuntimeCatalog:
         catalog = await discover_model_catalog_async(
             settings, force_refresh=force, subscriptions=providers.subscriptions
         )
-        entries = [
-            ModelCatalogEntry(
-                spec=item.spec,
-                provider=provider_label(item.provider),
-                model_id=item.model_id,
-                available=item.available,
-                source=item.source,
-                reasoning_levels=list(supported_reasoning_levels(item.spec)),
-                context_window=item.context_window,
-            )
-            for item in catalog
-        ]
-        by_spec = {entry.spec: entry for entry in entries}
+        providers.metadata = {item.spec: item.metadata for item in catalog if item.metadata}
+        by_spec = {item.spec: _catalog_entry(item) for item in catalog}
         for extension in providers.custom.values():
             if extension.models is not None:
                 for entry in await extension.models(force):

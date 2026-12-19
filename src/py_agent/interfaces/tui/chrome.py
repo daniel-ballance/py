@@ -238,6 +238,8 @@ def build_footer_content(data: FooterRenderData, *, width: int) -> Content:
             _format_context_usage(data.context_fraction, data.context_window_tokens)
         )
 
+    elif data.context_window_tokens is not None:
+        bot_left_parts.append(Content(f"ctx {format_token_count(data.context_window_tokens)}"))
     bot_left = _join_spans(bot_left_parts, Content(" ", []))
     bot_right = _format_model_right(data.model, data.reasoning, include_provider=True)
     if width > 0 and len(bot_left) + MIN_FOOTER_GAP + len(bot_right) > width:
@@ -334,3 +336,14 @@ class WelcomeBanner(Static):
         self.update(
             build_welcome_content(workspace=workspace, skills=skills, plugins=plugins, files=files)
         )
+
+
+def format_context_line(used: int | None, window: int | None) -> str:
+    if used is not None and window is not None and window > 0:
+        pct = (used / window) * 100.0
+        return f"{format_token_count(used)} / {format_token_count(window)} ({pct:.1f}%)"
+    if window is not None and window > 0:
+        return f"window {format_token_count(window)}"
+    if used is not None:
+        return format_token_count(used)
+    return "n/a"

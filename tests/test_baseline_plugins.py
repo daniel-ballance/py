@@ -133,7 +133,7 @@ async def test_custom_provider_initial_override_catalog_and_status(
         request = RunRequest(thread_id="one", prompt="hi", model_override="custom@work:b")
         events = [ev async for ev in runtime.run_stream(request)]
         assert events[-1].type == EventType.RUN_FINISHED
-        override = runtime._resolve_override_model("custom@work:b")
+        override = runtime._override_models.resolve("custom@work:b", fast_mode=None)
         assert isinstance(override, Model)
         assert override.context_window == 90000
     assert plugin.calls == [("a", None), ("b", "work")]

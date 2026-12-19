@@ -427,7 +427,7 @@ async def test_switching_models_invalidates_ready_candidate(
 ) -> None:
     original = _Native()
     override = _Native()
-    monkeypatch.setattr("py_agent.core.session.runtime.infer_model", lambda _ref: override)
+    monkeypatch.setattr("py_agent.core.session.turn_models.infer_model", lambda _ref: override)
     async with LocalRuntime(settings, model=original) as runtime:
         estimate.idle = 800
         await _turn(runtime, "seed")

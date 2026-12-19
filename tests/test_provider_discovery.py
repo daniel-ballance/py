@@ -22,11 +22,10 @@ from py_agent.providers.catalog import discover_model_catalog, discover_model_ca
 from py_agent.providers.discovery import (
     discover_subscription_models_async,
     load_cached_provider_models,
-    parse_claude_models_payload,
-    parse_codex_models_payload,
     parse_x_models_payload,
     save_cached_provider_models,
 )
+from py_agent.providers.metadata import parse_claude_models_payload, parse_codex_models_payload
 
 
 def test_parse_codex_models_payload_filters_visibility_and_deduplicates() -> None:
@@ -41,7 +40,7 @@ def test_parse_codex_models_payload_filters_visibility_and_deduplicates() -> Non
             ]
         }
     )
-    assert parse_codex_models_payload(payload) == ["gpt-6.3-astra", "gpt-6.2-sol"]
+    assert [m.id for m in parse_codex_models_payload(payload)] == ["gpt-6.3-astra", "gpt-6.2-sol"]
     assert parse_codex_models_payload("not valid json") == []
 
 
@@ -74,7 +73,7 @@ def test_parse_claude_models_payload_extracts_canonical_claude_ids() -> None:
             123,
         ]
     }
-    assert parse_claude_models_payload(server_info) == [
+    assert [m.id for m in parse_claude_models_payload(server_info)] == [
         "claude-fable-5-2",
         "claude-fable-5-1",
         "claude-fable-5",

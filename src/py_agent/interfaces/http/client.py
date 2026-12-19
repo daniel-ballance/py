@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from types import TracebackType
-from typing import Self
+from typing import Self, Unpack
 from uuid import uuid4
 
 import httpx2
@@ -33,11 +33,28 @@ from py_agent.protocol import (
     SessionSummary,
     SkillSummary,
 )
+from py_agent.protocol.runtime import CompactionOptions
 
 EVENT_ADAPTER: TypeAdapter[Event] = TypeAdapter(Event)
 SESSION_LIST_ADAPTER: TypeAdapter[list[SessionSummary]] = TypeAdapter(list[SessionSummary])
 SKILL_LIST_ADAPTER: TypeAdapter[list[SkillSummary]] = TypeAdapter(list[SkillSummary])
 DEFAULT_HTTP_TIMEOUT_SECONDS = 120.0
+
+
+def _forwarded_props(request: RunRequest) -> dict[str, str | bool | list[str]]:
+    forwarded: dict[str, str | bool | list[str]] = {
+        "interactive": request.interactive,
+        "fileReferences": list(request.file_references),
+    }
+    if request.model_override is not None:
+        forwarded["modelOverride"] = request.model_override
+    if request.fast_mode is not None:
+        forwarded["fastMode"] = request.fast_mode
+    if request.reasoning_effort is not None:
+        forwarded["reasoningEffort"] = (
+            "off" if request.reasoning_effort is False else request.reasoning_effort
+        )
+    return forwarded
 
 
 class RemoteHttpRuntime:
@@ -125,16 +142,6 @@ class RemoteHttpRuntime:
         """POST an AG-UI 1.0 RunAgentInput and stream parsed BaseEvent instances over SSE."""
         client = self._require_client()
         run_id = request.run_id if request.run_id is not None else f"run-{uuid4().hex[:12]}"
-        forwarded: dict[str, str | bool | list[str]] = {
-            "interactive": request.interactive,
-            "fileReferences": list(request.file_references),
-        }
-        if request.model_override is not None:
-            forwarded["modelOverride"] = request.model_override
-        if request.reasoning_effort is not None:
-            forwarded["reasoningEffort"] = (
-                "off" if request.reasoning_effort is False else request.reasoning_effort
-            )
         payload = RunAgentInput(
             thread_id=request.thread_id,
             run_id=run_id,
@@ -142,7 +149,7 @@ class RemoteHttpRuntime:
             messages=[UserMessage(id=f"user-{uuid4().hex[:12]}", content=request.prompt)],
             tools=[],
             context=[],
-            forwarded_props=forwarded,
+            forwarded_props=_forwarded_props(request),
         ).model_dump(by_alias=True, mode="json")
 
         cancel_event = asyncio.Event()
@@ -220,22 +227,13 @@ class RemoteHttpRuntime:
         return MessagesSnapshotEvent.model_validate(resp.json())
 
     async def compact_session(
-        self,
-        thread_id: str,
-        *,
-        keep_recent_messages: int | None = None,
-        focus: str | None = None,
-        model_override: str | None = None,
+        self, thread_id: str, **options: Unpack[CompactionOptions]
     ) -> CompactionSummary:
         """Request explicit history compaction on the remote server."""
         client = self._require_client()
         resp = await client.post(
             f"/sessions/{quote_segment(thread_id)}/compact",
-            json={
-                "keep_recent_messages": keep_recent_messages,
-                "focus": focus,
-                "model_override": model_override,
-            },
+            json=options,
         )
         if resp.status_code == HTTP_CONFLICT:
             raise ConcurrentRunError(error_detail(resp, "Session busy."))

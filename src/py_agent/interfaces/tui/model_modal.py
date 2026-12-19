@@ -2,7 +2,6 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from fnmatch import fnmatchcase
 from typing import ClassVar
 
 from textual import events, on
@@ -16,9 +15,17 @@ from textual.widgets.option_list import Option
 
 from py_agent.config.providers import canonical_model_spec
 from py_agent.interfaces.tui.chrome import format_token_count
+from py_agent.interfaces.tui.model_choices import (
+    cycle_scoped_model,
+    fuzzy_match_score,
+    model_details,
+    resolve_model_query,
+    resolve_scoped,
+)
 from py_agent.protocol import ModelCatalogEntry
 
-_SEPS = frozenset("/:-_. ")
+__all__ = ["cycle_scoped_model", "fuzzy_match_score", "resolve_model_query"]
+
 type _Catalog = Sequence[ModelCatalogEntry]
 type _StrSeq = Sequence[str]
 
@@ -28,6 +35,7 @@ class ModelSelectionResult:
     spec: str
     save_default: bool = False
     reasoning_levels: tuple[str, ...] = ()
+    fast_mode: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,72 +44,6 @@ class ThinkingSelectionResult:
 
     level: str
     save_default: bool = False
-
-
-def fuzzy_match_score(query: str, text: str) -> int:
-    """Score a fuzzy match of query against text (0 for no match, higher for stronger match)."""
-    q, t = query.strip().lower(), text.strip().lower()
-    if not q or not t:
-        return 1 if not q and t else 0
-    if q == t:
-        return 1000
-    if t.startswith(q):
-        return max(500, 800 - (len(t) - len(q)))
-    if (idx := t.find(q)) >= 0:
-        return max(200, 400 - idx)
-    pos = streak = bonus = 0
-    for ch in q:
-        if (found := t.find(ch, pos)) < 0:
-            return 0
-        streak = streak + 1 if found == pos else 0
-        hit = not found or t[found - 1] in _SEPS
-        bonus += 10 + streak * 2 if found == pos else (8 if hit else 0)
-        pos = found + 1
-    return min(199, max(1, 40 + bonus - (len(t) - len(q))))
-
-
-def resolve_model_query(
-    query: str, models: _Catalog
-) -> tuple[ModelCatalogEntry | None, list[ModelCatalogEntry]]:
-    """Resolve a model query to an exact/unique match and ranked candidate list."""
-    if not (low := canonical_model_spec(query.strip().lower())):
-        return None, list(models)
-    if exact := next((m for m in models if m.spec.lower() == low), None):
-        return exact, [exact]
-    if hits := [m for m in models if m.model_id.lower() == low]:
-        return (hits[0] if len(hits) == 1 else None), hits
-    toks = low.split()
-    scored = []
-    for i, m in enumerate(models):
-        pts = [max(fuzzy_match_score(t, f) for f in (m.spec, m.model_id, m.provider)) for t in toks]
-        if all(pts):
-            scored.append((-sum(pts), i, m))
-    ranked = [m for _s, _i, m in sorted(scored)]
-    return (ranked[0] if len(ranked) == 1 else None), ranked
-
-
-def _resolve_scoped(models: _Catalog, patterns: _StrSeq) -> list[ModelCatalogEntry]:
-    if not patterns:
-        return list(models)
-    ordered, seen = [], set[str]()
-    for pat in map(canonical_model_spec, map(str.strip, patterns)):
-        for m in models:
-            if m.spec not in seen and (m.spec == pat or fnmatchcase(m.spec, pat)):
-                seen.add(m.spec)
-                ordered.append(m)
-    return ordered
-
-
-def cycle_scoped_model(
-    current: str, models: _Catalog, scoped_patterns: _StrSeq, *, delta: int = 1
-) -> ModelCatalogEntry | None:
-    """Return the next or previous model in the resolved scoped cycle, wrapping around."""
-    if not (ordered := _resolve_scoped(models, scoped_patterns)):
-        return None
-    low = canonical_model_spec(current.lower())
-    idx = next((i for i, m in enumerate(ordered) if m.spec.lower() == low), None)
-    pos = (idx + delta) % len(ordered) if idx is not None else (0 if delta >= 0 else -1)
-    return ordered[pos]
 
 
 class _ScopeSearchInput(Input):
@@ -138,6 +80,8 @@ class _PickerBase[T](ModalScreen[T | None]):
                     value=self._initial_query, placeholder=self._placeholder, id=f"{p}-search"
                 )
             yield OptionList(id=f"{p}-list")
+            if p == "model":
+                yield Static("", id="model-details", markup=False)
             yield Static(self._hint, classes="modal-hint", markup=False)
 
     def on_mount(self) -> None:
@@ -189,8 +133,9 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
 
     _prefix: ClassVar[str] = "model"
     _placeholder: ClassVar[str] = "Search models (e.g. opus, grok, gemini, astra)..."
-    _hint: ClassVar[str] = "Enter select · Ctrl+S save default · Tab scoped/all · Esc close"
+    _hint: ClassVar[str] = "Enter select · Ctrl+S save model · Tab scope · Esc close"
     BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("ctrl+f", "toggle_fast", "Toggle Fast", priority=True),
         Binding("ctrl+s", "activate('save')", "Save default", priority=True),
         Binding("tab", "toggle_scope", "Scoped/All", priority=True),
     ]
@@ -202,12 +147,14 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
         *,
         scoped_models: _StrSeq = (),
         initial_query: str = "",
+        fast_mode: bool | None = None,
     ) -> None:
         super().__init__()
         self._models = list(models)
         self._current = canonical_model_spec(current_model)
+        self._speed: dict[str, bool | None] = {self._current: fast_mode}
         self._scoped = tuple(scoped_models)
-        scoped = _resolve_scoped(self._models, self._scoped) if self._scoped else []
+        scoped = resolve_scoped(self._models, self._scoped) if self._scoped else []
         self._scoped_specs = {m.spec for m in scoped}
         self._scoped_only, self._initial_query = False, initial_query
         self._title_text = "Select Model (All)" if self._scoped else "Select Model"
@@ -215,7 +162,7 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
 
     def _refresh(self, query: str, *, initial: bool = False) -> None:
         scoped = self._scoped_only and bool(self._scoped)
-        pool = _resolve_scoped(self._models, self._scoped) if scoped else self._models
+        pool = resolve_scoped(self._models, self._scoped) if scoped else self._models
         self._visible = resolve_model_query(query, pool)[1]
         rows: list[tuple[str, str]] = []
         specs = self._scoped_specs
@@ -225,14 +172,48 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
             tail = f" {format_token_count(cw)}" if cw is not None and cw > 0 else ""
             if m.reasoning_levels:
                 tail += " think"
+            if self._fast(m):
+                tail += " · Fast*"
             rows.append((m.spec, f"{mark} {m.model_id} [{m.provider}]{tail}"))
         self._populate(rows, self._current if initial else None)
+        self._show_details()
+
+    def _highlighted(self) -> ModelCatalogEntry | None:
+        index = self.query_one("#model-list", OptionList).highlighted
+        return (
+            self._visible[index] if index is not None and 0 <= index < len(self._visible) else None
+        )
+
+    def _fast(self, entry: ModelCatalogEntry) -> bool:
+        choice = self._speed.get(entry.spec)
+        return choice if choice is not None else entry.fast_mode
+
+    @on(OptionList.OptionHighlighted)
+    def _show_details(self) -> None:
+        entry = self._highlighted()
+        detail = model_details(entry, fast=self._fast(entry), picker=True) if entry else ""
+        self.query_one("#model-details", Static).update(detail)
+
+    def action_toggle_fast(self) -> None:
+        if (entry := self._highlighted()) is None:
+            return
+        fast = self._fast(entry)
+        if not fast and entry.fast_supported is not True and not entry.fast_mode:
+            return
+        self._speed[entry.spec] = None if (not fast) == entry.fast_mode else not fast
+        options = self.query_one("#model-list", OptionList)
+        index = options.highlighted
+        self._refresh(self.query_one("#model-search", Input).value)
+        options.highlighted = index
+        self._show_details()
 
     def action_activate(self, mode: str = "once") -> None:
-        idx = self.query_one("#model-list", OptionList).highlighted
-        if idx is not None and 0 <= idx < len(self._visible):
-            m = self._visible[idx]
-            self.dismiss(ModelSelectionResult(m.spec, mode == "save", tuple(m.reasoning_levels)))
+        if (m := self._highlighted()) is not None:
+            self.dismiss(
+                ModelSelectionResult(
+                    m.spec, mode == "save", tuple(m.reasoning_levels), self._speed.get(m.spec)
+                )
+            )
 
     def action_toggle_scope(self) -> None:
         if not self._scoped:
@@ -266,7 +247,7 @@ class ScopedModelsModal(_PickerBase[list[str]]):
     def __init__(self, models: _Catalog, scoped_models: _StrSeq) -> None:
         super().__init__()
         self._models = list(models)
-        init = _resolve_scoped(self._models, scoped_models) if scoped_models else []
+        init = resolve_scoped(self._models, scoped_models) if scoped_models else []
         self._enabled, self._title_text, self._visible = [m.spec for m in init], "Scoped Models", []
 
     def _refresh(self, query: str, *, initial: bool = False, preserve: str | None = None) -> None:

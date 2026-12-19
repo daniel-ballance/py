@@ -11,6 +11,7 @@ from py_agent.providers.discovery import (
     discover_subscription_models_async,
     load_cached_provider_models,
 )
+from py_agent.providers.metadata import DiscoveredModel, ModelListing, configured_fast, model_id
 from py_agent.providers.registry import check_provider_status, parse_provider_model
 
 CLAUDE_DEFAULT_MODELS: tuple[str, ...] = (
@@ -87,6 +88,8 @@ class CatalogModel:
     available: bool = True
     source: str = "subscription"
     context_window: int | None = None
+    metadata: DiscoveredModel | None = None
+    fast_mode: bool = False
 
 
 def _context_window_for(provider: str, model_id: str) -> int | None:
@@ -96,18 +99,22 @@ def _context_window_for(provider: str, model_id: str) -> int | None:
 
 def _make_entry(
     provider: str,
-    model_id: str,
+    item: ModelListing,
     *,
     available: bool,
     source: str,
 ) -> CatalogModel:
+    name = model_id(item)
+    details = item if isinstance(item, DiscoveredModel) else None
     return CatalogModel(
-        spec=f"{provider}:{model_id}",
+        spec=f"{provider}:{name}",
         provider=provider,
-        model_id=model_id,
+        model_id=name,
+        metadata=details,
         available=available,
         source=source,
-        context_window=_context_window_for(provider, model_id),
+        context_window=(details.context_window if details else None)
+        or _context_window_for(provider, name),
     )
 
 
@@ -149,7 +156,7 @@ def _subscriptions(enabled: frozenset[str] | None) -> dict[str, tuple[str, ...]]
 def _build_catalog_entries(
     cfg: PySettings,
     *,
-    subscription_overrides: dict[str, tuple[str, ...]],
+    subscription_overrides: dict[str, tuple[ModelListing, ...]],
     include_unavailable: bool,
     subscriptions: frozenset[str] | None = None,
 ) -> list[CatalogModel]:
@@ -164,7 +171,7 @@ def _build_catalog_entries(
             continue
         slugs = subscription_overrides.get(prefix) or defaults
         for slug in slugs:
-            spec = f"{prefix}:{slug}"
+            spec = f"{prefix}:{model_id(slug)}"
             if spec not in seen:
                 seen.add(spec)
                 entries.append(_make_entry(prefix, slug, available=ready, source="subscription"))
@@ -184,9 +191,11 @@ def _build_catalog_entries(
     for pattern in cfg.scoped_models:
         _append_extra_spec(entries, seen, pattern)
     return [
-        replace(entry, context_window=window)
-        if (window := cfg.context_window(entry.spec)) is not None
-        else entry
+        replace(
+            entry,
+            context_window=cfg.context_window(entry.spec) or entry.context_window,
+            fast_mode=configured_fast(cfg.model_overrides.get(entry.spec)),
+        )
         for entry in entries
     ]
 

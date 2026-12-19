@@ -1,9 +1,9 @@
 """TUI transcript scrolling, turn execution, mount hydration, and mouse-copy lifecycle."""
 
 import asyncio
-from collections import deque
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from functools import partial
 
 from textual.app import App
 from textual.containers import VerticalScroll
@@ -12,28 +12,35 @@ from textual.message import Message
 from textual.widget import Widget
 
 from py_agent.config import PySettings, is_ssh_session
-from py_agent.interfaces.tui.chrome import reasoning_label_to_level
 from py_agent.interfaces.tui.composer import Composer, write_system_clipboard
-from py_agent.interfaces.tui.file_index import FilePrompt, TurnPrompt, runtime_paths
+from py_agent.interfaces.tui.file_index import TurnPrompt, runtime_paths
 from py_agent.interfaces.tui.indicators import PendingQueueStrip, WorkingIndicator
 from py_agent.interfaces.tui.panels import DiffNotice
-from py_agent.interfaces.tui.session_ops import CompletionCatalog, refresh_slash_completions
+from py_agent.interfaces.tui.selection import (
+    TuiSessionState,
+    build_run_request,
+    create_session_state,
+)
+from py_agent.interfaces.tui.session_ops import (
+    CompletionCatalog,
+    refresh_effort_completions,
+    refresh_slash_completions,
+)
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, build_slash_command_specs
 from py_agent.interfaces.tui.sources import SourceList
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.tool_card import ToolCallCard
 from py_agent.interfaces.tui.widgets import StatusBar, WelcomeBanner
-from py_agent.plugins import PromptHook, TuiExtension
+from py_agent.plugins import TuiExtension
 from py_agent.protocol import (
     AgentRuntime,
-    ModelCatalogEntry,
     ReloadRequest,
-    RunRequest,
     TurnPhase,
-    TurnState,
     finish_turn,
     switch_session,
 )
+
+__all__ = ["TuiSessionState", "build_run_request", "create_session_state"]
 
 
 class TranscriptScroll(VerticalScroll):
@@ -93,59 +100,6 @@ class TranscriptScroll(VerticalScroll):
 
 
 @dataclass(slots=True)
-class TuiSessionState:
-    """Mutable interactive session state shared between PyApp and command actions."""
-
-    turn_state: TurnState
-    model: str
-    base_model: str
-    reasoning_label: str
-    base_reasoning_label: str
-    reasoning_levels: tuple[str, ...] = ("off", "low", "medium", "high")
-    scoped_models: tuple[str, ...] = ()
-    tools_expanded: bool = False
-    thinking_collapsed: bool = False
-    session_label: str | None = None
-    models_cache: list[ModelCatalogEntry] = field(default_factory=list)
-    workspace_files: list[str] = field(default_factory=list)
-    queued_prompts: deque[tuple[TurnPrompt, str]] = field(default_factory=deque)
-    prompt_hooks: tuple[PromptHook, ...] = ()
-
-
-def create_session_state(settings: PySettings, thread_id: str | None) -> TuiSessionState:
-    """Initialize interactive TUI session state from settings and an optional thread ID."""
-    reasoning = "off" if settings.reasoning_effort is False else str(settings.reasoning_effort)
-    return TuiSessionState(
-        turn_state=TurnState(session_id=thread_id if thread_id is not None else ""),
-        model=settings.model,
-        base_model=settings.model,
-        reasoning_label=reasoning,
-        base_reasoning_label=reasoning,
-        scoped_models=tuple(settings.scoped_models),
-        thinking_collapsed=settings.hide_thinking,
-    )
-
-
-def build_run_request(state: TuiSessionState, prompt: TurnPrompt) -> RunRequest:
-    """Build a RunRequest applying plugin prompt hooks plus model/reasoning overrides."""
-    final_prompt = str(prompt)
-    for hook in state.prompt_hooks:
-        final_prompt = hook(final_prompt)
-    reasoning_override = (
-        reasoning_label_to_level(state.reasoning_label)
-        if state.reasoning_label != state.base_reasoning_label
-        else None
-    )
-    return RunRequest(
-        thread_id=state.turn_state.session_id,
-        prompt=final_prompt,
-        file_references=prompt.references if isinstance(prompt, FilePrompt) else (),
-        model_override=state.model if state.model != state.base_model else None,
-        reasoning_effort=reasoning_override,
-    )
-
-
-@dataclass(slots=True)
 class TurnRunner:
     """Host dependencies required to execute one streaming AG-UI turn."""
 
@@ -165,13 +119,23 @@ async def execute_turn(runner: TurnRunner, transcript: VerticalScroll, prompt: T
     runner.stream.reset()
     runner.indicator.start("Working")
     request = build_run_request(runner.state, prompt)
+    submitted = runner.state.model
+
+    def refresh_usage() -> None:
+        state, stream = runner.state, runner.stream
+        if state.model != submitted:
+            stream.context_percent = stream.context_fraction = None
+            selected = state.selected
+            stream.context_window_tokens = selected.context_window if selected else None
+        runner.refresh_status()
+
     was_cancelled, failed = False, False
     try:
         await runner.stream.consume_turn(
             runner.runtime,
             request,
             transcript,
-            on_context_change=runner.refresh_status,
+            on_context_change=refresh_usage,
             on_phase_change=runner.indicator.set_phase,
         )
     except asyncio.CancelledError:
@@ -226,6 +190,8 @@ async def hydrate_mounted_session(ctx: MountContext) -> None:
     st.session_label = info.session_label
     st.scoped_models = tuple(ctx.settings.scoped_models)
     st.models_cache = await ctx.runtime.catalog.list_models()
+    st.on_levels_changed = partial(refresh_effort_completions, ctx.slash_menu)
+    st.select(st.model, ctx.stream)
     st.workspace_files = await runtime_paths(ctx.runtime.catalog)
     skills = await ctx.runtime.list_skill_summaries()
     sessions = await ctx.runtime.list_sessions()
@@ -236,7 +202,6 @@ async def hydrate_mounted_session(ctx: MountContext) -> None:
         ctx.slash_menu,
         CompletionCatalog(
             models=st.models_cache,
-            reasoning_levels=st.reasoning_levels,
             available_themes=ctx.available_themes,
             sessions=sessions,
             workspace_files=st.workspace_files,
@@ -343,7 +308,7 @@ def refresh_tui_chrome(
             turn_state=state.turn_state,
             info=info,
             model=state.model,
-            reasoning=state.reasoning_label,
+            reasoning=state.reasoning_label + (" · Fast*" if state.fast_requested else ""),
             queued_count=len(state.queued_prompts),
         )
     )

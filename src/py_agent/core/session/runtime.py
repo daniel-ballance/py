@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from ag_ui.core import BaseEvent, EventType, MessagesSnapshotEvent
 from pydantic_ai import Agent, CancellationToken, ModelMessage, ModelSettings
-from pydantic_ai.models import Model, infer_model
+from pydantic_ai.models import Model
 from pydantic_ai_harness.step_persistence import StepStore
 
 from py_agent.config import PySettings
@@ -41,6 +41,7 @@ from py_agent.core.session.store import (
     rename_thread,
     summarize_sessions,
 )
+from py_agent.core.session.turn_models import TurnModels
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.builtin import resolve_registry
 from py_agent.plugins.builtin.skills import SkillIndex
@@ -81,7 +82,7 @@ class LocalRuntime:
         self._compacting: set[str] = set()
         self._skills = SkillIndex(settings, self._plugins)
         self._active_tokens: dict[str, CancellationToken] = {}
-        self._override_models: dict[str, Model] = {}
+        self._override_models = TurnModels(self._bindings, explicit=model is not None)
         self._thread_labels: dict[str, str] = {}
         self._catalog = LocalRuntimeCatalog(
             is_busy=lambda thread: thread in self._active_tokens or thread in self._compacting,
@@ -123,9 +124,9 @@ class LocalRuntime:
     ) -> None:
         """Exit the underlying Pydantic AI agent and close cached override models."""
         await self._bindings.close()
-        for override_model in self._override_models.values():
+        for override_model in self._override_models.cache.values():
             await override_model.__aexit__(exc_type, exc_val, exc_tb)
-        self._override_models.clear()
+        self._override_models.cache.clear()
         self._entered = False
         await self._agent.__aexit__(exc_type, exc_val, exc_tb)
 
@@ -146,6 +147,7 @@ class LocalRuntime:
             session_db=self._session_db,
             skills_count=len(self._skills.names),
             skills_enabled=self._skills.enabled,
+            tool_model=self._override_models.observed.get(thread_id),
             tool_names=tools.declared,
             nested_tool_names=tools.nested,
             deferred_capabilities=tools.deferred,
@@ -183,6 +185,7 @@ class LocalRuntime:
                     p.events for p in panel_specs(self._plugins).values() if p.events
                 ),
             )
+            model = self._override_models.for_turn(request)
             eff = request.reasoning_effort
             model_settings = (
                 None
@@ -192,7 +195,7 @@ class LocalRuntime:
             raw_stream = adapter.run_stream(
                 conversation_id=request.thread_id,
                 message_history=history,
-                model=self._resolve_override_model(request.model_override),
+                model=model,
                 model_settings=model_settings,
                 cancellation_token=token,
                 capabilities=turn.capabilities(self._plugins, self._settings) if turn else None,
@@ -212,19 +215,6 @@ class LocalRuntime:
             self._reload_queue.discard(request.thread_id)
             if self._active_tokens.get(request.thread_id) is token:
                 self._active_tokens.pop(request.thread_id, None)
-
-    def _resolve_override_model(self, model_override: str | None) -> Model | str | None:
-        if model_override is None:
-            return None
-        cached = self._override_models.get(model_override)
-        if cached is not None:
-            return cached
-        resolved = self._bindings.providers.resolve(model_override)
-        if self._bindings.background is not None and isinstance(resolved, str):
-            resolved = infer_model(resolved)
-        if isinstance(resolved, Model):
-            self._override_models[model_override] = resolved
-        return resolved
 
     def cancel(self, thread_id: str) -> bool:
         """Cancel the active run on the thread if one is running."""
@@ -254,6 +244,7 @@ class LocalRuntime:
         keep_recent_messages: int | None = None,
         focus: str | None = None,
         model_override: str | None = None,
+        fast_mode: bool | None = None,
     ) -> CompactionSummary:
         """Exclusive with turns and reloads, including over HTTP."""
         if thread_id in self._active_tokens or thread_id in self._compacting:
@@ -264,7 +255,9 @@ class LocalRuntime:
         try:
             override = model_override if model_override != self._settings.model else None
             model = (
-                self._resolve_override_model(override) or self._agent.model or self._settings.model
+                self._override_models.resolve(override, fast_mode=fast_mode)
+                or self._agent.model
+                or self._settings.model
             )
             return await compact_thread_history(
                 self._step_store,
@@ -313,6 +306,7 @@ class LocalRuntime:
     async def _delete_session_impl(self, thread_id: str) -> bool:
         self._bindings.discard_compaction(thread_id)
         self._thread_labels.pop(thread_id, None)
+        self._override_models.observed.pop(thread_id, None)
         self._bindings.tools.by_thread.pop(thread_id, None)
         deleted = await delete_thread(self._step_store, thread_id)
         if deleted:
@@ -334,9 +328,9 @@ class LocalRuntime:
         self._plugins.adopt(new_plugins, new_settings)
         self._settings, self._bindings, self._agent = new_settings, bindings, new_agent
         self._skills = SkillIndex(new_settings, new_plugins)
-        for override_model in self._override_models.values():
+        for override_model in self._override_models.cache.values():
             await override_model.__aexit__(None, None, None)
-        self._override_models.clear()
+        self._override_models = TurnModels(bindings, explicit=self._explicit_model is not None)
         if self._entered:
             await old_agent.__aexit__(None, None, None)
         info, models = self.session_info(""), await self._catalog.list_models()

@@ -87,7 +87,18 @@ fast_mode = false
 
 Speed settings are optional and independent of reasoning effort. [ChatGPT Fast](https://developers.openai.com/codex/speed) requests the Codex priority tier. [Claude Fast Mode](https://code.claude.com/docs/en/fast-mode) uses the Agent SDK's per-session settings. Availability and additional usage depend on the provider, account and model. Py leaves both unset by default. Unknown settings and options belonging to another provider fail validation.
 
-Two features need separate provider support. [Daybreak](https://help.openai.com/en/articles/20001607-using-daybreak-in-codex-cli) depends on the access programs a model offers the signed-in account. Py does not currently select a program. [Ultracode](https://code.claude.com/docs/en/workflows) runs Claude Code workflows with their own subagents. Py currently exposes Claude's native web tools when requested and keeps the Workflow tool disabled.
+### Selecting a model and speed
+
+Open `/model` and highlight a model to see its supported effort levels, context budget and provider options. On models advertising Fast, press `Ctrl+F` to switch between standard and Fast, then `Enter` to apply. `Esc` discards the change. `Ctrl+S` saves the model ID only. The speed choice applies to the selected model for turns and manual compaction, including over `--connect`. Changing models or starting a new session restores the configured speed for that selection. Use the TOML settings above to make a speed preference permanent.
+
+The footer marks a premium request with `Fast*`. The provider ultimately decides whether to serve it at that speed. Use `/session` to check the selection. Switching models immediately updates the context budget and clears the old usage estimate. Native tools and Code Mode routing reflect actual requests and appear after the selected model runs.
+
+ChatGPT discovery distinguishes a model's default window from its maximum. Py uses the default unless you configure a budget. The picker offers reasoning levels Py can send. Catalog snapshots can be up to an hour old. Use `/reload` after changing accounts to refresh the server's catalog.
+
+### Native capabilities under review
+
+- **Daybreak.** Py shows whether the signed-in ChatGPT model catalog advertised Daybreak. This is informational. Py sends no access program and caches only the availability flag. The documented [Codex app-server selection](https://help.openai.com/en/articles/20001607-using-daybreak-in-codex-cli) belongs to a different transport from Py's Pydantic AI subscription adapter. [API access](https://developers.openai.com/api/docs/guides/daybreak) requires separate approval.
+- **Claude Ultracode.** [Ultracode](https://code.claude.com/docs/en/workflows) can launch native workflows independently of reasoning effort. Py keeps `Workflow` disabled. The current Claude Agent SDK session bypasses permission prompts for its narrow tool list. Adding `Workflow` there would allow launches without Py approval. Support requires a per-launch permission decision, tracking native tasks and their usage separately from Harness children, and stopping those tasks on cancellation. The [Python SDK](https://platform.claude.com/docs/en/agent-sdk/python) exposes task IDs and `stop_task`. Terminal updates and notifications both need to be handled before teardown.
 
 ## Project trust
 

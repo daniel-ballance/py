@@ -233,6 +233,7 @@ class PyApp(App[str | None]):
         self._bang.clear_context()
         self._queued_prompts.clear()
         self._stream.reset_session()
+        self._state.select(self._state.model, self._stream)
         self._extensions.panels.reset()
         self.call_later(self._extensions.panels.refresh_views)
 
@@ -310,7 +311,7 @@ class PyApp(App[str | None]):
         action = await self._commands.dispatch(
             raw_input,
             runtime=self._runtime,
-            current_model=self._state.model,
+            current_model=self._state.choice,
             current_thread_id=self._state.turn_state.session_id,
             is_active=self._state.turn_state.is_active,
         )
