@@ -1,0 +1,220 @@
+"""CLI, headless print/JSON, connected TCP, and Tachyon profiling live flows."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+from verification.live.env import ROOT, BuiltWheelEnv, clean_env, loopback_server, sha256_file
+
+MAX_COLD_START_MS = 1000.0
+MIN_FLAMEGRAPH_BYTES = 100
+
+
+def run_cli_smoke(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:
+    clean = clean_env()
+    t0 = time.perf_counter()
+    ver = subprocess.run(
+        [str(env.py_bin), "--version"],
+        cwd=env.tmp_dir,
+        env=clean,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    startup_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    if "py 0.1.0" not in ver.stdout:
+        msg = f"Unexpected --version stdout: {ver.stdout!r}"
+        raise AssertionError(msg)
+    if startup_ms > MAX_COLD_START_MS:
+        msg = f"Built-wheel cold start {startup_ms}ms exceeded {MAX_COLD_START_MS}ms"
+        raise AssertionError(msg)
+
+    clean_ws = env.tmp_dir / "clean-readonly-ws"
+    clean_ws.mkdir(parents=True, exist_ok=True)
+    for flag in ("--plugins", "--skills", "--sessions"):
+        subprocess.run(
+            [str(env.py_bin), flag, "-w", str(clean_ws)],
+            cwd=env.tmp_dir,
+            env=clean,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    if (clean_ws / ".py").exists():
+        msg = f"Read-only CLI commands created unexpected .py/ directory in {clean_ws}"
+        raise AssertionError(msg)
+
+    conflict = subprocess.run(
+        [str(env.py_bin), "--serve", "--connect", "http://127.0.0.1:9"],
+        cwd=env.tmp_dir,
+        env=clean,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if conflict.returncode == 0 or "Traceback" in conflict.stderr:
+        msg = f"Expected clean validation error for --serve --connect: {conflict.stderr!r}"
+        raise AssertionError(msg)
+
+    skills = subprocess.run(
+        [str(env.py_bin), "--skills", "-w", str(ROOT)],
+        cwd=env.tmp_dir,
+        env=clean,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    bad = subprocess.run(
+        [str(env.py_bin), "--unknown-flag-xyz"],
+        cwd=env.tmp_dir,
+        env=clean,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if bad.returncode == 0:
+        msg = "Expected non-zero exit code for invalid CLI flag"
+        raise AssertionError(msg)
+
+    return {
+        "passed": True,
+        "version_output": ver.stdout.strip(),
+        "cold_start_ms": startup_ms,
+        "readonly_zero_side_effects": True,
+        "skills_found": [line for line in skills.stdout.splitlines() if len(line.strip()) > 0],
+        "bad_flag_exit_code": bad.returncode,
+        "conflict_flag_exit_code": conflict.returncode,
+    }
+
+
+def run_headless_cli_print_and_json(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:
+    client_ws = env.tmp_dir / "headless-ws"
+    client_ws.mkdir(parents=True, exist_ok=True)
+    clean = clean_env({"PY_HOME": str(env.tmp_dir / "headless-home")})
+    with loopback_server(env, "headless") as srv:
+        plain = subprocess.run(
+            [str(env.py_bin), "-p", "TOOL_CHECK", "--connect", srv.url, "-w", str(client_ws)],
+            cwd=env.tmp_dir,
+            env=clean,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        if "TOOL_RESULT: hello.py prints 42." not in plain.stdout:
+            msg = f"Unexpected headless print output: {plain.stdout!r}"
+            raise AssertionError(msg)
+
+        streamed = subprocess.run(
+            [
+                str(env.py_bin),
+                "-p",
+                "JSON smoke",
+                "--json",
+                "--connect",
+                srv.url,
+                "-w",
+                str(client_ws),
+            ],
+            cwd=env.tmp_dir,
+            env=clean,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        events = [json.loads(line) for line in streamed.stdout.splitlines() if line.strip()]
+        types = [str(ev.get("type", "")) for ev in events]
+        if "RUN_STARTED" not in types or "RUN_FINISHED" not in types:
+            msg = f"Missing AG-UI lifecycle events in --json output: {types}"
+            raise AssertionError(msg)
+    return {"passed": True, "event_types": types}
+
+
+def run_connected_workspaces(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:
+    driver = env.tmp_dir / "connected.py"
+    shutil.copyfile(ROOT / "scripts/connected.py", driver)
+    result = subprocess.run(
+        [str(env.venv_python), "-I", str(driver)],
+        cwd=env.tmp_dir,
+        env=clean_env({"PY_HOME": str(env.tmp_dir / "home")}),
+        stdout=subprocess.PIPE,
+        check=True,
+        text=True,
+        timeout=45,
+    )
+    return json.loads(result.stdout)
+
+
+def run_tachyon_profile(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
+    workload = env.tmp_dir / "tachyon_workload.py"
+    workload.write_text(
+        "\n".join(
+            [
+                "import asyncio",
+                "from pathlib import Path",
+                "from pydantic_ai.models.function import DeltaToolCall, FunctionModel",
+                "from py_agent.config import PySettings",
+                "from py_agent.core.session import LocalRuntime",
+                "from py_agent.protocol import RunRequest",
+                "",
+                "async def run() -> None:",
+                f"    ws = Path({str(env.tmp_dir / 'prof-ws')!r})",
+                "    ws.mkdir(parents=True, exist_ok=True)",
+                "    (ws / 'data.txt').write_text('line\\n' * 100, encoding='utf-8')",
+                "    async def stream_fn(messages, info):",
+                "        if len(messages) % 2 == 1 and len(messages) < 3:",
+                "            code = '{\"code\": \"len(await read_file(path=\\'data.txt\\'))\"}'",
+                "            yield {0: DeltaToolCall(name='run_code', json_args=code)}",
+                "            return",
+                "        yield 'Profiled turn complete.'",
+                "    settings = PySettings(workspace=ws, session_db=ws / '.py' / 'prof.db')",
+                "    model = FunctionModel(stream_function=stream_fn)",
+                "    runtime = LocalRuntime(settings, model=model)",
+                "    async with runtime:",
+                "        for idx in range(12):",
+                "            req = RunRequest(thread_id=f'prof-{idx}', prompt='Count chars')",
+                "            async for _ in runtime.run_stream(req):",
+                "                pass",
+                "",
+                "asyncio.run(run())",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    flamegraph_path = artifact_dir / "tachyon_flamegraph.html"
+    subprocess.run(
+        [
+            str(env.venv_python),
+            "-m",
+            "profiling.sampling",
+            "run",
+            "--async-aware",
+            "-r",
+            "2khz",
+            "--flamegraph",
+            "-o",
+            str(flamegraph_path),
+            str(workload),
+        ],
+        cwd=env.tmp_dir,
+        env=clean_env({"PY_HOME": str(env.tmp_dir / "profile-home")}),
+        check=True,
+        timeout=60,
+    )
+    html = flamegraph_path.read_text(encoding="utf-8")
+    if len(html.encode("utf-8")) < MIN_FLAMEGRAPH_BYTES or "py_agent" not in html:
+        msg = "Tachyon flamegraph missing expected sampled py_agent frames"
+        raise AssertionError(msg)
+    return {
+        "passed": True,
+        "flamegraph_file": flamegraph_path.name,
+        "bytes": len(html.encode("utf-8")),
+        "sha256": sha256_file(flamegraph_path),
+    }

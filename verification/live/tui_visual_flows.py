@@ -1,0 +1,249 @@
+"""Built-wheel Textual Pilot flows for approvals, questions, cancel, and SVG state gallery."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from verification.live.env import BuiltWheelEnv, clean_env, sha256_file
+
+_APPROVALS_DRIVER = """
+import asyncio
+import json
+from pathlib import Path
+from pydantic_ai.models.function import FunctionModel
+from pydantic_ai_harness.ask_user import AskUserRequest, Question, QuestionOption
+from py_agent.config import PySettings
+from py_agent.core.session import LocalRuntime
+from py_agent.interfaces.tui import PyApp
+from py_agent.interfaces.tui.approvals import ApprovalDialog
+from py_agent.interfaces.tui.questions import QuestionDialog
+from py_agent.interfaces.tui.widgets import Composer
+from py_agent.protocol import ApprovalRequest
+
+
+async def run() -> None:
+    ws = Path(__WS__)
+    ws.mkdir(parents=True, exist_ok=True)
+    started = asyncio.Event()
+
+    async def slow_stream(messages, info):
+        _ = (messages, info)
+        started.set()
+        for idx in range(50):
+            yield f"chunk-{idx} "
+            await asyncio.sleep(0.05)
+
+    settings = PySettings(workspace=ws, enabled_plugins=(), session_db=ws / ".py" / "app.db")
+    runtime = LocalRuntime(settings, model=FunctionModel(stream_function=slow_stream))
+    app = PyApp(runtime, settings)
+    async with app.run_test(size=(100, 30)) as pilot:
+        approval_req = ApprovalRequest(
+            id="apr-1",
+            agent="py",
+            tool="run_code",
+            arguments={"code": "pwd"},
+            reason="Execute workspace command",
+        )
+        allow_fut = asyncio.get_running_loop().create_future()
+        app.push_screen(ApprovalDialog(approval_req), allow_fut.set_result)
+        await pilot.pause()
+        await pilot.press("down", "enter")
+        allow_reply = await asyncio.wait_for(allow_fut, timeout=5)
+        assert allow_reply.decision == "allow", allow_reply
+
+        deny_fut = asyncio.get_running_loop().create_future()
+        app.push_screen(ApprovalDialog(approval_req), deny_fut.set_result)
+        await pilot.pause()
+        await pilot.press("escape")
+        deny_reply = await asyncio.wait_for(deny_fut, timeout=5)
+        assert deny_reply.decision == "deny", deny_reply
+
+        q_req = AskUserRequest(
+            id="q-1",
+            questions=(
+                Question(
+                    question="Choose mode",
+                    header="Mode",
+                    options=(
+                        QuestionOption(label="Fast", description="Quick check"),
+                        QuestionOption(label="Deep", description="Full check"),
+                    ),
+                ),
+            ),
+        )
+        q_fut = asyncio.get_running_loop().create_future()
+        app.push_screen(QuestionDialog(q_req), q_fut.set_result)
+        await pilot.pause()
+        await pilot.press("enter")
+        q_reply = await asyncio.wait_for(q_fut, timeout=5)
+        assert q_reply.answers == {"Mode": ["Fast"]}, q_reply
+
+        composer = app.query_one("#composer", Composer)
+        composer.load_text("Start slow stream")
+        await pilot.press("enter")
+        await asyncio.wait_for(started.wait(), timeout=5)
+        await pilot.pause(0.1)
+        await pilot.press("escape")
+        if app._active_task is not None:
+            await asyncio.wait_for(app._active_task, timeout=5)
+        await pilot.pause()
+        assert not composer.has_class("running")
+
+    payload = {
+        "passed": True,
+        "approval_allow": True,
+        "approval_deny": True,
+        "question": True,
+        "cancel": True,
+    }
+    print(json.dumps(payload))
+
+
+asyncio.run(run())
+"""
+
+_SVG_GALLERY_DRIVER = """
+import asyncio
+import json
+from pathlib import Path
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+from py_agent.config import PySettings
+from py_agent.core.session import LocalRuntime
+from py_agent.interfaces.tui import PyApp
+from py_agent.interfaces.tui.widgets import Composer
+
+
+async def run() -> None:
+    out_dir = Path(__OUT__)
+    ws = Path(__WS__)
+    ws.mkdir(parents=True, exist_ok=True)
+    (ws / "hello.py").write_text("print(42)\\n", encoding="utf-8")
+
+    async def stream_fn(messages, info):
+        _ = info
+        if len(messages) == 1:
+            code = '{"code": "await read_file(path=\\'hello.py\\')"}'
+            yield {0: DeltaToolCall(name="run_code", json_args=code)}
+            return
+        yield "Read `hello.py`: prints `42`."
+
+    settings = PySettings(workspace=ws, session_db=ws / ".py" / "svg.db")
+    results = {}
+
+    def make_app() -> PyApp:
+        rt = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
+        return PyApp(rt, settings)
+
+    app_idle = make_app()
+    async with app_idle.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        composer = app_idle.query_one("#composer", Composer)
+        assert composer.region.height > 0 and composer.region.bottom <= 24
+        (out_dir / "tui_idle_compact.svg").write_text(
+            app_idle.export_screenshot(title="Py Idle (80x24)"), encoding="utf-8"
+        )
+        results["idle_compact"] = "tui_idle_compact.svg"
+
+    app_wide = make_app()
+    async with app_wide.run_test(size=(120, 40)) as pilot:
+        composer = app_wide.query_one("#composer", Composer)
+        composer.load_text("Inspect hello.py")
+        await pilot.press("enter")
+        await pilot.pause()
+        if app_wide._active_task is not None:
+            await app_wide._active_task
+        await pilot.pause()
+        (out_dir / "tui_stream_tools_wide.svg").write_text(
+            app_wide.export_screenshot(title="Py Stream + Tools (120x40)"), encoding="utf-8"
+        )
+        results["stream_tools_wide"] = "tui_stream_tools_wide.svg"
+
+        composer.load_text("/model")
+        await pilot.press("enter")
+        await pilot.pause(0.2)
+        (out_dir / "tui_modal_model.svg").write_text(
+            app_wide.export_screenshot(title="Py Model Modal (120x40)"), encoding="utf-8"
+        )
+        results["modal_model"] = "tui_modal_model.svg"
+        await pilot.press("escape")
+        await pilot.pause()
+
+    app_tiny = make_app()
+    async with app_tiny.run_test(size=(60, 18)) as pilot:
+        await pilot.pause()
+        composer = app_tiny.query_one("#composer", Composer)
+        assert composer.region.height > 0 and composer.region.bottom <= 18
+        (out_dir / "tui_compact_60x18.svg").write_text(
+            app_tiny.export_screenshot(title="Py Compact (60x18)"), encoding="utf-8"
+        )
+        results["compact_60x18"] = "tui_compact_60x18.svg"
+
+    print(json.dumps(results))
+
+
+asyncio.run(run())
+"""
+
+
+def run_tui_approvals_questions_and_cancel(
+    env: BuiltWheelEnv, _artifact_dir: Path
+) -> dict[str, Any]:
+    driver = env.tmp_dir / "approvals_driver.py"
+    code = _APPROVALS_DRIVER.replace("__WS__", repr(str(env.tmp_dir / "approvals-ws")))
+    driver.write_text(code.strip() + "\n", encoding="utf-8")
+    result = subprocess.run(
+        [str(env.venv_python), "-I", str(driver)],
+        cwd=env.tmp_dir,
+        env=clean_env({"PY_HOME": str(env.tmp_dir / "approvals-home")}),
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if result.returncode != 0:
+        msg = f"approvals driver failed ({result.returncode}): {result.stderr}"
+        raise RuntimeError(msg)
+    return json.loads(result.stdout)
+
+
+def run_tui_svg_state_gallery(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
+    driver = env.tmp_dir / "svg_gallery_driver.py"
+    code = _SVG_GALLERY_DRIVER.replace("__OUT__", repr(str(artifact_dir))).replace(
+        "__WS__", repr(str(env.tmp_dir / "svg-ws"))
+    )
+    driver.write_text(code.strip() + "\n", encoding="utf-8")
+    result = subprocess.run(
+        [str(env.venv_python), "-I", str(driver)],
+        cwd=env.tmp_dir,
+        env=clean_env({"PY_HOME": str(env.tmp_dir / "svg-home")}),
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=45,
+    )
+    if result.returncode != 0:
+        msg = f"svg gallery driver failed ({result.returncode}): {result.stderr}"
+        raise RuntimeError(msg)
+    mapping: dict[str, str] = json.loads(result.stdout)
+    expected_markers = {
+        "idle_compact": "workspace",
+        "stream_tools_wide": "codemode",
+        "modal_model": "Select",
+        "compact_60x18": "idle",
+    }
+    artifacts: dict[str, dict[str, Any]] = {}
+    for label, marker in expected_markers.items():
+        svg_path = artifact_dir / mapping[label]
+        text = svg_path.read_text(encoding="utf-8")
+        if "<svg" not in text or marker not in text:
+            msg = f"Invalid SVG screenshot {svg_path}: missing {marker!r}"
+            raise AssertionError(msg)
+        artifacts[label] = {
+            "file": svg_path.name,
+            "bytes": len(text.encode("utf-8")),
+            "sha256": sha256_file(svg_path),
+        }
+    return {"passed": True, "svgs": artifacts}

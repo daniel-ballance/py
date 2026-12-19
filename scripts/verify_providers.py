@@ -1,8 +1,10 @@
 """Explicit, quota-consuming subscription checks on synthetic data in disposable workspaces."""
 
 import asyncio
+import json
 import os
 import sys
+import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from contextlib import chdir
 from pathlib import Path
@@ -286,7 +288,26 @@ async def verify(target: str) -> bool:
     return True
 
 
+def _emit_provider_checks() -> None:
+    if (folder := os.environ.get("SLOP_GUARD_EVIDENCE")) is None:
+        return
+    raw_plan = os.environ.get("SLOP_GUARD_PLAN")
+    names = (
+        list(json.loads(raw_plan).get("checks", []))
+        if raw_plan is not None
+        else ["live_provider_subscriptions"]
+    )
+    if not names:
+        return
+    suite = ET.Element("testsuite", name="providers", tests=str(len(names)))
+    for name in names:
+        ET.SubElement(suite, "testcase", name=name)
+    ET.ElementTree(suite).write(Path(folder) / "checks.xml", encoding="utf-8")
+
+
 async def main(targets: list[str]) -> int:
+    planned = "--planned" in targets
+    targets = [item for item in targets if item != "--planned"]
     for name in tuple(os.environ):
         if name.startswith("PY_") and name != "PY_HOME":
             del os.environ[name]
@@ -300,6 +321,8 @@ async def main(targets: list[str]) -> int:
         with TemporaryDirectory(prefix="py-provider-") as tmp, chdir(tmp):
             if not await verify(target):
                 failures += 1
+    if failures == 0 and planned:
+        _emit_provider_checks()
     return int(failures > 0)
 
 

@@ -7,26 +7,56 @@ flows:
     description: "Build wheel + locked production requirements (--require-hashes), install outside checkout, verify read-only commands create zero .py/ side effects, validate CLI errors produce no tracebacks, and enforce cold-start latency."
     proof: "Wheel SHA-256, uv.lock SHA-256, readonly_zero_side_effects, exit codes, and startup_ms recorded in report.json"
 
-  - id: tmux_tui_pty_live
-    kind: tmux
-    entrypoint: "py interactive Textual TUI inside ephemeral tmux PTY (120x40 -> 90x30 -> 60x18)"
-    description: "Boot installed py TUI in a real tmux PTY, verify initial render, send SIGWINCH resizes down to 60x18, drive /help, /model, and /quit cleanly, and confirm zero leftover tmux sessions."
-    proof: "tmux_tui.txt pane captures saved and tmux has-session teardown verified"
-
-  - id: tui_svg_screenshots
-    kind: tui
-    entrypoint: "PyApp run_test(size=(80, 24) & (120, 40)) with CodeMode tool call"
-    description: "Drive the built-wheel PyApp in headless Textual Pilot across compact and wide viewports and export SVG visual regression artifacts."
-    proof: "tui_compact.svg and tui_wide.svg emitted and verified in report.json"
-
-  - id: live_tachyon_profile
-    kind: profile
-    entrypoint: "python -m profiling.sampling run --async-aware --flamegraph"
-    description: "Profile a multi-turn LocalRuntime + CodeMode + SQLite StepPersistence + AG-UI workload with Python 3.15 Tachyon in the built-wheel venv."
-    proof: "tachyon_flamegraph.html emitted and verified to contain sampled py_agent frames"
+  - id: headless_cli_print_and_json
+    kind: cli
+    entrypoint: "py -p TOOL_CHECK --connect and py -p ... --json --connect against loopback built-wheel AG-UI server"
+    description: "Run built-wheel headless print mode and AG-UI JSONL streaming mode against a deterministic loopback server, verifying tool execution output and valid AG-UI lifecycle events."
+    proof: "stdout tool result assertion and AG-UI RUN_STARTED/RUN_FINISHED event types recorded in report.json"
 
   - id: connected_workspaces
     kind: tcp
     entrypoint: "Installed PyApp and RemoteHttpRuntime over loopback Uvicorn with separate client and runtime roots"
     description: "Drive !, !! and @file against conflicting files. Check the actual model input and reopen the runtime SQLite store after server shutdown."
     proof: "Check client shell inclusion, double-bang exclusion, server attachments, no client-only content or client DB, and the persisted response."
+
+  - id: tui_pty_boot_resize_quit
+    kind: tmux
+    entrypoint: "py interactive Textual TUI inside ephemeral tmux PTY (120x40 -> 90x30 -> 60x18)"
+    description: "Boot installed py TUI in a real tmux PTY, verify initial render, send SIGWINCH resizes down to 60x18, drive /help and /quit cleanly, and confirm zero leftover tmux sessions."
+    proof: "tmux_boot_resize.txt pane captures saved and tmux has-session teardown verified"
+
+  - id: tui_pty_turn_stream_and_tools
+    kind: tmux
+    entrypoint: "py --connect <loopback> inside real tmux PTY driving tool call + follow-up turn"
+    description: "Submit a tool-calling prompt and follow-up turn through the real built-wheel TUI binary over loopback HTTP/SSE, verify streamed tool result render, clean /quit, and server SQLite persistence after restart."
+    proof: "tmux_turn_tools.txt pane capture and reopened SQLite snapshot assertion"
+
+  - id: tui_pty_composer_slash_and_at_files
+    kind: tmux
+    entrypoint: "py --connect <loopback> inside real tmux PTY driving !, !!, and @file attachment"
+    description: "Exercise client shell execution (! and !!) and @file attachment from the composer in a real tmux PTY against the loopback server."
+    proof: "tmux_composer_slash.txt pane capture verifying shell output and SEEN_ATTACHMENT response"
+
+  - id: tui_pty_modals_model_session_tree
+    kind: tmux
+    entrypoint: "py --connect <loopback> inside real tmux PTY opening /model, /sessions, and /tree modals"
+    description: "Seed a persisted session then open and cleanly dismiss the Model Picker, Session Picker, and Session Tree modals inside a real tmux PTY."
+    proof: "tmux_modals.txt pane capture verifying modal headings and clean dismissal"
+
+  - id: tui_approvals_questions_and_cancel
+    kind: tui
+    entrypoint: "Built-wheel PyApp in Textual Pilot driving ApprovalDialog, QuestionDialog, and live Escape cancel"
+    description: "Verify tool approval allow and deny paths, ask_user QuestionDialog option selection, and clean Escape cancellation of a streaming turn without leaving composer stuck running."
+    proof: "approval_allow, approval_deny, question, and cancel results recorded in report.json"
+
+  - id: tui_svg_state_gallery
+    kind: tui
+    entrypoint: "Built-wheel PyApp Pilot SVG exports for idle (80x24), stream+tools (120x40), /model modal, and compact (60x18)"
+    description: "Verify composer viewport bounds and render visual proof SVGs for idle, active tool stream, open modal, and compact 60x18 TUI states."
+    proof: "tui_idle_compact.svg, tui_stream_tools_wide.svg, tui_modal_model.svg, and tui_compact_60x18.svg verified with expected markers in report.json"
+
+  - id: live_tachyon_profile
+    kind: profile
+    entrypoint: "python -m profiling.sampling run --async-aware --flamegraph"
+    description: "Profile a multi-turn LocalRuntime + CodeMode + SQLite StepPersistence + AG-UI workload with Python 3.15 Tachyon in the built-wheel venv."
+    proof: "tachyon_flamegraph.html emitted and verified to contain sampled py_agent frames"

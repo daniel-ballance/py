@@ -32,9 +32,12 @@ def _test_env() -> dict[str, str]:
     return env
 
 
-def run_live() -> None:
-    """Live gate: locked built wheel + tmux PTY TUI + SVG captures + Python 3.15 Tachyon."""
-    _run(["uv", "run", "--locked", "python", "scripts/verify_live.py"])
+def run_live(*, planned: bool = False) -> None:
+    """Live gate: locked built wheel + tmux PTY TUI + SVG gallery + Python 3.15 Tachyon."""
+    cmd = ["uv", "run", "--locked", "python", "scripts/verify_live.py"]
+    if planned:
+        cmd.append("--planned")
+    _run(cmd)
 
 
 def reviewed_policy() -> bool:
@@ -72,7 +75,7 @@ def run_tier_1() -> None:
     )
 
 
-def run_tier_2(folder: Path, *, branches: bool = False) -> None:
+def run_tier_2(folder: Path, *, branches: bool = False, live: bool = True) -> None:
     """PR merge gate: strict static + drift sync + coverage + JUnit zero-skip + live harness."""
     _run(["uv", "run", "--locked", "ruff", "check", "."])
     _run(["uv", "run", "--locked", "ruff", "format", "--check", "."])
@@ -123,7 +126,8 @@ def run_tier_2(folder: Path, *, branches: bool = False) -> None:
             str(POLICY["min_tests"]),
         ]
     )
-    run_live()
+    if live:
+        run_live()
 
 
 def conformance(folder: Path, *, formal: bool = False) -> None:
@@ -187,7 +191,9 @@ def run_formal(folder: Path) -> None:
 def run_planned() -> None:
     plan = json.loads(os.environ["SLOP_GUARD_PLAN"])
     folder = Path(os.environ["SLOP_GUARD_EVIDENCE"])
-    run_tier_2(folder, branches="branches" in plan["gates"])
+    run_tier_2(folder, branches="branches" in plan["gates"], live=False)
+    if plan["checks"]:
+        run_live(planned=True)
     conformance(folder)
     if "mutation" in plan["gates"]:
         mutation(folder)

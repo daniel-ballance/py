@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-PIN = "65bab28d151e2202d1b3a864d707d566ab384fdf"
+PIN = "85672ec4b8ea58e5e6e378b9f64e8abf51b65b29"
 REPOSITORY = "https://github.com/daniel-ballance/slop-guard.git"
 
 

@@ -1,0 +1,196 @@
+"""Real tmux PTY live journeys driving the built-wheel `py` binary."""
+
+from __future__ import annotations
+
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+from verification.live.env import (
+    BuiltWheelEnv,
+    clean_env,
+    loopback_server,
+    send_tmux_line,
+    sha256_file,
+    tmux_py_session,
+    wait_for_pane_text,
+    wait_for_tmux_exit,
+)
+
+
+def _save_capture(artifact_dir: Path, filename: str, sections: list[str]) -> dict[str, Any]:
+    capture_path = artifact_dir / filename
+    capture_path.write_text("\n\n".join(sections) + "\n", encoding="utf-8")
+    return {
+        "passed": True,
+        "capture_file": capture_path.name,
+        "capture_sha256": sha256_file(capture_path),
+        "session_cleaned": True,
+    }
+
+
+def _verify_persisted_turn(env: BuiltWheelEnv, workspace: Path, db_path: Path, thread: str) -> None:
+    probe = env.tmp_dir / f"check-db-{thread}.py"
+    probe.write_text(
+        "\n".join(
+            [
+                "import asyncio",
+                "from pathlib import Path",
+                "from pydantic_ai.models.function import FunctionModel",
+                "from py_agent.config import PySettings",
+                "from py_agent.core.session import LocalRuntime",
+                "async def check() -> None:",
+                (
+                    f"    settings = PySettings(workspace=Path({str(workspace)!r}), "
+                    f"enabled_plugins=(), session_db=Path({str(db_path)!r}))"
+                ),
+                "    async def noop(m, i): yield 'ok'",
+                "    rt = LocalRuntime(settings, model=FunctionModel(stream_function=noop))",
+                "    async with rt:",
+                f"        snap = str(await rt.load_messages_snapshot({thread!r}))",
+                "    assert 'TOOL_RESULT: hello.py prints 42.' in snap, snap",
+                "    assert 'ECHO_OK:' in snap, snap",
+                "asyncio.run(check())",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [str(env.venv_python), "-I", str(probe)],
+        cwd=env.tmp_dir,
+        env=clean_env(),
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+
+
+def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
+    workspace = env.tmp_dir / "tmux-boot-ws"
+    workspace.mkdir(parents=True, exist_ok=True)
+    db_path = env.tmp_dir / "tmux-boot.db"
+    captures: list[str] = []
+    with tmux_py_session(
+        env,
+        "boot",
+        ["-w", str(workspace)],
+        extra_env={"PY_SESSION_DB": str(db_path)},
+    ) as session:
+        captures.append("=== INITIAL (120x40) ===\n" + wait_for_pane_text(session, "workspace:"))
+        subprocess.run(
+            ["tmux", "resize-window", "-t", session, "-x", "90", "-y", "30"],
+            check=True,
+            capture_output=True,
+        )
+        time.sleep(0.25)
+        send_tmux_line(session, "/help")
+        captures.append(
+            "=== RESIZE (90x30) + /help ===\n" + wait_for_pane_text(session, "/sessions")
+        )
+        subprocess.run(
+            ["tmux", "resize-window", "-t", session, "-x", "60", "-y", "18"],
+            check=True,
+            capture_output=True,
+        )
+        time.sleep(0.25)
+        captures.append("=== COMPACT (60x18) ===\n" + wait_for_pane_text(session, "idle"))
+        send_tmux_line(session, "/quit")
+        wait_for_tmux_exit(session)
+    return _save_capture(artifact_dir, "tmux_boot_resize.txt", captures)
+
+
+def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
+    client_ws = env.tmp_dir / "tmux-turn-ws"
+    client_ws.mkdir(parents=True, exist_ok=True)
+    captures: list[str] = []
+    with loopback_server(env, "turn") as srv:
+        with tmux_py_session(
+            env,
+            "turn",
+            ["--connect", srv.url, "-w", str(client_ws), "-s", "live-turn-1"],
+        ) as session:
+            wait_for_pane_text(session, "workspace:")
+            send_tmux_line(session, "TOOL_CHECK")
+            pane_turn1 = wait_for_pane_text(session, "TOOL_RESULT: hello.py prints 42.")
+            captures.append("=== TURN 1 (TOOL + STREAM) ===\n" + pane_turn1)
+            send_tmux_line(session, "Follow up question")
+            pane_turn2 = wait_for_pane_text(session, "ECHO_OK:")
+            captures.append("=== TURN 2 (FOLLOW UP) ===\n" + pane_turn2)
+            send_tmux_line(session, "/quit")
+            wait_for_tmux_exit(session)
+        srv_ws, srv_db = srv.workspace, srv.db_path
+    _verify_persisted_turn(env, srv_ws, srv_db, "live-turn-1")
+    return _save_capture(artifact_dir, "tmux_turn_tools.txt", captures)
+
+
+def run_tmux_composer_slash_and_at_files(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
+    client_ws = env.tmp_dir / "tmux-composer-ws"
+    client_ws.mkdir(parents=True, exist_ok=True)
+    captures: list[str] = []
+    with (
+        loopback_server(env, "composer") as srv,
+        tmux_py_session(
+            env,
+            "composer",
+            ["--connect", srv.url, "-w", str(client_ws)],
+        ) as session,
+    ):
+        wait_for_pane_text(session, "workspace:")
+        send_tmux_line(session, "!printf SHELL_INCLUDED_1")
+        captures.append("=== ! SHELL ===\n" + wait_for_pane_text(session, "SHELL_INCLUDED_1"))
+        send_tmux_line(session, "!!printf SHELL_EXCLUDED_2")
+        captures.append("=== !! SHELL ===\n" + wait_for_pane_text(session, "SHELL_EXCLUDED_2"))
+        subprocess.run(
+            ["tmux", "send-keys", "-t", session, "-l", "ATTACH_CHECK @alpha"],
+            check=True,
+        )
+        time.sleep(0.3)
+        subprocess.run(["tmux", "send-keys", "-t", session, "Tab"], check=True)
+        time.sleep(0.2)
+        subprocess.run(["tmux", "send-keys", "-t", session, "Enter"], check=True)
+        captures.append("=== @FILE ATTACH ===\n" + wait_for_pane_text(session, "SEEN_ATTACHMENT:"))
+        send_tmux_line(session, "/quit")
+        wait_for_tmux_exit(session)
+    return _save_capture(artifact_dir, "tmux_composer_slash.txt", captures)
+
+
+def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
+    client_ws = env.tmp_dir / "tmux-modals-ws"
+    client_ws.mkdir(parents=True, exist_ok=True)
+    captures: list[str] = []
+    with (
+        loopback_server(env, "modals") as srv,
+        tmux_py_session(
+            env,
+            "modals",
+            ["--connect", srv.url, "-w", str(client_ws), "-s", "modal-seed-1"],
+        ) as session,
+    ):
+        wait_for_pane_text(session, "workspace:")
+        send_tmux_line(session, "Seed session for modals")
+        wait_for_pane_text(session, "ECHO_OK:")
+
+        send_tmux_line(session, "/model")
+        captures.append("=== /model ===\n" + wait_for_pane_text(session, "Select Model"))
+        subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
+        time.sleep(0.2)
+
+        send_tmux_line(session, "/sessions")
+        captures.append("=== /sessions ===\n" + wait_for_pane_text(session, "modal-seed-1"))
+
+        send_tmux_line(session, "/resume")
+        captures.append("=== /resume ===\n" + wait_for_pane_text(session, "Sessions"))
+        subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
+        time.sleep(0.2)
+
+        send_tmux_line(session, "/tree")
+        captures.append("=== /tree ===\n" + wait_for_pane_text(session, "Session Tree"))
+        subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
+        time.sleep(0.2)
+
+        send_tmux_line(session, "/quit")
+        wait_for_tmux_exit(session)
+    return _save_capture(artifact_dir, "tmux_modals.txt", captures)

@@ -61,3 +61,45 @@ async def test_probe_failure_removes_workspace_and_continues(
     assert not any(workspace.exists() for workspace in workspaces)
     assert "PY_MODEL" not in probes.os.environ
     assert probes.os.environ["PY_HOME"] == "home"
+
+
+async def test_planned_providers_emits_checks_xml_only_on_pass(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    probes: ModuleType,
+) -> None:
+    async def ok(target: str) -> bool:
+        return target == "x"
+
+    monkeypatch.setattr(probes, "verify", ok)
+    monkeypatch.setattr(
+        probes.os,
+        "environ",
+        {
+            "SLOP_GUARD_EVIDENCE": str(tmp_path),
+            "SLOP_GUARD_PLAN": '{"checks": ["live_provider_subscriptions"]}',
+        },
+    )
+    assert await probes.main(["--planned", "claude"]) == 1
+    assert not (tmp_path / "checks.xml").exists()
+    assert await probes.main(["--planned", "x"]) == 0
+    xml = (tmp_path / "checks.xml").read_text(encoding="utf-8")
+    assert 'name="live_provider_subscriptions"' in xml
+
+
+def test_live_runner_feature_map_and_selection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+    runner = import_module("verification.live.runner")
+    flows = runner.validate_feature_map()
+    assert len(flows) == len(runner.FLOW_REGISTRY)
+    assert runner.select_flow_ids(
+        requested=["tui_pty_boot_resize_quit,tui_svg_state_gallery"], planned=False
+    ) == ["tui_pty_boot_resize_quit", "tui_svg_state_gallery"]
+    monkeypatch.setenv("SLOP_GUARD_PLAN", '{"checks": ["connected_workspaces"]}')
+    assert runner.select_flow_ids(requested=[], planned=True) == ["connected_workspaces"]
+    monkeypatch.setenv("SLOP_GUARD_EVIDENCE", str(tmp_path))
+    runner.emit_checks_xml({"connected_workspaces": {"passed": True}}, ["connected_workspaces"])
+    assert 'name="connected_workspaces"' in (tmp_path / "checks.xml").read_text(encoding="utf-8")

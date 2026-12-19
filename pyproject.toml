@@ -224,7 +224,11 @@ protected_paths = [
     "slop-guard.toml", "tach.toml", "uv.lock", "waivers.toml",
     "scripts/check.py", "scripts/check.sh", "scripts/guard.py", "scripts/connected.py",
     "scripts/mutate.py", "scripts/regression.py", "scripts/verify_live.py",
+    "scripts/verify_providers.py",
     "verification/check_sync.py", "verification/conformance.py", "verification/feature_map.yaml",
+    "verification/live/__init__.py", "verification/live/cli_flows.py", "verification/live/env.py",
+    "verification/live/runner.py", "verification/live/tui_pty_flows.py",
+    "verification/live/tui_visual_flows.py",
     "verification/manifest.json", "verification/proofs/test_z3_lifecycle_proofs.py",
     "verification/run_tla.py", "verification/tla", "verification/turns.json",
     "tests/test_decisions.py", "tests/test_session_resume.py",
@@ -252,6 +256,12 @@ runner = ["uv", "run", "--locked", "python", "scripts/check.py", "--planned"]
 min_tests = 371
 mutation_score = 0.90
 
+[tool.slop-guard-verification.profiles.providers]
+runner = [
+    "uv", "run", "--locked", "--extra", "subscriptions", "--extra", "web",
+    "python", "scripts/verify_providers.py", "--planned",
+]
+
 [[tool.slop-guard-verification.areas]]
 id = "agent"
 paths = ["src/py_agent/core/agent", "tests/test_agent_baseline.py"]
@@ -278,6 +288,10 @@ tests = ["test_install_manage_and_remove_in_an_isolated_py_environment", "test_n
 id = "providers"
 paths = ["src/py_agent/providers", "src/py_agent/_shims", "src/py_agent/core/agent/providers.py", "tests/test_provider_discovery.py"]
 tests = ["test_provider_switch_replays_history_in_runtime", "test_native_compaction_focus_and_fork_across_providers"]
+scenarios = [
+    "When real subscription credentials are signed in, run scripts/guard.py verify --profile providers to exercise live model discovery, Code Mode, compaction, delegation, cancel, and web fetch.",
+]
+profile_checks = { providers = ["live_provider_subscriptions"] }
 
 [[tool.slop-guard-verification.areas]]
 id = "compaction"
@@ -289,13 +303,95 @@ id = "transport"
 paths = ["src/py_agent/interfaces/acp", "tests/test_acp", "src/py_agent/interfaces/http", "src/py_agent/protocol", "src/py_agent/plugins/workspace_files.py", "tests/test_http.py", "tests/test_workspace_boundary.py"]
 tests = ["test_connected_prompt_and_client_shell_have_independent_workspaces", "test_http_server_and_remote_runtime_over_real_tcp"]
 checks = ["connected_workspaces"]
+scenarios = [
+    "Verify py --connect against a separate server workspace keeps ! shell output local, excludes !! output, attaches server @files, and persists only on the server.",
+]
 
 [[tool.slop-guard-verification.areas]]
-id = "tui"
-paths = ["src/py_agent/interfaces/tui", "tests/test_track1_power.py"]
+id = "tui_modals"
+paths = [
+    "src/py_agent/interfaces/tui/model_modal.py",
+    "src/py_agent/interfaces/tui/model_choices.py",
+    "src/py_agent/interfaces/tui/session_modal.py",
+    "src/py_agent/interfaces/tui/tree_modal.py",
+    "src/py_agent/interfaces/tui/modals_controller.py",
+    "src/py_agent/interfaces/tui/session_ops.py",
+    "tests/test_tui_modals.py",
+]
+needs = ["sessions"]
+tests = ["test_resume_active_thread_keeps_turn_and_pending_context"]
+checks = ["tui_pty_modals_model_session_tree", "tui_svg_state_gallery"]
+scenarios = [
+    "Launch py in a real terminal, open /model, /sessions, and /tree, verify filtering, selection, and Escape dismissal restore composer focus cleanly.",
+]
+
+[[tool.slop-guard-verification.areas]]
+id = "tui_composer"
+paths = [
+    "src/py_agent/interfaces/tui/composer.py",
+    "src/py_agent/interfaces/tui/slash_menu.py",
+    "src/py_agent/interfaces/tui/file_index.py",
+    "src/py_agent/interfaces/tui/commands.py",
+    "src/py_agent/interfaces/tui/shell_exec.py",
+    "src/py_agent/interfaces/tui/palette.py",
+    "src/py_agent/interfaces/tui/extensions.py",
+    "src/py_agent/interfaces/tui/sources.py",
+    "tests/test_tui_editor_autocomplete.py",
+    "tests/test_track1_power.py",
+]
+needs = ["transport"]
+tests = ["test_late_bang_output_stays_with_originating_session"]
+checks = ["tui_pty_composer_slash_and_at_files"]
+scenarios = [
+    "Drive / slash autocomplete, @file fuzzy attachment, !cmd, and !!cmd interactively in py and confirm clean transcript rendering and focus.",
+]
+
+[[tool.slop-guard-verification.areas]]
+id = "tui_approvals"
+paths = [
+    "src/py_agent/interfaces/tui/approvals.py",
+    "src/py_agent/interfaces/tui/questions.py",
+    "src/py_agent/interfaces/tui/trust.py",
+    "src/py_agent/interfaces/tui/actions.py",
+    "tests/test_ask_user.py",
+]
+needs = ["permissions"]
+checks = ["tui_approvals_questions_and_cancel"]
+scenarios = [
+    "Trigger tool approval allow/deny, ask_user choices, workspace trust, and Escape cancellation of an active turn and verify composer unlocks cleanly.",
+]
+
+[[tool.slop-guard-verification.areas]]
+id = "tui_layout"
+paths = [
+    "src/py_agent/interfaces/tui/__init__.py",
+    "src/py_agent/interfaces/tui/app.py",
+    "src/py_agent/interfaces/tui/chrome.py",
+    "src/py_agent/interfaces/tui/export.py",
+    "src/py_agent/interfaces/tui/indicators.py",
+    "src/py_agent/interfaces/tui/lifecycle.py",
+    "src/py_agent/interfaces/tui/markdown_view.py",
+    "src/py_agent/interfaces/tui/panels.py",
+    "src/py_agent/interfaces/tui/plugin_view.py",
+    "src/py_agent/interfaces/tui/selection.py",
+    "src/py_agent/interfaces/tui/stream.py",
+    "src/py_agent/interfaces/tui/styles.tcss",
+    "src/py_agent/interfaces/tui/thinking_view.py",
+    "src/py_agent/interfaces/tui/tool_card.py",
+    "src/py_agent/interfaces/tui/tool_format.py",
+    "src/py_agent/interfaces/tui/widgets.py",
+    "tests/test_tui.py",
+    "tests/test_tui_visual_polish.py",
+    "tests/test_tui_polish_batch.py",
+    "tests/test_hardening_tui.py",
+    "tests/test_ux_polish.py",
+]
 needs = ["transport", "sessions"]
 tests = ["test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context"]
-checks = ["tui_svg_screenshots", "tmux_tui_pty_live"]
+checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery"]
+scenarios = [
+    "Inspect artifacts/live SVGs and tmux captures at 120x40 and 60x18 to verify streamed markdown, tool cards, status bar, and composer fit without clipping or overlap.",
+]
 
 [[tool.slop-guard-verification.areas]]
 id = "delivery"
@@ -305,7 +401,10 @@ paths = [
     "src/py_agent/core/__init__.py", "examples", "scripts", "verification",
     "pyproject.toml", "uv.lock", ".github",
 ]
-checks = ["built_wheel_cli_smoke", "live_tachyon_profile"]
+checks = ["built_wheel_cli_smoke", "headless_cli_print_and_json", "live_tachyon_profile"]
+scenarios = [
+    "Run built-wheel py --version, py -p, and py -p --json outside the checkout and confirm fast cold start and zero unexpected .py/ side effects.",
+]
 
 [[tool.slop-guard-verification.areas]]
 id = "verification"
