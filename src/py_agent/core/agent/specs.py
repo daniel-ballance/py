@@ -1,5 +1,6 @@
 """Declarative YAML agent spec discovery and Harness SubAgents capability wiring."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -91,11 +92,16 @@ def load_agent_spec_file(path: Path) -> DiscoveredAgentSpec:
     )
 
 
-def discover_agent_specs(settings: PySettings) -> list[DiscoveredAgentSpec]:
-    """Scan configured agent spec directories in precedence order, deduplicating by name."""
+def discover_agent_specs(
+    settings: PySettings,
+    *,
+    extra_dirs: Sequence[Path] = (),
+) -> list[DiscoveredAgentSpec]:
+    """Scan configured and plugin agent directories in precedence order, deduplicating by name."""
     discovered: list[DiscoveredAgentSpec] = []
     seen: set[str] = set()
-    for root in settings.resolved_agent_dirs:
+    roots = (*settings.resolved_agent_dirs, *(d.expanduser().resolve() for d in extra_dirs))
+    for root in dict.fromkeys(roots):
         if not root.is_dir():
             continue
         candidates = sorted(
@@ -111,10 +117,15 @@ def discover_agent_specs(settings: PySettings) -> list[DiscoveredAgentSpec]:
     return discovered
 
 
-def resolve_agent_spec(settings: PySettings, name: str) -> DiscoveredAgentSpec:
+def resolve_agent_spec(
+    settings: PySettings,
+    name: str,
+    *,
+    extra_dirs: Sequence[Path] = (),
+) -> DiscoveredAgentSpec:
     """Resolve a named YAML agent spec or raise a clear ValueError listing available agents."""
     target = name.strip()
-    specs = discover_agent_specs(settings)
+    specs = discover_agent_specs(settings, extra_dirs=extra_dirs)
     for item in specs:
         if item.name == target:
             return item
@@ -170,11 +181,12 @@ def build_subagents_capability(
     *,
     default_model: Model | str,
     exclude_name: str | None = None,
+    extra_dirs: Sequence[Path] = (),
 ) -> SubAgents[None] | None:
     """Build a Harness SubAgents capability from discovered YAML specialist profiles."""
     if not settings.enable_subagents:
         return None
-    discovered = discover_agent_specs(settings)
+    discovered = discover_agent_specs(settings, extra_dirs=extra_dirs)
     delegates: list[SubAgent[None]] = []
     for item in discovered:
         if not item.include_in_subagents:

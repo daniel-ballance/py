@@ -31,7 +31,10 @@ from py_agent.interfaces.tui.modals_controller import (
     TuiModalController,
 )
 from py_agent.interfaces.tui.palette import PyCommandProvider
-from py_agent.interfaces.tui.session_ops import edit_text_in_external_editor
+from py_agent.interfaces.tui.session_ops import (
+    edit_text_in_external_editor,
+    reload_tui_extensions,
+)
 from py_agent.interfaces.tui.shell_exec import BangShellBuffer, parse_bang_input
 from py_agent.interfaces.tui.slash_menu import (
     SlashCommandMenu,
@@ -75,6 +78,7 @@ class PyApp(App[str | None]):
         super().__init__(ansi_color=True)
         self.theme = settings.theme if settings.theme in self.available_themes else "tokyo-night"
         self._runtime, self._settings = runtime, settings
+        self._plugins = plugins
         self._plugin_names: tuple[str, ...] = plugins.names if plugins is not None else ()
         reasoning = "off" if settings.reasoning_effort is False else str(settings.reasoning_effort)
         self._state = TuiSessionState(
@@ -119,8 +123,17 @@ class PyApp(App[str | None]):
                 reset_session=self._reset_session_buffers,
                 on_session_selected=self._on_tree_branch_selected,
                 start_turn=lambda p, d: self._start_prompt_turn(p, display_text=d),
+                reload_extensions=self._reload_tui_extensions,
             )
         )
+
+    def _reload_tui_extensions(self) -> None:
+        self._settings, self._plugins, exts = reload_tui_extensions(self._settings, self._plugins)
+        self._plugin_names = self._plugins.names
+        self._contributions[:] = exts
+        self._commands.set_contributions(exts)
+        self._stream.set_tool_renderers(collect_tool_renderers(exts))
+        self._state.prompt_hooks = collect_prompt_hooks(exts)
 
     @property
     def _turn_state(self) -> TurnState:

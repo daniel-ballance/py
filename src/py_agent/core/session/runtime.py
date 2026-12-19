@@ -82,7 +82,7 @@ class LocalRuntime:
             step_store if step_store is not None else create_step_store(settings)
         )
         self._agent = self._construct_agent(settings, self._plugins)
-        self._skill_names = discover_skill_names(settings)
+        self._skill_names = discover_skill_names(settings, extra_dirs=self._plugins.skill_dirs)
         self._active_tokens: dict[str, CancellationToken] = {}
         self._override_models: dict[str, Model] = {}
         self._thread_labels: dict[str, str] = {}
@@ -129,7 +129,10 @@ class LocalRuntime:
 
     def session_info(self, thread_id: str) -> SessionInfo:
         """Return runtime status and model-specific reasoning levels for interface chrome."""
-        available_agents = [spec.name for spec in discover_agent_specs(self._settings)]
+        available_agents = [
+            spec.name
+            for spec in discover_agent_specs(self._settings, extra_dirs=self._plugins.agent_dirs)
+        ]
         tool_names = ["run_code", *self._settings.shell_tools]
         if self._allow_self_reload:
             tool_names.append("self_reload")
@@ -278,7 +281,7 @@ class LocalRuntime:
 
     async def list_skill_summaries(self) -> list[SkillSummary]:
         """Load skill definitions and return summary metadata for UI surfaces."""
-        catalog = await load_skill_catalog(self._settings)
+        catalog = await load_skill_catalog(self._settings, extra_dirs=self._plugins.skill_dirs)
         summaries = [
             SkillSummary(
                 name=skill.name,
@@ -292,7 +295,7 @@ class LocalRuntime:
 
     async def render_skill_prompt(self, skill_name: str, arguments: str = "") -> str:
         """Render a user-invocable skill body with optional user arguments."""
-        catalog = await load_skill_catalog(self._settings)
+        catalog = await load_skill_catalog(self._settings, extra_dirs=self._plugins.skill_dirs)
         for skill in catalog.skills:
             if skill.name == skill_name:
                 if not skill.user_invocable:
@@ -322,7 +325,7 @@ class LocalRuntime:
             await new_agent.__aenter__()
         old_agent = self._agent
         self._settings, self._plugins, self._agent = new_settings, new_plugins, new_agent
-        self._skill_names = discover_skill_names(new_settings)
+        self._skill_names = discover_skill_names(new_settings, extra_dirs=new_plugins.skill_dirs)
         for override_model in self._override_models.values():
             await override_model.__aexit__(None, None, None)
         self._override_models.clear()

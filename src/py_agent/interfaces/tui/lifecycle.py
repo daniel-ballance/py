@@ -20,7 +20,7 @@ from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, build_slash_com
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.tool_card import ToolCallCard
 from py_agent.interfaces.tui.widgets import ReasoningCard, StatusBar, WelcomeBanner
-from py_agent.plugins import PromptHook, TuiContribution
+from py_agent.plugins import PromptHook, TuiExtension
 from py_agent.protocol import (
     AgentRuntime,
     ModelCatalogEntry,
@@ -176,7 +176,7 @@ class MountContext:
     banner: WelcomeBanner
     slash_menu: SlashCommandMenu
     available_themes: Sequence[str]
-    contributions: Sequence[TuiContribution]
+    contributions: Sequence[TuiExtension]
     plugin_names: tuple[str, ...]
     initial_thread_requested: bool
 

@@ -6,6 +6,8 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from py_agent.config.paths import bundled_skills_dir, resolve_py_home
+
 type ReasoningEffort = Literal["minimal", "low", "medium", "high", "xhigh", "max"] | bool
 
 DEFAULT_SYSTEM_INSTRUCTIONS = (
@@ -47,6 +49,8 @@ class PySettings(BaseSettings):
     active_agent: str | None = None
     enable_subagents: bool = True
     enabled_plugins: tuple[str, ...] = ("git",)
+    disabled_plugins: tuple[str, ...] = ()
+    plugins: dict[str, dict[str, object]] = Field(default_factory=dict)
     mcp_servers: dict[str, McpServerConfig] = Field(default_factory=dict)
     telemetry_enabled: bool = False
     logfire_service_name: str = "py"
@@ -89,12 +93,13 @@ class PySettings(BaseSettings):
 
     @property
     def resolved_skill_dirs(self) -> tuple[Path, ...]:
-        """Return candidate skill library directories in precedence order."""
+        """Return candidate skill directories in precedence order (project > global > built-in)."""
         workspace = self.resolved_workspace
         defaults = (
             workspace / ".py" / "skills",
             workspace / ".agents" / "skills",
-            Path.home() / ".config" / "py" / "skills",
+            resolve_py_home() / "skills",
+            bundled_skills_dir(),
         )
         ordered: list[Path] = []
         seen: set[Path] = set()
@@ -107,11 +112,11 @@ class PySettings(BaseSettings):
 
     @property
     def resolved_agent_dirs(self) -> tuple[Path, ...]:
-        """Return candidate YAML agent spec directories in precedence order."""
+        """Return candidate YAML agent spec directories in precedence order (project > global)."""
         workspace = self.resolved_workspace
         defaults = (
             workspace / ".py" / "agents",
-            Path.home() / ".config" / "py" / "agents",
+            resolve_py_home() / "agents",
         )
         ordered: list[Path] = []
         seen: set[Path] = set()
@@ -121,3 +126,24 @@ class PySettings(BaseSettings):
                 seen.add(resolved)
                 ordered.append(resolved)
         return tuple(ordered)
+
+    @property
+    def resolved_plugin_dirs(self) -> tuple[Path, ...]:
+        """Return drop-in plugin directories ordered global `~/.py/plugins` then `.py/plugins`."""
+        global_dir = (resolve_py_home() / "plugins").resolve()
+        local_dir = (self.resolved_workspace / ".py" / "plugins").resolve()
+        if global_dir == local_dir:
+            return (local_dir,)
+        return (global_dir, local_dir)
+
+    @property
+    def resolved_global_context_files(self) -> tuple[Path, ...]:
+        """Return existing global `~/.py/AGENTS.md` or `~/.py/CLAUDE.md` files."""
+        py_home = resolve_py_home()
+        if py_home == self.resolved_workspace:
+            return ()
+        return tuple(
+            candidate
+            for name in ("AGENTS.md", "CLAUDE.md")
+            if (candidate := py_home / name).is_file()
+        )

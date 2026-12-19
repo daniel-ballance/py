@@ -1,0 +1,33 @@
+"""Canonical global `~/.py/` and bundled asset path resolution for Py."""
+
+import os
+from pathlib import Path
+
+DEFAULT_GLOBAL_CONFIG_PATH = Path.home() / ".py" / "config.toml"
+
+
+def resolve_py_home() -> Path:
+    """Return `$PY_HOME` if set, otherwise `~/.py`."""
+    override = os.environ.get("PY_HOME", "").strip()
+    if len(override) > 0:
+        return Path(override).expanduser().resolve()
+    return (Path.home() / ".py").resolve()
+
+
+def resolve_legacy_xdg_config_dir(app_name: str = "py") -> Path:
+    """Return legacy `$XDG_CONFIG_HOME/<app_name>` or `~/.config/<app_name>`."""
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg).expanduser() if len(xdg) > 0 else Path.home() / ".config"
+    return (base / app_name).resolve()
+
+
+def resolve_user_config_dir(app_name: str = "py") -> Path:
+    """Return `~/.py` for Py or legacy `$XDG_CONFIG_HOME/<app_name>` for other apps."""
+    if app_name == "py":
+        return resolve_py_home()
+    return resolve_legacy_xdg_config_dir(app_name)
+
+
+def bundled_skills_dir() -> Path:
+    """Return the package directory shipping Py's built-in skills (such as `py`)."""
+    return Path(__file__).resolve().parent.parent / "plugins" / "bundled_skills"

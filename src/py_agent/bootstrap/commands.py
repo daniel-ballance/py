@@ -6,7 +6,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from py_agent.bootstrap.plugins import load_installed_plugins
+from py_agent.bootstrap.plugins import load_all_plugins
 from py_agent.config import (
     PySettings,
     load_settings,
@@ -19,7 +19,6 @@ from py_agent.interfaces.cli import run_headless_stream
 from py_agent.plugins import (
     BUILTIN_PLUGIN_FACTORIES,
     PluginRegistry,
-    register_builtin_plugins,
 )
 from py_agent.protocol import AgentRuntime, RunRequest, SessionSummary
 from py_agent.providers import PROVIDERS, check_provider_status, login_provider
@@ -62,9 +61,13 @@ async def print_skills(runtime: AgentRuntime) -> int:
     return 0
 
 
-async def print_local_skills(settings: PySettings) -> int:
+async def print_local_skills(
+    settings: PySettings,
+    plugins: PluginRegistry | None = None,
+) -> int:
     """Print local skills read-only without creating `.py/`."""
-    catalog = await load_skill_catalog(settings)
+    extra = plugins.skill_dirs if plugins is not None else ()
+    catalog = await load_skill_catalog(settings, extra_dirs=extra)
     if len(catalog.skills) == 0:
         print("No skills discovered.")
         return 0
@@ -80,9 +83,13 @@ def print_plugins(plugins: PluginRegistry) -> int:
     return 0
 
 
-def print_local_agents(settings: PySettings) -> int:
+def print_local_agents(
+    settings: PySettings,
+    plugins: PluginRegistry | None = None,
+) -> int:
     """Print discovered YAML agent specs read-only."""
-    specs = discover_agent_specs(settings)
+    extra = plugins.agent_dirs if plugins is not None else ()
+    specs = discover_agent_specs(settings, extra_dirs=extra)
     if len(specs) == 0:
         print("No YAML agent specs discovered.")
         return 0
@@ -174,7 +181,7 @@ def _build_plugins_parser() -> argparse.ArgumentParser:
             "--global",
             dest="global_scope",
             action="store_true",
-            help="Write to ~/.config/py/config.toml instead of .py/config.toml.",
+            help="Write to ~/.py/config.toml instead of .py/config.toml.",
         )
     return parser
 
@@ -188,13 +195,20 @@ def run_plugins_subcommand(sub_argv: Sequence[str]) -> int:
 
     if action == "list":
         plugins = PluginRegistry()
-        register_builtin_plugins(plugins, settings.enabled_plugins)
-        load_installed_plugins(plugins)
+        records = load_all_plugins(plugins, settings)
+        by_name = {rec.name: rec for rec in records}
         enabled = set(plugins.names)
-        known = sorted(enabled | set(BUILTIN_PLUGIN_FACTORIES.keys()))
+        known = sorted(
+            enabled | set(BUILTIN_PLUGIN_FACTORIES.keys()) | set(settings.disabled_plugins)
+        )
         for name in known:
             state = "enabled" if name in enabled else "disabled"
-            source = "builtin" if name in BUILTIN_PLUGIN_FACTORIES else "external"
+            rec = by_name.get(name)
+            source = (
+                rec.source
+                if rec is not None
+                else ("builtin" if name in BUILTIN_PLUGIN_FACTORIES else "external")
+            )
             print(f"{name}\t{state}\t({source})")
         return 0
 

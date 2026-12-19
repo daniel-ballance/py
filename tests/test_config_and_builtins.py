@@ -19,7 +19,6 @@ from py_agent.interfaces.tui.widgets import Composer, StatusBar, SystemNoticeCar
 from py_agent.plugins import (
     GitPlugin,
     PlanPlugin,
-    PluginContext,
     PluginRegistry,
     register_builtin_plugins,
 )
@@ -141,8 +140,7 @@ async def test_git_and_plan_builtin_plugins_integrate_with_core_and_tui(tmp_path
     )
 
     plugins = PluginRegistry([GitPlugin(), PlanPlugin()])
-    ctx = PluginContext(settings=settings)
-    assert len(plugins.core_capabilities(ctx)) == 1
+    assert len(plugins.agent_capabilities(settings)) == 1
 
     async def stream_fn(
         messages: list[ModelMessage],

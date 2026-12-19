@@ -1,0 +1,55 @@
+# Providers, TUI Commands, Keybindings & Remote Mode
+
+## Model Providers
+
+Py uses `<provider>:<model_id>` syntax everywhere (`config.toml`, `-m/--model`, `/model`, `/scoped-models`):
+
+| Prefix | Backing | Sign-in / Env |
+|---|---|---|
+| `openai-codex:` | ChatGPT Pro / Plus Codex OAuth | `py login openai-codex` |
+| `claude:` | Claude subscription via Claude Agent SDK (`py[claude]`) | `py login claude` |
+| `google-ai:` | Google AI Ultra via `agy acp` (`py[google-ai]`) | `py login google-ai` |
+| `x:` / `x@profile:` | The X Subscription OAuth (`py[x]`) | `py login x` |
+| `openai:` / `anthropic:` / `google:` / `xai:` | Standard API keys | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY` |
+
+Check status anytime via `py providers`. Fallback credential files are stored with `0600` permissions in `~/.py/auth/` (when OS keyring is unavailable).
+
+## TUI Slash Commands
+
+- `/model [query]` — open searchable model picker (`Ctrl+L`) or switch directly; `Ctrl+S` saves default to `~/.py/config.toml`, `Tab` toggles scoped/all.
+- `/scoped-models` — multi-select & reorder models for `Ctrl+P` / `Alt+P` cycling.
+- `/thinking [level]` (alias `/reasoning`) — open thinking effort picker or set directly (`Shift+Tab` cycles).
+- `/resume [id]` — open interactive session picker (`Ctrl+R` rename, `Ctrl+D` delete, `Ctrl+S` sort, `Ctrl+N` named-only) or resume a thread ID directly.
+- `/new`, `/fork [label]`, `/tree`, `/name <label>`, `/session`, `/sessions` — thread lifecycle & branching.
+- `/compact`, `/queue [clear]` — history compaction & queued follow-up management.
+- `/reload` — hot-reload config, drop-in plugins, skills, agents, models, and agent runtime in-place.
+- `/copy`, `/export [path]`, `/theme [name]`, `/skills`, `/agents`, `/hotkeys`, `/clear`, `/quit`.
+- `!<cmd>` runs a shell command and includes its output in the next turn's context; `!!<cmd>` runs it out-of-context.
+
+## Keybindings
+
+| Key | Action |
+|---|---|
+| `Enter` / `Shift+Enter` | Submit prompt / insert newline |
+| `Ctrl+L` | Open `/model` picker |
+| `Ctrl+P` / `Alt+P` | Cycle scoped models forward / backward |
+| `Shift+Tab` | Cycle thinking effort |
+| `Ctrl+O` / `Ctrl+T` | Toggle all tool cards / thinking cards |
+| `Ctrl+C` (1x / 2x) | Copy selection or clear input / quit with resume hint |
+| `Ctrl+D` | Quit when composer is empty |
+| `Ctrl+X` | Cut selection or copy last assistant response |
+| `Ctrl+G` | Edit prompt in `$VISUAL` / `$EDITOR` |
+| `Ctrl+V` (2x) | Expand collapsed multi-line paste |
+| `Alt+Up` / `Escape` | Recall queued prompts / cancel active run and restore queue |
+| `F1` | Open Command Palette |
+| `/` / `@` / `Tab` | Slash & arg completion / fuzzy workspace `@file` completion / path completion |
+
+## Headless & Remote AG-UI HTTP Mode
+
+```bash
+py -p "Summarize git status" --json          # Headless one-shot (NDJSON AG-UI events)
+py --resume                                  # Launch TUI straight into session picker
+py --continue                                # Resume most recent session
+py --serve --host 127.0.0.1 --port 8765      # Serve LocalRuntime over AG-UI SSE + REST
+py --connect http://127.0.0.1:8765           # Attach TUI or -p client to remote Py server
+```

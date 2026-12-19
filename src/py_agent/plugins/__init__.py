@@ -16,9 +16,9 @@ from py_agent.plugins.contracts import (
     SlashCommandResult,
     ToolHeaderRenderer,
     ToolRenderer,
-    TuiContribution,
+    TuiExtension,
 )
-from py_agent.plugins.registry import PLUGIN_ENTRY_POINT_GROUP, PluginRegistry
+from py_agent.plugins.registry import PLUGIN_ENTRY_POINT_GROUP, PluginRegistry, PluginReloadHook
 
 __all__ = [
     "BUILTIN_PLUGIN_FACTORIES",
@@ -28,6 +28,7 @@ __all__ = [
     "PlanPlugin",
     "PluginContext",
     "PluginRegistry",
+    "PluginReloadHook",
     "PromptHook",
     "PyPlugin",
     "SlashCommand",
@@ -35,6 +36,6 @@ __all__ = [
     "SlashCommandResult",
     "ToolHeaderRenderer",
     "ToolRenderer",
-    "TuiContribution",
+    "TuiExtension",
     "register_builtin_plugins",
 ]

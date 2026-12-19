@@ -166,15 +166,14 @@ def rebuild_settings_and_plugins(
     current_settings: PySettings,
     current_plugins: PluginRegistry,
 ) -> tuple[PySettings, PluginRegistry]:
-    """Reload TOML/env settings for the workspace and rebuild the PluginRegistry."""
+    """Reload TOML/env settings and refresh plugins via any attached bootstrap reload hook."""
     refreshed = load_settings(workspace=current_settings.resolved_workspace)
     if current_settings.session_db is not None and refreshed.session_db is None:
         refreshed = refreshed.model_copy(update={"session_db": current_settings.session_db})
     if current_settings.plan_db is not None and refreshed.plan_db is None:
         refreshed = refreshed.model_copy(update={"plan_db": current_settings.plan_db})
-    rebuilt = PluginRegistry()
-    register_builtin_plugins(rebuilt, refreshed.enabled_plugins)
-    for plugin in current_plugins.plugins:
-        if plugin.name not in rebuilt.names:
-            rebuilt.register(plugin)
+    rebuilt = current_plugins.reload(refreshed)
+    disabled = set(refreshed.disabled_plugins)
+    enabled_builtins = [name for name in refreshed.enabled_plugins if name not in disabled]
+    register_builtin_plugins(rebuilt, enabled_builtins)
     return refreshed, rebuilt

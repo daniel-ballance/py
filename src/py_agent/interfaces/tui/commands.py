@@ -10,7 +10,7 @@ from py_agent.interfaces.tui.session_ops import (
     apply_reasoning_command,
     apply_theme_command,
 )
-from py_agent.plugins import SlashCommand, TuiContribution
+from py_agent.plugins import SlashCommand, TuiExtension
 from py_agent.protocol import AgentRuntime
 
 ACTIVE_TURN_BLOCKED_COMMANDS: frozenset[str] = frozenset(
@@ -50,11 +50,11 @@ class CommandAction:
 class SlashCommandRouter:
     """Dispatches built-in and plugin-supplied slash commands."""
 
-    def __init__(self, contributions: Sequence[TuiContribution] = ()) -> None:
+    def __init__(self, contributions: Sequence[TuiExtension] = ()) -> None:
         self._plugin_commands: dict[str, SlashCommand] = {}
         self.set_contributions(contributions)
 
-    def set_contributions(self, contributions: Sequence[TuiContribution]) -> None:
+    def set_contributions(self, contributions: Sequence[TuiExtension]) -> None:
         """Replace plugin slash commands (used at startup and on `/reload`)."""
         self._plugin_commands = {
             cmd.name.lstrip("/"): cmd for contrib in contributions for cmd in contrib.commands

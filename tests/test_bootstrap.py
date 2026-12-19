@@ -51,7 +51,7 @@ def test_cli_main_version_skills_and_sessions(capsys, tmp_path: Path) -> None:
     assert "py 0.1.0" in capsys.readouterr().out
 
     assert main(["--skills", "-w", str(tmp_path)]) == 0
-    assert "No skills discovered." in capsys.readouterr().out
+    assert "py" in capsys.readouterr().out
 
     assert main(["--sessions", "-w", str(tmp_path)]) == 0
     assert "No persisted sessions." in capsys.readouterr().out

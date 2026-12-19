@@ -5,9 +5,11 @@ import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
+from py_agent.config.paths import (
+    resolve_legacy_xdg_config_dir,
+    resolve_py_home,
+)
 from py_agent.config.settings import PySettings
-
-DEFAULT_GLOBAL_CONFIG_PATH = Path.home() / ".config" / "py" / "config.toml"
 
 
 def suppress_pydantic_ai_banner() -> None:
@@ -54,11 +56,14 @@ def resolve_external_editor() -> str:
     return "nano"
 
 
-def resolve_user_config_dir(app_name: str = "py") -> Path:
-    """Return `$XDG_CONFIG_HOME/<app_name>` or `~/.config/<app_name>`."""
-    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    base = Path(xdg).expanduser() if len(xdg) > 0 else Path.home() / ".config"
-    return (base / app_name).resolve()
+def _resolve_global_config_path(explicit: Path | None) -> Path:
+    if explicit is not None:
+        return explicit.expanduser().resolve()
+    primary = resolve_py_home() / "config.toml"
+    if primary.is_file() or len(os.environ.get("PY_HOME", "").strip()) > 0:
+        return primary
+    legacy = resolve_legacy_xdg_config_dir("py") / "config.toml"
+    return legacy if legacy.is_file() else primary
 
 
 def _read_toml_file(path: Path) -> dict[str, object]:
@@ -68,6 +73,22 @@ def _read_toml_file(path: Path) -> dict[str, object]:
     return dict(raw)
 
 
+def _merge_nested_tables(
+    existing: Mapping[str, object],
+    incoming: Mapping[str, object],
+) -> dict[str, object]:
+    combined: dict[str, object] = dict(existing)
+    for sub_key, sub_val in incoming.items():
+        prev = combined.get(sub_key)
+        if isinstance(prev, dict) and isinstance(sub_val, dict):
+            nested = dict(prev)
+            nested.update(sub_val)
+            combined[sub_key] = nested
+        else:
+            combined[sub_key] = sub_val
+    return combined
+
+
 def _merge_config_layers(
     global_data: Mapping[str, object],
     project_data: Mapping[str, object],
@@ -75,10 +96,12 @@ def _merge_config_layers(
     merged: dict[str, object] = dict(global_data)
     for key, value in project_data.items():
         existing = merged.get(key)
-        if key == "mcp_servers" and isinstance(existing, dict) and isinstance(value, dict):
-            combined = dict(existing)
-            combined.update(value)
-            merged[key] = combined
+        if (
+            key in {"mcp_servers", "plugins"}
+            and isinstance(existing, dict)
+            and isinstance(value, dict)
+        ):
+            merged[key] = _merge_nested_tables(existing, value)
         else:
             merged[key] = value
     return merged
@@ -114,12 +137,8 @@ def load_settings(
     global_config: Path | None = None,
     cli_overrides: Mapping[str, object] | None = None,
 ) -> PySettings:
-    """Load PySettings merging global TOML, project TOML, PY_* env vars, and CLI overrides."""
-    global_path = (
-        global_config.expanduser().resolve()
-        if global_config is not None
-        else resolve_user_config_dir() / "config.toml"
-    )
+    """Load PySettings merging global `~/.py/config.toml`, project `.py/config.toml`, env & CLI."""
+    global_path = _resolve_global_config_path(global_config)
     global_data = _read_toml_file(global_path)
     resolved_workspace = _resolve_initial_workspace(workspace, global_data)
     project_path = resolved_workspace / ".py" / "config.toml"

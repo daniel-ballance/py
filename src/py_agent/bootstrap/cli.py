@@ -26,12 +26,12 @@ lazy from py_agent.bootstrap.commands import (
     run_headless_command,
     run_interactive_tui,
 )
-lazy from py_agent.bootstrap.plugins import load_installed_plugins
+lazy from py_agent.bootstrap.plugins import load_all_plugins
 lazy from py_agent.config import PySettings, ReasoningEffort, load_settings
 lazy from py_agent.core.agent import apply_agent_spec_to_settings, resolve_agent_spec
 lazy from py_agent.core.session import LocalRuntime
 lazy from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
-lazy from py_agent.plugins import PluginRegistry, register_builtin_plugins
+lazy from py_agent.plugins import PluginRegistry
 lazy from py_agent.protocol import AgentRuntime
 lazy from py_agent.telemetry import configure_telemetry
 
@@ -253,11 +253,11 @@ def _try_local_readonly_command(
     if args.providers:
         return print_provider_statuses(settings)
     if args.agents:
-        return print_local_agents(settings)
+        return print_local_agents(settings, plugins)
     if args.connect_url is None and args.sessions:
         return asyncio.run(print_local_sessions(settings))
     if args.connect_url is None and args.skills:
-        return asyncio.run(print_local_skills(settings))
+        return asyncio.run(print_local_skills(settings, plugins))
     return None
 
 
@@ -294,8 +294,7 @@ def _execute_cli(args: argparse.Namespace) -> int:
     settings = build_settings_from_args(args)
     configure_telemetry(settings)
     plugins = PluginRegistry()
-    register_builtin_plugins(plugins, settings.enabled_plugins)
-    load_installed_plugins(plugins)
+    load_all_plugins(plugins, settings)
 
     readonly_rc = _try_local_readonly_command(args, settings, plugins)
     if readonly_rc is not None:

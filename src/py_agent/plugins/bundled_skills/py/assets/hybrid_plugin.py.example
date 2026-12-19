@@ -1,0 +1,99 @@
+"""Hybrid PyPlugin example pairing a deferred Pydantic AI capability with TUI hooks.
+
+Copy to `.py/plugins/notes.py` (project) or `~/.py/plugins/notes.py` (global),
+optionally configure `[plugins.notes]` in `config.toml`, then run `/reload`.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.toolsets import FunctionToolset
+
+from py_agent.plugins import (
+    CoreCapability,
+    PluginContext,
+    PyPlugin,
+    SlashCommand,
+    ToolRenderer,
+    TuiExtension,
+)
+
+
+@dataclass(kw_only=True)
+class NotesCapability(AbstractCapability[None]):
+    """Deferred Code Mode capability exposing `add_note` and `read_notes`."""
+
+    notes_path: Path
+    id: str | None = "notes"
+    description: str | None = "Read and append persistent workspace scratchpad notes."
+    defer_loading: bool = True
+
+    def get_toolset(self) -> FunctionToolset[None]:
+        notes_path = self.notes_path
+        toolset: FunctionToolset[None] = FunctionToolset(id="notes")
+
+        @toolset.tool_plain
+        def add_note(text: str) -> str:
+            """Append a single line note to the workspace notes file."""
+            cleaned = text.strip()
+            if len(cleaned) == 0:
+                msg = "Note text must not be empty."
+                raise ValueError(msg)
+            notes_path.parent.mkdir(parents=True, exist_ok=True)
+            existing = notes_path.read_text(encoding="utf-8") if notes_path.is_file() else ""
+            notes_path.write_text(f"{existing}- {cleaned}\n", encoding="utf-8")
+            return f"Recorded note in {notes_path.name}."
+
+        @toolset.tool_plain
+        def read_notes() -> str:
+            """Return all recorded workspace notes."""
+            if not notes_path.is_file():
+                return "No notes recorded yet."
+            return notes_path.read_text(encoding="utf-8").strip() or "No notes recorded yet."
+
+        _ = (add_note, read_notes)
+        return toolset
+
+
+class NotesPlugin(PyPlugin):
+    """Workspace scratchpad notes plugin with deferred agent tools and `/notes`."""
+
+    name = "notes"
+    description = "Persistent workspace notes via deferred `notes` capability and `/notes`."
+
+    def _notes_path(self, ctx: PluginContext) -> Path:
+        configured = ctx.config.get("file")
+        relative = configured if isinstance(configured, str) and len(configured) > 0 else ".py/notes.md"
+        return ctx.workspace / relative
+
+    def agent_capability(self, ctx: PluginContext) -> CoreCapability:
+        return NotesCapability(notes_path=self._notes_path(ctx))
+
+    def tui_extension(self, ctx: PluginContext) -> TuiExtension:
+        notes_path = self._notes_path(ctx)
+
+        def _show_notes(arg: str) -> str:
+            if arg.strip().lower() == "clear":
+                notes_path.unlink(missing_ok=True)
+                return "Cleared workspace notes."
+            if not notes_path.is_file():
+                return "No notes recorded yet."
+            return notes_path.read_text(encoding="utf-8").strip() or "No notes recorded yet."
+
+        def _count_badge() -> str:
+            if not notes_path.is_file():
+                return ""
+            count = sum(1 for line in notes_path.read_text(encoding="utf-8").splitlines() if line.strip())
+            return f"notes:{count}" if count > 0 else ""
+
+        return TuiExtension(
+            commands=[SlashCommand("notes", "Show workspace notes (or `/notes clear`)", _show_notes)],
+            status_items=[_count_badge],
+            tool_renderers=[
+                ToolRenderer(
+                    "add_note",
+                    lambda _name, args: f"note + {str(args.get('text', ''))[:60]}",
+                )
+            ],
+        )

@@ -1,6 +1,7 @@
 """Agent construction, compaction, skills catalog, and capability composition for Py."""
 
 from collections.abc import Sequence
+from pathlib import Path
 
 from pydantic_ai import Agent
 from pydantic_ai.capabilities import MCP, AbstractCapability, Caching, LocalWorkspace, Thinking
@@ -28,7 +29,7 @@ from pydantic_ai_harness.sub_agents import SubAgents
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import CodeModeActivityCapability
 from py_agent.core.agent.specs import build_subagents_capability, resolve_agent_spec
-from py_agent.plugins import PluginContext, PluginRegistry
+from py_agent.plugins import PluginRegistry
 from py_agent.providers import resolve_model
 
 DEFAULT_COMPACTION_TARGET_FRACTION = 0.8
@@ -44,27 +45,50 @@ def _read_file_key(call: ToolCallPart) -> str | None:
     return raw_path if isinstance(raw_path, str) else None
 
 
-def build_skills_capability(settings: PySettings) -> Skills:
+def _merge_dirs(base: Sequence[Path], extra: Sequence[Path]) -> tuple[Path, ...]:
+    ordered: list[Path] = []
+    seen: set[Path] = set()
+    for raw in (*base, *extra):
+        resolved = raw.expanduser().resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            ordered.append(resolved)
+    return tuple(ordered)
+
+
+def build_skills_capability(
+    settings: PySettings,
+    *,
+    extra_dirs: Sequence[Path] = (),
+) -> Skills:
     """Create the configured Harness Skills capability for Py's skill directories."""
     return Skills(
-        directories=settings.resolved_skill_dirs,
+        directories=_merge_dirs(settings.resolved_skill_dirs, extra_dirs),
         missing_directories="skip",
         duplicate_names="keep_first",
     )
 
 
-async def load_skill_catalog(settings: PySettings) -> SkillCatalog:
+async def load_skill_catalog(
+    settings: PySettings,
+    *,
+    extra_dirs: Sequence[Path] = (),
+) -> SkillCatalog:
     """Load the SkillCatalog from the resolved workspace and skill directories."""
-    skills = build_skills_capability(settings)
+    skills = build_skills_capability(settings, extra_dirs=extra_dirs)
     backend = LocalWorkspaceBackend(settings.resolved_workspace)
     return await skills.load(backend)
 
 
-def discover_skill_names(settings: PySettings) -> list[str]:
+def discover_skill_names(
+    settings: PySettings,
+    *,
+    extra_dirs: Sequence[Path] = (),
+) -> list[str]:
     """Scan configured skill directories and return deduplicated skill names."""
     names: list[str] = []
     seen: set[str] = set()
-    for root in settings.resolved_skill_dirs:
+    for root in _merge_dirs(settings.resolved_skill_dirs, extra_dirs):
         if not root.is_dir():
             continue
         for entry in sorted(root.iterdir()):
@@ -116,11 +140,13 @@ def build_capabilities(
     extra_capabilities: Sequence[AbstractCapability[None]] = (),
 ) -> list[AbstractCapability[None]]:
     """Compose Py's default Pydantic AI and Harness capability stack."""
+    plugin_skill_dirs = plugins.skill_dirs if plugins is not None else ()
+    plugin_agent_dirs = plugins.agent_dirs if plugins is not None else ()
     capabilities: list[AbstractCapability[None]] = [
         LocalWorkspace(settings.resolved_workspace),
         FileSystem(tools=settings.filesystem_tools),
-        RepoContext(),
-        build_skills_capability(settings),
+        RepoContext(extra_sources=settings.resolved_global_context_files),
+        build_skills_capability(settings, extra_dirs=plugin_skill_dirs),
         CodeMode(speculate=settings.speculative_tools, native_capabilities=(SubAgents,)),
         CodeModeActivityCapability(),
         build_compaction_capability(),
@@ -135,6 +161,7 @@ def build_capabilities(
         settings,
         default_model=selected_model,
         exclude_name=settings.active_agent,
+        extra_dirs=plugin_agent_dirs,
     )
     if subagents is not None:
         capabilities.append(subagents)
@@ -144,8 +171,7 @@ def build_capabilities(
         agent_name = settings.active_agent or "py"
         capabilities.append(StepPersistence(store=step_store, agent_name=agent_name))
     if plugins is not None:
-        plugin_ctx = PluginContext(settings=settings)
-        capabilities.extend(plugins.core_capabilities(plugin_ctx))
+        capabilities.extend(plugins.agent_capabilities(settings))
     capabilities.extend(extra_capabilities)
     return capabilities
 

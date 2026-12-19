@@ -2,10 +2,9 @@
 
 import asyncio
 import shutil
-from collections.abc import Sequence
 from pathlib import Path
 
-from py_agent.plugins.contracts import CoreCapability, PluginContext, SlashCommand, TuiContribution
+from py_agent.plugins.contracts import PluginContext, PyPlugin, SlashCommand, TuiExtension
 
 GIT_TIMEOUT_SECONDS = 5.0
 MAX_DIFF_CHARS = 4000
@@ -89,26 +88,17 @@ async def _format_git_status(workspace: Path) -> str:
     return stripped if len(stripped) > 0 else "Clean working tree."
 
 
-class GitPlugin:
+class GitPlugin(PyPlugin):
     """Built-in plugin surfacing Git branch state and async /diff, /status commands in the TUI."""
 
-    @property
-    def name(self) -> str:
-        """Return unique plugin identifier."""
-        return "git"
+    name = "git"
+    description = "Git branch badge and async /diff, /status commands."
 
-    def core_capabilities(self, ctx: PluginContext, /) -> Sequence[CoreCapability]:
-        """Return no extra core capabilities to keep the default agent prompt lean."""
-        _ = ctx
-        return ()
-
-    def interface_contribution(self, interface: str, ctx: PluginContext, /) -> object | None:
+    def tui_extension(self, ctx: PluginContext) -> TuiExtension:
         """Provide Git branch badge and async /diff, /status commands for the TUI."""
-        if interface != "tui":
-            return None
-        workspace = ctx.settings.resolved_workspace
-        return TuiContribution(
-            commands=(
+        workspace = ctx.workspace
+        return TuiExtension(
+            commands=[
                 SlashCommand(
                     name="diff",
                     description="Show git diff (--stat by default, or `/diff full`).",
@@ -119,6 +109,6 @@ class GitPlugin:
                     description="Show short git branch and working tree status.",
                     handler=lambda _arg: _format_git_status(workspace),
                 ),
-            ),
-            status_items=(lambda: _git_branch_badge(workspace),),
+            ],
+            status_items=[lambda: _git_branch_badge(workspace)],
         )

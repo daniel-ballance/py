@@ -1,7 +1,7 @@
 """Headless Textual Pilot tests for PyApp, hydration, compaction, skills, and palette."""
 
 import asyncio
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Self
 
@@ -37,11 +37,11 @@ from py_agent.interfaces.tui.widgets import (
     truncate_preview,
 )
 from py_agent.plugins import (
-    CoreCapability,
     PluginContext,
     PluginRegistry,
+    PyPlugin,
     SlashCommand,
-    TuiContribution,
+    TuiExtension,
 )
 from py_agent.protocol import (
     ACTIVITY_CONTEXT_USAGE,
@@ -56,28 +56,22 @@ from py_agent.protocol import (
 )
 
 
-class StatusAndCommandPlugin:
+class StatusAndCommandPlugin(PyPlugin):
     """Test plugin supplying a custom slash command and status item to the TUI."""
 
-    @property
-    def name(self) -> str:
-        return "tui-demo"
+    name = "tui-demo"
 
-    def core_capabilities(self, _ctx: PluginContext) -> Sequence[CoreCapability]:
-        return []
-
-    def interface_contribution(self, interface: str, _ctx: PluginContext) -> object | None:
-        if interface != "tui":
-            return None
-        return TuiContribution(
-            commands=(
+    def tui_extension(self, ctx: PluginContext) -> TuiExtension:
+        _ = ctx
+        return TuiExtension(
+            commands=[
                 SlashCommand(
                     name="greet",
                     description="Greet the given name.",
                     handler=lambda arg: f"Hello, {arg or 'Py'}!",
-                ),
-            ),
-            status_items=(lambda: "plugin:active",),
+                )
+            ],
+            status_items=[lambda: "plugin:active"],
         )
 
 

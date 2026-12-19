@@ -8,7 +8,11 @@ from pydantic import TypeAdapter
 lazy import keyring
 lazy from keyring.errors import KeyringError
 
-from py_agent.config import resolve_user_config_dir
+from py_agent.config import (
+    resolve_legacy_xdg_config_dir,
+    resolve_py_home,
+    resolve_user_config_dir,
+)
 
 KEYRING_SERVICE = "py"
 FALLBACK_KEYRING_SERVICE = "ara"
@@ -69,28 +73,30 @@ class JsonCredentialStore:
         self._use_keyring = use_keyring
 
     def _primary_path(self, account: str) -> Path:
-        base = (
-            self._fallback_dir if self._fallback_dir is not None else resolve_user_config_dir("py")
-        )
+        base = self._fallback_dir if self._fallback_dir is not None else resolve_py_home() / "auth"
         safe = account.replace("/", "%2F")
         return base / f"credentials-{safe}.json"
 
-    def _legacy_path(self, account: str) -> Path | None:
+    def _legacy_paths(self, account: str) -> tuple[Path, ...]:
         if self._fallback_dir is not None and self._legacy_dir is None:
-            return None
-        base = self._legacy_dir if self._legacy_dir is not None else resolve_user_config_dir("ara")
+            return ()
         safe = account.replace("/", "%2F")
-        return base / f"credentials-{safe}.json"
+        if self._legacy_dir is not None:
+            return (self._legacy_dir / f"credentials-{safe}.json",)
+        return (
+            resolve_legacy_xdg_config_dir("py") / f"credentials-{safe}.json",
+            resolve_user_config_dir("ara") / f"credentials-{safe}.json",
+        )
 
     def load_raw(self, account: str) -> str | None:
-        """Load raw JSON string for account from Py store, falling back to legacy Ara store."""
+        """Load raw JSON from `~/.py/auth/`, falling back to legacy `~/.config/py` and Ara."""
         if self._use_keyring:
             for service in (KEYRING_SERVICE, FALLBACK_KEYRING_SERVICE):
                 secret = _keyring_get(service, account)
                 if secret is not None and len(secret) > 0:
                     return secret
-        for candidate in (self._primary_path(account), self._legacy_path(account)):
-            if candidate is not None and candidate.is_file():
+        for candidate in (self._primary_path(account), *self._legacy_paths(account)):
+            if candidate.is_file():
                 text = candidate.read_text(encoding="utf-8")
                 if len(text) > 0:
                     return text

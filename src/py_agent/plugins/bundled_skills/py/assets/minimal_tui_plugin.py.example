@@ -1,0 +1,27 @@
+"""Minimal TUI-only PyPlugin example.
+
+Copy to `.py/plugins/hello.py` (project) or `~/.py/plugins/hello.py` (global),
+then run `/reload` in Py.
+"""
+
+from py_agent.plugins import PluginContext, PyPlugin, SlashCommand, TuiExtension
+
+
+class HelloPlugin(PyPlugin):
+    """Adds a `/hello [name]` command and a compact footer badge."""
+
+    name = "hello"
+    description = "Minimal example plugin with /hello and a footer badge."
+
+    def tui_extension(self, ctx: PluginContext) -> TuiExtension:
+        greeting = str(ctx.config.get("greeting", "Hello"))
+        badge = str(ctx.config.get("badge", "hello"))
+
+        def _handle_hello(arg: str) -> str:
+            target = arg.strip() or ctx.workspace.name
+            return f"{greeting}, {target}!"
+
+        return TuiExtension(
+            commands=[SlashCommand("hello", "Greet the current workspace", _handle_hello)],
+            status_items=[lambda: badge],
+        )

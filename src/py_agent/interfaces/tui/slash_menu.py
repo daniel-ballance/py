@@ -11,11 +11,10 @@ from textual.widgets import Static
 from py_agent.config import PySettings
 from py_agent.interfaces.tui.file_index import extract_at_token, fuzzy_filter_paths
 from py_agent.plugins import (
-    PluginContext,
     PluginRegistry,
     PromptHook,
     ToolHeaderRenderer,
-    TuiContribution,
+    TuiExtension,
 )
 from py_agent.protocol import SkillSummary
 
@@ -100,28 +99,27 @@ BUILTIN_SLASH_SPECS: tuple[SlashCommandSpec, ...] = (
 
 def resolve_tui_contributions(
     plugins: PluginRegistry | None, settings: PySettings
-) -> list[TuiContribution]:
-    """Collect typed TUI plugin contributions for the active settings."""
+) -> list[TuiExtension]:
+    """Collect typed TUI plugin extensions for the active settings."""
     if plugins is None:
         return []
-    raw = plugins.interface_contributions("tui", PluginContext(settings=settings))
-    return [item for item in raw if isinstance(item, TuiContribution)]
+    return plugins.tui_extensions(settings)
 
 
-def collect_status_items(contributions: Sequence[TuiContribution]) -> tuple[Callable[[], str], ...]:
-    """Flatten status-bar providers across all TUI plugin contributions."""
+def collect_status_items(contributions: Sequence[TuiExtension]) -> tuple[Callable[[], str], ...]:
+    """Flatten status-bar providers across all TUI plugin extensions."""
     return tuple(item for contrib in contributions for item in contrib.status_items)
 
 
-def collect_prompt_hooks(contributions: Sequence[TuiContribution]) -> tuple[PromptHook, ...]:
-    """Flatten prompt preprocessor hooks across all TUI plugin contributions."""
+def collect_prompt_hooks(contributions: Sequence[TuiExtension]) -> tuple[PromptHook, ...]:
+    """Flatten prompt preprocessor hooks across all TUI plugin extensions."""
     return tuple(hook for contrib in contributions for hook in contrib.prompt_hooks)
 
 
 def collect_tool_renderers(
-    contributions: Sequence[TuiContribution],
+    contributions: Sequence[TuiExtension],
 ) -> dict[str, ToolHeaderRenderer]:
-    """Build a tool_name -> header renderer map across all TUI plugin contributions."""
+    """Build a tool_name -> header renderer map across all TUI plugin extensions."""
     return {
         entry.tool_name: entry.render_header
         for contrib in contributions
@@ -130,7 +128,7 @@ def collect_tool_renderers(
 
 
 def build_slash_command_specs(
-    contributions: Sequence[TuiContribution],
+    contributions: Sequence[TuiExtension],
     skills: Sequence[SkillSummary] = (),
 ) -> list[SlashCommandSpec]:
     """Assemble built-in, plugin, and user-invocable skill specs for the inline `/` menu."""

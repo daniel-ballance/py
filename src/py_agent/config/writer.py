@@ -6,13 +6,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Literal
 
-from py_agent.config.loader import resolve_user_config_dir
+from py_agent.config.paths import resolve_py_home
 
 
 def resolve_config_target(workspace: Path, *, global_scope: bool) -> Path:
-    """Resolve the target `config.toml` path for project or global scope."""
+    """Resolve the target `config.toml` path for project `.py/` or global `~/.py/`."""
     if global_scope:
-        return resolve_user_config_dir() / "config.toml"
+        return resolve_py_home() / "config.toml"
     return workspace.expanduser().resolve() / ".py" / "config.toml"
 
 
@@ -138,12 +138,23 @@ def update_enabled_plugins(
         if isinstance(raw_plugins, list)
         else [str(item) for item in current_enabled]
     )
+    raw_disabled = existing.get("disabled_plugins")
+    disabled_list: list[str] = (
+        [str(item) for item in raw_disabled] if isinstance(raw_disabled, list) else []
+    )
     if action == "enable":
         if cleaned not in plugins_list:
             plugins_list.append(cleaned)
+        disabled_list = [item for item in disabled_list if item != cleaned]
     else:
         plugins_list = [item for item in plugins_list if item != cleaned]
+        if cleaned not in disabled_list:
+            disabled_list.append(cleaned)
 
     existing["enabled_plugins"] = plugins_list
+    if len(disabled_list) > 0:
+        existing["disabled_plugins"] = disabled_list
+    else:
+        existing.pop("disabled_plugins", None)
     _atomic_write_config(config_path, existing)
     return tuple(plugins_list)

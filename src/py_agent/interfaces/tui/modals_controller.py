@@ -44,7 +44,7 @@ from py_agent.interfaces.tui.session_ops import (
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, build_slash_command_specs
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.tree_modal import SessionTreeModal
-from py_agent.plugins import TuiContribution
+from py_agent.plugins import TuiExtension
 from py_agent.protocol import (
     AgentRuntime,
     ConcurrentRunError,
@@ -80,13 +80,14 @@ class ModalHost:
     state: TuiSessionState
     stream: TranscriptStreamController
     slash_menu: SlashCommandMenu
-    contributions: Sequence[TuiContribution]
+    contributions: Sequence[TuiExtension]
     append_notice: Callable[[str], None]
     append_error: Callable[[str], None]
     refresh_status: Callable[[], None]
     reset_session: Callable[[], None]
     on_session_selected: Callable[[str | None], None]
     start_turn: Callable[[str, str], Awaitable[None]]
+    reload_extensions: Callable[[], None]
 
 
 class TuiModalController:
@@ -248,6 +249,7 @@ class TuiModalController:
             self._host.append_error(f"Reload failed: {exc}")
             return None
         st = self._host.state
+        self._host.reload_extensions()
         st.scoped_models = tuple(summary.scoped_models)
         st.models_cache = await self._host.runtime.catalog.list_models()
         st.workspace_files = scan_workspace_files(self._host.settings.resolved_workspace)

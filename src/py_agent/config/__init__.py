@@ -1,14 +1,19 @@
 """Configuration package exports."""
 
 from py_agent.config.loader import (
-    DEFAULT_GLOBAL_CONFIG_PATH,
     configured_api_providers,
     is_ssh_session,
     load_settings,
     resolve_external_editor,
-    resolve_user_config_dir,
     stripped_env,
     suppress_pydantic_ai_banner,
+)
+from py_agent.config.paths import (
+    DEFAULT_GLOBAL_CONFIG_PATH,
+    bundled_skills_dir,
+    resolve_legacy_xdg_config_dir,
+    resolve_py_home,
+    resolve_user_config_dir,
 )
 from py_agent.config.settings import (
     DEFAULT_SYSTEM_INSTRUCTIONS,
@@ -33,12 +38,15 @@ __all__ = [
     "McpServerConfig",
     "PySettings",
     "ReasoningEffort",
+    "bundled_skills_dir",
     "configured_api_providers",
     "format_toml_document",
     "is_ssh_session",
     "load_settings",
     "resolve_config_target",
     "resolve_external_editor",
+    "resolve_legacy_xdg_config_dir",
+    "resolve_py_home",
     "resolve_user_config_dir",
     "stripped_env",
     "suppress_pydantic_ai_banner",

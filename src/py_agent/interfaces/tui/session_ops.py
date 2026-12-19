@@ -18,7 +18,12 @@ from ag_ui.core import (
 from textual.app import App
 from textual.containers import VerticalScroll
 
-from py_agent.config import is_ssh_session, resolve_external_editor
+from py_agent.config import (
+    PySettings,
+    is_ssh_session,
+    load_settings,
+    resolve_external_editor,
+)
 from py_agent.interfaces.tui.composer import write_system_clipboard
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
 from py_agent.interfaces.tui.widgets import (
@@ -28,6 +33,7 @@ from py_agent.interfaces.tui.widgets import (
     UserMessageCard,
     format_tool_result_content,
 )
+from py_agent.plugins import PluginRegistry, TuiExtension, register_builtin_plugins
 from py_agent.protocol import ModelCatalogEntry, ReloadRequest, ReloadSummary, SessionSummary
 
 RESTART_SENTINEL_PREFIX = "__py_restart__:"
@@ -312,3 +318,17 @@ async def hydrate_snapshot_messages(
         ):
             found.set_result(message.content)
     return rendered, last_assistant
+
+
+def reload_tui_extensions(
+    settings: PySettings,
+    existing_plugins: PluginRegistry | None,
+) -> tuple[PySettings, PluginRegistry, list[TuiExtension]]:
+    """Reload settings plus active plugins (including drop-ins) for the running TUI."""
+    refreshed = load_settings(workspace=settings.resolved_workspace)
+    rebuilt = (
+        existing_plugins.reload(refreshed) if existing_plugins is not None else PluginRegistry()
+    )
+    disabled = set(refreshed.disabled_plugins)
+    register_builtin_plugins(rebuilt, [n for n in refreshed.enabled_plugins if n not in disabled])
+    return refreshed, rebuilt, rebuilt.tui_extensions(refreshed)

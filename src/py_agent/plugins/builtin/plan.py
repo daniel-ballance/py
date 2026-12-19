@@ -2,7 +2,6 @@
 
 import asyncio
 import sqlite3
-from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -10,7 +9,13 @@ from typing import TYPE_CHECKING
 lazy from pydantic_ai_harness import Planning
 lazy from pydantic_ai_harness.planning import SqlitePlanStore, render_plan
 
-from py_agent.plugins.contracts import CoreCapability, PluginContext, SlashCommand, TuiContribution
+from py_agent.plugins.contracts import (
+    CoreCapability,
+    PluginContext,
+    PyPlugin,
+    SlashCommand,
+    TuiExtension,
+)
 
 if TYPE_CHECKING:
     from pydantic_ai import RunContext
@@ -76,15 +81,13 @@ async def _handle_plan_command(db_path: Path, arg: str) -> str:
     return render_plan(items)
 
 
-class PlanPlugin:
+class PlanPlugin(PyPlugin):
     """Built-in plugin contributing session-scoped Harness Planning and /plan + badge to TUI."""
 
-    @property
-    def name(self) -> str:
-        """Return unique plugin identifier."""
-        return "plan"
+    name = "plan"
+    description = "Session-scoped Harness Planning with /plan and footer progress badge."
 
-    def core_capabilities(self, ctx: PluginContext, /) -> Sequence[CoreCapability]:
+    def agent_capability(self, ctx: PluginContext) -> CoreCapability:
         """Attach session-scoped Harness Planning without eagerly touching disk on startup."""
         db_path = ctx.settings.resolved_plan_db
 
@@ -92,20 +95,18 @@ class PlanPlugin:
             session = run_ctx.conversation_id if run_ctx.conversation_id is not None else "default"
             return _open_plan_store(db_path, session=session)
 
-        return (Planning(store_resolver=_resolve_store),)
+        return Planning(store_resolver=_resolve_store)
 
-    def interface_contribution(self, interface: str, ctx: PluginContext, /) -> object | None:
+    def tui_extension(self, ctx: PluginContext) -> TuiExtension:
         """Provide /plan slash command and plan:done/total status badge for the TUI."""
-        if interface != "tui":
-            return None
         db_path = ctx.settings.resolved_plan_db
-        return TuiContribution(
-            commands=(
+        return TuiExtension(
+            commands=[
                 SlashCommand(
                     name="plan",
                     description="Show the active task plan (or `/plan clear`).",
                     handler=lambda arg: _handle_plan_command(db_path, arg),
                 ),
-            ),
-            status_items=(lambda: _plan_status_badge(db_path),),
+            ],
+            status_items=[lambda: _plan_status_badge(db_path)],
         )

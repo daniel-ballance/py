@@ -1,6 +1,6 @@
 """Tests for Track 5: richer PyPlugin SDK hooks and `py plugins` TOML CLI management."""
 
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Self
 
@@ -25,11 +25,11 @@ from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.composer import Composer
 from py_agent.interfaces.tui.tool_card import ToolCallCard
 from py_agent.plugins import (
-    CoreCapability,
     PluginContext,
     PluginRegistry,
+    PyPlugin,
     ToolRenderer,
-    TuiContribution,
+    TuiExtension,
 )
 from py_agent.protocol import (
     CompactionSummary,
@@ -43,19 +43,11 @@ from py_agent.protocol import (
 )
 
 
-class _CustomSdkPlugin:
-    @property
-    def name(self) -> str:
-        return "custom-sdk"
+class _CustomSdkPlugin(PyPlugin):
+    name = "custom-sdk"
 
-    def core_capabilities(self, ctx: PluginContext, /) -> Sequence[CoreCapability]:
+    def tui_extension(self, ctx: PluginContext) -> TuiExtension:
         _ = ctx
-        return ()
-
-    def interface_contribution(self, interface: str, ctx: PluginContext, /) -> object | None:
-        _ = ctx
-        if interface != "tui":
-            return None
 
         def _prepend_tag(prompt: str) -> str:
             return f"[plugin-ctx]\n{prompt}"
@@ -65,9 +57,9 @@ class _CustomSdkPlugin:
             env = args.get("env")
             return f"deploy -> {env}" if isinstance(env, str) else None
 
-        return TuiContribution(
-            prompt_hooks=(_prepend_tag,),
-            tool_renderers=(ToolRenderer(tool_name="deploy_app", render_header=_render_deploy),),
+        return TuiExtension(
+            prompt_hooks=[_prepend_tag],
+            tool_renderers=[ToolRenderer(tool_name="deploy_app", render_header=_render_deploy)],
         )
 
 
