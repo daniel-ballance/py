@@ -4,10 +4,9 @@ from collections.abc import Callable, Mapping
 
 from ag_ui.core import (
     ActivitySnapshotEvent,
-    AssistantMessage,
     BaseEvent,
+    CustomEvent,
     MessagesSnapshotEvent,
-    ReasoningMessage,
     ReasoningMessageContentEvent,
     ReasoningMessageEndEvent,
     ReasoningMessageStartEvent,
@@ -21,55 +20,71 @@ from ag_ui.core import (
     ToolCallEndEvent,
     ToolCallResultEvent,
     ToolCallStartEvent,
-    ToolMessage,
-    UserMessage,
 )
+from pydantic import ValidationError
 from textual.containers import VerticalScroll
 
+from py_agent.interfaces.tui.session_ops import hydrate_snapshot_messages
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
     ReasoningCard,
     StatusSnapshot,
     SystemNoticeCard,
     ToolCallCard,
-    UserMessageCard,
-    format_tool_result_content,
 )
 from py_agent.plugins import ToolHeaderRenderer
 from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL,
     ACTIVITY_CONTEXT_USAGE,
+    EVENT_RELOAD_REQUESTED,
     AgentRuntime,
+    ReloadRequest,
     RunRequest,
     SessionInfo,
     TurnState,
 )
 
 
+def _extract_context_usage(content: dict[str, object]) -> tuple[int | None, float | None]:
+    window = content.get("windowTokens")
+    resolved_window = window if isinstance(window, int) and window > 0 else None
+    fraction = content.get("fraction")
+    resolved_fraction = (
+        max(0.0, min(1.0, float(fraction))) if isinstance(fraction, (int, float)) else None
+    )
+    return resolved_window, resolved_fraction
+
+
 class TranscriptStreamController:
     """Projects AG-UI 1.0 streams and MessagesSnapshotEvents onto Textual transcript widgets."""
 
     def __init__(self, *, tool_renderers: Mapping[str, ToolHeaderRenderer] | None = None) -> None:
-        self.input_tokens = 0
-        self.output_tokens = 0
-        self.cached_input_tokens = 0
+        self.input_tokens = self.output_tokens = self.cached_input_tokens = 0
         self.session_cached_input_tokens = 0
         self.context_percent: int | None = None
         self.context_fraction: float | None = None
         self.context_window_tokens: int | None = None
+        self.last_assistant_text = ""
+        self.pending_reload: ReloadRequest | None = None
+        self.default_tools_expanded = False
+        self.default_thinking_collapsed = True
         self._tool_renderers: dict[str, ToolHeaderRenderer] = dict(tool_renderers or {})
         self._active_assistant: AssistantMessageView | None = None
         self._active_reasoning: ReasoningCard | None = None
         self._tool_cards: dict[str, ToolCallCard] = {}
         self._active_code_mode_call_id: str | None = None
         self._pending_nested_activities: list[tuple[str, str]] = []
+        self._on_phase_change: Callable[[str], None] | None = None
+
+    def set_tool_renderers(self, renderers: Mapping[str, ToolHeaderRenderer]) -> None:
+        """Replace plugin-supplied tool header renderers after a runtime reload."""
+        self._tool_renderers = dict(renderers)
 
     def reset_session(self) -> None:
-        """Reset session-scoped context and cache usage indicators."""
+        """Reset session-scoped context, cache usage, and last assistant response."""
         self.session_cached_input_tokens = 0
-        self.context_percent = None
-        self.context_fraction = None
-        self.context_window_tokens = None
+        self.context_percent = self.context_fraction = self.context_window_tokens = None
+        self.last_assistant_text = ""
 
     def snapshot_status(
         self,
@@ -81,9 +96,14 @@ class TranscriptStreamController:
         queued_count: int,
     ) -> StatusSnapshot:
         """Build a StatusSnapshot combining TurnState, SessionInfo, and stream telemetry."""
+        thread_display = (
+            f"{info.session_label} · {turn_state.session_id}"
+            if info.session_label is not None and len(info.session_label) > 0
+            else turn_state.session_id
+        )
         return StatusSnapshot(
             model=model,
-            thread_id=turn_state.session_id,
+            thread_id=thread_display,
             running=turn_state.is_active,
             input_tokens=turn_state.tokens.input_tokens,
             output_tokens=turn_state.tokens.output_tokens,
@@ -98,14 +118,11 @@ class TranscriptStreamController:
         )
 
     def reset(self) -> None:
-        """Reset per-turn widget pointers and token delta accumulators."""
-        self.input_tokens = 0
-        self.output_tokens = 0
-        self.cached_input_tokens = 0
-        self._active_assistant = None
-        self._active_reasoning = None
+        """Reset per-turn widget pointers, reload state, and token delta accumulators."""
+        self.input_tokens = self.output_tokens = self.cached_input_tokens = 0
+        self.pending_reload = None
+        self._active_assistant = self._active_reasoning = self._active_code_mode_call_id = None
         self._tool_cards.clear()
-        self._active_code_mode_call_id = None
         self._pending_nested_activities.clear()
 
     async def consume_turn(
@@ -115,13 +132,22 @@ class TranscriptStreamController:
         transcript: VerticalScroll,
         *,
         on_context_change: Callable[[], None],
+        on_phase_change: Callable[[str], None] | None = None,
     ) -> None:
-        """Stream all AG-UI events for one turn onto the transcript and notify on context change."""
-        async for event in runtime.run_stream(request):
-            previous_ctx = self.context_percent
-            await self.handle_event(transcript, event)
-            if self.context_percent != previous_ctx:
-                on_context_change()
+        """Stream all AG-UI events for one turn onto the transcript and notify on updates."""
+        self._on_phase_change = on_phase_change
+        try:
+            async for event in runtime.run_stream(request):
+                previous_ctx = self.context_percent
+                await self.handle_event(transcript, event)
+                if self.context_percent != previous_ctx:
+                    on_context_change()
+        finally:
+            self._on_phase_change = None
+
+    def _notify_phase(self, phase: str) -> None:
+        if self._on_phase_change is not None:
+            self._on_phase_change(phase)
 
     async def handle_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         """Apply one AG-UI 1.0 event to the transcript, returning True when rendered."""
@@ -152,48 +178,13 @@ class TranscriptStreamController:
         snapshot: MessagesSnapshotEvent,
     ) -> int:
         """Render persisted AG-UI 1.0 messages into the transcript and return message count."""
-        hydrated_tools: dict[str, ToolCallCard] = {}
-        rendered = 0
-        for message in snapshot.messages:
-            if isinstance(message, UserMessage):
-                text = format_tool_result_content(message.content)
-                if len(text.strip()) > 0:
-                    await transcript.mount(UserMessageCard(text))
-                    rendered += 1
-            elif isinstance(message, ReasoningMessage):
-                if len(message.content.strip()) > 0:
-                    await transcript.mount(ReasoningCard(message.content))
-                    rendered += 1
-            elif isinstance(message, AssistantMessage):
-                rendered += await self._hydrate_assistant_message(
-                    transcript,
-                    message,
-                    hydrated_tools,
-                )
-            elif isinstance(message, ToolMessage):
-                card = hydrated_tools.get(message.tool_call_id)
-                if card is not None:
-                    card.set_result(message.content)
-        return rendered
-
-    async def _hydrate_assistant_message(
-        self,
-        transcript: VerticalScroll,
-        message: AssistantMessage,
-        hydrated_tools: dict[str, ToolCallCard],
-    ) -> int:
-        count = 0
-        if message.tool_calls is not None:
-            for call in message.tool_calls:
-                card = ToolCallCard(call.function.name, call.id, collapsed=True)
-                card.append_args(call.function.arguments)
-                await transcript.mount(card)
-                await card.finalize_args()
-                hydrated_tools[call.id] = card
-                count += 1
-        if message.content is not None and len(message.content.strip()) > 0:
-            await transcript.mount(AssistantMessageView(message.content))
-            count += 1
+        count, last_text = await hydrate_snapshot_messages(
+            transcript,
+            snapshot,
+            default_thinking_collapsed=self.default_thinking_collapsed,
+        )
+        if len(last_text) > 0:
+            self.last_assistant_text = last_text
         return count
 
     async def finalize(self) -> None:
@@ -206,6 +197,13 @@ class TranscriptStreamController:
     async def _handle_run_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         match event:
             case RunStartedEvent():
+                self._notify_phase("Working")
+                return True
+            case CustomEvent(name=name, value=value) if name == EVENT_RELOAD_REQUESTED:
+                try:
+                    self.pending_reload = ReloadRequest.model_validate(value)
+                except ValidationError:
+                    self.pending_reload = None
                 return True
             case RunFinishedEvent():
                 self._record_usage(event)
@@ -217,23 +215,18 @@ class TranscriptStreamController:
                 return False
 
     def _handle_activity_event(self, event: BaseEvent) -> bool:
-        if not isinstance(event, ActivitySnapshotEvent):
-            return False
-        if not isinstance(event.content, dict):
+        if not isinstance(event, ActivitySnapshotEvent) or not isinstance(event.content, dict):
             return False
         if event.activity_type == ACTIVITY_CONTEXT_USAGE:
-            fraction = event.content.get("fraction")
-            window = event.content.get("windowTokens")
+            fraction, window = event.content.get("fraction"), event.content.get("windowTokens")
             if isinstance(window, int) and window > 0:
                 self.context_window_tokens = window
             if isinstance(fraction, (int, float)):
                 clamped = max(0.0, min(1.0, float(fraction)))
-                self.context_fraction = clamped
-                self.context_percent = round(clamped * 100)
+                self.context_fraction, self.context_percent = clamped, round(clamped * 100)
                 return True
         if event.activity_type == ACTIVITY_CODE_MODE_TOOL:
-            summary = event.content.get("summary")
-            status = event.content.get("status")
+            summary, status = event.content.get("summary"), event.content.get("status")
             if isinstance(summary, str) and isinstance(status, str):
                 self._record_nested_activity(summary, status)
                 return True
@@ -250,7 +243,9 @@ class TranscriptStreamController:
     async def _handle_reasoning_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         match event:
             case ReasoningMessageStartEvent():
+                self._notify_phase("Thinking")
                 self._active_reasoning = ReasoningCard()
+                self._active_reasoning.collapsed = self.default_thinking_collapsed
                 await transcript.mount(self._active_reasoning)
                 return True
             case ReasoningMessageContentEvent(delta=delta):
@@ -268,6 +263,7 @@ class TranscriptStreamController:
     async def _handle_text_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         match event:
             case TextMessageStartEvent():
+                self._notify_phase("Responding")
                 self._active_assistant = AssistantMessageView()
                 await transcript.mount(self._active_assistant)
                 return True
@@ -287,17 +283,21 @@ class TranscriptStreamController:
         if self._active_assistant is None:
             return
         await self._active_assistant.finish()
-        if len(self._active_assistant.full_text.strip()) == 0:
+        text = self._active_assistant.full_text
+        if len(text.strip()) == 0:
             await self._active_assistant.remove()
+        else:
+            self.last_assistant_text = text
         self._active_assistant = None
 
-    async def _start_tool_card(
-        self,
-        transcript: VerticalScroll,
-        call_id: str,
-        name: str,
-    ) -> None:
-        card = ToolCallCard(name, call_id, custom_renderer=self._tool_renderers.get(name))
+    async def _start_tool_card(self, transcript: VerticalScroll, call_id: str, name: str) -> None:
+        self._notify_phase(f"Running {name}")
+        card = ToolCallCard(
+            name,
+            call_id,
+            custom_renderer=self._tool_renderers.get(name),
+            collapsed=not self.default_tools_expanded,
+        )
         self._tool_cards[call_id] = card
         if name == "run_code":
             self._active_code_mode_call_id = call_id
@@ -312,21 +312,19 @@ class TranscriptStreamController:
                 await self._start_tool_card(transcript, call_id, name)
                 return True
             case ToolCallArgsEvent(tool_call_id=call_id, delta=delta):
-                card = self._tool_cards.get(call_id)
-                if card is not None:
+                if (card := self._tool_cards.get(call_id)) is not None:
                     card.append_args(delta)
                 return True
             case ToolCallEndEvent(tool_call_id=call_id):
-                card = self._tool_cards.get(call_id)
-                if card is not None:
+                if (card := self._tool_cards.get(call_id)) is not None:
                     await card.finalize_args()
                 return True
             case ToolCallResultEvent(tool_call_id=call_id, content=content):
-                card = self._tool_cards.get(call_id)
-                if card is not None:
+                if (card := self._tool_cards.get(call_id)) is not None:
                     card.set_result(content)
                 if self._active_code_mode_call_id == call_id:
                     self._active_code_mode_call_id = None
+                self._notify_phase("Working")
                 return True
             case _:
                 return False

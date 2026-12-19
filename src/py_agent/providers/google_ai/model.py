@@ -13,6 +13,7 @@ from pydantic_ai.profiles import ModelProfileSpec
 from pydantic_ai.settings import ModelSettings
 
 from py_agent.providers._bridged_model import BridgedAgentModel, BridgedStreamedResponse
+from py_agent.providers.catalog import GOOGLE_AI_DEFAULT_MODELS
 from py_agent.providers.google_ai.events import (
     NativeToolCallEvent,
     NativeToolReturnEvent,
@@ -26,13 +27,7 @@ from py_agent.providers.google_ai.events import (
 from py_agent.providers.google_ai.provider import GoogleAIProvider
 from py_agent.providers.google_ai.session import AntigravityACPSession
 
-DEFAULT_MODELS: tuple[str, ...] = (
-    "gemini-4-neon",
-    "gemini-3.1-pro",
-    "gemini-3-flash-preview",
-    "gemini-2.5-pro",
-    "gemini-2.5-flash",
-)
+DEFAULT_MODELS: tuple[str, ...] = GOOGLE_AI_DEFAULT_MODELS
 
 
 @dataclass(kw_only=True)

@@ -29,14 +29,18 @@ def _write_private_file(path: Path, payload: str) -> None:
 def _keyring_get(service: str, account: str) -> str | None:
     try:
         return keyring.get_password(service, account)
-    except ImportError, KeyringError, RuntimeError:
+    except ImportError:
+        return None
+    except KeyringError, RuntimeError:
         return None
 
 
 def _keyring_set(service: str, account: str, value: str) -> bool:
     try:
         keyring.set_password(service, account, value)
-    except ImportError, KeyringError, RuntimeError:
+    except ImportError:
+        return False
+    except KeyringError, RuntimeError:
         return False
     return True
 
@@ -44,7 +48,9 @@ def _keyring_set(service: str, account: str, value: str) -> bool:
 def _keyring_delete(service: str, account: str) -> None:
     try:
         keyring.delete_password(service, account)
-    except ImportError, KeyringError, RuntimeError:
+    except ImportError:
+        return
+    except KeyringError, RuntimeError:
         return
 
 

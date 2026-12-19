@@ -25,39 +25,27 @@ class PaletteHost(Protocol):
         ...
 
 
+_BUILTIN_PALETTE_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Switch model", "Open the fuzzy model picker (/model, Ctrl+L)", "/model"),
+    ("Scoped models", "Configure models for Ctrl+P cycling (/scoped-models)", "/scoped-models"),
+    ("Thinking level", "Choose reasoning effort for active model (/thinking)", "/thinking"),
+    ("Resume session picker", "Search, rename, delete, or resume a session (/resume)", "/resume"),
+    ("Reload runtime", "Hot-reload config, skills, agents, plugins, context (/reload)", "/reload"),
+    ("Copy last response", "Copy the last assistant message to clipboard (/copy)", "/copy"),
+    ("Export session", "Export session transcript to HTML (/export)", "/export"),
+    ("Keyboard shortcuts", "Show active TUI and editor hotkeys (/hotkeys)", "/hotkeys"),
+    ("New session", "Start a fresh session thread", "/new"),
+    ("Fork session", "Fork the active session into a new child branch", "/fork"),
+    ("Session tree", "Browse and switch between forked session branches", "/tree"),
+    ("Compact session", "Clear older tool outputs in the active session", "/compact"),
+    ("Clear transcript", "Clear visible transcript widgets", "/clear"),
+)
+
+
 def _builtin_palette_entries(host: PaletteHost) -> list[PaletteEntry]:
     return [
-        ("New session", "Start a fresh session thread", partial(host.run_palette_command, "/new")),
-        (
-            "Fork session",
-            "Fork the active session into a new child branch",
-            partial(host.run_palette_command, "/fork"),
-        ),
-        (
-            "Session tree",
-            "Browse and switch between forked session branches",
-            partial(host.run_palette_command, "/tree"),
-        ),
-        (
-            "Compact session",
-            "Clear older tool outputs in the active session",
-            partial(host.run_palette_command, "/compact"),
-        ),
-        (
-            "List sessions",
-            "Show persisted sessions in the transcript",
-            partial(host.run_palette_command, "/sessions"),
-        ),
-        (
-            "List skills",
-            "Show discovered skills in the transcript",
-            partial(host.run_palette_command, "/skills"),
-        ),
-        (
-            "Clear transcript",
-            "Clear visible transcript widgets",
-            partial(host.run_palette_command, "/clear"),
-        ),
+        (label, help_text, partial(host.run_palette_command, cmd))
+        for label, help_text, cmd in _BUILTIN_PALETTE_SPECS
     ]
 
 

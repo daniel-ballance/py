@@ -153,8 +153,17 @@ async def test_subagents_delegation_end_to_end_and_tui_card(
         info: AgentInfo,
     ) -> AsyncIterator[str | DeltaToolCalls]:
         tool_names = [t.name for t in info.function_tools]
-        if "delegate_task" in tool_names:
+        if "load_capability" in tool_names:
             if len(messages) == 1:
+                assert "delegate_task" not in tool_names
+                yield {
+                    0: DeltaToolCall(
+                        name="load_capability",
+                        json_args='{"id": "sub_agents"}',
+                    )
+                }
+                return
+            if "delegate_task" in tool_names and len(messages) == 3:
                 yield {
                     0: DeltaToolCall(
                         name="delegate_task",
@@ -197,9 +206,13 @@ async def test_subagents_delegation_end_to_end_and_tui_card(
         ]
 
     starts = [ev for ev in events if isinstance(ev, ToolCallStartEvent)]
-    args_events = [ev for ev in events if isinstance(ev, ToolCallArgsEvent)]
+    delegate_starts = [ev for ev in starts if ev.tool_call_name == "delegate_task"]
+    assert len(delegate_starts) == 1
+    delegate_id = delegate_starts[0].tool_call_id
+    args_events = [
+        ev for ev in events if isinstance(ev, ToolCallArgsEvent) and ev.tool_call_id == delegate_id
+    ]
     results = [ev for ev in events if isinstance(ev, ToolCallResultEvent)]
-    assert any(ev.tool_call_name == "delegate_task" for ev in starts)
     assert any("Reviewer verdict: LGTM" in str(ev.content) for ev in results)
 
     card = ToolCallCard("delegate_task", "tc-sub-1")

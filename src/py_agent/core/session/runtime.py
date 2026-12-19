@@ -5,7 +5,14 @@ from types import TracebackType
 from typing import Self
 from uuid import uuid4
 
-from ag_ui.core import BaseEvent, MessagesSnapshotEvent, RunAgentInput, UserMessage
+from ag_ui.core import (
+    BaseEvent,
+    CustomEvent,
+    EventType,
+    MessagesSnapshotEvent,
+    RunAgentInput,
+    UserMessage,
+)
 from pydantic_ai import Agent, CancellationToken, ModelSettings
 from pydantic_ai.models import Model
 from pydantic_ai_harness.step_persistence import StepStore
@@ -21,18 +28,28 @@ from py_agent.core.agent import (
     supported_reasoning_levels,
 )
 from py_agent.core.session.agui import PyAGUIAdapter
+from py_agent.core.session.reload import (
+    LocalRuntimeCatalog,
+    SelfReload,
+    SelfReloadQueue,
+    rebuild_settings_and_plugins,
+)
 from py_agent.core.session.store import (
     compact_thread_history,
     create_step_store,
+    delete_thread,
     fork_thread_history,
     load_thread_history,
+    rename_thread,
     summarize_sessions,
 )
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import (
+    EVENT_RELOAD_REQUESTED,
     CompactionSummary,
     ConcurrentRunError,
     ForkResult,
+    ReloadSummary,
     RunRequest,
     SessionInfo,
     SessionSummary,
@@ -53,25 +70,47 @@ class LocalRuntime:
         plugins: PluginRegistry | None = None,
         model: Model | str | None = None,
         step_store: StepStore | None = None,
+        allow_self_reload: bool = True,
     ) -> None:
         self._settings = settings
         self._plugins = plugins if plugins is not None else PluginRegistry()
+        self._explicit_model = model
+        self._allow_self_reload = allow_self_reload
+        self._entered = False
+        self._reload_queue = SelfReloadQueue()
         self._step_store: StepStore = (
             step_store if step_store is not None else create_step_store(settings)
         )
-        self._agent: Agent[None, str] = build_agent(
-            settings,
-            model=model,
-            step_store=self._step_store,
-            plugins=self._plugins,
-        )
+        self._agent = self._construct_agent(settings, self._plugins)
         self._skill_names = discover_skill_names(settings)
         self._active_tokens: dict[str, CancellationToken] = {}
         self._override_models: dict[str, Model] = {}
+        self._thread_labels: dict[str, str] = {}
+        self._catalog = LocalRuntimeCatalog(
+            get_settings=lambda: self._settings,
+            rename_fn=self._rename_session_impl,
+            delete_fn=self._delete_session_impl,
+            reload_fn=self._reload_impl,
+        )
+
+    def _construct_agent(
+        self,
+        settings: PySettings,
+        plugins: PluginRegistry,
+    ) -> Agent[None, str]:
+        extra = (SelfReload(queue=self._reload_queue),) if self._allow_self_reload else ()
+        return build_agent(
+            settings,
+            model=self._explicit_model,
+            step_store=self._step_store,
+            plugins=plugins,
+            extra_capabilities=extra,
+        )
 
     async def __aenter__(self) -> Self:
         """Enter the underlying Pydantic AI agent to reuse provider HTTP clients."""
         await self._agent.__aenter__()
+        self._entered = True
         return self
 
     async def __aexit__(
@@ -85,18 +124,20 @@ class LocalRuntime:
         for override_model in self._override_models.values():
             await override_model.__aexit__(exc_type, exc_val, exc_tb)
         self._override_models.clear()
+        self._entered = False
         await self._agent.__aexit__(exc_type, exc_val, exc_tb)
 
     def session_info(self, thread_id: str) -> SessionInfo:
         """Return runtime status and model-specific reasoning levels for interface chrome."""
         available_agents = [spec.name for spec in discover_agent_specs(self._settings)]
         tool_names = ["run_code", *self._settings.shell_tools]
+        if self._allow_self_reload:
+            tool_names.append("self_reload")
         if self._settings.enable_subagents and len(available_agents) > 0:
             tool_names.append("delegate_task")
         levels = list(supported_reasoning_levels(self._settings.model))
         effort = clamp_reasoning_for_model(
-            self._settings.model,
-            reasoning_level_to_label(self._settings.reasoning_effort),
+            self._settings.model, reasoning_level_to_label(self._settings.reasoning_effort)
         )
         return SessionInfo(
             thread_id=thread_id,
@@ -108,6 +149,7 @@ class LocalRuntime:
             reasoning_levels=levels,
             agent_name=self._settings.active_agent or "py",
             available_agents=available_agents,
+            session_label=self._thread_labels.get(thread_id),
         )
 
     async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
@@ -140,27 +182,50 @@ class LocalRuntime:
                 if request.reasoning_effort is not None
                 else None
             )
-            override_model: Model | str | None = None
-            if request.model_override is not None:
-                cached = self._override_models.get(request.model_override)
-                if cached is not None:
-                    override_model = cached
-                else:
-                    resolved = resolve_model(request.model_override, py_settings=self._settings)
-                    if isinstance(resolved, Model):
-                        self._override_models[request.model_override] = resolved
-                    override_model = resolved
-            async for event in adapter.run_stream(
+            override_model = self._resolve_override_model(request.model_override)
+            raw_stream = adapter.run_stream(
                 conversation_id=request.thread_id,
                 message_history=history,
                 model=override_model,
                 model_settings=model_settings,
                 cancellation_token=token,
-            ):
+            )
+            async for event in self._reload_queue.iter_bound(request.thread_id, raw_stream):
+                reload_ev = self._maybe_reload_event(request.thread_id, event, token)
+                if reload_ev is not None:
+                    yield reload_ev
                 yield event
         finally:
+            self._reload_queue.discard(request.thread_id)
             if self._active_tokens.get(request.thread_id) is token:
                 self._active_tokens.pop(request.thread_id, None)
+
+    def _resolve_override_model(self, model_override: str | None) -> Model | str | None:
+        if model_override is None:
+            return None
+        cached = self._override_models.get(model_override)
+        if cached is not None:
+            return cached
+        resolved = resolve_model(model_override, py_settings=self._settings)
+        if isinstance(resolved, Model):
+            self._override_models[model_override] = resolved
+        return resolved
+
+    def _maybe_reload_event(
+        self,
+        thread_id: str,
+        event: BaseEvent,
+        token: CancellationToken,
+    ) -> CustomEvent | None:
+        if event.type == EventType.RUN_ERROR:
+            self._reload_queue.discard(thread_id)
+            return None
+        if event.type != EventType.RUN_FINISHED or token.cancelled:
+            return None
+        pending = self._reload_queue.pop(thread_id)
+        if pending is None:
+            return None
+        return CustomEvent(name=EVENT_RELOAD_REQUESTED, value=pending.model_dump(mode="json"))
 
     def cancel(self, thread_id: str) -> bool:
         """Cancel the active run on the thread if one is running."""
@@ -194,9 +259,7 @@ class LocalRuntime:
     ) -> CompactionSummary:
         """Compact older tool returns in persisted session history."""
         return await compact_thread_history(
-            self._step_store,
-            thread_id,
-            keep_recent_messages=keep_recent_messages,
+            self._step_store, thread_id, keep_recent_messages=keep_recent_messages
         )
 
     async def fork_session(
@@ -207,12 +270,7 @@ class LocalRuntime:
         label: str | None = None,
     ) -> ForkResult:
         """Fork a persisted session checkpoint into a new child branch thread."""
-        return await fork_thread_history(
-            self._step_store,
-            thread_id,
-            run_id=run_id,
-            label=label,
-        )
+        return await fork_thread_history(self._step_store, thread_id, run_id=run_id, label=label)
 
     def list_skills(self) -> list[str]:
         """Return discovered skill names available to the agent."""
@@ -243,3 +301,46 @@ class LocalRuntime:
                 return skill.render(arguments)
         msg = f"Unknown skill: {skill_name}"
         raise LookupError(msg)
+
+    async def _rename_session_impl(self, thread_id: str, label: str) -> SessionSummary:
+        summary = await rename_thread(self._step_store, thread_id, label)
+        if summary.label is not None:
+            self._thread_labels[thread_id] = summary.label
+        return summary
+
+    async def _delete_session_impl(self, thread_id: str) -> bool:
+        self._thread_labels.pop(thread_id, None)
+        return await delete_thread(self._step_store, thread_id)
+
+    async def _reload_impl(self) -> ReloadSummary:
+        if len(self._active_tokens) > 0:
+            msg = "Cannot reload while an agent run is active."
+            raise ConcurrentRunError(msg)
+        new_settings, new_plugins = rebuild_settings_and_plugins(self._settings, self._plugins)
+        new_agent = self._construct_agent(new_settings, new_plugins)
+        if self._entered:
+            await new_agent.__aenter__()
+        old_agent = self._agent
+        self._settings, self._plugins, self._agent = new_settings, new_plugins, new_agent
+        self._skill_names = discover_skill_names(new_settings)
+        for override_model in self._override_models.values():
+            await override_model.__aexit__(None, None, None)
+        self._override_models.clear()
+        if self._entered:
+            await old_agent.__aexit__(None, None, None)
+        info, models = self.session_info(""), await self._catalog.list_models()
+        return ReloadSummary(
+            skills_count=len(self._skill_names),
+            agents_count=len(info.available_agents),
+            models_count=len(models),
+            plugins=list(self._plugins.names),
+            tool_names=list(info.tool_names),
+            model=new_settings.model,
+            theme=new_settings.theme,
+            scoped_models=list(new_settings.scoped_models),
+        )
+
+    @property
+    def catalog(self) -> LocalRuntimeCatalog:
+        """Return the model-discovery and session-metadata collaborator."""
+        return self._catalog

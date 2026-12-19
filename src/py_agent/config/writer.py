@@ -6,13 +6,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Literal
 
-from py_agent.config.loader import DEFAULT_GLOBAL_CONFIG_PATH
+from py_agent.config.loader import resolve_user_config_dir
 
 
 def resolve_config_target(workspace: Path, *, global_scope: bool) -> Path:
     """Resolve the target `config.toml` path for project or global scope."""
     if global_scope:
-        return DEFAULT_GLOBAL_CONFIG_PATH.expanduser().resolve()
+        return resolve_user_config_dir() / "config.toml"
     return workspace.expanduser().resolve() / ".py" / "config.toml"
 
 
@@ -60,6 +60,61 @@ def format_toml_document(data: Mapping[str, object]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _atomic_write_config(config_path: Path, data: Mapping[str, object]) -> None:
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    rendered = format_toml_document(data)
+    tmp_path = config_path.with_suffix(".toml.tmp")
+    tmp_path.write_text(rendered, encoding="utf-8")
+    tmp_path.replace(config_path)
+
+
+def update_config_values(config_path: Path, updates: Mapping[str, object]) -> dict[str, object]:
+    """Atomically merge key/value updates into `config.toml`, preserving all other keys."""
+    existing: dict[str, object] = (
+        dict(tomllib.loads(config_path.read_text(encoding="utf-8")))
+        if config_path.is_file()
+        else {}
+    )
+    existing.update(updates)
+    _atomic_write_config(config_path, existing)
+    return existing
+
+
+def update_default_model(config_path: Path, model_spec: str) -> str:
+    """Persist the default `model` spec to `config.toml`."""
+    cleaned = model_spec.strip()
+    if len(cleaned) == 0:
+        msg = "Model spec must not be empty."
+        raise ValueError(msg)
+    update_config_values(config_path, {"model": cleaned})
+    return cleaned
+
+
+def update_default_reasoning(config_path: Path, reasoning: str) -> str:
+    """Persist the default `reasoning_effort` level to `config.toml`."""
+    cleaned = reasoning.strip().lower()
+    value: str | bool = False if cleaned == "off" else cleaned
+    update_config_values(config_path, {"reasoning_effort": value})
+    return cleaned
+
+
+def update_scoped_models(config_path: Path, models: Sequence[str]) -> tuple[str, ...]:
+    """Persist the ordered `scoped_models` cycle list to `config.toml`."""
+    cleaned = tuple(dict.fromkeys(m.strip() for m in models if len(m.strip()) > 0))
+    update_config_values(config_path, {"scoped_models": list(cleaned)})
+    return cleaned
+
+
+def update_theme(config_path: Path, theme: str) -> str:
+    """Persist the default Textual `theme` name to `config.toml`."""
+    cleaned = theme.strip()
+    if len(cleaned) == 0:
+        msg = "Theme name must not be empty."
+        raise ValueError(msg)
+    update_config_values(config_path, {"theme": cleaned})
+    return cleaned
+
+
 def update_enabled_plugins(
     config_path: Path,
     *,
@@ -90,9 +145,5 @@ def update_enabled_plugins(
         plugins_list = [item for item in plugins_list if item != cleaned]
 
     existing["enabled_plugins"] = plugins_list
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    rendered = format_toml_document(existing)
-    tmp_path = config_path.with_suffix(".toml.tmp")
-    tmp_path.write_text(rendered, encoding="utf-8")
-    tmp_path.replace(config_path)
+    _atomic_write_config(config_path, existing)
     return tuple(plugins_list)

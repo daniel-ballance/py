@@ -31,6 +31,29 @@ def parse_reasoning_level(raw: object) -> ReasoningLevel | None:
 
 ACTIVITY_CONTEXT_USAGE = "py.context_usage"
 ACTIVITY_CODE_MODE_TOOL = "py.code_mode_tool"
+EVENT_RELOAD_REQUESTED = "py.reload_requested"
+
+
+class ReloadRequest(BaseModel):
+    """Structured self-reload handoff emitted when the agent invokes `self_reload`."""
+
+    continuation: str
+    reason: str | None = None
+    expected_tools: list[str] = Field(default_factory=list)
+    mode: Literal["reload", "restart"] = "reload"
+
+
+class ReloadSummary(BaseModel):
+    """Summary returned after reloading config, skills, agents, plugins, and the Agent."""
+
+    skills_count: int
+    agents_count: int
+    models_count: int
+    plugins: list[str] = Field(default_factory=list)
+    tool_names: list[str] = Field(default_factory=list)
+    model: str
+    theme: str = "tokyo-night"
+    scoped_models: list[str] = Field(default_factory=list)
 
 
 class RunRequest(BaseModel):
@@ -78,6 +101,19 @@ class SessionInfo(BaseModel):
     reasoning_levels: list[str] = Field(default_factory=lambda: ["off", "low", "medium", "high"])
     agent_name: str = "py"
     available_agents: list[str] = Field(default_factory=list)
+    session_label: str | None = None
+
+
+class ModelCatalogEntry(BaseModel):
+    """One selectable model entry surfaced to `/model` and `/scoped-models` pickers."""
+
+    spec: str
+    provider: str
+    model_id: str
+    available: bool = True
+    source: str = "subscription"
+    reasoning_levels: list[str] = Field(default_factory=list)
+    context_window: int | None = None
 
 
 class SkillSummary(BaseModel):

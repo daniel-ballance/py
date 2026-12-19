@@ -40,6 +40,10 @@ class _ForkBody(BaseModel):
     label: str | None = None
 
 
+class _RenameBody(BaseModel):
+    label: str
+
+
 def _extract_user_content(content: str | Sequence[ContentPart]) -> str:
     if isinstance(content, str):
         return content
@@ -144,6 +148,24 @@ def _build_agent_routes(runtime: AgentRuntime) -> list[Route]:
     ]
 
 
+def _build_model_routes(runtime: AgentRuntime) -> list[Route]:
+    async def list_models(_request: Request) -> JSONResponse:
+        models = await runtime.catalog.list_models()
+        return JSONResponse([item.model_dump(mode="json") for item in models])
+
+    async def reload_runtime(_request: Request) -> JSONResponse:
+        try:
+            summary = await runtime.catalog.reload()
+        except ConcurrentRunError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_CONFLICT)
+        return JSONResponse(summary.model_dump(mode="json"))
+
+    return [
+        Route("/models", list_models, methods=["GET"]),
+        Route("/reload", reload_runtime, methods=["POST"]),
+    ]
+
+
 def _build_session_routes(runtime: AgentRuntime) -> list[Route]:
     async def list_sessions(_request: Request) -> JSONResponse:
         sessions = await runtime.list_sessions()
@@ -202,6 +224,27 @@ def _build_session_routes(runtime: AgentRuntime) -> list[Route]:
     ]
 
 
+def _build_session_mutation_routes(runtime: AgentRuntime) -> list[Route]:
+    async def rename_session(request: Request) -> JSONResponse:
+        thread_id = request.path_params["thread_id"]
+        raw = await request.body()
+        try:
+            body = _RenameBody.model_validate_json(raw)
+            summary = await runtime.catalog.rename_session(thread_id, body.label)
+        except (ValidationError, ValueError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
+        return JSONResponse(summary.model_dump(mode="json"))
+
+    async def delete_session(request: Request) -> JSONResponse:
+        thread_id = request.path_params["thread_id"]
+        return JSONResponse({"deleted": await runtime.catalog.delete_session(thread_id)})
+
+    return [
+        Route("/sessions/{thread_id}", rename_session, methods=["PATCH"]),
+        Route("/sessions/{thread_id}", delete_session, methods=["DELETE"]),
+    ]
+
+
 def _build_skill_routes(runtime: AgentRuntime) -> list[Route]:
     async def list_skills(_request: Request) -> JSONResponse:
         summaries = await runtime.list_skill_summaries()
@@ -242,7 +285,9 @@ def create_http_app(runtime: AgentRuntime) -> Starlette:
 
     routes = [
         *_build_agent_routes(runtime),
+        *_build_model_routes(runtime),
         *_build_session_routes(runtime),
+        *_build_session_mutation_routes(runtime),
         *_build_skill_routes(runtime),
     ]
     return Starlette(routes=routes, lifespan=lifespan)

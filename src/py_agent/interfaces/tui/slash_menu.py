@@ -3,11 +3,13 @@
 from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 from textual.content import Content, Span
 from textual.widgets import Static
 
 from py_agent.config import PySettings
+from py_agent.interfaces.tui.file_index import extract_at_token, fuzzy_filter_paths
 from py_agent.plugins import (
     PluginContext,
     PluginRegistry,
@@ -19,6 +21,7 @@ from py_agent.protocol import SkillSummary
 
 MAX_VISIBLE_SLASH_ITEMS = 8
 COMMAND_COL_WIDTH = 24
+_CompletionKind = Literal["command", "arg", "file"]
 
 
 @dataclass(slots=True, frozen=True)
@@ -36,32 +39,41 @@ class SlashCommandSpec:
         return self.usage if len(self.usage) > 0 else self.command
 
 
+@dataclass(slots=True, frozen=True)
+class _CompletionItem:
+    kind: _CompletionKind
+    label: str
+    description: str
+    value: str
+    spec: SlashCommandSpec | None = None
+
+
 BUILTIN_SLASH_SPECS: tuple[SlashCommandSpec, ...] = (
     SlashCommandSpec("/help", "Show all slash commands"),
     SlashCommandSpec("/new", "Start a fresh session thread"),
     SlashCommandSpec("/sessions", "List persisted sessions and forks"),
+    SlashCommandSpec("/session", "Show current session details and token stats"),
+    SlashCommandSpec("/name", "Rename the current session", takes_arg=True, usage="/name <label>"),
     SlashCommandSpec("/resume", "Resume a persisted session", takes_arg=True, usage="/resume <id>"),
     SlashCommandSpec(
-        "/fork",
-        "Fork the current session into a new branch",
-        takes_arg=True,
-        usage="/fork [label]",
+        "/fork", "Fork the current session into a new branch", takes_arg=True, usage="/fork [label]"
     ),
     SlashCommandSpec("/tree", "Open the interactive session branch tree"),
     SlashCommandSpec(
-        "/queue",
-        "Inspect or clear queued follow-ups",
-        takes_arg=True,
-        usage="/queue [clear]",
+        "/queue", "Inspect or clear queued follow-ups", takes_arg=True, usage="/queue [clear]"
     ),
     SlashCommandSpec("/compact", "Compact older tool results in this session"),
     SlashCommandSpec("/skills", "List discovered skills"),
     SlashCommandSpec("/agents", "List active and discovered YAML agent specs"),
     SlashCommandSpec(
-        "/model",
-        "Show or switch the active model",
+        "/model", "Open model picker or switch model", takes_arg=True, usage="/model [spec]"
+    ),
+    SlashCommandSpec("/scoped-models", "Configure models for Ctrl+P cycling"),
+    SlashCommandSpec(
+        "/thinking",
+        "Open thinking level picker or set effort",
         takes_arg=True,
-        usage="/model [spec]",
+        usage="/thinking [level]",
     ),
     SlashCommandSpec(
         "/reasoning",
@@ -70,19 +82,24 @@ BUILTIN_SLASH_SPECS: tuple[SlashCommandSpec, ...] = (
         usage="/reasoning [level]",
     ),
     SlashCommandSpec(
-        "/theme",
-        "List or switch the active Textual theme",
-        takes_arg=True,
-        usage="/theme [name]",
+        "/theme", "List or switch the active Textual theme", takes_arg=True, usage="/theme [name]"
     ),
+    SlashCommandSpec("/copy", "Copy last assistant response to clipboard"),
+    SlashCommandSpec(
+        "/export",
+        "Export session transcript to HTML or Markdown",
+        takes_arg=True,
+        usage="/export [path]",
+    ),
+    SlashCommandSpec("/hotkeys", "Show keyboard shortcuts reference"),
+    SlashCommandSpec("/reload", "Reload config, plugins, skills, models, and agent"),
     SlashCommandSpec("/clear", "Clear the transcript view"),
     SlashCommandSpec("/quit", "Exit Py"),
 )
 
 
 def resolve_tui_contributions(
-    plugins: PluginRegistry | None,
-    settings: PySettings,
+    plugins: PluginRegistry | None, settings: PySettings
 ) -> list[TuiContribution]:
     """Collect typed TUI plugin contributions for the active settings."""
     if plugins is None:
@@ -91,35 +108,25 @@ def resolve_tui_contributions(
     return [item for item in raw if isinstance(item, TuiContribution)]
 
 
-def collect_status_items(
-    contributions: Sequence[TuiContribution],
-) -> tuple[Callable[[], str], ...]:
+def collect_status_items(contributions: Sequence[TuiContribution]) -> tuple[Callable[[], str], ...]:
     """Flatten status-bar providers across all TUI plugin contributions."""
-    items: list[Callable[[], str]] = []
-    for contrib in contributions:
-        items.extend(contrib.status_items)
-    return tuple(items)
+    return tuple(item for contrib in contributions for item in contrib.status_items)
 
 
-def collect_prompt_hooks(
-    contributions: Sequence[TuiContribution],
-) -> tuple[PromptHook, ...]:
+def collect_prompt_hooks(contributions: Sequence[TuiContribution]) -> tuple[PromptHook, ...]:
     """Flatten prompt preprocessor hooks across all TUI plugin contributions."""
-    hooks: list[PromptHook] = []
-    for contrib in contributions:
-        hooks.extend(contrib.prompt_hooks)
-    return tuple(hooks)
+    return tuple(hook for contrib in contributions for hook in contrib.prompt_hooks)
 
 
 def collect_tool_renderers(
     contributions: Sequence[TuiContribution],
 ) -> dict[str, ToolHeaderRenderer]:
     """Build a tool_name -> header renderer map across all TUI plugin contributions."""
-    renderers: dict[str, ToolHeaderRenderer] = {}
-    for contrib in contributions:
-        for entry in contrib.tool_renderers:
-            renderers[entry.tool_name] = entry.render_header
-    return renderers
+    return {
+        entry.tool_name: entry.render_header
+        for contrib in contributions
+        for entry in contrib.tool_renderers
+    }
 
 
 def build_slash_command_specs(
@@ -129,9 +136,10 @@ def build_slash_command_specs(
     """Assemble built-in, plugin, and user-invocable skill specs for the inline `/` menu."""
     specs: list[SlashCommandSpec] = list(BUILTIN_SLASH_SPECS)
     for contrib in contributions:
-        for cmd in sorted(contrib.commands, key=lambda item: item.name):
-            clean_name = f"/{cmd.name.lstrip('/')}"
-            specs.append(SlashCommandSpec(clean_name, cmd.description))
+        specs.extend(
+            SlashCommandSpec(f"/{cmd.name.lstrip('/')}", cmd.description)
+            for cmd in sorted(contrib.commands, key=lambda item: item.name)
+        )
     specs.extend(
         SlashCommandSpec(
             f"/skill:{skill.name}",
@@ -164,10 +172,7 @@ def apply_queue_command(queued_prompts: deque[tuple[str, str]], *, clear: bool) 
     return format_queue_notice(queued_prompts)
 
 
-def filter_slash_commands(
-    specs: Sequence[SlashCommandSpec],
-    query: str,
-) -> list[SlashCommandSpec]:
+def filter_slash_commands(specs: Sequence[SlashCommandSpec], query: str) -> list[SlashCommandSpec]:
     """Filter slash commands by prefix first, then substring, matching Pi's popup."""
     cleaned = query.strip().lower()
     if len(cleaned) == 0 or not cleaned.startswith("/"):
@@ -184,8 +189,24 @@ def filter_slash_commands(
     return [*prefix_matches, *other_matches][:MAX_VISIBLE_SLASH_ITEMS]
 
 
+def _filter_arg_candidates(
+    candidates: Sequence[tuple[str, str]], query: str
+) -> list[_CompletionItem]:
+    needle = query.strip().lower()
+    prefix_matches: list[_CompletionItem] = []
+    other_matches: list[_CompletionItem] = []
+    for value, description in candidates:
+        lower_val = value.lower()
+        item = _CompletionItem(kind="arg", label=value, description=description, value=value)
+        if len(needle) == 0 or lower_val.startswith(needle):
+            prefix_matches.append(item)
+        elif needle in lower_val or needle in description.lower():
+            other_matches.append(item)
+    return [*prefix_matches, *other_matches][:MAX_VISIBLE_SLASH_ITEMS]
+
+
 class SlashCommandMenu(Static):
-    """Non-focusable inline popup displaying filtered slash commands above the composer."""
+    """Non-focusable inline popup for slash commands, arguments, and @file mentions."""
 
     can_focus = False
 
@@ -193,69 +214,131 @@ class SlashCommandMenu(Static):
         super().__init__("", id="slash-menu", markup=False)
         self.display = False
         self._all_specs: list[SlashCommandSpec] = list(BUILTIN_SLASH_SPECS)
-        self._matches: list[SlashCommandSpec] = []
+        self._arg_candidates: dict[str, tuple[tuple[str, str], ...]] = {}
+        self._workspace_files: list[str] = []
+        self._items: list[_CompletionItem] = []
+        self._mode: _CompletionKind | None = None
         self._selected_index = 0
 
     def set_commands(self, specs: Sequence[SlashCommandSpec]) -> None:
         """Replace the full list of available built-in, plugin, and skill commands."""
         self._all_specs = list(specs)
 
+    def set_arg_candidates(self, command: str, candidates: Sequence[tuple[str, str]]) -> None:
+        """Register (value, description) argument completion candidates for a slash command."""
+        self._arg_candidates[f"/{command.lstrip('/').lower()}"] = tuple(candidates)
+
+    def set_workspace_files(self, paths: Sequence[str]) -> None:
+        """Provide scanned workspace-relative file paths for @file fuzzy completion."""
+        self._workspace_files = list(paths)
+
     @property
     def is_open(self) -> bool:
-        """Return True when the menu is visible with at least one matching command."""
-        return self.display and len(self._matches) > 0
+        """Return True when the menu is visible with at least one matching item."""
+        return self.display and len(self._items) > 0
 
     @property
     def selected_spec(self) -> SlashCommandSpec | None:
-        """Return the currently highlighted SlashCommandSpec, if any."""
-        if not self.is_open:
-            return None
-        return self._matches[self._selected_index]
+        """Return the currently highlighted SlashCommandSpec when in command mode."""
+        return self._items[self._selected_index].spec if self.is_open else None
 
-    def update_filter(self, composer_text: str) -> bool:
-        """Filter commands for the current composer text and show/hide the popup."""
-        if "\n" in composer_text or " " in composer_text or not composer_text.startswith("/"):
+    def _open_items(self, mode: _CompletionKind, items: list[_CompletionItem]) -> bool:
+        if len(items) == 0:
             self.close()
             return False
-        matches = filter_slash_commands(self._all_specs, composer_text)
-        if len(matches) == 0:
-            self.close()
-            return False
-        self._matches = matches
-        self._selected_index = min(self._selected_index, len(matches) - 1)
+        if self._mode != mode:
+            self._selected_index = 0
+        self._mode = mode
+        self._items = items
+        self._selected_index = min(self._selected_index, len(items) - 1)
         self.display = True
         self._render_items()
         return True
 
+    def update_filter(self, composer_text: str, *, cursor_offset: int | None = None) -> bool:
+        """Filter commands, command arguments, or @file mentions and show/hide the popup."""
+        if "\n" not in composer_text and composer_text.startswith("/"):
+            if " " not in composer_text:
+                items = [
+                    _CompletionItem(
+                        "command", spec.display_name, spec.description, spec.command, spec
+                    )
+                    for spec in filter_slash_commands(self._all_specs, composer_text)
+                ]
+                return self._open_items("command", items)
+            head, arg_query = composer_text.split(" ", maxsplit=1)
+            candidates = self._arg_candidates.get(head.lower(), ())
+            if len(candidates) > 0:
+                return self._open_items("arg", _filter_arg_candidates(candidates, arg_query))
+
+        offset = len(composer_text) if cursor_offset is None else cursor_offset
+        at_token = extract_at_token(composer_text, offset)
+        if at_token is not None and len(self._workspace_files) > 0:
+            paths = fuzzy_filter_paths(
+                self._workspace_files, at_token[2], limit=MAX_VISIBLE_SLASH_ITEMS
+            )
+            items = [_CompletionItem("file", f"@{path}", "", path) for path in paths]
+            return self._open_items("file", items)
+
+        self.close()
+        return False
+
+    def apply_selection(
+        self, composer_text: str, *, cursor_offset: int | None = None
+    ) -> tuple[str, bool] | None:
+        """Return (new_text, should_submit) for the currently selected completion item."""
+        if not self.is_open:
+            return None
+        item = self._items[self._selected_index]
+        if item.kind == "command":
+            takes_arg = item.spec is not None and item.spec.takes_arg
+            return (f"{item.value} ", False) if takes_arg else (item.value, True)
+        if item.kind == "arg":
+            head = composer_text.split(" ", maxsplit=1)[0]
+            return (f"{head} {item.value}", True)
+        offset = len(composer_text) if cursor_offset is None else cursor_offset
+        at_token = extract_at_token(composer_text, offset)
+        if at_token is None:
+            return None
+        start, end, _query = at_token
+        return (f"{composer_text[:start]}@{item.value} {composer_text[end:]}", False)
+
     def move_selection(self, delta: int) -> None:
-        """Move the highlighted command up (-1) or down (+1) with wrap-around."""
+        """Move the highlighted item up (-1) or down (+1) with wrap-around."""
         if not self.is_open:
             return
-        self._selected_index = (self._selected_index + delta) % len(self._matches)
+        self._selected_index = (self._selected_index + delta) % len(self._items)
         self._render_items()
 
     def close(self) -> None:
-        """Hide the slash menu and clear active matches."""
-        self._matches = []
+        """Hide the popup and clear active completion items."""
+        self._items = []
+        self._mode = None
         self._selected_index = 0
         self.display = False
 
     def _render_items(self) -> None:
         rows: list[Content] = []
-        for idx, spec in enumerate(self._matches):
+        for idx, item in enumerate(self._items):
             if idx > 0:
                 rows.append(Content("\n"))
             is_selected = idx == self._selected_index
             prefix = "▸ " if is_selected else "  "
-            name_col = f"{spec.display_name:<{COMMAND_COL_WIDTH}}"
+            has_desc = len(item.description) > 0
+            if has_desc and len(item.label) < COMMAND_COL_WIDTH:
+                name_col = f"{item.label:<{COMMAND_COL_WIDTH}}"
+            else:
+                name_col = f"{item.label} " if has_desc else item.label
             name_style = "bold #7aa2f7" if is_selected else "#c0caf5"
             desc_style = "#a9b1d6" if is_selected else "#565f89"
             prefix_style = "bold #e0af68" if is_selected else "#565f89"
-            rows.append(
-                Content.assemble(
-                    Content(prefix, [Span(0, len(prefix), prefix_style)]),
-                    Content(name_col, [Span(0, len(name_col), name_style)]),
-                    Content(spec.description, [Span(0, len(spec.description), desc_style)]),
+            parts = [
+                Content(prefix, [Span(0, len(prefix), prefix_style)]),
+                Content(name_col, [Span(0, len(name_col), name_style)]),
+            ]
+            if has_desc:
+                parts.append(
+                    Content(item.description, [Span(0, len(item.description), desc_style)])
                 )
-            )
+            rows.append(Content.assemble(*parts))
         self.update(Content.assemble(*rows))

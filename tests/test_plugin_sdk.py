@@ -34,6 +34,8 @@ from py_agent.plugins import (
 from py_agent.protocol import (
     CompactionSummary,
     ForkResult,
+    ModelCatalogEntry,
+    ReloadSummary,
     RunRequest,
     SessionInfo,
     SessionSummary,
@@ -159,6 +161,23 @@ class _ToolEchoRuntime:
         _ = (skill_name, arguments)
         msg = "unsupported"
         raise LookupError(msg)
+
+    @property
+    def catalog(self) -> Self:
+        return self
+
+    async def list_models(self) -> list[ModelCatalogEntry]:
+        return []
+
+    async def rename_session(self, thread_id: str, label: str) -> SessionSummary:
+        return SessionSummary(thread_id=thread_id, run_count=0, label=label)
+
+    async def delete_session(self, thread_id: str) -> bool:
+        _ = thread_id
+        return True
+
+    async def reload(self) -> ReloadSummary:
+        return ReloadSummary(skills_count=0, agents_count=0, models_count=0, model="sdk:test")
 
 
 @pytest.mark.tui

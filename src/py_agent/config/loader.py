@@ -28,6 +28,32 @@ def stripped_env(exclude_keys: tuple[str, ...]) -> dict[str, str]:
     return env
 
 
+_API_KEY_PROVIDER_ENVS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("openai", ("OPENAI_API_KEY",)),
+    ("anthropic", ("ANTHROPIC_API_KEY",)),
+    ("google", ("GEMINI_API_KEY", "GOOGLE_API_KEY")),
+    ("xai", ("XAI_API_KEY",)),
+)
+
+
+def configured_api_providers() -> frozenset[str]:
+    """Return built-in API-key provider prefixes whose env credentials are currently set."""
+    found: set[str] = set()
+    for provider, env_keys in _API_KEY_PROVIDER_ENVS:
+        if any(len(os.environ.get(key, "").strip()) > 0 for key in env_keys):
+            found.add(provider)
+    return frozenset(found)
+
+
+def resolve_external_editor() -> str:
+    """Return the preferred external editor command from `$VISUAL`, `$EDITOR`, or `nano`."""
+    for key in ("VISUAL", "EDITOR"):
+        val = os.environ.get(key, "").strip()
+        if len(val) > 0:
+            return val
+    return "nano"
+
+
 def resolve_user_config_dir(app_name: str = "py") -> Path:
     """Return `$XDG_CONFIG_HOME/<app_name>` or `~/.config/<app_name>`."""
     xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
@@ -92,7 +118,7 @@ def load_settings(
     global_path = (
         global_config.expanduser().resolve()
         if global_config is not None
-        else DEFAULT_GLOBAL_CONFIG_PATH
+        else resolve_user_config_dir() / "config.toml"
     )
     global_data = _read_toml_file(global_path)
     resolved_workspace = _resolve_initial_workspace(workspace, global_data)

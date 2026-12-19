@@ -14,6 +14,8 @@ from py_agent.interfaces.tui.widgets import Composer, StatusBar, SystemNoticeCar
 from py_agent.protocol import (
     CompactionSummary,
     ForkResult,
+    ModelCatalogEntry,
+    ReloadSummary,
     RunRequest,
     SessionInfo,
     SessionSummary,
@@ -145,6 +147,23 @@ class _RecordingRuntime:
         _ = arguments
         msg = f"Unknown skill: {skill_name}"
         raise LookupError(msg)
+
+    @property
+    def catalog(self) -> Self:
+        return self
+
+    async def list_models(self) -> list[ModelCatalogEntry]:
+        return []
+
+    async def rename_session(self, thread_id: str, label: str) -> SessionSummary:
+        return SessionSummary(thread_id=thread_id, run_count=0, label=label)
+
+    async def delete_session(self, thread_id: str) -> bool:
+        _ = thread_id
+        return True
+
+    async def reload(self) -> ReloadSummary:
+        return ReloadSummary(skills_count=0, agents_count=0, models_count=0, model=self._model)
 
 
 @pytest.mark.tui

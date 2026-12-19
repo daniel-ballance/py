@@ -35,6 +35,8 @@ from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL,
     CompactionSummary,
     ForkResult,
+    ModelCatalogEntry,
+    ReloadSummary,
     RunRequest,
     SessionInfo,
     SessionSummary,
@@ -144,6 +146,23 @@ class _FaultyRuntime:
         _ = arguments
         msg = f"Unknown skill: {skill_name}"
         raise LookupError(msg)
+
+    @property
+    def catalog(self) -> Self:
+        return self
+
+    async def list_models(self) -> list[ModelCatalogEntry]:
+        return []
+
+    async def rename_session(self, thread_id: str, label: str) -> SessionSummary:
+        return SessionSummary(thread_id=thread_id, run_count=0, label=label)
+
+    async def delete_session(self, thread_id: str) -> bool:
+        _ = thread_id
+        return True
+
+    async def reload(self) -> ReloadSummary:
+        return ReloadSummary(skills_count=0, agents_count=0, models_count=0, model="faulty:test")
 
 
 @pytest.mark.tui

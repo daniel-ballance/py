@@ -37,6 +37,8 @@ class PySettings(BaseSettings):
 
     model: str = "openai-codex:gpt-6.3-astra"
     reasoning_effort: ReasoningEffort = "low"
+    scoped_models: tuple[str, ...] = ()
+    theme: str = "tokyo-night"
     workspace: Path = Field(default_factory=Path.cwd)
     session_db: Path | None = None
     plan_db: Path | None = None
@@ -44,7 +46,7 @@ class PySettings(BaseSettings):
     agent_dirs: tuple[Path, ...] = ()
     active_agent: str | None = None
     enable_subagents: bool = True
-    enabled_plugins: tuple[str, ...] = ("git", "plan")
+    enabled_plugins: tuple[str, ...] = ("git",)
     mcp_servers: dict[str, McpServerConfig] = Field(default_factory=dict)
     telemetry_enabled: bool = False
     logfire_service_name: str = "py"

@@ -1,13 +1,21 @@
-"""Slash-command routing for the Textual TUI, including /fork, /tree, /queue, /compact, /skill."""
+"""Slash-command routing for the Textual TUI, including Pi-style modals and reload."""
 
 import inspect
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from py_agent.interfaces.tui.export import format_hotkeys_reference
+from py_agent.interfaces.tui.session_ops import (
+    HELP_BUILTIN_LINES,
+    apply_reasoning_command,
+    apply_theme_command,
+)
 from py_agent.plugins import SlashCommand, TuiContribution
 from py_agent.protocol import AgentRuntime
 
-ACTIVE_TURN_BLOCKED_COMMANDS: frozenset[str] = frozenset({"new", "fork", "resume", "tree", "clear"})
+ACTIVE_TURN_BLOCKED_COMMANDS: frozenset[str] = frozenset(
+    {"new", "fork", "resume", "tree", "clear", "reload"}
+)
 
 
 @dataclass(slots=True)
@@ -19,13 +27,22 @@ class CommandAction:
     new_thread_id: str | None = None
     hydrate_thread: bool = False
     new_model: str | None = None
+    open_model_picker: str | None = None
+    open_scoped_models: bool = False
+    open_thinking_picker: bool = False
+    open_session_picker: bool = False
     new_reasoning: str | None = None
     new_theme: str | None = None
+    new_session_label: str | None = None
     submit_prompt: str | None = None
     submit_display: str | None = None
     open_tree: bool = False
     show_queue: bool = False
     clear_queue: bool = False
+    show_session_stats: bool = False
+    copy_last_assistant: bool = False
+    export_path: str | None = None
+    trigger_reload: bool = False
     clear_transcript: bool = False
     should_quit: bool = False
 
@@ -35,31 +52,17 @@ class SlashCommandRouter:
 
     def __init__(self, contributions: Sequence[TuiContribution] = ()) -> None:
         self._plugin_commands: dict[str, SlashCommand] = {}
-        for contrib in contributions:
-            for cmd in contrib.commands:
-                self._plugin_commands[cmd.name.lstrip("/")] = cmd
+        self.set_contributions(contributions)
+
+    def set_contributions(self, contributions: Sequence[TuiContribution]) -> None:
+        """Replace plugin slash commands (used at startup and on `/reload`)."""
+        self._plugin_commands = {
+            cmd.name.lstrip("/"): cmd for contrib in contributions for cmd in contrib.commands
+        }
 
     def help_text(self) -> str:
         """Return formatted help for all built-in and plugin slash commands."""
-        lines = [
-            "Commands:",
-            "  /help                     Show this help message",
-            "  /new                      Start a fresh session thread",
-            "  /sessions                 List persisted sessions and forks",
-            "  /resume <thread>          Resume and hydrate a persisted session",
-            "  /fork [label]             Fork the current session into a new branch",
-            "  /tree                     Open the interactive session branch tree",
-            "  /queue [clear]            Inspect or clear queued follow-up prompts",
-            "  /compact                  Compact older tool results in this session",
-            "  /skills                   List discovered skills",
-            "  /agents                   List active and discovered YAML agent specs",
-            "  /skill:<name> [args]      Invoke a skill with optional arguments",
-            "  /model [spec]             Show or switch the active model",
-            "  /reasoning [level]        Show or set reasoning effort for this model",
-            "  /theme [name]             List or switch the active Textual theme",
-            "  /clear                    Clear the transcript view",
-            "  /quit                     Exit Py",
-        ]
+        lines = list(HELP_BUILTIN_LINES)
         lines.extend(
             f"  /{name:<24} {cmd.description}"
             for name, cmd in sorted(self._plugin_commands.items())
@@ -134,6 +137,8 @@ class SlashCommandRouter:
                 action = await self._handle_fork(runtime, current_thread_id, arg)
             case "resume":
                 action = await self._handle_resume(runtime, arg)
+            case "name":
+                action = await self._handle_name(runtime, current_thread_id, arg)
             case "skill":
                 skill_parts = arg.split(maxsplit=1)
                 skill_name = skill_parts[0] if len(skill_parts) > 0 else ""
@@ -141,10 +146,7 @@ class SlashCommandRouter:
                 action = await self._invoke_skill(runtime, skill_name, skill_arg)
             case _:
                 action = self._run_sync_builtin(
-                    name,
-                    arg,
-                    runtime=runtime,
-                    current_model=current_model,
+                    name, arg, runtime=runtime, current_model=current_model
                 )
         return action
 
@@ -158,13 +160,30 @@ class SlashCommandRouter:
     ) -> CommandAction:
         static_actions = {
             "help": CommandAction(notice=self.help_text()),
+            "hotkeys": CommandAction(notice=format_hotkeys_reference()),
             "tree": CommandAction(open_tree=True),
+            "scoped-models": CommandAction(open_scoped_models=True),
+            "scoped-model": CommandAction(open_scoped_models=True),
+            "session": CommandAction(show_session_stats=True),
+            "copy": CommandAction(copy_last_assistant=True),
+            "reload": CommandAction(trigger_reload=True),
             "clear": CommandAction(clear_transcript=True),
             "quit": CommandAction(should_quit=True),
             "exit": CommandAction(should_quit=True),
         }
         if name in static_actions:
             return static_actions[name]
+        return self._run_arg_builtin(name, arg, runtime=runtime, current_model=current_model)
+
+    def _run_arg_builtin(
+        self,
+        name: str,
+        arg: str,
+        *,
+        runtime: AgentRuntime,
+        current_model: str,
+    ) -> CommandAction:
+        _ = current_model
         match name:
             case "queue":
                 action = CommandAction(clear_queue=arg.lower() == "clear", show_queue=True)
@@ -183,11 +202,19 @@ class SlashCommandRouter:
                     notice=f"Active agent: {info.agent_name} | YAML agents: {listed}"
                 )
             case "model":
-                action = self._handle_model(arg, current_model)
+                action = CommandAction(open_model_picker=arg)
+            case "thinking":
+                action = (
+                    CommandAction(open_thinking_picker=True)
+                    if len(arg) == 0
+                    else CommandAction(new_reasoning=arg)
+                )
             case "reasoning":
                 action = CommandAction(new_reasoning=arg)
             case "theme":
                 action = CommandAction(new_theme=arg)
+            case "export":
+                action = CommandAction(export_path=arg)
             case _:
                 action = CommandAction(
                     notice=f"Unknown command: /{name}. Try /help.", is_error=True
@@ -211,6 +238,27 @@ class SlashCommandRouter:
         )
         return CommandAction(submit_prompt=rendered, submit_display=label)
 
+    async def _handle_name(
+        self,
+        runtime: AgentRuntime,
+        thread_id: str,
+        arg: str,
+    ) -> CommandAction:
+        if len(thread_id) == 0:
+            return CommandAction(notice="No active session to name.", is_error=True)
+        if len(arg) == 0:
+            info = runtime.session_info(thread_id)
+            current = info.session_label or "(unnamed)"
+            return CommandAction(notice=f"Session name: {current}")
+        try:
+            summary = await runtime.catalog.rename_session(thread_id, arg)
+        except ValueError as exc:
+            return CommandAction(notice=str(exc), is_error=True)
+        return CommandAction(
+            notice=f"Named session: {summary.label}",
+            new_session_label=summary.label,
+        )
+
     async def _handle_fork(
         self,
         runtime: AgentRuntime,
@@ -220,10 +268,7 @@ class SlashCommandRouter:
         if len(thread_id) == 0:
             return CommandAction(notice="No active session to fork.", is_error=True)
         try:
-            result = await runtime.fork_session(
-                thread_id,
-                label=label if len(label) > 0 else None,
-            )
+            result = await runtime.fork_session(thread_id, label=label if len(label) > 0 else None)
         except LookupError as exc:
             return CommandAction(notice=str(exc), is_error=True)
         suffix = f" [{result.label}]" if result.label is not None else ""
@@ -269,8 +314,10 @@ class SlashCommandRouter:
         return CommandAction(notice="\n".join(lines))
 
     async def _handle_resume(self, runtime: AgentRuntime, arg: str) -> CommandAction:
-        if len(arg) == 0 or any(ch.isspace() for ch in arg):
-            return CommandAction(notice="Usage: /resume <thread_id>", is_error=True)
+        if len(arg) == 0:
+            return CommandAction(open_session_picker=True)
+        if any(ch.isspace() for ch in arg):
+            return CommandAction(notice="Usage: /resume [thread_id]", is_error=True)
         sessions = await runtime.list_sessions()
         if arg not in {item.thread_id for item in sessions}:
             return CommandAction(notice=f"Unknown session: {arg}", is_error=True)
@@ -281,46 +328,11 @@ class SlashCommandRouter:
             clear_transcript=True,
         )
 
-    def _handle_model(self, arg: str, current_model: str) -> CommandAction:
-        if len(arg) == 0:
-            return CommandAction(notice=f"Current model: {current_model}")
-        return CommandAction(notice=f"Switched model to: {arg}", new_model=arg)
 
-
-def apply_reasoning_command(
-    requested: str,
-    *,
-    current: str,
-    allowed: Sequence[str],
-    model: str,
-) -> tuple[str | None, str, bool]:
-    """Validate `/reasoning [level]` against the active model's supported effort levels."""
-    if len(allowed) == 0:
-        return None, f"Model '{model}' does not support reasoning effort.", True
-    supported_list = ", ".join(allowed)
-    cleaned = requested.strip().lower()
-    if len(cleaned) == 0:
-        return None, f"Reasoning effort: {current} (supported: {supported_list})", False
-    if cleaned not in allowed:
-        return (
-            None,
-            f"Unsupported reasoning effort '{cleaned}' for {model}. Supported: {supported_list}",
-            True,
-        )
-    return cleaned, f"Switched reasoning effort to: {cleaned}", False
-
-
-def apply_theme_command(
-    requested: str,
-    *,
-    current: str,
-    available: Sequence[str],
-) -> tuple[str | None, str, bool]:
-    """Validate `/theme [name]` against Textual's registered themes."""
-    cleaned = requested.strip()
-    names = sorted(available)
-    if len(cleaned) == 0:
-        return None, f"Current theme: {current}\nAvailable: {', '.join(names)}", False
-    if cleaned not in available:
-        return None, f"Unknown theme: {cleaned}. Available: {', '.join(names)}", True
-    return cleaned, f"Switched theme to: {cleaned}", False
+__all__ = [
+    "ACTIVE_TURN_BLOCKED_COMMANDS",
+    "CommandAction",
+    "SlashCommandRouter",
+    "apply_reasoning_command",
+    "apply_theme_command",
+]

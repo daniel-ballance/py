@@ -27,6 +27,11 @@ class PluginRegistry:
         """Return registered plugin names in load order."""
         return tuple(plugin.name for plugin in self._plugins)
 
+    @property
+    def plugins(self) -> tuple[PyPlugin, ...]:
+        """Return registered plugin instances in load order."""
+        return tuple(self._plugins)
+
     def core_capabilities(self, ctx: PluginContext) -> list[CoreCapability]:
         """Collect all core Pydantic AI capabilities from registered plugins."""
         capabilities: list[CoreCapability] = []

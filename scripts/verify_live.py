@@ -322,8 +322,10 @@ def _run_tmux_tui_live(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]
         captures.append("=== AFTER RESIZE (90x30) + /help ===\n" + pane_help)
 
         subprocess.run(["tmux", "send-keys", "-t", session, "/model", "Enter"], check=True)
-        pane_model = _wait_for_pane_text(session, "Current model:")
+        pane_model = _wait_for_pane_text(session, "Select Model")
         captures.append("=== AFTER /model ===\n" + pane_model)
+        subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
+        time.sleep(0.2)
 
         subprocess.run(
             ["tmux", "resize-window", "-t", session, "-x", "60", "-y", "18"],

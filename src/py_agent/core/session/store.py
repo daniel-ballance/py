@@ -204,12 +204,70 @@ async def fork_thread_history(
     )
 
 
+_META_RUN_KINDS: frozenset[str] = frozenset({"rename", "delete"})
+
+
 def _extract_lineage(records: list[RunRecord]) -> tuple[str | None, str | None, str | None]:
+    parent_thread: str | None = None
+    parent_run: str | None = None
+    label: str | None = None
     for record in records:
-        parent_thread = record.metadata.get("parent_thread_id")
-        if parent_thread is not None:
-            return parent_thread, record.parent_run_id, record.metadata.get("label")
-    return None, None, None
+        if parent_thread is None:
+            candidate_parent = record.metadata.get("parent_thread_id")
+            if candidate_parent is not None:
+                parent_thread = candidate_parent
+                parent_run = record.parent_run_id
+        candidate_label = record.metadata.get("label")
+        if candidate_label is not None and len(candidate_label.strip()) > 0:
+            label = candidate_label.strip()
+    return parent_thread, parent_run, label
+
+
+def _is_thread_deleted(records: list[RunRecord]) -> bool:
+    deleted = False
+    for record in records:
+        kind = record.metadata.get("kind")
+        if kind == "delete":
+            deleted = True
+        elif kind != "rename":
+            deleted = False
+    return deleted
+
+
+async def rename_thread(store: StepStore, thread_id: str, label: str) -> SessionSummary:
+    """Persist a display name for a thread via a lightweight metadata RunRecord."""
+    cleaned = label.strip()
+    if len(cleaned) == 0:
+        msg = "Session name must not be empty."
+        raise ValueError(msg)
+    await store.register_run(
+        RunRecord(
+            run_id=f"py-rename-{uuid4().hex[:12]}",
+            conversation_id=thread_id,
+            agent_name="py",
+            metadata={"kind": "rename", "label": cleaned},
+        )
+    )
+    for item in await summarize_sessions(store):
+        if item.thread_id == thread_id:
+            return item
+    return SessionSummary(thread_id=thread_id, run_count=0, label=cleaned)
+
+
+async def delete_thread(store: StepStore, thread_id: str) -> bool:
+    """Hide a persisted thread from interactive session listings via a tombstone RunRecord."""
+    runs = await store.list_runs(conversation_id=thread_id)
+    if len(runs) == 0:
+        return False
+    await store.register_run(
+        RunRecord(
+            run_id=f"py-delete-{uuid4().hex[:12]}",
+            conversation_id=thread_id,
+            agent_name="py",
+            metadata={"kind": "delete", "deleted": "true"},
+        )
+    )
+    return True
 
 
 async def summarize_sessions(store: StepStore) -> list[SessionSummary]:
@@ -225,12 +283,15 @@ async def summarize_sessions(store: StepStore) -> list[SessionSummary]:
     summaries: list[SessionSummary] = []
     for thread_id, records in grouped.items():
         records.sort(key=lambda item: item.started_at)
-        last = records[-1]
+        if _is_thread_deleted(records):
+            continue
+        content_runs = [r for r in records if r.metadata.get("kind") not in _META_RUN_KINDS]
+        last = content_runs[-1] if len(content_runs) > 0 else records[-1]
         parent_thread, parent_run, label = _extract_lineage(records)
         summaries.append(
             SessionSummary(
                 thread_id=thread_id,
-                run_count=len(records),
+                run_count=len(content_runs),
                 last_run_id=last.run_id,
                 last_started_at=last.started_at,
                 parent_thread_id=parent_thread,

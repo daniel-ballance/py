@@ -1,7 +1,7 @@
 """Remote AG-UI 1.0 HTTP/SSE client implementing AgentRuntime over httpx2."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from types import TracebackType
 from typing import Self
 from urllib.parse import quote
@@ -21,6 +21,8 @@ from py_agent.protocol import (
     CompactionSummary,
     ConcurrentRunError,
     ForkResult,
+    ModelCatalogEntry,
+    ReloadSummary,
     RunRequest,
     SessionInfo,
     SessionSummary,
@@ -30,6 +32,7 @@ from py_agent.protocol import (
 EVENT_ADAPTER: TypeAdapter[Event] = TypeAdapter(Event)
 SESSION_LIST_ADAPTER: TypeAdapter[list[SessionSummary]] = TypeAdapter(list[SessionSummary])
 SKILL_LIST_ADAPTER: TypeAdapter[list[SkillSummary]] = TypeAdapter(list[SkillSummary])
+MODEL_LIST_ADAPTER: TypeAdapter[list[ModelCatalogEntry]] = TypeAdapter(list[ModelCatalogEntry])
 
 DEFAULT_HTTP_TIMEOUT_SECONDS = 120.0
 HTTP_BAD_REQUEST = 400
@@ -50,6 +53,47 @@ def _error_detail(resp: httpx2.Response, fallback: str) -> str:
     if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
         return parsed["error"]
     return fallback
+
+
+class _RemoteRuntimeCatalog:
+    """HTTP-backed model discovery and session metadata collaborator."""
+
+    def __init__(self, require_client: Callable[[], httpx2.AsyncClient]) -> None:
+        self._require_client = require_client
+
+    async def list_models(self) -> list[ModelCatalogEntry]:
+        """Fetch selectable models from the remote server."""
+        client = self._require_client()
+        resp = await client.get("/models")
+        resp.raise_for_status()
+        return MODEL_LIST_ADAPTER.validate_python(resp.json())
+
+    async def rename_session(self, thread_id: str, label: str) -> SessionSummary:
+        """Persist a display name for a remote session thread."""
+        client = self._require_client()
+        resp = await client.patch(
+            f"/sessions/{_quote_segment(thread_id)}",
+            json={"label": label},
+        )
+        if resp.status_code >= HTTP_BAD_REQUEST:
+            raise ValueError(_error_detail(resp, f"Failed to rename session '{thread_id}'."))
+        return SessionSummary.model_validate(resp.json())
+
+    async def delete_session(self, thread_id: str) -> bool:
+        """Hide/delete a remote persisted session thread."""
+        client = self._require_client()
+        resp = await client.delete(f"/sessions/{_quote_segment(thread_id)}")
+        resp.raise_for_status()
+        return bool(resp.json().get("deleted", False))
+
+    async def reload(self) -> ReloadSummary:
+        """Trigger a remote runtime reload and return the refreshed summary."""
+        client = self._require_client()
+        resp = await client.post("/reload")
+        if resp.status_code == HTTP_CONFLICT:
+            raise ConcurrentRunError(_error_detail(resp, "Cannot reload while a run is active."))
+        resp.raise_for_status()
+        return ReloadSummary.model_validate(resp.json())
 
 
 class RemoteHttpRuntime:
@@ -76,6 +120,7 @@ class RemoteHttpRuntime:
         self._cached_skills: list[str] = []
         self._cancel_flags: dict[str, asyncio.Event] = {}
         self._background_tasks: set[asyncio.Task[None]] = set()
+        self._catalog = _RemoteRuntimeCatalog(self._require_client)
 
     async def __aenter__(self) -> Self:
         """Open the httpx2 client and hydrate initial remote server metadata."""
@@ -282,3 +327,8 @@ class RemoteHttpRuntime:
         if resp.status_code >= HTTP_BAD_REQUEST:
             raise ValueError(_error_detail(resp, f"Failed to render skill '{skill_name}'."))
         return str(resp.json()["prompt"])
+
+    @property
+    def catalog(self) -> _RemoteRuntimeCatalog:
+        """Return the remote model-discovery and session-metadata collaborator."""
+        return self._catalog

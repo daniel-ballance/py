@@ -1,5 +1,7 @@
 """Agent construction, compaction, skills catalog, and capability composition for Py."""
 
+from collections.abc import Sequence
+
 from pydantic_ai import Agent
 from pydantic_ai.capabilities import MCP, AbstractCapability, Caching, LocalWorkspace, Thinking
 from pydantic_ai.messages import ToolCallPart
@@ -111,6 +113,7 @@ def build_capabilities(
     model: Model | str | None = None,
     step_store: StepStore | None = None,
     plugins: PluginRegistry | None = None,
+    extra_capabilities: Sequence[AbstractCapability[None]] = (),
 ) -> list[AbstractCapability[None]]:
     """Compose Py's default Pydantic AI and Harness capability stack."""
     capabilities: list[AbstractCapability[None]] = [
@@ -143,6 +146,7 @@ def build_capabilities(
     if plugins is not None:
         plugin_ctx = PluginContext(settings=settings)
         capabilities.extend(plugins.core_capabilities(plugin_ctx))
+    capabilities.extend(extra_capabilities)
     return capabilities
 
 
@@ -152,6 +156,7 @@ def build_agent(
     model: Model | str | None = None,
     step_store: StepStore | None = None,
     plugins: PluginRegistry | None = None,
+    extra_capabilities: Sequence[AbstractCapability[None]] = (),
 ) -> Agent[None, str]:
     """Build the configured Pydantic AI coding agent (or YAML AgentSpec profile)."""
     raw_model = model if model is not None else settings.model
@@ -161,6 +166,7 @@ def build_agent(
         model=selected_model,
         step_store=step_store,
         plugins=plugins,
+        extra_capabilities=extra_capabilities,
     )
     if settings.active_agent is not None:
         discovered = resolve_agent_spec(settings, settings.active_agent)

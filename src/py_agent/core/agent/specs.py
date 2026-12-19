@@ -204,4 +204,11 @@ def build_subagents_capability(
         )
     if len(delegates) == 0:
         return None
-    return SubAgents(delegates, forward_usage=True, max_depth=DEFAULT_SUBAGENT_MAX_DEPTH)
+    names = ", ".join(item.name for item in delegates if item.name is not None)
+    return SubAgents(
+        delegates,
+        description=f"Delegate focused tasks to specialist subagents ({names}).",
+        defer_loading=True,
+        forward_usage=True,
+        max_depth=DEFAULT_SUBAGENT_MAX_DEPTH,
+    )

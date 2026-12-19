@@ -96,7 +96,7 @@ def test_register_builtin_plugins_and_cli_plugins_flag(capsys, tmp_path: Path) -
     assert main(["--plugins", "-w", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert "git" in out
-    assert "plan" in out
+    assert "plan" not in out
 
 
 def _init_git_repo(repo_dir: Path) -> None:

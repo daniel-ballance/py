@@ -35,6 +35,7 @@ COMPACT_THOUSAND = 1_000
 COMPACT_TEN_THOUSAND = 10_000
 COMPACT_MILLION = 1_000_000
 MIN_FOOTER_GAP = 2
+MIN_LEFT_COLUMN = 8
 
 _LOGO_COLORS: dict[str, str] = {
     "L": "#5A9FD4",
@@ -67,6 +68,7 @@ class FooterRenderData:
     context_window_tokens: int | None
     queued_count: int
     plugin_badges: tuple[str, ...] = ()
+    session_label: str | None = None
 
 
 def shorten_workspace_path(raw_path: str) -> str:
@@ -101,26 +103,57 @@ def _join_spans(parts: Sequence[Content], sep: Content) -> Content:
     return Content.assemble(*pieces)
 
 
+def _truncate_content(content: Content, max_len: int) -> Content:
+    if max_len <= 0:
+        return Content("")
+    if len(content) <= max_len:
+        return content
+    if max_len == 1:
+        return Content("…", [Span(0, 1, "#565f89")])
+    return Content.assemble(content[: max_len - 1], Content("…", [Span(0, 1, "#565f89")]))
+
+
 def _align_row(left: Content, right: Content, width: int) -> Content:
     if len(right) == 0:
-        return left
-    avail = max(width, len(left) + len(right) + MIN_FOOTER_GAP)
-    gap = avail - len(left) - len(right)
-    if gap < MIN_FOOTER_GAP:
-        return Content.assemble(left, Content("  "), right)
-    return Content.assemble(left, Content(" " * gap), right)
+        return _truncate_content(left, width) if width > 0 else left
+    if width <= 0:
+        return Content.assemble(left, Content(" " * MIN_FOOTER_GAP), right)
+    if len(left) + MIN_FOOTER_GAP + len(right) <= width:
+        gap = width - len(left) - len(right)
+        return Content.assemble(left, Content(" " * gap), right)
+
+    min_left = min(len(left), max(MIN_LEFT_COLUMN, width // 3))
+    if len(right) + MIN_FOOTER_GAP + min_left <= width:
+        trimmed_left = _truncate_content(left, width - MIN_FOOTER_GAP - len(right))
+        gap = max(1, width - len(trimmed_left) - len(right))
+        return Content.assemble(trimmed_left, Content(" " * gap), right)
+
+    allowed_left = max(0, min(len(left), (width - MIN_FOOTER_GAP) // 2))
+    allowed_right = max(0, width - MIN_FOOTER_GAP - allowed_left)
+    if allowed_left == 0:
+        return _truncate_content(right, width)
+    trimmed_left = _truncate_content(left, allowed_left)
+    trimmed_right = _truncate_content(right, allowed_right)
+    gap = max(1, width - len(trimmed_left) - len(trimmed_right))
+    return Content.assemble(trimmed_left, Content(" " * gap), trimmed_right)
 
 
-def _format_model_right(model: str, reasoning: str) -> Content:
+def _format_model_right(model: str, reasoning: str, *, include_provider: bool = True) -> Content:
     if ":" in model:
         provider, short_name = model.split(":", maxsplit=1)
-        pieces = [
-            Content(f"({provider}) ", [Span(0, len(provider) + 3, "#565f89")]),
-            Content(short_name, [Span(0, len(short_name), "#7aa2f7")]),
-        ]
+        if include_provider:
+            pieces = [
+                Content(f"({provider}) ", [Span(0, len(provider) + 3, "#565f89")]),
+                Content(short_name, [Span(0, len(short_name), "#7aa2f7")]),
+            ]
+        else:
+            pieces = [Content(short_name, [Span(0, len(short_name), "#7aa2f7")])]
     else:
         pieces = [Content(model, [Span(0, len(model), "#7aa2f7")])]
-    if len(reasoning) > 0:
+    if reasoning == "off":
+        suffix = " • thinking off"
+        pieces.append(Content(suffix, [Span(0, len(suffix), "#565f89")]))
+    elif len(reasoning) > 0:
         suffix = f" • {reasoning}"
         pieces.append(Content(suffix, [Span(0, len(suffix), "#565f89")]))
     return Content.assemble(*pieces)
@@ -143,6 +176,25 @@ def _format_context_usage(fraction: float, window_tokens: int | None) -> Content
     return Content(text, [Span(0, len(text), color)])
 
 
+def _build_top_left(ws: str, branch: str | None, label: str, extras: Sequence[str]) -> Content:
+    primary: Content | None = None
+    if len(ws) > 0:
+        ws_label = f"{ws} ({branch})" if branch is not None else ws
+        primary = Content(ws_label, [Span(0, len(ws_label), "#565f89")])
+    elif branch is not None:
+        primary = Content(f"({branch})", [Span(0, len(branch) + 2, "#565f89")])
+    if len(label) > 0:
+        lbl = Content(label, [Span(0, len(label), "#7aa2f7")])
+        primary = (
+            Content.assemble(primary, Content(" • ", [Span(0, 3, "#414868")]), lbl)
+            if primary is not None
+            else lbl
+        )
+    parts: list[Content] = [primary] if primary is not None else []
+    parts.extend(Content(extra, [Span(0, len(extra), "#e0af68")]) for extra in extras)
+    return _join_spans(parts, Content("  ", []))
+
+
 def _format_footer_top_row(data: FooterRenderData, *, width: int) -> Content:
     branch: str | None = None
     extras: list[str] = []
@@ -151,28 +203,25 @@ def _format_footer_top_row(data: FooterRenderData, *, width: int) -> Content:
             branch = badge[len("git:") :]
         else:
             extras.append(badge)
-
-    left_parts: list[Content] = []
-    if len(data.workspace) > 0:
-        short_ws = shorten_workspace_path(data.workspace)
-        ws_label = f"{short_ws} ({branch})" if branch is not None else short_ws
-        left_parts.append(Content(ws_label, [Span(0, len(ws_label), "#565f89")]))
-    elif branch is not None:
-        b_label = f"({branch})"
-        left_parts.append(Content(b_label, [Span(0, len(b_label), "#565f89")]))
-    left_parts.extend(Content(extra, [Span(0, len(extra), "#e0af68")]) for extra in extras)
-    top_left = _join_spans(left_parts, Content("  ", []))
-
-    right_parts: list[Content] = []
     state_text = "● running…" if data.running else "idle"
-    state_color = "#e0af68" if data.running else "#565f89"
-    right_parts.append(Content(state_text, [Span(0, len(state_text), state_color)]))
+    right_parts = [
+        Content(state_text, [Span(0, len(state_text), "#e0af68" if data.running else "#565f89")])
+    ]
     if data.queued_count > 0:
         q_text = f"queued:{data.queued_count}"
         right_parts.append(Content(q_text, [Span(0, len(q_text), "#bb9af7")]))
     if len(data.thread_id) > 0:
         right_parts.append(Content(data.thread_id, [Span(0, len(data.thread_id), "#565f89")]))
     top_right = _join_spans(right_parts, Content(" · ", [Span(0, 3, "#414868")]))
+    short_ws = shorten_workspace_path(data.workspace) if len(data.workspace) > 0 else ""
+    label = data.session_label.strip() if data.session_label is not None else ""
+    top_left = _build_top_left(short_ws, branch, label, extras)
+    if width > 0 and len(short_ws) > MIN_LEFT_COLUMN:
+        overflow = len(top_left) + MIN_FOOTER_GAP + len(top_right) - width
+        if overflow > 0:
+            budget = max(MIN_LEFT_COLUMN, len(short_ws) - overflow)
+            short_ws = f"…{short_ws[-(budget - 1) :]}"
+            top_left = _build_top_left(short_ws, branch, label, extras)
     return _align_row(top_left, top_right, width)
 
 
@@ -194,7 +243,9 @@ def build_footer_content(data: FooterRenderData, *, width: int) -> Content:
         )
 
     bot_left = _join_spans(bot_left_parts, Content(" ", []))
-    bot_right = _format_model_right(data.model, data.reasoning)
+    bot_right = _format_model_right(data.model, data.reasoning, include_provider=True)
+    if width > 0 and len(bot_left) + MIN_FOOTER_GAP + len(bot_right) > width:
+        bot_right = _format_model_right(data.model, data.reasoning, include_provider=False)
     line_two = _align_row(bot_left, bot_right, width)
     return Content.assemble(line_one, Content("\n"), line_two)
 
@@ -240,8 +291,8 @@ def build_welcome_content(
     """Build the compact Pi-style startup block with the 5x5 Py pixel emblem and resources."""
     ws_display = shorten_workspace_path(workspace)
     logo_r0, logo_r1, logo_r2 = _render_py_logo_rows()
-    hint1 = "  esc cancel · ctrl+cx2 quit · ! bash · shift+tab think"
-    hint2 = "  / commands · ctrl+p palette · ctrl+vx2 expand paste"
+    hint1 = "  esc cancel · ctrl+cx2 quit · ! bash · shift+tab think · ctrl+vx2 paste"
+    hint2 = "  ctrl+l model · ctrl+p cycle · ctrl+o tools · ctrl+t thinking · / commands"
     row1 = Content.assemble(
         logo_r0,
         Content("  py", [Span(2, 4, "bold #c0caf5")]),

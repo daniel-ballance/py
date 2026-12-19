@@ -22,20 +22,14 @@ from py_agent._shims.pydantic_ai_oauth import (
     serialize_x_native_tools,
 )
 from py_agent.providers._common import latest_conversation_id
+from py_agent.providers.catalog import X_DEFAULT_MODELS
 from py_agent.providers.x.provider import XProvider
 
 if TYPE_CHECKING:
     from openai import AsyncOpenAI
     from openai.types import responses
 
-DEFAULT_MODELS: tuple[str, ...] = (
-    "grok-4.7",
-    "grok-4.6",
-    "grok-4.5",
-    "grok-4.3",
-    "grok-latest",
-    "grok-build-latest",
-)
+DEFAULT_MODELS: tuple[str, ...] = X_DEFAULT_MODELS
 _CONV_ID_HEADER = "x-grok-conv-id"
 
 

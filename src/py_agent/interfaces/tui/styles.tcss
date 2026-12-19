@@ -1,26 +1,27 @@
 Screen {
     layout: vertical;
-    background: #1a1b26;
-    color: #c0caf5;
+    background: ansi_default;
+    color: $text;
 }
 
 #transcript {
     height: 1fr;
-    padding: 1 2 0 2;
+    padding: 1 1 0 1;
     overflow-y: auto;
-    background: #1a1b26;
+    background: ansi_default;
     scrollbar-size: 1 1;
-    scrollbar-background: #1a1b26;
-    scrollbar-color: #3b4261;
-    scrollbar-color-hover: #7aa2f7;
-    scrollbar-color-active: #bb9af7;
+    scrollbar-background: ansi_default;
+    scrollbar-color: $surface-lighten-1;
+    scrollbar-color-hover: $primary;
+    scrollbar-color-active: $accent;
 }
 
 .welcome-banner {
-    color: #a9b1d6;
+    width: 100%;
+    color: $text-muted;
     padding: 0 0 1 0;
     margin: 0 0 1 0;
-    border-bottom: solid #292e42;
+    border-bottom: solid $surface-lighten-1;
 }
 
 Markdown {
@@ -36,11 +37,23 @@ Markdown > MarkdownParagraph:last-child {
     margin-bottom: 0;
 }
 
+MarkdownH1, MarkdownH2, MarkdownH3 {
+    color: $primary;
+    text-style: bold;
+    margin: 0 0 1 0;
+    padding: 0;
+}
+
+MarkdownHorizontalRule {
+    color: $surface-lighten-1;
+    margin: 0 0 1 0;
+}
+
 MarkdownFence {
     padding: 0;
     margin: 0 0 1 0;
-    background: #1f2335;
-    border-left: solid #3b4261;
+    background: $surface;
+    border-left: solid $surface-lighten-2;
 }
 
 MarkdownFence:last-child {
@@ -48,24 +61,26 @@ MarkdownFence:last-child {
 }
 
 MarkdownFence > Label {
-    padding: 0 2;
+    padding: 0 1;
 }
 
 .user-card {
+    width: 100%;
     background: #242d4c;
-    color: #c0caf5;
-    padding: 1 2;
+    color: $text;
+    padding: 1 1;
     margin: 0 0 1 0;
     height: auto;
 }
 
 .user-card MarkdownFence {
-    background: #1f2335;
-    border-left: solid #7aa2f7;
+    background: $surface;
+    border-left: solid $primary;
 }
 
 .assistant-view {
-    padding: 0 1;
+    width: 100%;
+    padding: 0;
     margin: 0 0 1 0;
     height: auto;
     background: transparent;
@@ -78,38 +93,41 @@ MarkdownFence > Label {
 }
 
 .assistant-view MarkdownBlockQuote {
-    border-left: solid #e0af68;
-    color: #a9b1d6;
+    border-left: solid $warning;
+    color: $text-muted;
     background: transparent;
     margin: 0 0 1 0;
     padding: 0 1;
 }
 
 .reasoning-card {
+    width: 100%;
     margin: 0 0 1 0;
     padding: 0 1;
     border: none;
-    border-left: solid #565f89;
-    background: #1f2335;
-    color: #787c99;
+    border-left: solid $surface-lighten-2;
+    background: $surface;
+    color: $text-muted;
 }
 
 .reasoning-card CollapsibleTitle {
-    color: #787c99;
+    color: $text-muted;
+    text-style: italic;
     padding: 0 1;
 }
 
 .tool-card {
+    width: 100%;
     margin: 0 0 1 0;
-    padding: 1 2;
+    padding: 1 1;
     border: none;
-    background: #222436;
-    color: #c0caf5;
+    background: $surface;
+    color: $text;
     height: auto;
 }
 
 .tool-card.tool-done {
-    background: #243118;
+    background: #1d2e28;
 }
 
 .tool-card.tool-error {
@@ -117,7 +135,7 @@ MarkdownFence > Label {
 }
 
 .tool-header {
-    color: #c0caf5;
+    color: $text;
 }
 
 .tool-activity {
@@ -126,94 +144,182 @@ MarkdownFence > Label {
 
 .tool-result {
     margin: 1 0 0 0;
-    color: #c0caf5;
+    color: $text;
 }
 
 .tool-footer {
     margin: 1 0 0 0;
-    color: #565f89;
+    color: $text-muted;
 }
 
 .notice-card {
-    color: #787c99;
+    width: 100%;
+    color: $text-muted;
     background: transparent;
-    padding: 0 1;
+    padding: 0;
     margin: 0 0 1 0;
 }
 
 .error-card {
-    color: #f7768e;
+    width: 100%;
+    color: $error;
     background: #2d1b24;
-    padding: 1 2;
+    padding: 1 1;
     margin: 0 0 1 0;
+}
+
+#working-indicator {
+    height: 1;
+    background: ansi_default;
+    color: $warning;
+    padding: 0 1;
+    margin: 0 1;
+}
+
+#pending-queue-strip {
+    height: auto;
+    max-height: 3;
+    background: $surface;
+    border-left: solid $accent;
+    color: $text-muted;
+    padding: 0 1;
+    margin: 0 1;
 }
 
 #slash-menu {
     height: auto;
     max-height: 10;
-    background: #1f2335;
-    border-top: solid #3b4261;
-    padding: 0 2;
-    margin: 0 2;
+    background: $surface;
+    border-top: solid $surface-lighten-1;
+    padding: 0 1;
+    margin: 0 1;
 }
 
 #composer {
     height: auto;
     min-height: 3;
     max-height: 10;
-    background: #1a1b26;
-    color: #c0caf5;
+    background: ansi_default;
+    color: $text;
     border: none;
-    border-top: solid #565f89;
-    border-bottom: solid #565f89;
+    border-top: solid $surface-lighten-2;
+    border-bottom: solid $surface-lighten-2;
     padding: 0;
-    margin: 0 2;
+    margin: 0 1;
     scrollbar-size: 1 1;
-    scrollbar-background: #1a1b26;
-    scrollbar-color: #3b4261;
+    scrollbar-background: ansi_default;
+    scrollbar-color: $surface-lighten-1;
 }
 
 #composer:focus {
-    border-top: solid #7aa2f7;
-    border-bottom: solid #7aa2f7;
+    border-top: solid $primary;
+    border-bottom: solid $primary;
+}
+
+#composer .text-area--cursor,
+#composer:ansi .text-area--cursor {
+    background: #c0caf5;
+    color: #1a1b26;
+    text-style: none;
+}
+
+#composer .text-area--selection,
+#composer:ansi .text-area--selection {
+    background: #364a82;
+    color: #c0caf5;
+    text-style: none;
+}
+
+Input .input--cursor,
+Input:ansi .input--cursor {
+    background: #c0caf5;
+    color: #1a1b26;
+    text-style: none;
+}
+
+#composer.thinking-off:focus {
+    border-top: solid $surface-lighten-2;
+    border-bottom: solid $surface-lighten-2;
+}
+
+#composer.thinking-minimal:focus, #composer.thinking-low:focus {
+    border-top: solid $primary;
+    border-bottom: solid $primary;
+}
+
+#composer.thinking-medium:focus {
+    border-top: solid #2ac3de;
+    border-bottom: solid #2ac3de;
+}
+
+#composer.thinking-high:focus {
+    border-top: solid $accent;
+    border-bottom: solid $accent;
+}
+
+#composer.thinking-xhigh:focus, #composer.thinking-max:focus {
+    border-top: solid #f7768e;
+    border-bottom: solid #f7768e;
+}
+
+#composer.bash-mode:focus, #composer.bash-mode {
+    border-top: solid #9ece6a;
+    border-bottom: solid #9ece6a;
 }
 
 #composer.running {
-    border-top: solid #e0af68;
-    border-bottom: solid #e0af68;
+    border-top: solid $warning;
+    border-bottom: solid $warning;
 }
 
 #status-bar {
     height: 2;
-    background: #1a1b26;
-    color: #565f89;
-    padding: 0 2;
+    background: ansi_default;
+    color: $text-muted;
+    padding: 0 1;
     margin: 0;
     text-wrap: nowrap;
     text-overflow: ellipsis;
     overflow-x: hidden;
 }
 
-SessionTreeModal {
+SessionTreeModal, ModelPickerModal, ScopedModelsModal, ThinkingPickerModal, SessionPickerModal {
     align: center middle;
     background: rgba(15, 16, 23, 0.75);
 }
 
-#tree-dialog {
-    width: 80%;
-    max-width: 96;
-    height: 70%;
-    background: #1f2335;
-    border: solid #7aa2f7;
+#tree-dialog, #model-dialog, #scoped-dialog, #thinking-dialog, #session-dialog {
+    width: 82%;
+    max-width: 100;
+    height: 72%;
+    background: $surface;
+    border: solid $primary;
     padding: 1 2;
 }
 
-.tree-title {
-    color: #e0af68;
+#thinking-dialog {
+    width: 56;
+    max-width: 72;
+    height: auto;
+    max-height: 18;
+}
+
+.tree-title, .modal-title {
+    color: $warning;
+    text-style: bold;
     padding-bottom: 1;
 }
 
-#session-tree {
+.modal-hint {
+    color: $text-muted;
+    padding-top: 1;
+}
+
+#session-tree, #model-list, #scoped-list, #thinking-list, #session-list {
     height: 1fr;
-    background: #1f2335;
+    background: $surface;
+}
+
+#model-search, #scoped-search, #session-search {
+    margin-bottom: 1;
 }

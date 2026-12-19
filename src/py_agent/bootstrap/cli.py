@@ -15,7 +15,6 @@ lazy from pydantic_ai.exceptions import UserError
 
 lazy from py_agent.bootstrap.commands import (
     dispatch_subcommand,
-    format_resume_hint,
     print_local_agents,
     print_local_sessions,
     print_local_skills,
@@ -25,13 +24,13 @@ lazy from py_agent.bootstrap.commands import (
     print_skills,
     resolve_session_target,
     run_headless_command,
+    run_interactive_tui,
 )
 lazy from py_agent.bootstrap.plugins import load_installed_plugins
 lazy from py_agent.config import PySettings, ReasoningEffort, load_settings
 lazy from py_agent.core.agent import apply_agent_spec_to_settings, resolve_agent_spec
 lazy from py_agent.core.session import LocalRuntime
 lazy from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
-lazy from py_agent.interfaces.tui import PyApp
 lazy from py_agent.plugins import PluginRegistry, register_builtin_plugins
 lazy from py_agent.protocol import AgentRuntime
 lazy from py_agent.telemetry import configure_telemetry
@@ -43,6 +42,11 @@ CLI_USAGE_ERROR = 2
 
 
 def _add_execution_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--startup-prompt",
+        default=None,
+        help=argparse.SUPPRESS,
+    )
     parser.add_argument(
         "--version",
         action="store_true",
@@ -277,17 +281,13 @@ def _dispatch_runtime_command(
                 json_events=bool(args.json_events),
             )
         )
-    app = PyApp(
+    return run_interactive_tui(
+        args,
         runtime,
         settings,
-        plugins=plugins,
-        thread_id=target_thread,
-        open_session_picker=open_picker,
+        plugins,
+        (target_thread, open_picker),
     )
-    resumed_id = app.run()
-    if isinstance(resumed_id, str) and len(resumed_id) > 0:
-        print(f"\n{format_resume_hint(resumed_id, connect_url=args.connect_url)}")
-    return 0
 
 
 def _execute_cli(args: argparse.Namespace) -> int:

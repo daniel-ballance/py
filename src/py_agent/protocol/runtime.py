@@ -9,11 +9,33 @@ from ag_ui.core import BaseEvent, MessagesSnapshotEvent
 from py_agent.protocol.models import (
     CompactionSummary,
     ForkResult,
+    ModelCatalogEntry,
+    ReloadSummary,
     RunRequest,
     SessionInfo,
     SessionSummary,
     SkillSummary,
 )
+
+
+class RuntimeCatalog(Protocol):
+    """Collaborator contract for model discovery and session metadata management."""
+
+    async def list_models(self) -> list[ModelCatalogEntry]:
+        """Return selectable models across authenticated subscription and API providers."""
+        ...
+
+    async def rename_session(self, thread_id: str, label: str) -> SessionSummary:
+        """Persist a human-readable display name for the given session thread."""
+        ...
+
+    async def delete_session(self, thread_id: str) -> bool:
+        """Archive/hide a persisted session thread from interactive session lists."""
+        ...
+
+    async def reload(self) -> ReloadSummary:
+        """Reload settings, skills, agents, plugins, and rebuild the agent in place."""
+        ...
 
 
 class AgentRuntime(Protocol):
@@ -86,4 +108,9 @@ class AgentRuntime(Protocol):
 
     async def render_skill_prompt(self, skill_name: str, arguments: str = "") -> str:
         """Render a user-invocable skill body with optional arguments."""
+        ...
+
+    @property
+    def catalog(self) -> RuntimeCatalog:
+        """Return the model-discovery and session-metadata collaborator."""
         ...

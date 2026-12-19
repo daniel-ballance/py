@@ -1,0 +1,330 @@
+"""Tests for Track 3 TUI visual polish: indicators, Pi tool renderers, diffs, and chrome."""
+
+import asyncio
+import json
+
+import pytest
+from textual.app import App, ComposeResult
+from textual.content import Content
+
+from py_agent.interfaces.tui.chrome import (
+    FooterRenderData,
+    build_footer_content,
+    build_welcome_content,
+)
+from py_agent.interfaces.tui.indicators import (
+    SPINNER_FRAMES,
+    PendingQueueStrip,
+    WorkingIndicator,
+    detect_tool_error,
+    format_elapsed,
+    render_unified_diff,
+)
+from py_agent.interfaces.tui.tool_card import ToolCallCard
+
+
+class _IndicatorHarnessApp(App[None]):
+    """Minimal Textual app for testing mounted WorkingIndicator, queue strip, and tool cards."""
+
+    def __init__(self, *widgets: WorkingIndicator | PendingQueueStrip | ToolCallCard) -> None:
+        super().__init__()
+        self._widgets = widgets
+
+    def compose(self) -> ComposeResult:
+        yield from self._widgets
+
+
+def test_format_elapsed_formats_sub_minute_and_minute_durations() -> None:
+    assert format_elapsed(-1.5) == "0.0s"
+    assert format_elapsed(0.4) == "0.4s"
+    assert format_elapsed(12.34) == "12.3s"
+    assert format_elapsed(60.0) == "1m 00s"
+    assert format_elapsed(65.2) == "1m 05s"
+    assert format_elapsed(125.9) == "2m 05s"
+
+
+@pytest.mark.tui
+async def test_working_indicator_starts_ticks_changes_phase_and_stops() -> None:
+    indicator = WorkingIndicator()
+    assert indicator.display is False
+    assert indicator.id == "working-indicator"
+    assert indicator.can_focus is False
+
+    app = _IndicatorHarnessApp(indicator)
+    async with app.run_test(size=(80, 12)) as pilot:
+        indicator.start("Thinking")
+        await pilot.pause()
+        assert indicator.display is True
+        initial_text = str(indicator.render())
+        assert initial_text.startswith(f"{SPINNER_FRAMES[0]} Thinking · ")
+        assert "(esc to cancel)" in initial_text
+
+        indicator.set_phase("Running shell")
+        await pilot.pause()
+        assert "Running shell" in str(indicator.render())
+
+        await asyncio.sleep(0.22)
+        await pilot.pause()
+        ticked_text = str(indicator.render())
+        assert ticked_text[0] in SPINNER_FRAMES
+        assert indicator._frame_idx > 0
+
+        indicator.stop()
+        await pilot.pause()
+        assert indicator.display is False
+        assert indicator._timer is None
+
+
+@pytest.mark.tui
+async def test_pending_queue_strip_shows_up_to_two_previews_and_hides_when_empty() -> None:
+    strip = PendingQueueStrip()
+    assert strip.display is False
+    assert strip.id == "pending-queue-strip"
+
+    app = _IndicatorHarnessApp(strip)
+    async with app.run_test(size=(90, 12)) as pilot:
+        strip.update_queue(
+            [
+                ("raw one", "First queued prompt\nwith newline"),
+                ("raw two", "Second " + "x" * 100),
+                ("raw three", "Third prompt"),
+            ]
+        )
+        await pilot.pause()
+        assert strip.display is True
+        rendered = str(strip.render())
+        assert "Queued #1: First queued prompt with newline" in rendered
+        assert "Queued #2: Second " in rendered
+        assert "…" in rendered
+        assert "Queued #3" not in rendered
+        assert "(+1 more)" in rendered
+        assert "↳ alt+up to edit" in rendered
+
+        strip.update_queue([])
+        await pilot.pause()
+        assert strip.display is False
+
+
+async def test_tool_card_edit_file_renders_colored_unified_diff() -> None:
+    card = ToolCallCard("edit_file", "tc-edit-1", collapsed=True)
+    card.append_args(
+        json.dumps(
+            {
+                "path": "src/app.py",
+                "old_string": "x = 1\ny = 2\n",
+                "new_string": "x = 1\ny = 99\n",
+            }
+        )
+    )
+    await card.finalize_args()
+
+    header = str(card._header_view.render())
+    assert header == "edit src/app.py"
+    assert card._result_view.display is True
+
+    diff_content = card._result_view.render()
+    assert isinstance(diff_content, Content)
+    assert "-y = 2" in diff_content.plain
+    assert "+y = 99" in diff_content.plain
+    assert "@@" in diff_content.plain
+    styles = {str(span.style) for span in diff_content.spans}
+    assert "#9ece6a" in styles
+    assert "#f7768e" in styles
+    assert "#565f89" in styles
+
+    alt_diff, total = render_unified_diff("a\nb\n", "a\nc\n", path="mod.py")
+    assert total > 0
+    assert "-b" in alt_diff.plain
+    assert "+c" in alt_diff.plain
+
+    card_alt = ToolCallCard("edit_file", "tc-edit-2", collapsed=True)
+    card_alt.append_args(
+        json.dumps({"path": "foo.py", "target": "old_val", "replacement": "new_val"})
+    )
+    await card_alt.finalize_args()
+    assert "-old_val" in str(card_alt._result_view.render())
+    assert "+new_val" in str(card_alt._result_view.render())
+
+
+async def test_tool_card_write_file_highlights_and_truncates_at_ten_lines() -> None:
+    lines = [f"value_{idx} = {idx}" for idx in range(1, 16)]
+    card = ToolCallCard("write_file", "tc-write-1", collapsed=True)
+    card.append_args(json.dumps({"path": "demo.py", "content": "\n".join(lines)}))
+    await card.finalize_args()
+
+    assert str(card._header_view.render()) == "write demo.py"
+    collapsed_body = card._result_view.render()
+    assert isinstance(collapsed_body, Content)
+    assert "value_10 = 10" in collapsed_body.plain
+    assert "value_11 = 11" not in collapsed_body.plain
+    assert "(+5 more lines, 15 total · ctrl+o to expand)" in collapsed_body.plain
+    assert len(collapsed_body.spans) > 0
+
+    card.set_expanded(expanded=True)
+    expanded_body = str(card._result_view.render())
+    assert "value_15 = 15" in expanded_body
+    assert "ctrl+o to collapse" in expanded_body
+
+    card.set_expanded(expanded=False)
+    assert "ctrl+o to expand" in str(card._result_view.render())
+
+
+async def test_tool_card_read_grep_list_and_generic_arg_clipping() -> None:
+    read_card = ToolCallCard("read_file", "tc-read-1", collapsed=True)
+    read_card.append_args(json.dumps({"path": "src/main.py", "start_line": 10, "end_line": 25}))
+    await read_card.finalize_args()
+    assert str(read_card._header_view.render()) == "read src/main.py:10-25"
+
+    read_card.set_result("\n".join(f"line {idx}" for idx in range(1, 13)))
+    collapsed_read = str(read_card._result_view.render())
+    assert "12 lines · ctrl+o to expand" in collapsed_read
+    assert "line 12" not in collapsed_read
+
+    read_card.set_expanded(expanded=True)
+    expanded_read = str(read_card._result_view.render())
+    assert "line 12" in expanded_read
+    assert "ctrl+o to collapse" in expanded_read
+
+    grep_card = ToolCallCard("grep", "tc-grep-1", collapsed=True)
+    grep_card.append_args(json.dumps({"pattern": "TODO", "path": "src/"}))
+    await grep_card.finalize_args()
+    assert str(grep_card._header_view.render()) == "grep /TODO/ in src/"
+
+    list_card = ToolCallCard("list_files", "tc-list-1", collapsed=True)
+    list_card.append_args(json.dumps({"path": "src/py_agent"}))
+    await list_card.finalize_args()
+    assert str(list_card._header_view.render()) == "list src/py_agent"
+
+    generic_card = ToolCallCard("custom_tool", "tc-gen-1", collapsed=True)
+    generic_card.append_args(json.dumps({"payload": "z" * 400}))
+    await generic_card.finalize_args()
+    gen_header = str(generic_card._header_view.render())
+    assert gen_header.startswith("custom_tool ")
+    assert len(gen_header) <= len("custom_tool ") + 100
+    assert gen_header.endswith("…")
+
+
+async def test_tool_card_shell_tail_preview_keeps_error_lines_and_toggles() -> None:
+    card = ToolCallCard("shell", "tc-sh-1", collapsed=True)
+    card.append_args(json.dumps({"command": "pytest -q"}))
+    await card.finalize_args()
+    assert str(card._header_view.render()) == "$ pytest -q"
+
+    output_lines = [f"step {idx}" for idx in range(1, 11)] + [
+        "Traceback (most recent call last):",
+        "AssertionError: boom at the end",
+    ]
+    card.set_result("\n".join(output_lines) + '\n{"exit_code": 1}')
+
+    assert card.has_class("tool-error")
+    collapsed_text = str(card._result_view.render())
+    assert "… 4 earlier lines · ctrl+o to expand" in collapsed_text
+    assert "AssertionError: boom at the end" in collapsed_text
+    assert "step 1\n" not in collapsed_text
+
+    card.set_expanded(expanded=True)
+    expanded_text = str(card._result_view.render())
+    assert "step 1" in expanded_text
+    assert "AssertionError: boom at the end" in expanded_text
+    assert "ctrl+o to collapse" in expanded_text
+
+
+def test_tool_card_detects_non_shell_errors_and_is_error_flag() -> None:
+    assert detect_tool_error("Error: permission denied") is True
+    assert detect_tool_error("Traceback (most recent call last):\n  boom") is True
+    assert detect_tool_error('{"error": "not found"}') is True
+    assert detect_tool_error('{"ok": true, "value": 42}') is False
+
+    err_card = ToolCallCard("read_file", "tc-err-1", collapsed=True)
+    err_card.set_result("Error: file missing")
+    assert err_card.has_class("tool-error")
+    assert "Error · Took " in str(err_card._footer_view.render())
+
+    json_err_card = ToolCallCard("custom_api", "tc-err-2", collapsed=True)
+    json_err_card.set_result('{"error": "rate limit"}')
+    assert json_err_card.has_class("tool-error")
+
+    explicit_err_card = ToolCallCard("custom_api", "tc-err-3", collapsed=True)
+    explicit_err_card.set_result("plain failure message", is_error=True)
+    assert explicit_err_card.has_class("tool-error")
+
+    ok_card = ToolCallCard("custom_api", "tc-ok-1", collapsed=True)
+    ok_card.set_result("all good")
+    assert ok_card.has_class("tool-done")
+    assert not ok_card.has_class("tool-error")
+
+
+@pytest.mark.tui
+async def test_tool_card_live_elapsed_ticker_runs_and_stops_on_result() -> None:
+    card = ToolCallCard("shell", "tc-tick-1", collapsed=True)
+    app = _IndicatorHarnessApp(card)
+    async with app.run_test(size=(80, 12)) as pilot:
+        await pilot.pause()
+        assert card._elapsed_timer is not None
+        card._tick_elapsed()
+        await pilot.pause()
+        assert str(card._footer_view.render()).startswith("Elapsed ")
+
+        card.set_result("done")
+        await pilot.pause()
+        assert card._elapsed_timer is None
+        assert str(card._footer_view.render()).startswith("Took ")
+
+
+def test_footer_session_label_progressive_narrowing_and_thinking_off() -> None:
+    data = FooterRenderData(
+        workspace="/workspace/my-project",
+        model="anthropic:claude-opus-4-7",
+        reasoning="high",
+        thread_id="s-1234",
+        running=False,
+        input_tokens=12_400,
+        output_tokens=3_200,
+        cached_input_tokens=8_000,
+        context_fraction=0.42,
+        context_window_tokens=200_000,
+        queued_count=0,
+        plugin_badges=("git:main",),
+        session_label="auth-refactor",
+    )
+
+    wide = build_footer_content(data, width=110).plain.splitlines()
+    assert len(wide) == 2
+    assert "/workspace/my-project (main) • auth-refactor" in wide[0]
+    assert "(anthropic) claude-opus-4-7 • high" in wide[1]
+
+    mid = build_footer_content(data, width=68).plain.splitlines()
+    assert len(mid[1]) <= 68
+    assert "(anthropic)" not in mid[1]
+    assert "claude-opus-4-7 • high" in mid[1]
+
+    narrow = build_footer_content(data, width=36).plain.splitlines()
+    assert len(narrow[0]) <= 36
+    assert len(narrow[1]) <= 36
+    assert "…" in narrow[1]
+
+    off_data = FooterRenderData(
+        workspace="/workspace/demo",
+        model="openai:gpt-5.4",
+        reasoning="off",
+        thread_id="s-off",
+        running=False,
+        input_tokens=0,
+        output_tokens=0,
+        cached_input_tokens=0,
+        context_fraction=None,
+        context_window_tokens=None,
+        queued_count=0,
+    )
+    off_lines = build_footer_content(off_data, width=100).plain.splitlines()
+    assert "(openai) gpt-5.4 • thinking off" in off_lines[1]
+
+
+def test_welcome_content_includes_updated_pi_keybinding_hints() -> None:
+    welcome = build_welcome_content(
+        workspace="/workspace/demo", skills=("audit",), plugins=("git",)
+    )
+    plain = welcome.plain
+    assert "ctrl+l model · ctrl+p cycle · ctrl+o tools · ctrl+t thinking · / commands" in plain
+    assert "audit" in plain
+    assert "git" in plain

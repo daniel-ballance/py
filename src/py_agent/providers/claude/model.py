@@ -18,6 +18,7 @@ lazy from claude_agent_sdk import (
 )
 
 from py_agent.providers._bridged_model import BridgedAgentModel, BridgedStreamedResponse
+from py_agent.providers.catalog import CLAUDE_DEFAULT_MODELS
 from py_agent.providers.claude.events import (
     FallbackContext,
     emit_assistant_fallback_parts,
@@ -34,11 +35,7 @@ from py_agent.providers.claude.settings import (
     usage_from_dict,
 )
 
-DEFAULT_MODELS: tuple[str, ...] = (
-    "claude-opus-4-7",
-    "claude-sonnet-4-6",
-    "claude-haiku-4-5",
-)
+DEFAULT_MODELS: tuple[str, ...] = CLAUDE_DEFAULT_MODELS
 
 
 @dataclass(slots=True)

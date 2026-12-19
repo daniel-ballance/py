@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from py_agent.plugins import (
 )
 from py_agent.protocol import AgentRuntime, RunRequest, SessionSummary
 from py_agent.providers import PROVIDERS, check_provider_status, login_provider
+lazy from py_agent.interfaces.tui import PyApp, decode_restart_handoff
 
 
 def print_session_rows(sessions: Sequence[SessionSummary]) -> int:
@@ -255,4 +257,65 @@ def run_login_subcommand(sub_argv: Sequence[str]) -> int:
     settings = load_settings(workspace=args.workspace)
     summary = asyncio.run(login_provider(str(args.provider), settings=settings))
     print(summary)
+    return 0
+
+
+def exec_restart_handoff(
+    thread_id: str,
+    continuation: str,
+    *,
+    workspace: Path,
+    connect_url: str | None = None,
+) -> int:
+    """Spawn a fresh `py` process resuming thread_id with continuation and return its exit code."""
+    cmd = [
+        sys.executable,
+        "-m",
+        "py_agent.bootstrap.cli",
+        "-w",
+        str(workspace),
+        "--resume",
+        thread_id,
+        "--startup-prompt",
+        continuation,
+    ]
+    if connect_url is not None and len(connect_url.strip()) > 0:
+        cmd.extend(["--connect", connect_url])
+
+    async def _run_child() -> int:
+        proc = await asyncio.create_subprocess_exec(*cmd)
+        return await proc.wait()
+
+    return asyncio.run(_run_child())
+
+
+def run_interactive_tui(
+    args: argparse.Namespace,
+    runtime: AgentRuntime,
+    settings: PySettings,
+    plugins: PluginRegistry,
+    session_target: tuple[str | None, bool],
+) -> int:
+    """Launch PyApp, handle `self_reload(mode='restart')` handoffs, and print resume hints."""
+    thread_id, open_picker = session_target
+    app = PyApp(
+        runtime,
+        settings,
+        plugins=plugins,
+        thread_id=thread_id,
+        open_session_picker=open_picker,
+    )
+    if args.startup_prompt is not None:
+        app.queue_startup_prompt(args.startup_prompt)
+    resumed_id = app.run()
+    restart = decode_restart_handoff(resumed_id)
+    if restart is not None:
+        return exec_restart_handoff(
+            restart[0],
+            restart[1],
+            workspace=settings.resolved_workspace,
+            connect_url=args.connect_url,
+        )
+    if isinstance(resumed_id, str) and len(resumed_id) > 0:
+        print(f"\n{format_resume_hint(resumed_id, connect_url=args.connect_url)}")
     return 0
