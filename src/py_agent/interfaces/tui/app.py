@@ -113,6 +113,7 @@ class PyApp(App[str | None]):
                 on_session_selected=self._on_tree_branch_selected,
                 start_turn=lambda p, d: self._start_prompt_turn(p, display_text=d),
                 reload_extensions=self._reload_tui_extensions,
+                client_inventory=lambda: self._commands.client_inventory,
             )
         )
 
@@ -193,6 +194,8 @@ class PyApp(App[str | None]):
         """Cancel any active turn and cleanly release the runtime."""
         self._state.queued_prompts.clear()
         self._working_indicator.stop()
+        if self._plugins is not None:
+            self._plugins.validate_reload = None
         if self._active_task is not None and not self._active_task.done():
             self._runtime.cancel(self._state.turn_state.session_id)
             self._active_task.cancel()

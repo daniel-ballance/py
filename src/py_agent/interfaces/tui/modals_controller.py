@@ -31,6 +31,7 @@ from py_agent.interfaces.tui.model_modal import (
     ThinkingSelectionResult,
     cycle_scoped_model,
 )
+from py_agent.interfaces.tui.plugin_view import reload_notice
 from py_agent.interfaces.tui.session_modal import SessionPickerModal
 from py_agent.interfaces.tui.session_ops import (
     CompletionCatalog,
@@ -46,6 +47,7 @@ from py_agent.interfaces.tui.thinking_view import set_thinking_hidden, toggle_al
 from py_agent.interfaces.tui.tree_modal import SessionTreeModal
 from py_agent.interfaces.tui.trust import manage_trust
 from py_agent.plugins import TuiExtension
+from py_agent.plugins.inventory import PluginInventory
 from py_agent.protocol import (
     AgentRuntime,
     ReloadRequest,
@@ -72,6 +74,7 @@ class ModalHost:
     on_session_selected: Callable[[str | None], None]
     start_turn: Callable[[str, str], Awaitable[None]]
     reload_extensions: Callable[[], PySettings]
+    client_inventory: Callable[[], PluginInventory | None]
 
 
 class TuiModalController:
@@ -79,6 +82,7 @@ class TuiModalController:
 
     def __init__(self, host: ModalHost) -> None:
         self._host = host
+        self._reload_error = ""
 
     def copy_last_response(self) -> None:
         """Copy the latest assistant message to the system clipboard."""
@@ -226,10 +230,12 @@ class TuiModalController:
         self._host.app.push_screen(modal, self._host.on_session_selected)
 
     async def perform_reload(self) -> ReloadSummary | None:
+        before = self._host.client_inventory()
         try:
             summary = await self._host.runtime.catalog.reload()
             self._host.settings = self._host.reload_extensions()
         except (RuntimeError, OSError, ValueError, ImportError, SyntaxError, TypeError) as exc:
+            self._reload_error = str(exc)
             self._host.append_error(f"Reload failed: {exc}")
             return None
         st = self._host.state
@@ -263,8 +269,7 @@ class TuiModalController:
         if summary.theme in self._host.app.available_themes:
             self._host.app.theme = summary.theme
         self._host.append_notice(
-            f"Reloaded: {summary.skills_count} skills · {summary.agents_count} agents · "
-            f"{summary.models_count} models · plugins: {', '.join(summary.plugins) or 'none'}"
+            reload_notice(summary, before, self._host.client_inventory(), info.plugin_inventory)
         )
         self._host.refresh_status()
         settings = self._host.settings
@@ -287,7 +292,7 @@ class TuiModalController:
         try:
             summary = await self.perform_reload()
             if summary is None:
-                prompt = build_reload_failure_prompt(request, "Reload returned no summary.")
+                prompt = build_reload_failure_prompt(request, self._reload_error)
             else:
                 prompt = build_reload_continuation_prompt(request, summary)
         except (RuntimeError, OSError, ValueError) as exc:

@@ -23,6 +23,7 @@ from py_agent.protocol import (
     ConcurrentRunError,
     ModelCatalogEntry,
     PanelView,
+    PluginChanges,
     QuestionReply,
     ReloadRequest,
     ReloadSummary,
@@ -219,17 +220,20 @@ def rebuild_settings_and_plugins(
         refreshed = apply_agent_spec_to_settings(refreshed, spec).model_copy(
             update=current_settings.cli_overrides
         )
+    if current_plugins.validate_reload is not None:
+        current_plugins.validate_reload(rebuilt, refreshed)
     return refreshed, rebuilt
 
 
 def reload_summary(
-    info: SessionInfo, model_count: int, settings: PySettings, plugins: PluginRegistry
+    info: SessionInfo, model_count: int, settings: PySettings, changes: PluginChanges
 ) -> ReloadSummary:
     return ReloadSummary(
         skills_count=info.skills_count,
         agents_count=len(info.available_agents),
         models_count=model_count,
-        plugins=list(plugins.names),
+        plugins=[row.name for row in info.plugin_inventory if row.state == "enabled"],
+        plugin_changes=changes,
         tool_names=list(info.tool_names),
         nested_tool_names=info.nested_tool_names,
         deferred_capabilities=info.deferred_capabilities,

@@ -2,33 +2,22 @@
 
 import importlib.util
 import sys
-from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection
+from functools import partial
 from importlib.machinery import SourceFileLoader
-from importlib.metadata import entry_points
+from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 from types import CodeType, ModuleType
-from typing import Literal
 
-from py_agent.config import PySettings
+from py_agent.config import PySettings, resolve_py_home
+from py_agent.config.trust import project_resources
 from py_agent.plugins import (
     PLUGIN_ENTRY_POINT_GROUP,
     PluginRegistry,
     PyPlugin,
     register_builtin_plugins,
 )
-
-type PluginSource = Literal["builtin", "global", "project", "entrypoint"]
-
-
-@dataclass(slots=True, frozen=True)
-class LoadedPluginRecord:
-    """Metadata describing where a plugin was discovered and loaded from."""
-
-    name: str
-    description: str
-    source: PluginSource
-    path: Path | None = None
+from py_agent.protocol import PluginInfo, PluginSource
 
 
 def _iter_plugin_files(directory: Path) -> list[Path]:
@@ -48,12 +37,16 @@ def _iter_plugin_files(directory: Path) -> list[Path]:
 class _DropInLoader(SourceFileLoader):
     """Compile the current entry file even for same-size edits within a timestamp tick."""
 
+    revision: int
+
     def get_code(self, fullname: str) -> CodeType:
         path = self.get_filename(fullname)
-        return self.source_to_code(self.get_data(path), path)
+        data = self.get_data(path)
+        self.revision = hash(data)
+        return self.source_to_code(data, path)
 
 
-def _load_module_fresh(path: Path) -> ModuleType:
+def _load_dropin(path: Path) -> tuple[list[PyPlugin], int]:
     module_name = f"_py_dropin_{abs(hash(path.resolve()))}"
     loader = _DropInLoader(module_name, str(path))
     spec = importlib.util.spec_from_file_location(module_name, path)
@@ -69,14 +62,21 @@ def _load_module_fresh(path: Path) -> ModuleType:
     sys.modules[module_name] = module
     try:
         loader.exec_module(module)
-    except Exception:
-        sys.modules.pop(module_name, None)
+        plugins = _extract_plugins_from_module(module)
+    except Exception, SystemExit:
+        for key in tuple(sys.modules):
+            if key == module_name or key.startswith(f"{module_name}."):
+                sys.modules.pop(key)
         sys.modules.update(previous)
         raise
-    return module
+    if path.name == "__init__.py":
+        for plugin in plugins:
+            if plugin.resource_root is None:
+                plugin.resource_root = path.parent
+    return plugins, loader.revision
 
 
-def _extract_plugins_from_module(module: ModuleType, source_path: Path) -> list[PyPlugin]:
+def _extract_plugins_from_module(module: ModuleType) -> list[PyPlugin]:
     explicit = getattr(module, "plugin", None)
     if isinstance(explicit, PyPlugin):
         return [explicit]
@@ -85,9 +85,9 @@ def _extract_plugins_from_module(module: ModuleType, source_path: Path) -> list[
         created = factory()
         if isinstance(created, PyPlugin):
             return [created]
-        msg = f"`create_plugin()` in {source_path} must return a PyPlugin instance."
-        raise TypeError(msg)
-    return [
+        msg = "create_plugin() must return a PyPlugin instance."
+        raise _InvalidPluginError(msg)
+    plugins = [
         value()
         for value in vars(module).values()
         if (
@@ -99,28 +99,83 @@ def _extract_plugins_from_module(module: ModuleType, source_path: Path) -> list[
         )
     ]
 
+    if not plugins and explicit is not None:
+        msg = "The plugin export must be a PyPlugin instance."
+        raise _InvalidPluginError(msg)
+    return plugins
 
-def load_directory_plugins(
-    plugin_dirs: Sequence[Path],
-    *,
-    disabled: Collection[str] = (),
-) -> list[tuple[PyPlugin, Path]]:
-    """Load drop-in `PyPlugin` modules from ordered directories (later overrides earlier)."""
-    disabled_set = set(disabled)
-    loaded: list[tuple[PyPlugin, Path]] = []
-    for directory in plugin_dirs:
-        for file_path in _iter_plugin_files(directory):
-            package = file_path.name == "__init__.py"
-            source_name = file_path.parent.name if package else file_path.stem
-            if source_name in disabled_set:
-                continue
-            module = _load_module_fresh(file_path)
-            for plugin in _extract_plugins_from_module(module, file_path):
-                if package and plugin.resource_root is None:
-                    plugin.resource_root = file_path.parent
-                if plugin.name not in disabled_set:
-                    loaded.append((plugin, file_path))
-    return loaded
+
+class _InvalidPluginError(ValueError):
+    """Safe contract errors from the host, independent of arbitrary plugin exception text."""
+
+
+def _load_entry_point(ep: EntryPoint) -> tuple[list[PyPlugin], None]:
+    factory = ep.load()
+    plugin = factory() if callable(factory) else factory
+    if not isinstance(plugin, PyPlugin):
+        msg = "Entry point must provide a PyPlugin instance or factory."
+        raise _InvalidPluginError(msg)
+    return [plugin], None
+
+
+def _failure_detail(error: BaseException) -> str:
+    if isinstance(error, SyntaxError) and error.lineno is not None:
+        return f"{type(error).__name__} at line {error.lineno}: {error.msg}"
+    if isinstance(error, ModuleNotFoundError) and error.name is not None:
+        return f"Missing dependency '{error.name}'. Install it in Py's environment."
+    if isinstance(error, ImportError) and error.name is not None:
+        return f"Cannot import from '{error.name}'. Check the installed version."
+    return f"{type(error).__name__} while importing or creating the plugin."
+
+
+type Loader = Callable[[], tuple[list[PyPlugin], int | None]]
+
+
+def _checked_load(load: Loader) -> tuple[list[PyPlugin], int | None]:
+    try:
+        plugins, revision = load()
+    except _InvalidPluginError:
+        raise
+    except (Exception, SystemExit) as exc:
+        raise _InvalidPluginError(_failure_detail(exc)) from exc
+    for plugin in plugins:
+        if not isinstance(plugin.name, str) or not plugin.name.strip():
+            msg = "A plugin must declare a non-empty name."
+            raise _InvalidPluginError(msg)
+        if not isinstance(plugin.description, str):
+            msg = "Plugin descriptions must be strings."
+            raise _InvalidPluginError(msg)
+    return plugins, revision
+
+
+def _discover(
+    registry: PluginRegistry, candidate: PluginInfo, load: Loader, disabled: Collection[str]
+) -> None:
+    diagnostics = registry.inventory.diagnostics
+    if candidate.name in disabled:
+        diagnostics.append(candidate.model_copy(update={"state": "disabled"}))
+        return
+    try:
+        plugins, revision = _checked_load(load)
+    except _InvalidPluginError as exc:
+        diagnostics.append(candidate.model_copy(update={"state": "failed", "detail": str(exc)}))
+        return
+    for plugin in plugins:
+        if plugin.name in disabled:
+            detail = f"Imported as {candidate.name}. Disable that name to skip import."
+            diagnostics.append(
+                candidate.model_copy(
+                    update={"name": plugin.name, "state": "disabled", "detail": detail}
+                )
+            )
+            continue
+        registry.register(
+            plugin,
+            replace=True,
+            source=candidate.source,
+            origin=candidate.origin,
+            revision=revision,
+        )
 
 
 def load_installed_plugins(
@@ -128,19 +183,71 @@ def load_installed_plugins(
     *,
     disabled: Collection[str] = (),
 ) -> list[str]:
-    """Load and register plugins declared under the `py.plugins` entry-point group."""
-    disabled_set = set(disabled)
-    loaded: list[str] = []
+    """Load the py.plugins group without importing disabled entry points."""
     for ep in entry_points(group=PLUGIN_ENTRY_POINT_GROUP):
-        if ep.name in disabled_set:
-            continue
-        factory = ep.load()
-        plugin = factory() if callable(factory) else factory
-        if not isinstance(plugin, PyPlugin) or plugin.name in disabled_set:
-            continue
-        registry.register(plugin, replace=True)
-        loaded.append(plugin.name)
-    return loaded
+        dist = getattr(ep, "dist", None)
+        origin = f"{dist.name}/{ep.name}" if dist is not None else ep.name
+        candidate = PluginInfo(name=ep.name, source="entrypoint", origin=origin)
+        _discover(registry, candidate, partial(_load_entry_point, ep), disabled)
+    return [row.name for row in registry.inventory.active.values() if row.source == "entrypoint"]
+
+
+def _load_directory(
+    registry: PluginRegistry, directory: Path, source: PluginSource, disabled: Collection[str]
+) -> None:
+    for path in _iter_plugin_files(directory):
+        package = path.name == "__init__.py"
+        candidate = PluginInfo(
+            name=path.parent.name if package else path.stem,
+            origin=str(path.relative_to(directory)),
+            source=source,
+        )
+        _discover(registry, candidate, partial(_load_dropin, path), disabled)
+
+
+def _record_skips(registry: PluginRegistry, settings: PySettings) -> None:
+    if settings.project_trusted:
+        return
+    for name in project_resources(settings.resolved_workspace):
+        if name in (".py/config.toml", ".py/plugins"):
+            registry.inventory.diagnostics.append(
+                PluginInfo(
+                    name=name,
+                    state="skipped",
+                    source="project",
+                    detail="Folder untrusted. Review it before using py trust.",
+                )
+            )
+
+
+def _dependency_note(name: str, settings: PySettings) -> str:
+    """Probe import availability without opening connections or initializing optional SDKs."""
+    modules = {
+        "claude": ("claude_agent_sdk", "fastmcp"),
+        "google-ai": ("acp", "fastmcp"),
+        "x": ("openai",),
+        "mcp": ("fastmcp",) if settings.mcp_servers else (),
+    }
+    if name == "web":
+        config = settings.plugins.get("web", {})
+        if not config.get("local", True):
+            return ""
+        required = []
+        restricted = config.keys() & {"allowed_domains", "blocked_domains"}
+        if (
+            config.get("search", True)
+            and not restricted
+            and importlib.util.find_spec("duckduckgo_search") is None
+        ):
+            required.append("ddgs")
+        if config.get("fetch", True):
+            required.append("markdownify")
+        modules["web"] = tuple(required)
+    missing = [m for m in modules.get(name, ()) if importlib.util.find_spec(m) is None]
+    if not missing:
+        return ""
+    scope = "Local fallback needs" if name == "web" else "Missing"
+    return f"{scope} {', '.join(missing)}. Run uv run --extra {name} py."
 
 
 def load_all_plugins(
@@ -148,37 +255,47 @@ def load_all_plugins(
     settings: PySettings,
     *,
     include_entry_points: bool = True,
-) -> list[LoadedPluginRecord]:
-    """Register built-in, entry-point, `~/.py/plugins`, and `.py/plugins` plugins."""
+    inspect_only: bool = False,
+) -> list[PluginInfo]:
+    """Discover in precedence order. Never activate a partially failed set."""
 
     def _reload(target: PluginRegistry, refreshed: PySettings) -> None:
         load_all_plugins(target, refreshed, include_entry_points=include_entry_points)
 
     registry.set_reload_hook(_reload)
     registry.settings = settings
+    _record_skips(registry, settings)
     if settings.no_plugins or not settings.enabled_plugins:
         return []
     disabled = set(settings.disabled_plugins)
-    records_by_name: dict[str, LoadedPluginRecord] = {}
-
-    for name in register_builtin_plugins(registry, settings.active_builtins):
-        match = next(item for item in registry.plugins if item.name == name)
-        records_by_name[name] = LoadedPluginRecord(name, match.description, "builtin")
-
+    register_builtin_plugins(registry, settings.active_builtins)
     if include_entry_points:
-        for name in load_installed_plugins(registry, disabled=disabled):
-            match = next(item for item in registry.plugins if item.name == name)
-            records_by_name[name] = LoadedPluginRecord(name, match.description, "entrypoint")
+        load_installed_plugins(registry, disabled=disabled)
+    global_dir = (resolve_py_home() / "plugins").resolve()
+    for directory in settings.resolved_plugin_dirs:
+        source = "global" if directory == global_dir else "project"
+        _load_directory(registry, directory, source, disabled)
 
-    local_dir = (settings.resolved_workspace / ".py" / "plugins").resolve()
-    for plugin, file_path in load_directory_plugins(
-        settings.resolved_plugin_dirs, disabled=disabled
-    ):
-        registry.register(plugin, replace=True)
-        is_project = settings.project_trusted and file_path.resolve().is_relative_to(local_dir)
-        source: PluginSource = "project" if is_project else "global"
-        records_by_name[plugin.name] = LoadedPluginRecord(
-            plugin.name, plugin.description, source, file_path
+    inventory = registry.inventory
+    for name, row in inventory.active.items():
+        if row.source == "builtin" and (note := _dependency_note(name, settings)):
+            inventory.active[name] = row.model_copy(update={"detail": note})
+    missing = set(settings.active_builtins) - {row.name for row in inventory.rows}
+    for name in sorted(missing):
+        inventory.diagnostics.append(
+            PluginInfo(
+                name=name,
+                state="missing",
+                source="external",
+                detail="Configured but not discovered. Check the plugin name and installation.",
+            )
         )
-
-    return [records_by_name[name] for name in registry.names if name in records_by_name]
+    failures = [
+        f"{row.name} ({row.location}): {row.detail}"
+        for row in inventory.diagnostics
+        if row.state == "failed"
+    ]
+    if failures and not inspect_only:
+        msg = "Plugin discovery failed. " + "\n".join(failures)
+        raise RuntimeError(msg)
+    return list(inventory.active.values())

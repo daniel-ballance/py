@@ -161,7 +161,10 @@ Private files starting with `_` or `.` are ignored. Py discovers plugins from ea
 A drop-in package can put `skills/` and `agents/` next to its `__init__.py`. Installed packages may set `resource_root` to the directory containing those folders. The explicit directory hooks still support nonstandard layouts.
 
 Discovery runs trusted Python code. Py skips project drop-ins until the operator grants [project trust](configuration.md#project-trust). `--no-plugins` and `enabled_plugins = []` skip it entirely. Py skips disabled filenames, package names and entry-point names before importing. If the exported plugin name differs from the source name, disabling only the exported name still lets that module execute during discovery.
-Run `/reload` in the TUI (or `self_reload` from the agent) to re-import edited drop-in files live in-process.
+
+Use `py plugins list` to diagnose import errors, missing dependencies and name conflicts. Later registrations replace earlier plugins of the same name. Py loads built-ins first, then installed entry points, global drop-ins and trusted project drop-ins. Each overridden row identifies its replacement. The listing continues after a failed import and exits with status 1. A normal launch stops on discovery errors. Use `--no-plugins` for a clean launch while fixing a broken plugin.
+
+Run `/plugins` to inspect the current inventory and `/reload` to refresh it. A changed row indicates different display metadata, origin or drop-in entry file contents. Edits confined to helper files or settings can reload without changing this inventory. Import failures and duplicate slash commands leave the previous local registry in place. A connected client reloads after the server, so a client error can follow a successful server reload.
 
 ### 2. Installable Python Packages
 

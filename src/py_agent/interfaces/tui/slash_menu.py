@@ -93,6 +93,7 @@ BUILTIN_SLASH_SPECS: tuple[SlashCommandSpec, ...] = (
         usage="/export [path]",
     ),
     SlashCommandSpec("/hotkeys", "Show keyboard shortcuts reference"),
+    SlashCommandSpec("/plugins", "Inspect active plugins, sources and diagnostics"),
     SlashCommandSpec("/trust", "Manage local folder trust for future launches"),
     SlashCommandSpec("/reload", "Reload config, plugins, skills, models, and agent"),
     SlashCommandSpec("/clear", "Clear the transcript view"),
@@ -181,7 +182,9 @@ def filter_slash_commands(specs: Sequence[SlashCommandSpec], query: str) -> list
     needle = cleaned[1:]
     for spec in specs:
         cmd_body = spec.command[1:].lower()
-        if len(needle) == 0 or cmd_body.startswith(needle):
+        if cmd_body == needle:
+            prefix_matches.insert(0, spec)
+        elif cmd_body.startswith(needle):
             prefix_matches.append(spec)
         elif needle in cmd_body or needle in spec.description.lower():
             other_matches.append(spec)
@@ -245,7 +248,7 @@ class SlashCommandMenu(Static):
         if len(items) == 0:
             self.close()
             return False
-        if self._mode != mode:
+        if self._mode != mode or self._items != items:
             self._selected_index = 0
         self._mode = mode
         self._items = items

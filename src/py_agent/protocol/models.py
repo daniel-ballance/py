@@ -45,6 +45,33 @@ class ReloadRequest(BaseModel):
     mode: Literal["reload", "restart"] = "reload"
 
 
+type PluginSource = Literal["builtin", "global", "project", "entrypoint", "embedded", "external"]
+
+
+class PluginInfo(BaseModel):
+    """Display metadata only. Never include plugin configuration or absolute paths."""
+
+    model_config = ConfigDict(frozen=True)
+    name: str
+    source: PluginSource
+    origin: str = ""
+    description: str = ""
+    state: Literal["enabled", "disabled", "skipped", "overridden", "failed", "missing"] = "enabled"
+    detail: str = ""
+
+    @property
+    def location(self) -> str:
+        return f"{self.source} · {self.origin}" if self.origin else self.source
+
+
+class PluginChanges(BaseModel):
+    """Changes to registered plugins since the preceding successful load."""
+
+    added: list[str] = Field(default_factory=list)
+    removed: list[str] = Field(default_factory=list)
+    changed: list[str] = Field(default_factory=list)
+
+
 class ReloadSummary(BaseModel):
     """Summary returned after reloading config, skills, agents, plugins, and the Agent."""
 
@@ -52,6 +79,7 @@ class ReloadSummary(BaseModel):
     agents_count: int
     models_count: int
     plugins: list[str] = Field(default_factory=list)
+    plugin_changes: PluginChanges = Field(default_factory=PluginChanges)
     tool_names: list[str] = Field(default_factory=list)
     nested_tool_names: list[str] = Field(default_factory=list)
     deferred_capabilities: list[str] = Field(default_factory=list)
@@ -161,6 +189,7 @@ class SessionInfo(BaseModel):
     session_label: str | None = None
     skills_enabled: bool = True
     panels: dict[str, PanelSpec] = Field(default_factory=dict)
+    plugin_inventory: list[PluginInfo] = Field(default_factory=list)
     tool_notes: list[str] = Field(default_factory=list)
     background_compaction: BackgroundCompactionStats | None = None
 

@@ -290,6 +290,8 @@ def _execute_cli(args: argparse.Namespace) -> int:
     def reload_client() -> None:
         registry = PluginRegistry()
         refreshed = build_settings_from_args(args, plugins=registry, current=settings)
+        if plugins.validate_reload is not None:
+            plugins.validate_reload(registry, refreshed)
         plugins.adopt(registry, refreshed)
 
     runtime: AgentRuntime = (

@@ -25,7 +25,8 @@ Check status anytime via `py providers`. Fallback credential files are stored wi
 - With the `plan` plugin enabled, `/plan` shows every task in order and `/plan clear` clears this thread's list. The checklist prioritizes unfinished tasks and counts completed and cancelled steps as resolved. Click a change in the transcript to expand its saved checklist. Forks inherit the plan and then track changes independently.
 - `/queue [clear]` manages queued follow-ups.
 - `/trust` shows local folder trust and changes saved decisions for future launches.
-- `/reload` — hot-reload config, drop-in plugins, skills, agents, models, and agent runtime in-place.
+- `/plugins` shows plugin names, sources, descriptions and diagnostics. With `--connect` it separates the server and client inventories.
+- `/reload` refreshes settings, plugins, skills, agents and models. Reports added, removed and changed plugins. Failed discovery keeps the previous registry active on that host.
 - `/copy`, `/export [path]`, `/theme [name]`, `/skills`, `/agents`, `/hotkeys`, `/clear`, `/quit`.
 - `!<cmd>` runs a shell command and includes its output in the next turn's context; `!!<cmd>` runs it out-of-context.
 

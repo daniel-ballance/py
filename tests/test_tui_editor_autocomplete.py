@@ -426,3 +426,23 @@ async def test_write_system_clipboard_passes_text_plain_mime_to_wl_copy(
 
     assert await write_system_clipboard("copied text")
     assert captured == [("/usr/bin/wl-copy", "--type", "text/plain")]
+
+
+@pytest.mark.tui
+@pytest.mark.parametrize(
+    ("prefix", "command"), [("/q", "/quit"), ("/", "/plugins"), ("/", "/session")]
+)
+async def test_enter_uses_current_command_before_changed_message(prefix, command) -> None:
+    """A terminal can deliver Enter before the last TextArea.Changed message is handled."""
+    app = _HarnessApp()
+    async with app.run_test() as pilot:
+        composer = app.query_one(Composer)
+        composer.load_text(prefix)
+        await pilot.pause()
+        selected = app.slash_menu.selected_spec
+        assert selected is not None
+        assert selected.command != command
+        composer.load_text(command)
+        await composer._on_key(events.Key("enter", None))
+        await pilot.pause()
+        assert [message.value for message in app.submitted] == [command]

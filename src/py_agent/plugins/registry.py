@@ -13,6 +13,8 @@ from py_agent.plugins.contracts import (
     PyPlugin,
     TuiExtension,
 )
+from py_agent.plugins.inventory import PluginInventory
+from py_agent.protocol import PluginInfo, PluginSource
 
 PLUGIN_ENTRY_POINT_GROUP = "py.plugins"
 
@@ -29,25 +31,40 @@ class PluginRegistry:
         reload_hook: PluginReloadHook | None = None,
     ) -> None:
         self._plugins: list[PyPlugin] = []
+        self.inventory = PluginInventory()
         self._reload_hook = reload_hook
+        self.validate_reload: PluginReloadHook | None = None
         self.settings: PySettings | None = None
         for plugin in plugins:
             self.register(plugin)
 
-    def register(self, plugin: PyPlugin, *, replace: bool = False) -> None:
+    def register(
+        self,
+        plugin: PyPlugin,
+        *,
+        replace: bool = False,
+        source: PluginSource = "embedded",
+        origin: str = "",
+        revision: int | None = None,
+    ) -> None:
         """Register a plugin instance (optionally replacing an existing plugin of the same name)."""
         cleaned = plugin.name.strip()
         if len(cleaned) == 0:
             msg = f"Plugin {type(plugin).__name__} must declare a non-empty `name`."
             raise ValueError(msg)
+        info = PluginInfo(
+            name=plugin.name, source=source, origin=origin, description=plugin.description
+        )
         for idx, existing in enumerate(self._plugins):
             if existing.name == plugin.name:
                 if not replace:
                     msg = f"Duplicate plugin name: {plugin.name}"
                     raise ValueError(msg)
                 self._plugins[idx] = plugin
-                return
-        self._plugins.append(plugin)
+                break
+        else:
+            self._plugins.append(plugin)
+        self.inventory.record(info, revision)
 
     def set_reload_hook(self, hook: PluginReloadHook | None) -> None:
         """Attach a bootstrap reload hook used by `/reload` to refresh external/drop-in plugins."""
@@ -70,6 +87,7 @@ class PluginRegistry:
     def adopt(self, rebuilt: PluginRegistry, settings: PySettings) -> None:
         """Publish a successful reload to every local consumer of this registry."""
         self._plugins = rebuilt._plugins
+        self.inventory = rebuilt.inventory
         self._reload_hook = rebuilt._reload_hook
         self.settings = settings
 

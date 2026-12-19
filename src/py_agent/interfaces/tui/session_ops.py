@@ -51,9 +51,8 @@ def decode_restart_handoff(exit_value: str | None) -> tuple[str, str] | None:
     """Decode a restart exit payload into `(thread_id, continuation)`, or None if normal exit."""
     if exit_value is None or not exit_value.startswith(RESTART_SENTINEL_PREFIX):
         return None
-    raw = exit_value[len(RESTART_SENTINEL_PREFIX) :]
     try:
-        parsed = json.loads(raw)
+        parsed = json.loads(exit_value.removeprefix(RESTART_SENTINEL_PREFIX))
     except ValueError:
         return None
     if not isinstance(parsed, dict):
@@ -238,6 +237,7 @@ HELP_BUILTIN_LINES: tuple[str, ...] = (
     "  /tree                     Open the interactive session branch tree",
     "  /copy                     Copy the last assistant response to clipboard",
     "  /export [path]            Export session transcript to HTML or Markdown",
+    "  /plugins                  Inspect active plugins, sources and diagnostics",
     "  /trust                    Manage local folder trust for future launches",
     "  /reload                   Reload config, skills, agents, plugins, and context",
     "  /queue [clear]            Inspect or clear queued follow-up prompts",

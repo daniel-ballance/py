@@ -242,12 +242,14 @@ class Composer(TextArea):
             menu.move_selection(step)
         elif event.key == "escape":
             menu.close()
-        elif event.key == "tab":
-            self._apply_menu_selection(menu, allow_submit=False)
-        elif event.key == "enter" and (
-            menu.selected_spec is None or self.text.strip() != menu.selected_spec.command
-        ):
-            self._apply_menu_selection(menu, allow_submit=True)
+        elif event.key in {"enter", "tab"}:
+            if not menu.update_filter(self.text, cursor_offset=self._completion_offset()):
+                return False
+            submit = event.key == "enter"
+            spec = menu.selected_spec
+            if submit and spec is not None and self.text.strip() == spec.command:
+                return False
+            self._apply_menu_selection(menu, allow_submit=submit)
         else:
             return False
         return True

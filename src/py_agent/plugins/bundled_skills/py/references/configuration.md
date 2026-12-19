@@ -70,11 +70,14 @@ Use `/mcp` for connection state, `/mcp <server>` for tools and schemas and `/mcp
 ## Managing Plugins from the CLI
 
 ```bash
-py plugins list                  # Show enabled/disabled built-in, global, project & entry-point plugins
+py plugins list                  # Show effective states, origins, descriptions and diagnostics
+py plugins list --no-trust       # Skip project settings and code for this invocation
 py plugins enable plan           # Enable a plugin in .py/config.toml
 py plugins disable my_plugin     # Disable any plugin in .py/config.toml
 py plugins enable plan --global  # Write to ~/.py/config.toml instead
 ```
+
+Project edits are saved even when trust is withheld. In that case `py plugins list` identifies the skipped paths. It cannot identify individual names inside an unopened file. The operator can inspect a reviewed project with `py plugins list --trust`, which executes plugin code without saving the choice.
 
 ## Context Files (`AGENTS.md` / `CLAUDE.md`)
 

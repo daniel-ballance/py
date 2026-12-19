@@ -157,6 +157,7 @@ class LocalRuntime:
             deferred_capabilities=tools.deferred,
             native_tool_names=tools.native,
             tool_notes=tools.notes,
+            plugin_inventory=self._plugins.inventory.rows,
             reasoning_effort=effort,
             reasoning_levels=levels,
             agent_name=self._settings.active_agent or "py",
@@ -329,6 +330,7 @@ class LocalRuntime:
         bindings, new_agent = self._construct_agent(new_settings, new_plugins)
         if self._entered:
             await new_agent.__aenter__()
+        changes = new_plugins.inventory.changes_from(self._plugins.inventory)
         old_agent = self._agent
         await self._bindings.close()
         self._plugins.adopt(new_plugins, new_settings)
@@ -340,7 +342,7 @@ class LocalRuntime:
         if self._entered:
             await old_agent.__aexit__(None, None, None)
         info, models = self.session_info(""), await self._catalog.list_models()
-        return reload_summary(info, len(models), new_settings, self._plugins)
+        return reload_summary(info, len(models), new_settings, changes)
 
     @property
     def catalog(self) -> LocalRuntimeCatalog:

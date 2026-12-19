@@ -69,7 +69,7 @@ def register_builtin_plugins(
         if factory is None or name in registry.names:
             continue
         plugin = factory()
-        registry.register(plugin)
+        registry.register(plugin, source="builtin")
         loaded.append(plugin.name)
     return loaded
 

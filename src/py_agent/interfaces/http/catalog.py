@@ -121,5 +121,9 @@ class RemoteRuntimeCatalog:
             raise ValueError(error_detail(resp, "Cannot reload."))
         await self._refresh()
         if self._on_reload is not None:
-            self._on_reload()
+            try:
+                self._on_reload()
+            except (RuntimeError, OSError, ValueError, ImportError, SyntaxError, TypeError) as exc:
+                msg = f"Server reloaded, but local client plugins could not reload: {exc}"
+                raise RuntimeError(msg) from exc
         return ReloadSummary.model_validate(resp.json())

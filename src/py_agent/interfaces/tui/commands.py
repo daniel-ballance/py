@@ -6,12 +6,14 @@ from dataclasses import dataclass
 
 from py_agent.interfaces.tui.export import format_hotkeys_reference
 from py_agent.interfaces.tui.extensions import index_commands
+from py_agent.interfaces.tui.plugin_view import inspect_plugins
 from py_agent.interfaces.tui.session_ops import (
     HELP_BUILTIN_LINES,
     apply_reasoning_command,
     apply_theme_command,
 )
 from py_agent.plugins import SlashCommand, TuiExtension
+from py_agent.plugins.inventory import PluginInventory
 from py_agent.protocol import AgentRuntime
 
 ACTIVE_TURN_BLOCKED_COMMANDS: frozenset[str] = frozenset(
@@ -54,6 +56,7 @@ class SlashCommandRouter:
 
     def __init__(self, contributions: Sequence[TuiExtension] = ()) -> None:
         self._plugin_commands: dict[str, SlashCommand] = {}
+        self.client_inventory: PluginInventory | None = None
         self.skills_enabled = True
         self.set_contributions(contributions)
 
@@ -133,6 +136,9 @@ class SlashCommandRouter:
                     new_thread_id=thread_id,
                     clear_transcript=True,
                 )
+            case "plugins":
+                notice = await inspect_plugins(runtime, current_thread_id, self.client_inventory)
+                action = CommandAction(notice=notice)
             case "sessions":
                 action = await self._format_sessions(runtime)
             case "compact":
@@ -149,19 +155,10 @@ class SlashCommandRouter:
                 skill_arg = skill_parts[1].strip() if len(skill_parts) > 1 else ""
                 action = await self._invoke_skill(runtime, skill_name, skill_arg)
             case _:
-                action = self._run_sync_builtin(
-                    name, arg, runtime=runtime, current_model=current_model
-                )
+                action = self._run_sync_builtin(name, arg, runtime)
         return action
 
-    def _run_sync_builtin(
-        self,
-        name: str,
-        arg: str,
-        *,
-        runtime: AgentRuntime,
-        current_model: str,
-    ) -> CommandAction:
+    def _run_sync_builtin(self, name: str, arg: str, runtime: AgentRuntime) -> CommandAction:
         static_actions = {
             "help": CommandAction(notice=self.help_text()),
             "hotkeys": CommandAction(notice=format_hotkeys_reference()),
@@ -178,17 +175,9 @@ class SlashCommandRouter:
         }
         if name in static_actions:
             return static_actions[name]
-        return self._run_arg_builtin(name, arg, runtime=runtime, current_model=current_model)
+        return self._run_arg_builtin(name, arg, runtime)
 
-    def _run_arg_builtin(
-        self,
-        name: str,
-        arg: str,
-        *,
-        runtime: AgentRuntime,
-        current_model: str,
-    ) -> CommandAction:
-        _ = current_model
+    def _run_arg_builtin(self, name: str, arg: str, runtime: AgentRuntime) -> CommandAction:
         match name:
             case "queue":
                 action = CommandAction(clear_queue=arg.lower() == "clear", show_queue=True)

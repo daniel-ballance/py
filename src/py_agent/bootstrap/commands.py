@@ -6,22 +6,14 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from py_agent.bootstrap.plugins import load_all_plugins
+from py_agent.bootstrap.plugin_commands import run_plugins_subcommand
 from py_agent.bootstrap.provider_commands import print_provider_statuses, run_login_subcommand
 from py_agent.bootstrap.trust import run_trust_subcommand
-from py_agent.config import (
-    PySettings,
-    load_settings,
-    resolve_config_target,
-    update_enabled_plugins,
-)
+from py_agent.config import PySettings, load_settings
 from py_agent.core.agent import discover_agent_specs, load_skill_catalog
 from py_agent.core.session import list_persisted_sessions_readonly
 from py_agent.interfaces.cli import run_headless_stream
-from py_agent.plugins import (
-    BUILTIN_PLUGIN_FACTORIES,
-    PluginRegistry,
-)
+from py_agent.plugins import PluginRegistry
 from py_agent.protocol import AgentRuntime, RunRequest, SessionSummary
 lazy from py_agent.interfaces.tui import PyApp, decode_restart_handoff
 
@@ -180,74 +172,6 @@ async def run_headless_command(
             request,
             json_events=json_events,
         )
-
-
-def _build_plugins_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="py plugins",
-        description="Inspect or manage enabled Py plugins in project or global config.toml.",
-    )
-    sub = parser.add_subparsers(dest="plugin_action")
-
-    list_cmd = sub.add_parser("list", help="List enabled and available built-in plugins.")
-    list_cmd.add_argument("-w", "--workspace", type=Path, default=None)
-
-    for action_name, help_text in (
-        ("enable", "Enable a plugin in project or global config.toml."),
-        ("disable", "Disable a plugin in project or global config.toml."),
-    ):
-        cmd = sub.add_parser(action_name, help=help_text)
-        cmd.add_argument("name", help="Plugin name (for example: git, plan).")
-        cmd.add_argument("-w", "--workspace", type=Path, default=None)
-        cmd.add_argument(
-            "--global",
-            dest="global_scope",
-            action="store_true",
-            help="Write to ~/.py/config.toml instead of .py/config.toml.",
-        )
-    return parser
-
-
-def run_plugins_subcommand(sub_argv: Sequence[str]) -> int:
-    """Handle `py plugins [list|enable <name>|disable <name>]` cleanly."""
-    args = _build_plugins_parser().parse_args(list(sub_argv))
-    action = args.plugin_action or "list"
-    workspace = getattr(args, "workspace", None)
-    settings = load_settings(workspace=workspace)
-
-    if action == "list":
-        plugins = PluginRegistry()
-        records = load_all_plugins(plugins, settings)
-        by_name = {rec.name: rec for rec in records}
-        enabled = set(plugins.names)
-        known = sorted(
-            enabled | set(BUILTIN_PLUGIN_FACTORIES.keys()) | set(settings.disabled_plugins)
-        )
-        for name in known:
-            state = "enabled" if name in enabled else "disabled"
-            rec = by_name.get(name)
-            source = (
-                rec.source
-                if rec is not None
-                else ("builtin" if name in BUILTIN_PLUGIN_FACTORIES else "external")
-            )
-            print(f"{name}\t{state}\t({source})")
-        return 0
-
-    target = resolve_config_target(
-        settings.resolved_workspace,
-        global_scope=bool(args.global_scope),
-    )
-    updated = update_enabled_plugins(
-        target,
-        action="enable" if action == "enable" else "disable",
-        plugin_name=str(args.name),
-        current_enabled=settings.enabled_plugins,
-    )
-    verb = "Enabled" if action == "enable" else "Disabled"
-    listed = ", ".join(updated) if len(updated) > 0 else "none"
-    print(f"{verb} plugin '{args.name}' in {target} (enabled: {listed})")
-    return 0
 
 
 def dispatch_subcommand(raw_argv: Sequence[str]) -> int | None:

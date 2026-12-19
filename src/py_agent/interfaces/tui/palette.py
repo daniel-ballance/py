@@ -31,6 +31,7 @@ _BUILTIN_PALETTE_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Scoped models", "Configure models for Ctrl+P cycling (/scoped-models)", "/scoped-models"),
     ("Thinking level", "Choose reasoning effort for active model (/thinking)", "/thinking"),
     ("Resume session picker", "Search, rename, delete, or resume a session (/resume)", "/resume"),
+    ("Plugins", "Inspect active plugins, sources and diagnostics (/plugins)", "/plugins"),
     ("Project trust", "Manage local folder trust for future launches (/trust)", "/trust"),
     ("Reload runtime", "Hot-reload config, skills, agents, plugins, context (/reload)", "/reload"),
     ("Copy last response", "Copy the last assistant message to clipboard (/copy)", "/copy"),

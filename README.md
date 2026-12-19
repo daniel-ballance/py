@@ -78,6 +78,10 @@ uv run py plugins enable plan
 uv run py plugins enable web
 ```
 
+Use `/plugins` to see active plugins, descriptions, origins and diagnostics. With `--connect`, the server and local client have separate lists. `/reload` reports additions, removals and changes to plugin metadata or drop-in entry files. If an import fails, the previous registry stays active.
+
+`py plugins list` shows effective states and reports skipped project paths without reading untrusted settings. `py plugins list --trust` loads the project for this invocation, including Python code. Failed imports appear alongside healthy plugins and give the listing a nonzero exit status. Use `py --plugins` for active names only.
+
 An explicit `enabled_plugins` list replaces the defaults. Existing configurations that set it to `["git"]` should add the plugins they want to keep. An empty list skips all discovery. With discovery on, installed and global plugins load automatically unless disabled. Project drop-ins require folder trust.
 
 | Opt-in built-in | Behavior |
