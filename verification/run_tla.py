@@ -71,7 +71,7 @@ def _run_spec_everystate(cfg_path: Path) -> None:
     subprocess.run(cmd, check=True)
 
 
-def _run_spec_tlc(cfg_path: Path, jar_path: Path, java_cmd: list[str]) -> None:
+def _run_spec_tlc(cfg_path: Path, jar_path: Path, java_cmd: list[str], graph: Path | None) -> None:
     spec_dir = cfg_path.parent
     module = cfg_path.stem
     with tempfile.TemporaryDirectory(prefix="py-tla-") as tmp:
@@ -90,6 +90,7 @@ def _run_spec_tlc(cfg_path: Path, jar_path: Path, java_cmd: list[str]) -> None:
             "0",
             "-seed",
             "0",
+            *(["-dump", "dot,actionlabels", str(graph.resolve())] if graph else []),
             "-metadir",
             str(work / "states"),
             "-config",
@@ -100,7 +101,9 @@ def _run_spec_tlc(cfg_path: Path, jar_path: Path, java_cmd: list[str]) -> None:
         subprocess.run(cmd, cwd=work, check=True)
 
 
-def run_all_tla_specs(spec_name: str | None = None, *, engine: str = "auto") -> None:
+def run_all_tla_specs(
+    spec_name: str | None = None, *, engine: str = "auto", graph: Path | None = None
+) -> None:
     """Check all (or one named) TLA+ specs under verification/tla/."""
     configs = (
         sorted((TLA_ROOT / spec_name).glob("*.cfg"))
@@ -113,7 +116,10 @@ def run_all_tla_specs(spec_name: str | None = None, *, engine: str = "auto") -> 
 
     has_everystate = shutil.which("everystate") is not None
     use_everystate = engine == "everystate" or (engine == "auto" and has_everystate)
-    if use_everystate:
+    if graph is not None and len(configs) != 1:
+        msg = "TLC export requires one named model"
+        raise ValueError(msg)
+    if use_everystate and graph is None:
         for cfg in configs:
             _run_spec_everystate(cfg)
         return
@@ -121,7 +127,7 @@ def run_all_tla_specs(spec_name: str | None = None, *, engine: str = "auto") -> 
     java_cmd = _resolve_java_cmd()
     jar = _resolve_tlc_jar()
     for cfg in configs:
-        _run_spec_tlc(cfg, jar, java_cmd)
+        _run_spec_tlc(cfg, jar, java_cmd, graph)
 
 
 def main() -> int:

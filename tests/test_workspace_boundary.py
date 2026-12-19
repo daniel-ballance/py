@@ -14,9 +14,9 @@ from py_agent.config import PySettings, bundled_skills_dir
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.file_index import runtime_paths
+from py_agent.interfaces.tui.file_index import complete_path_in_text, runtime_paths
 from py_agent.interfaces.tui.widgets import Composer, StatusBar, SystemNoticeCard, ToolCallCard
-from py_agent.plugins import PluginRegistry
+from py_agent.plugins import PluginRegistry, workspace_files
 from py_agent.protocol import RunRequest
 
 
@@ -160,17 +160,79 @@ async def test_references_are_explicit_bounded_and_workspace_relative(tmp_path: 
 
 
 @pytest.mark.tui
-async def test_missing_remote_listing_has_no_local_fallback(tmp_path: Path) -> None:
+@pytest.mark.parametrize("failure", ["unavailable", "offline"])
+async def test_missing_remote_listing_has_no_local_fallback(tmp_path: Path, failure: str) -> None:
     client = _setup(tmp_path / "client")
+    server = _setup(tmp_path / "server")
 
-    def unavailable(request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(404)
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        yield "ok"
 
-    async with httpx2.AsyncClient(
-        base_url="http://test", transport=httpx2.MockTransport(unavailable)
-    ) as http:
-        remote = RemoteHttpRuntime("http://test")
-        remote._client = http
-        assert await runtime_paths(remote.catalog) == []
-        assert not await runtime_paths(remote.catalog, "gui")
-        assert (client.workspace / "guide.md").is_file()
+    async with LocalRuntime(server, model=FunctionModel(stream_function=stream)) as runtime:
+        transport = httpx2.ASGITransport(app=create_http_app(runtime))
+
+        async def handle(request: httpx2.Request) -> httpx2.Response:
+            if request.url.path == "/workspace/paths":
+                if failure == "offline":
+                    msg = "disconnected"
+                    raise httpx2.ConnectError(msg, request=request)
+                return httpx2.Response(404)
+            return await transport.handle_async_request(request)
+
+        remote = RemoteHttpRuntime("http://test", transport=httpx2.MockTransport(handle))
+        app = PyApp(remote, client, thread_id="existing")
+        async with app.run_test() as pilot:
+            assert app._state.workspace_files == []
+            composer = app.query_one(Composer)
+            for text, expected in [("open gui", "open gui"), ("!!cat gui", "!!cat guide.md")]:
+                composer.clear_input()
+                composer.insert(text)
+                await pilot.press("tab")
+                await pilot.pause()
+                assert composer.text == expected
+
+
+async def test_optional_workspace_catalog_absent(tmp_path: Path, monkeypatch) -> None:
+    runtime = LocalRuntime(_setup(tmp_path / "server"), model="test")
+    monkeypatch.setattr(runtime, "_catalog", object())
+    assert await runtime_paths(runtime.catalog) == []
+    assert await complete_path_in_text(None, "guide", 5) is None
+    transport = httpx2.ASGITransport(app=create_http_app(runtime))
+    async with httpx2.AsyncClient(base_url="http://test", transport=transport) as client:
+        response = await client.get("/workspace/paths")
+        assert response.status_code == 404
+        assert response.json() == []
+
+
+def test_workspace_attachment_budget_and_text_boundaries(tmp_path: Path) -> None:
+    root = _setup(tmp_path / "workspace").workspace
+    (root / "multi").write_text("a😀b")
+    (root / "invalid").write_bytes(bytes([255]))
+    (root / "malformed").write_bytes(b"a\xffbc")
+    (root / "unfinished").write_bytes(b"a\xf0\x9f")
+    (root / "alias").symlink_to(root / "guide.md")
+    (root / "outside").symlink_to(tmp_path, target_is_directory=True)
+    assert not workspace_files.complete_path_token(root, "outside/")
+    assert not workspace_files.complete_path_token(root, "missing/")
+    expand = workspace_files.expand_at_file_references
+    assert expand("@invalid", root) == "@invalid"
+    assert expand("@malformed", root, max_file_bytes=2) == "@malformed"
+    assert expand("@unfinished", root) == "@unfinished"
+    assert expand("@multi", root, max_file_bytes=0) == "@multi"
+    assert expand("query", root, references=("bad\0file",)) == "query"
+    assert expand("@guide.md @alias", root).count("workspace guide") == 1
+    limited = expand("@multi @guide.md", root, max_total_bytes=3)
+    assert "a\n... (truncated)" in limited
+    assert "workspace guide" not in limited
+
+
+def test_file_removed_before_read_is_skipped(tmp_path: Path, monkeypatch) -> None:
+    root = _setup(tmp_path / "workspace").workspace
+    original = workspace_files._read_bounded_text
+
+    def remove_first(path: Path, limit: int):
+        path.unlink()
+        return original(path, limit)
+
+    monkeypatch.setattr(workspace_files, "_read_bounded_text", remove_first)
+    assert workspace_files.expand_at_file_references("@guide.md", root) == "@guide.md"

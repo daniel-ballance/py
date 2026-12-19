@@ -4,6 +4,7 @@ import asyncio
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Self
 
 import pytest
@@ -304,3 +305,35 @@ async def test_client_shell_timeout_and_output_limit(tmp_path: Path, monkeypatch
     result, status = await shell_exec.execute_direct_shell("printf abcdefghijkl", tmp_path)
     assert status == 0
     assert result == "abcdefgh\n… (truncated)"
+
+
+@pytest.mark.tui
+async def test_blank_shell_command_shows_usage(tmp_path: Path) -> None:
+    runtime = _RecordingRuntime(model="test", levels=["low"], default_effort="low")
+    app = PyApp(runtime, PySettings(workspace=tmp_path))
+    async with app.run_test() as pilot:
+        app.query_one(Composer).load_text("!!")
+        await pilot.press("enter")
+        assert "Usage: !<cmd>" in str(app.query(SystemNoticeCard).last().render())
+        assert not runtime.requests
+
+
+async def test_shell_without_capture_pipe_fails_explicitly() -> None:
+    proc = await asyncio.create_subprocess_exec("/bin/sh", "-c", "exit 0")
+    await proc.wait()
+    with pytest.raises(RuntimeError, match="Missing shell output stream"):
+        await shell_exec._collect(proc)
+
+
+async def test_shell_cancel_without_process_groups(monkeypatch) -> None:
+
+    proc = await asyncio.create_subprocess_exec(
+        "/bin/sh", "-c", "exec sleep 60", stdout=asyncio.subprocess.PIPE
+    )
+    monkeypatch.setattr(shell_exec, "os", SimpleNamespace(name="nt"))
+    task = asyncio.create_task(shell_exec._collect(proc))
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=3)
+    assert proc.returncode is not None

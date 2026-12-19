@@ -67,6 +67,7 @@ dev = [
     "ty>=1.0.0",
     "vulture>=2.14",
 ]
+mutation = ["mutmut>=3.10.0,<4"]
 formal = [
     "hypothesis-crosshair>=0.0.30",
     "z3-solver>=4.13.0",
@@ -204,7 +205,31 @@ addopts = [
     "--timeout=30",
 ]
 
+[tool.mutmut]
+source_paths = ["src"]
+only_mutate = [
+    "src/py_agent/protocol/lifecycle.py",
+    "src/py_agent/plugins/workspace_files.py",
+    "src/py_agent/plugins/builtin/permissions.py",
+    "src/py_agent/plugins/builtin/background_compaction.py",
+    "src/py_agent/config/loader.py",
+]
+process_isolation = "forkserver"
+pytest_add_cli_args = ["-p", "no:tach", "-p", "no:logfire"]
+pytest_add_cli_args_test_selection = ["tests/test_decisions.py"]
+
 [tool.slop-guard]
+protected_paths = [
+    ".github", ".pre-commit-config.yaml", "pyproject.toml", "sgconfig.yml",
+    "slop-guard.toml", "tach.toml", "uv.lock", "waivers.toml",
+    "scripts/check.py", "scripts/check.sh", "scripts/guard.py", "scripts/connected.py",
+    "scripts/mutate.py", "scripts/regression.py", "scripts/verify_live.py",
+    "verification/check_sync.py", "verification/conformance.py", "verification/feature_map.yaml",
+    "verification/manifest.json", "verification/proofs/test_z3_lifecycle_proofs.py",
+    "verification/run_tla.py", "verification/tla", "verification/turns.json",
+    "tests/test_decisions.py", "tests/test_session_resume.py",
+    "tests/properties/test_lifecycle_properties.py",
+]
 source_roots = ["src", "examples/py-project-info/src"]
 test_roots = ["tests"]
 bootstrap_paths = ["src/py_agent/bootstrap"]
@@ -221,3 +246,68 @@ max_file_loc = 350
 max_function_loc = 60
 max_nesting_depth = 4
 max_public_methods = 12
+
+[tool.slop-guard-verification]
+runner = ["uv", "run", "--locked", "python", "scripts/check.py", "--planned"]
+min_tests = 371
+mutation_score = 0.90
+
+[[tool.slop-guard-verification.areas]]
+id = "agent"
+paths = ["src/py_agent/core/agent", "tests/test_agent_baseline.py"]
+needs = ["permissions", "providers"]
+tests = ["test_baseline_and_opt_ins", "test_code_mode_limits_only_the_outer_result[plugins0]", "test_code_mode_limits_only_the_outer_result[plugins1]"]
+
+[[tool.slop-guard-verification.areas]]
+id = "sessions"
+paths = ["src/py_agent/core/session", "src/py_agent/protocol", "tests/test_session_resume.py", "tests/properties"]
+tests = ["test_same_session_preserves_usage", "test_concurrent_pairs_get_independent_histories_and_resume"]
+gates = ["conformance"]
+
+[[tool.slop-guard-verification.areas]]
+id = "permissions"
+paths = ["src/py_agent/config", "src/py_agent/plugins/approvals.py", "src/py_agent/plugins/builtin/permissions.py", "src/py_agent/plugins/builtin/approvals.py", "tests/test_permissions.py", "tests/test_project_trust.py"]
+tests = ["test_global_policy_survives_trusted_configuration_and_reload", "test_workspace_cannot_grant_itself_trust_or_move_the_root", "test_remote_tool_approval"]
+
+[[tool.slop-guard-verification.areas]]
+id = "plugins"
+paths = ["src/py_agent/plugins", "examples/py-project-info", "tests/test_plugin_packages.py"]
+tests = ["test_install_manage_and_remove_in_an_isolated_py_environment", "test_notes_and_reload_use_only_the_server"]
+
+[[tool.slop-guard-verification.areas]]
+id = "providers"
+paths = ["src/py_agent/providers", "src/py_agent/_shims", "src/py_agent/core/agent/providers.py", "tests/test_provider_discovery.py"]
+tests = ["test_provider_switch_replays_history_in_runtime", "test_native_compaction_focus_and_fork_across_providers"]
+
+[[tool.slop-guard-verification.areas]]
+id = "compaction"
+paths = ["src/py_agent/plugins/builtin/background_compaction.py", "src/py_agent/core/agent/context.py", "tests/test_background_compaction.py"]
+tests = ["test_switching_models_invalidates_ready_candidate", "test_active_cutover_keeps_code_mode_pair"]
+
+[[tool.slop-guard-verification.areas]]
+id = "transport"
+paths = ["src/py_agent/interfaces/http", "src/py_agent/protocol", "src/py_agent/plugins/workspace_files.py", "tests/test_http.py", "tests/test_workspace_boundary.py"]
+tests = ["test_connected_prompt_and_client_shell_have_independent_workspaces", "test_http_server_and_remote_runtime_over_real_tcp"]
+checks = ["connected_workspaces"]
+
+[[tool.slop-guard-verification.areas]]
+id = "tui"
+paths = ["src/py_agent/interfaces/tui", "tests/test_track1_power.py"]
+needs = ["transport", "sessions"]
+tests = ["test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context"]
+checks = ["tui_svg_screenshots", "tmux_tui_pty_live"]
+
+[[tool.slop-guard-verification.areas]]
+id = "delivery"
+paths = [
+    "src/py_agent/__init__.py", "src/py_agent/bootstrap", "src/py_agent/telemetry",
+    "src/py_agent/interfaces/cli", "src/py_agent/interfaces/__init__.py",
+    "src/py_agent/core/__init__.py", "examples", "scripts", "verification",
+    "pyproject.toml", "uv.lock", ".github",
+]
+checks = ["built_wheel_cli_smoke", "live_tachyon_profile"]
+
+[[tool.slop-guard-verification.areas]]
+id = "verification"
+paths = ["verification", "scripts", "tests/test_decisions.py", "src/py_agent/protocol/lifecycle.py"]
+gates = ["conformance", "mutation"]

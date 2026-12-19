@@ -1,5 +1,6 @@
 """Bounded path discovery and explicit text attachments under a workspace root."""
 
+import codecs
 import os
 import re
 from collections.abc import Sequence
@@ -33,7 +34,6 @@ DEFAULT_MAX_TOTAL_BYTES = 64_000
 
 _AT_REF_RE = re.compile(r"(?:^|\s)@([^\s]+)")
 _TRAILING_PUNCTUATION = ".,;:!?)]}"
-_UTF8_TRIM_LIMIT = 4
 
 
 def scan_workspace_files(workspace: Path, *, limit: int = DEFAULT_SCAN_LIMIT) -> list[str]:
@@ -111,16 +111,10 @@ def _resolve_workspace_file(root: Path, raw_token: str) -> tuple[Path, str] | No
 def _decode_utf8_chunk(raw: bytes, *, truncated: bool) -> str | None:
     if b"\x00" in raw:
         return None
-    trims = range(_UTF8_TRIM_LIMIT) if truncated else (0,)
-    for trim in trims:
-        end = len(raw) - trim
-        if end < 0:
-            break
-        try:
-            return raw[:end].decode("utf-8")
-        except UnicodeDecodeError:
-            continue
-    return None
+    try:
+        return codecs.utf_8_decode(raw, "strict", not truncated)[0]
+    except UnicodeDecodeError:
+        return None
 
 
 def _read_bounded_text(path: Path, allowed_bytes: int) -> tuple[str, int] | None:

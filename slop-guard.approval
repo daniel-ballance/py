@@ -1,8 +1,26 @@
 # Written by `slop-guard approve`. An owner records approval here; do not edit by hand.
 
 [python]
-digest = "sha256:ec3cba1737d6c83cf0501ee18a9d3f2d4142f0f9cc429815a030ac7267ee07d5"
+digest = "sha256:9a55b610aa5b34a09ea73ee120b857ac64394fb14bf804da14a7c40d2f3c4c52"
 paths = [
+    ".github/workflows/ci.yml",
+    ".pre-commit-config.yaml",
     "examples/py-project-info/pyproject.toml",
     "pyproject.toml",
+    "scripts/check.py",
+    "scripts/connected.py",
+    "scripts/guard.py",
+    "scripts/mutate.py",
+    "scripts/regression.py",
+    "scripts/verify_live.py",
+    "tests/properties/test_lifecycle_properties.py",
+    "tests/test_decisions.py",
+    "tests/test_session_resume.py",
+    "uv.lock",
+    "verification/conformance.py",
+    "verification/feature_map.yaml",
+    "verification/manifest.json",
+    "verification/run_tla.py",
+    "verification/tla/turn_lifecycle/TurnLifecycle.tla",
+    "verification/turns.json",
 ]

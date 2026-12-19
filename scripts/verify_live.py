@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +27,7 @@ ARTIFACTS_ROOT = ROOT / "artifacts" / "live"
 EXPECTED_FLOW_IDS: frozenset[str] = frozenset(
     {
         "built_wheel_cli_smoke",
+        "connected_workspaces",
         "tmux_tui_pty_live",
         "tui_svg_screenshots",
         "live_tachyon_profile",
@@ -281,6 +283,32 @@ def _wait_for_pane_text(session: str, expected: str) -> str:
     raise TimeoutError(msg)
 
 
+def _connected(env: BuiltWheelEnv) -> dict[str, Any]:
+    driver = env.tmp_dir / "connected.py"
+    shutil.copyfile(ROOT / "scripts/connected.py", driver)
+    result = subprocess.run(
+        [str(env.venv_python), "-I", str(driver)],
+        cwd=env.tmp_dir,
+        env=_clean_env({"PY_HOME": str(env.tmp_dir / "home"), "PY_OFFLINE_MODELS": "1"}),
+        stdout=subprocess.PIPE,
+        check=True,
+        text=True,
+        timeout=45,
+    )
+    return json.loads(result.stdout)
+
+
+def _report_checks(flows: dict[str, Any]) -> None:
+    if set(flows) != EXPECTED_FLOW_IDS or not all(v.get("passed") is True for v in flows.values()):
+        msg = "Missing or unsuccessful live flow"
+        raise ValueError(msg)
+    if (folder := os.environ.get("SLOP_GUARD_EVIDENCE")) is not None:
+        suite = ET.Element("testsuite", name="live", tests=str(len(flows)))
+        for name in flows:
+            ET.SubElement(suite, "testcase", name=name)
+        ET.ElementTree(suite).write(Path(folder) / "checks.xml", encoding="utf-8")
+
+
 def _run_tmux_tui_live(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
     if shutil.which("tmux") is None:
         msg = "tmux is required for live PTY TUI verification"
@@ -499,10 +527,9 @@ def _run_tachyon_profile(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, An
             str(workload),
         ],
         cwd=env.tmp_dir,
-        env=_clean_env(),
+        env=_clean_env({"PY_HOME": str(env.tmp_dir / "profile-home"), "PY_OFFLINE_MODELS": "1"}),
         check=True,
-        capture_output=True,
-        text=True,
+        timeout=60,
     )
     html = flamegraph_path.read_text(encoding="utf-8")
     if len(html.encode("utf-8")) < MIN_FLAMEGRAPH_BYTES or "py_agent" not in html:
@@ -555,9 +582,11 @@ def main() -> int:
             wheel_env = _build_isolated_wheel_env(Path(raw_tmp))
             report["wheel_sha256"] = wheel_env.wheel_sha256
             report["flows"]["built_wheel_cli_smoke"] = _run_cli_smoke(wheel_env)
+            report["flows"]["connected_workspaces"] = _connected(wheel_env)
             report["flows"]["tmux_tui_pty_live"] = _run_tmux_tui_live(wheel_env, artifact_dir)
             report["flows"]["tui_svg_screenshots"] = _run_tui_svg_captures(wheel_env, artifact_dir)
             report["flows"]["live_tachyon_profile"] = _run_tachyon_profile(wheel_env, artifact_dir)
+        _report_checks(report["flows"])
         report["passed"] = True
     except Exception as exc:
         report["error"] = f"{type(exc).__name__}: {exc}"

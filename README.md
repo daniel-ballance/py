@@ -310,16 +310,41 @@ compact_at = 95
 
 ## Verification
 
+Run from the repository root. Py uses a pinned Slop Guard revision in an isolated environment. It reads Git objects from `~/Code/slop-guard` or the repository specified by `SLOP_GUARD_FROM`. If the default clone is missing, Py fetches the pinned revision into a temporary directory. Uncommitted scanner edits have no effect.
+
+| Command | What runs |
+| --- | --- |
+| `uv run --locked python scripts/check.py --tier 1` | Autofix, static checks, focused tests and the protected change plan |
+| `uv run --locked python scripts/check.py --tier 2` | Strict static checks, drift check, full pytest suite, coverage, installed-wheel live flows, model replay and any additional checks selected by the reviewed policy |
+| `uv run --locked python scripts/check.py --tier 3` | All verification areas, targeted mutation testing and the formal suite |
+| `uv run --locked python scripts/check.py --live` | Installed-wheel CLI, real TCP with separate workspaces and a SQLite restart, tmux PTY, SVG captures and Tachyon |
+| `uv run --locked python scripts/check.py --mutation` | Mutate lifecycle, permission, workspace, compaction and configuration decisions |
+| `uv run --locked --group formal python scripts/check.py --formal` | Regenerate and compare the TLC graph, replay model transitions, run Z3 and CrossHair |
+
+The default base is local `main`. Set `SLOP_GUARD_BASE` to the target ref or SHA when working against another branch. CI uses the PR base or the previous push SHA and replays receipts in a separate clean checkout.
+
+### Verifying a change
+
+The base supplies the requirements, and the merge base determines the diff. During first adoption, the base has no verification runner. Py keeps the protected static checks, full project suite, live verification and model replay active. Receipt generation and changed-line enforcement start when the base includes the reviewed runner.
+
 ```bash
-# Tier 1: fast inner loop (autofix, static, slop-guard, unit tests)
-uv run --locked python scripts/check.py --tier 1
-
-# Tier 2: PR gate (strict static, manifest drift sync, vulture, pytest + 85% cov + JUnit gate, live harness)
-uv run --locked python scripts/check.py --tier 2
-
-# Live verification bundle only (locked built wheel, tmux PTY TUI, SVG exports, Python 3.15 Tachyon)
-uv run --locked python scripts/check.py --live
-
-# Formal verification (manifest drift sync, TLA+ TLC, Z3 SMT proofs, CrossHair symbolic execution)
-uv run --locked --group formal python scripts/check.py --formal
+uv run --locked python scripts/guard.py plan --base main
+uv run --locked python scripts/guard.py verify --base main
+uv run --locked python scripts/guard.py evidence --base main --json
 ```
+
+Use the same base and optional `--full` flag throughout. The receipt lives in Git's private directory by default. Changing the candidate invalidates it. The evidence command checks the receipt without running the project. Keep receipts private because they contain raw test reports. A repository owner reviews protected changes and records approval at a terminal with `uv run --locked python scripts/guard.py approve --base main`. Review untracked files too.
+
+The suite requires at least 371 passing cases, zero skips and 85% aggregate coverage. The reviewed policy also requires named tests and live checks by area. Slop Guard checks LCOV execution counts on changed production lines. Mutation testing includes every mutant selected by the function patterns in `scripts/mutate.py`, requires at least 90% killed and rejects untested, timed-out or unknown outcomes.
+
+For a regression, use an unparameterized test with a unique name and a specific assertion message. The following command runs the current test against a temporary checkout of the old implementation and checks it against the candidate. It rejects unrelated failures. A reviewed area's `regressions` table can request the same evidence for a planned change. Retire that requirement once the base contains the fix.
+
+```bash
+uv run --locked python scripts/regression.py --base 1e2d071 --case test_same_session_preserves_usage 'same-session resume lost usage'
+```
+
+### Updating the lifecycle model
+
+The checked-in graph covers two sessions, up to three completed turns and token deltas of zero or ten. Replay compares observable Python state after every reachable move, explores independent command sequences and requires three deliberately faulty implementations to be detected. This is bounded evidence. The formal suite additionally regenerates the graph with pinned TLC and checks the token and preview formulas.
+
+After an intentional model change, run `uv run --locked python -m verification.conformance --export-graph` and review the graph and transition inventory. Reconcile the expected transition digest and negative fixtures in `verification/manifest.json` if the behavior changed. Refresh file digests with `uv run --locked python verification/check_sync.py --update`, then run the formal suite.

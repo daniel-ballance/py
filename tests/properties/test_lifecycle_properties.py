@@ -133,9 +133,11 @@ class TurnLifecycleMachine(RuleBasedStateMachine):
         target = f"sess-{session_num}"
         if self.state.phase == TurnPhase.IDLE:
             self.state = switch_session(self.state, target)
-            self.prev_session = self.state.session_id
-            self.prev_turns = 0
-            self.prev_total = 0
+            if target != self.prev_session:
+                assert self.state == TurnState(target)
+            else:
+                assert self.state.completed_turns == self.prev_turns
+                assert self.state.tokens.total_tokens == self.prev_total
             assert self.state.session_id == target
         else:
             with pytest.raises(LifecycleError):
@@ -153,6 +155,7 @@ class TurnLifecycleMachine(RuleBasedStateMachine):
         if self.state.session_id == self.prev_session:
             assert self.state.completed_turns >= self.prev_turns
             assert self.state.tokens.total_tokens >= self.prev_total
+        self.prev_session = self.state.session_id
         self.prev_turns = self.state.completed_turns
         self.prev_total = self.state.tokens.total_tokens
 

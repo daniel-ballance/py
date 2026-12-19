@@ -146,7 +146,7 @@ class SlashCommandRouter:
             case "fork":
                 action = await self._handle_fork(runtime, current_thread_id, arg)
             case "resume":
-                action = await self._handle_resume(runtime, arg)
+                action = await self._handle_resume(runtime, arg, current_thread_id)
             case "name":
                 action = await self._handle_name(runtime, current_thread_id, arg)
             case "skill":
@@ -314,9 +314,11 @@ class SlashCommandRouter:
             lines.append(f"  {item.thread_id}{tag} ({item.run_count} {run_word}){lineage}")
         return CommandAction(notice="\n".join(lines))
 
-    async def _handle_resume(self, runtime: AgentRuntime, arg: str) -> CommandAction:
+    async def _handle_resume(self, runtime: AgentRuntime, arg: str, current: str) -> CommandAction:
         if len(arg) == 0:
             return CommandAction(open_session_picker=True)
+        if arg == current:
+            return CommandAction(notice=f"Already in session: {current}")
         if any(ch.isspace() for ch in arg):
             return CommandAction(notice="Usage: /resume [thread_id]", is_error=True)
         sessions = await runtime.list_sessions()

@@ -114,7 +114,7 @@ def finish_turn(
 
 
 def switch_session(state: TurnState, new_session_id: str) -> TurnState:
-    """Switch to a new or resumed session only while idle, resetting turn counters."""
+    """Switch only while idle. Reselecting the current session preserves its counters."""
     if state.phase != TurnPhase.IDLE:
         msg = f"Cannot switch session while phase is {state.phase}."
         raise LifecycleError(msg)
@@ -122,6 +122,8 @@ def switch_session(state: TurnState, new_session_id: str) -> TurnState:
     if len(cleaned) == 0:
         msg = "Session identifier must be non-empty."
         raise LifecycleError(msg)
+    if cleaned == state.session_id:
+        return state
     return TurnState(
         session_id=cleaned,
         phase=TurnPhase.IDLE,

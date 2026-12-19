@@ -41,6 +41,6 @@ repos:
         pass_filenames: false
       - id: slop-guard
         name: slop-guard isolated structural checks
-        entry: uv run --project ../slop-guard slop-guard check .
+        entry: uv run --locked python scripts/guard.py check
         language: system
         pass_filenames: false

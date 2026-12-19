@@ -60,6 +60,10 @@ SwitchSession(target) ==
     /\ output_tokens' = 0
     /\ UNCHANGED <<phase, active_runs>>
 
+ResumeCurrent ==
+    /\ phase = "idle"
+    /\ UNCHANGED vars
+
 RejectInvalidWhileActive ==
     /\ phase # "idle"
     /\ UNCHANGED vars
@@ -69,6 +73,7 @@ Next ==
     \/ RequestCancel
     \/ \E in_d \in TokenDeltas, out_d \in TokenDeltas : FinishTurn(in_d, out_d)
     \/ \E s \in Sessions : SwitchSession(s)
+    \/ ResumeCurrent
     \/ RejectInvalidWhileActive
 
 Spec == Init /\ [][Next]_vars

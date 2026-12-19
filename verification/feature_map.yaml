@@ -24,3 +24,9 @@ flows:
     entrypoint: "python -m profiling.sampling run --async-aware --flamegraph"
     description: "Profile a multi-turn LocalRuntime + CodeMode + SQLite StepPersistence + AG-UI workload with Python 3.15 Tachyon in the built-wheel venv."
     proof: "tachyon_flamegraph.html emitted and verified to contain sampled py_agent frames"
+
+  - id: connected_workspaces
+    kind: tcp
+    entrypoint: "Installed PyApp and RemoteHttpRuntime over loopback Uvicorn with separate client and runtime roots"
+    description: "Drive !, !! and @file against conflicting files. Check the actual model input and reopen the runtime SQLite store after server shutdown."
+    proof: "Check client shell inclusion, double-bang exclusion, server attachments, no client-only content or client DB, and the persisted response."

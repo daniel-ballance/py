@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+env:
+  SLOP_GUARD_BASE: ${{ github.event.pull_request.base.sha || (!github.event.created && github.event.before) || github.sha }}
+  SLOP_GUARD_PIN: 65bab28d151e2202d1b3a864d707d566ab384fdf
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -18,55 +22,111 @@ jobs:
   tier-2-and-live:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          path: candidate
           fetch-depth: 0
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: daniel-ballance/slop-guard
+          ref: ${{ env.SLOP_GUARD_PIN }}
+          path: guard
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
         with:
           version: "0.11.17"
-
       - name: Install tmux for PTY live verification
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends tmux
-
-      - name: Sync locked environment
-        run: uv sync --locked
-
-      - name: Run Tier 2 verification suite (static + coverage + live proof bundle)
-        run: uv run --locked python scripts/check.py --tier 2
-
+      - name: Verify the candidate under reviewed requirements
+        env:
+          SLOP_GUARD_FROM: ${{ github.workspace }}/guard
+        run: |
+          set -euo pipefail
+          uv python install 3.15
+          guard() { uv run --project guard --locked --no-dev --python 3.15 slop-guard "$@"; }
+          guard check candidate --base "$SLOP_GUARD_BASE" --protect-configs
+          git -C candidate show "$SLOP_GUARD_BASE:pyproject.toml" > "$RUNNER_TEMP/base.toml"
+          if grep -Fxq '[tool.slop-guard-verification]' "$RUNNER_TEMP/base.toml"; then
+            guard verify candidate --base "$SLOP_GUARD_BASE" --full --receipt "$RUNNER_TEMP/receipt.json"
+          else
+            echo "::notice::First adoption. The reviewed base predates receipts."
+            cd candidate
+            uv run --locked python scripts/check.py --tier 2
+            uv run --locked python scripts/check.py --mutation
+          fi
+      - name: Upload verification receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e2b4886f43607fa02
+        with:
+          name: verification-receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/receipt.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload live proof bundle
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e2b4886f43607fa02
         with:
-          name: py-live-proof-${{ github.sha }}
-          path: artifacts/live/
+          name: py-live-proof-${{ github.sha }}-${{ github.run_attempt }}
+          path: candidate/artifacts/live/
           if-no-files-found: error
           retention-days: 14
 
   formal-verification:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
         with:
           version: "0.11.17"
-
-      - name: Set up Java 21 for SHA-256-pinned TLC model checker
-        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
         with:
           distribution: temurin
           java-version: "21"
-
-      - name: Sync locked formal environment
-        run: uv sync --locked --group formal
-
-      - name: Run formal verification suite (TLA+, Z3 proofs, CrossHair, manifest drift)
+      - name: Run formal verification suite
         run: uv run --locked --group formal python scripts/check.py --formal
+
+  evidence:
+    runs-on: ubuntu-latest
+    needs: [tier-2-and-live, formal-verification]
+    if: always()
+    steps:
+      - name: Require both verification jobs
+        env:
+          RESULTS: ${{ join(needs.*.result, ',') }}
+        run: test "$RESULTS" = success,success
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: daniel-ballance/slop-guard
+          ref: ${{ env.SLOP_GUARD_PIN }}
+          path: guard
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.11.17"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: verification-receipt-${{ github.run_attempt }}
+          path: receipts
+          merge-multiple: true
+      - name: Replay evidence on a fresh checkout without executing candidate code
+        run: |
+          set -euo pipefail
+          uv python install 3.15
+          guard() { uv run --project guard --locked --no-dev --python 3.15 slop-guard "$@"; }
+          guard check candidate --base "$SLOP_GUARD_BASE" --protect-configs
+          git -C candidate show "$SLOP_GUARD_BASE:pyproject.toml" > "$RUNNER_TEMP/base.toml"
+          if grep -Fxq '[tool.slop-guard-verification]' "$RUNNER_TEMP/base.toml"; then
+            guard evidence candidate --base "$SLOP_GUARD_BASE" --full --receipt "$PWD/receipts/receipt.json"
+          else
+            echo "::notice::First adoption. No receipt policy exists in the reviewed base."
+          fi
