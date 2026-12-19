@@ -8,6 +8,7 @@ from py_agent.config import PySettings
 from py_agent.plugins.contracts import (
     AgentServices,
     CoreCapability,
+    McpFactory,
     PluginContext,
     PyPlugin,
     TuiExtension,
@@ -110,8 +111,19 @@ class PluginRegistry:
             config=MappingProxyType(dict(settings.plugins.get(plugin.name, {}))),
             skill_dirs=self.skill_dirs,
             agent_dirs=self.agent_dirs,
+            mcp_factories=self._mcp_factories,
             agent=agent,
         )
+
+    def _mcp_factories(self) -> dict[str, McpFactory]:
+        factories: dict[str, McpFactory] = {}
+        for plugin in self._plugins:
+            for name, factory in plugin.mcp_servers.items():
+                if name in factories:
+                    msg = f"Duplicate in-process MCP server: {name}"
+                    raise ValueError(msg)
+                factories[name] = factory
+        return factories
 
     def agent_capabilities(
         self, settings: PySettings, *, agent: AgentServices | None = None

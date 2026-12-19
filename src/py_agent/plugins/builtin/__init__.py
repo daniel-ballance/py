@@ -6,13 +6,13 @@ from functools import partial
 from py_agent.config import PySettings
 from py_agent.config.providers import provider_label
 from py_agent.plugins.builtin.git import GitPlugin
+from py_agent.plugins.builtin.mcp import McpPlugin
 from py_agent.plugins.builtin.plan import PlanPlugin
 from py_agent.plugins.builtin.skills import SkillsPlugin
 from py_agent.plugins.builtin.subagents import SubagentsPlugin
 from py_agent.plugins.builtin.tools import (
     AskUserPlugin,
     EagerPlugin,
-    McpPlugin,
     RepairToolArgumentsPlugin,
     WebPlugin,
 )

@@ -37,6 +37,33 @@ Subclass `PyPlugin`, set `name`, and override only the parts you use:
 - Set `PanelView.row_styles` to one role per line to style rows and truncate them to the terminal width. Roles are `heading`, `active`, `normal`, `done`, `cancelled` and `muted`. Leave the list empty for a plain panel.
 - Slash commands must be unique and may not shadow a built-in. The TUI refreshes command handlers, tool renderers, prompt hooks and badges together on `/reload`.
 
+### In-process MCP servers
+
+Expose a zero-argument factory through `PyPlugin.mcp_servers`. Enable the `mcp` built-in and add a matching `[mcp_servers.workbench]` table with a description. Py constructs the server on first use and again after a refresh. Each factory name must be unique.
+
+```python
+from py_agent.plugins import PyPlugin
+
+
+def workbench():
+    from fastmcp import FastMCP
+
+    server = FastMCP("Workbench")
+
+    @server.tool
+    def double(value: int) -> int:
+        return value * 2
+
+    return server
+
+
+class WorkbenchPlugin(PyPlugin):
+    name = "workbench"
+    mcp_servers = {"workbench": workbench}
+```
+
+An agent can now use `await mcp_call(server="workbench", tool="double", arguments={"value": 2})` inside Code Mode. See [MCP configuration](configuration.md#mcp-servers) for discovery and filtering.
+
 ### Asking the user
 
 Implement `interactive_capability(self, ctx, ask)` for tools that need an interactive client. The hook receives a `PluginContext` and a Harness `Answerer` scoped to the current turn. Py calls this hook only for interactive parent turns and keeps the returned capability outside Code Mode. The `ask_user` builtin returns `AskUser(answerer=ask)`. Enable it to reuse Harness's question tool. Register only one copy of that tool.

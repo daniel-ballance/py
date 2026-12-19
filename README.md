@@ -68,7 +68,7 @@ An explicit `enabled_plugins` list replaces the defaults. Existing configuration
 | `ask_user` | Offers structured questions during interactive parent turns only. |
 | `plan` | Harness Planning adds a live checklist, expandable change summaries and per-conversation tasks. |
 | `web` | Prefers provider-native search and fetch independently. The `web` extra supplies local fallbacks inside Code Mode. |
-| `mcp` | Attaches configured `[mcp_servers.*]` entries. |
+| `mcp` | Discovers and runs in-process, stdio and HTTP tools inside Code Mode. |
 | `subagents` | Delegates to a fresh Py context or a YAML specialist with separate, resumable history. |
 | `self_reload` | Lets the agent request an interactive reload or restart. Manual `/reload` stays available. |
 | `repair_tool_arguments` | Repairs malformed tool-call JSON, including the outer `run_code` arguments. Python errors inside the snippet still surface. |
@@ -137,6 +137,42 @@ Set `local = false` for native only, or `native = false` for Code Mode only. Loc
 Use either `allowed_domains` or `blocked_domains` with a nonempty list of domains. Local fetch applies these filters. Local search cannot enforce them, so filtered search requires compatible native search. For filtered local-only fetch, set `search = false`. Check `/session` after a turn for the selected tools and any restrictions.
 
 Click a native web call to expand its arguments and result. Click **Sources** below an answer to see the web citations the provider supplied. Local tool activity appears inside the Code Mode card.
+
+### MCP
+
+Run `uv run py plugins enable mcp` and start Py with `uv run --extra mcp py`. For `--connect`, install the extra and configure MCP on the runtime host. Only enable servers you trust. A global search can start every configured command with your permissions.
+
+```toml
+[mcp_servers.docs]
+url = "https://docs.example.com/mcp"
+description = "Product documentation"
+allowed_tools = ["search_docs", "read_page"]
+
+[mcp_servers.notes]
+command = "python"
+args = ["notes_server.py"]
+description = "Workspace notes"
+
+[mcp_servers.workbench]
+description = "In-process tools supplied by a plugin"
+```
+
+Use `headers` with HTTP and `env` with stdio. Commands run in the workspace. An entry with neither `url` nor `command` selects a [plugin factory of the same name](src/py_agent/plugins/bundled_skills/py/references/plugins.md#in-process-mcp-servers). Omit `allowed_tools` to permit all model-visible tools or set it to an explicit list of server tool names. When upgrading an older configuration, remove `native`, `local`, `defer_loading` and `tool_prefix` from MCP entries.
+
+The model sees four helpers inside `run_code`. It can inspect the servers, find a tool, check its schema and use its result in one snippet.
+
+```python
+servers = await mcp_servers(query="documentation")
+hits = await mcp_search(server=servers[0]["server"], query="search")
+tool = hits["tools"][0]
+schema = await mcp_describe(server=tool["server"], tool=tool["tool"])
+if "query" in schema["input_schema"]["properties"]:
+    print(await mcp_call(server=tool["server"], tool=tool["tool"], arguments={"query": "setup"}))
+```
+
+`mcp_servers` reads configuration without connecting. Omit `server` in `mcp_search` to search every server, up to five at once with a ten-second discovery timeout per server. Check `errors` for partial failures. Both searches return up to 20 entries per page. Pass `offset=20` for the second page.
+
+Py opens connections on demand and shares Pydantic AI's in-memory tool lists across conversations. Server change notifications invalidate cached lists. Use `/mcp` for status, `/mcp <server>` for schemas or `/mcp refresh [server]` to reconnect and rediscover. Reloading or quitting closes the connections. Harness can retain nested results as conversation metadata. Py never builds a separate on-disk tool catalog.
 
 ### Planning
 

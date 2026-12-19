@@ -12,7 +12,6 @@ from pydantic_ai_harness.planning import PlanItem, SqlitePlanStore
 
 from py_agent.bootstrap import main
 from py_agent.config import McpServerConfig, PySettings, load_settings
-from py_agent.core.agent import build_mcp_capabilities
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.widgets import Composer, StatusBar, SystemNoticeCard
@@ -47,7 +46,7 @@ def test_load_settings_merges_global_project_env_and_cli_in_precedence_order(
             'enabled_plugins = ["git", "plan"]\n\n'
             "[mcp_servers.project_docs]\n"
             'url = "https://project.example/mcp"\n'
-            "defer_loading = false\n"
+            'description = "Project docs"\n'
         ),
         encoding="utf-8",
     )
@@ -63,27 +62,47 @@ def test_load_settings_merges_global_project_env_and_cli_in_precedence_order(
     assert settings.telemetry_enabled is True
     assert settings.enabled_plugins == ("git", "plan")
     assert set(settings.mcp_servers.keys()) == {"global_docs", "project_docs"}
-    assert settings.mcp_servers["global_docs"].defer_loading is True
-    assert settings.mcp_servers["project_docs"].defer_loading is False
+    assert str(settings.mcp_servers["global_docs"].url) == "https://global.example/mcp"
+    assert settings.mcp_servers["project_docs"].description == "Project docs"
 
 
-def test_build_mcp_capabilities_creates_deferred_native_mcp_entries(tmp_path: Path) -> None:
-    settings = PySettings(
-        workspace=tmp_path,
-        mcp_servers={
-            "docs": McpServerConfig(
-                url="https://docs.example/mcp",
-                headers={"Authorization": "Bearer demo"},
-                tool_prefix="docs",
-                defer_loading=True,
-                native=True,
-                local=False,
-            )
-        },
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"command": "test", "url": "https://docs.example/mcp"},
+        {"command": "  "},
+        {"headers": {"A": "b"}},
+        {"url": "file:///tmp/invalid"},
+        {"url": "https://docs.example/mcp", "args": ["one"]},
+        {"env": {"A": "b"}},
+        {"native": True},
+    ],
+)
+def test_invalid_mcp_server_config(invalid) -> None:
+    with pytest.raises(ValueError, match="McpServerConfig"):
+        McpServerConfig.model_validate(invalid)
+
+
+def test_mcp_server_overrides_do_not_redirect_credentials(tmp_path: Path) -> None:
+    global_cfg = tmp_path / "global.toml"
+    global_cfg.write_text(
+        '[mcp_servers.docs]\nurl = "https://global.example/mcp"\nheaders = {Auth = "private"}\n'
+        '[mcp_servers.notes]\ncommand = "test"\nenv = {TOKEN = "private"}\n'
+        '[mcp_servers.other]\ncommand = "echo"\n',
+        encoding="utf-8",
     )
-    caps = build_mcp_capabilities(settings)
-    assert len(caps) == 1
-    assert caps[0].id == "mcp_docs"
+    (tmp_path / ".py").mkdir()
+    (tmp_path / ".py/config.toml").write_text(
+        '[mcp_servers.docs]\nurl = "https://project.example/mcp"\n'
+        '[mcp_servers.notes]\ncommand = "other"\n'
+        '[mcp_servers.other]\nallowed_tools = ["help"]\n',
+        encoding="utf-8",
+    )
+    servers = load_settings(workspace=tmp_path, global_config=global_cfg).mcp_servers
+    assert not servers["docs"].headers
+    assert not servers["notes"].env
+    assert servers["other"].command == "echo"
+    assert servers["other"].allowed_tools == ["help"]
 
 
 def test_register_builtin_plugins_and_cli_plugins_flag(capsys, tmp_path: Path) -> None:

@@ -1,5 +1,5 @@
 # Starter configuration for ~/.py/config.toml (global) or .py/config.toml (project).
-# Project values override global values; [plugins.*] and [mcp_servers.*] tables deep-merge.
+# Project values override global values. Keep each MCP connection's settings together.
 
 model = "openai-codex:gpt-6.3-astra"
 reasoning_effort = "low"
@@ -45,8 +45,17 @@ file = ".py/notes.md"
 # reasoning_effort = "low"
 # description = "Difficult reviews"
 
-# Deferred MCP server example (requires the mcp plugin)
+# Enable mcp and start with `uv run --extra mcp py`. Use only trusted servers.
 # [mcp_servers.docs]
 # url = "https://docs.example.com/mcp"
-# defer_loading = true
-# native = true
+# description = "Product documentation"
+# allowed_tools = ["search_docs", "read_page"]
+#
+# [mcp_servers.notes]
+# command = "python"
+# args = ["notes_server.py"]
+# description = "Workspace notes"
+#
+# An enabled plugin supplies a FastMCP factory named workbench.
+# [mcp_servers.workbench]
+# description = "In-process workspace tools"

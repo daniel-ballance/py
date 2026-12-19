@@ -82,12 +82,17 @@ def _read_toml_file(path: Path) -> dict[str, object]:
 def _merge_nested_tables(
     existing: Mapping[str, object],
     incoming: Mapping[str, object],
+    *,
+    servers: bool,
 ) -> dict[str, object]:
+    """Merge metadata but keep server credentials bound to their original destination."""
     combined: dict[str, object] = dict(existing)
     for sub_key, sub_val in incoming.items():
         prev = combined.get(sub_key)
         if isinstance(prev, dict) and isinstance(sub_val, dict):
             nested = dict(prev)
+            if servers and sub_val.keys() & {"url", "command", "args", "env"}:
+                nested = {k: v for k, v in prev.items() if k in {"description", "allowed_tools"}}
             nested.update(sub_val)
             combined[sub_key] = nested
         else:
@@ -107,7 +112,7 @@ def _merge_config_layers(
             and isinstance(existing, dict)
             and isinstance(value, dict)
         ):
-            merged[key] = _merge_nested_tables(existing, value)
+            merged[key] = _merge_nested_tables(existing, value, servers=key == "mcp_servers")
         else:
             merged[key] = value
     return merged

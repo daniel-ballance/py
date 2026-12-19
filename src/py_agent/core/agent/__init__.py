@@ -23,7 +23,6 @@ from py_agent.plugins.builtin.skills import (
     load_skill_catalog,
 )
 from py_agent.plugins.builtin.subagents import build_subagents_capability
-from py_agent.plugins.builtin.tools import build_mcp_capabilities
 from py_agent.plugins.specs import (
     DiscoveredAgentSpec,
     apply_agent_spec_to_settings,
@@ -41,7 +40,6 @@ __all__ = [
     "build_agent",
     "build_capabilities",
     "build_compaction_capability",
-    "build_mcp_capabilities",
     "build_skills_capability",
     "build_subagents_capability",
     "clamp_reasoning_for_model",

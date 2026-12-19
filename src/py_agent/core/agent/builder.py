@@ -100,18 +100,18 @@ class AgentBindings:
     ) -> AgentServices:
         """Bind plugin state once for this runtime and expose its provider services."""
         self.background = build_background(settings, registry)
-        self.extensions = {
-            plugin.name: extension
-            for plugin in registry.plugins
-            if (extension := plugin.session_extension(registry.context_for(plugin, settings)))
-            is not None
-        }
-        return AgentServices(
+        host = AgentServices(
             model,
             self.providers.resolve,
             self.request_reload,
             reasoning_levels=supported_reasoning_levels,
         )
+        self.extensions = {}
+        for plugin in registry.plugins:
+            ctx = registry.context_for(plugin, settings, agent=host)
+            if (extension := plugin.session_extension(ctx)) is not None:
+                self.extensions[plugin.name] = extension
+        return host
 
     async def close(self) -> None:
         for extension in self.sessions:

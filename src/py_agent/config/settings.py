@@ -1,9 +1,9 @@
 """Configuration models for Py, including MCP servers and plugin selection."""
 
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from py_agent.config.paths import bundled_skills_dir, resolve_py_home
@@ -18,15 +18,29 @@ DEFAULT_SYSTEM_INSTRUCTIONS = (
 
 
 class McpServerConfig(BaseModel):
-    """Configuration for one remote or local MCP server attached to the agent."""
+    """HTTP, stdio, or an in-process factory contributed under this server name."""
 
-    url: str
-    headers: dict[str, str] = Field(default_factory=dict)
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    description: str = ""
+    url: HttpUrl | None = Field(default=None, repr=False)
+    headers: dict[str, str] = Field(default_factory=dict, repr=False)
+    command: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = None
+    args: list[str] = Field(default_factory=list, repr=False)
+    env: dict[str, str] = Field(default_factory=dict, repr=False)
     allowed_tools: list[str] | None = None
-    tool_prefix: str | None = None
-    defer_loading: bool = True
-    native: bool = True
-    local: bool = False
+
+    @model_validator(mode="after")
+    def validate_transport(self) -> Self:
+        if self.url is not None and self.command is not None:
+            msg = "Choose one MCP transport (url or command)."
+            raise ValueError(msg)
+        if self.headers and self.url is None:
+            msg = "MCP headers require a URL."
+            raise ValueError(msg)
+        if (self.args or self.env) and self.command is None:
+            msg = "MCP args and env require a command."
+            raise ValueError(msg)
+        return self
 
 
 class PySettings(BaseSettings):
@@ -54,7 +68,9 @@ class PySettings(BaseSettings):
     no_plugins: bool = False
     disabled_plugins: tuple[str, ...] = ()
     plugins: dict[str, dict[str, object]] = Field(default_factory=dict)
-    mcp_servers: dict[str, McpServerConfig] = Field(default_factory=dict)
+    mcp_servers: dict[Annotated[str, Field(pattern=r"^[\w.-]+$")], McpServerConfig] = Field(
+        default_factory=dict
+    )
     telemetry_enabled: bool = False
     logfire_service_name: str = "py"
     speculative_tools: tuple[str, ...] = ("read_file", "list_files", "grep")

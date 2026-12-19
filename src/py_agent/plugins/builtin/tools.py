@@ -1,12 +1,10 @@
 """Opt-in extensions for Code Mode and external tools."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
-lazy from pydantic_ai.capabilities import MCP, AbstractCapability
 lazy from pydantic_ai_harness.ask_user import Answerer, AskUser
 lazy from pydantic_ai_harness.repair_tool_arguments import RepairToolArguments
 
-from py_agent.config import PySettings
 from py_agent.plugins.builtin.web import WebPlugin
 from py_agent.plugins.contracts import (
     CoreCapability,
@@ -56,39 +54,9 @@ class RepairToolArgumentsPlugin(PyPlugin):
         return RepairToolArguments()
 
 
-class McpPlugin(PyPlugin):
-    name = "mcp"
-    description = "Configured MCP servers."
-
-    def agent_capabilities(self, ctx: PluginContext) -> Sequence[CoreCapability]:
-        return build_mcp_capabilities(ctx.settings)
-
-
-def build_mcp_capabilities(settings: PySettings) -> list[AbstractCapability[None]]:
-    """Build configured MCP capabilities from PySettings.mcp_servers."""
-    mcp_caps: list[AbstractCapability[None]] = []
-    for name, cfg in sorted(settings.mcp_servers.items()):
-        prefix = cfg.tool_prefix if cfg.tool_prefix is not None else name
-        mcp_caps.append(
-            MCP(
-                url=cfg.url,
-                id=f"mcp_{name}",
-                headers=cfg.headers if len(cfg.headers) > 0 else None,
-                allowed_tools=cfg.allowed_tools,
-                tool_prefix=prefix,
-                defer_loading=cfg.defer_loading,
-                native=cfg.native,
-                local=cfg.local,
-            )
-        )
-    return mcp_caps
-
-
 __all__ = [
     "AskUserPlugin",
     "EagerPlugin",
-    "McpPlugin",
     "RepairToolArgumentsPlugin",
     "WebPlugin",
-    "build_mcp_capabilities",
 ]

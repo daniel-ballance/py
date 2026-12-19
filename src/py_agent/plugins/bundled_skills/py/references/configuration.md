@@ -8,7 +8,7 @@ Py merges configuration from lowest to highest precedence:
 4. Environment variables prefixed with `PY_` (for example `PY_MODEL`, `PY_REASONING_EFFORT`, `PY_THEME`)
 5. Explicit CLI flags (`-m/--model`, `--reasoning`, `-w/--workspace`, `--agent`)
 
-Nested `[mcp_servers.<name>]` and `[plugins.<name>]` tables deep-merge across global and project files so project config can add or override individual keys without erasing global entries.
+Nested `[plugins.<name>]` and `[mcp_servers.<name>]` tables merge by name. When a project specifies an MCP `url`, `command`, `args` or `env`, supply the complete connection settings together. Only `description` and `allowed_tools` carry over from that global entry.
 
 ## `config.toml` Keys
 
@@ -25,7 +25,7 @@ Nested `[mcp_servers.<name>]` and `[plugins.<name>]` tables deep-merge across gl
 | `speculative_tools` | `list[str]` | `["read_file", "list_files", "grep"]` | Subset of these read-only tools that can start during streaming |
 | `disabled_plugins` | `list[str]` | `[]` | Plugin names explicitly disabled (applies to built-in, drop-in, and entry-point plugins) |
 | `plugins.<name>` | `table` | `{}` | Arbitrary per-plugin configuration exposed as `ctx.config` |
-| `mcp_servers.<name>` | `table` | `{}` | MCP server definitions (`url`, `headers`, `allowed_tools`, `tool_prefix`, `defer_loading`, `native`, `local`) |
+| `mcp_servers.<name>` | `table` | `{}` | MCP server definitions (`url`, `headers`, `command`, `args`, `env`, `description`, `allowed_tools`) |
 | `skill_dirs` | `list[str]` | `[]` | Extra skill directories prepended ahead of default search paths |
 | `agent_dirs` | `list[str]` | `[]` | Extra YAML agent directories prepended ahead of default search paths |
 | `enable_subagents` | `bool` | `true` | Allow the opt-in `subagents` plugin to delegate to `self` and YAML agents |
@@ -45,6 +45,14 @@ Enable `background_compaction` to prepare a summary during a run or between turn
 Enable `web` to prefer native search and fetch independently. Under `[plugins.web]`, `native`, `local`, `search` and `fetch` all default to true. Start with `uv run --extra web py` for local `web_search(query=...)` and `web_fetch(url=...)` fallbacks inside Code Mode. Set `local = false` for native only or `native = false` for Code Mode only. Check `/session` for missing dependencies and effective tools. Local searches use DuckDuckGo. Local fetch runs on the runtime host.
 
 Supply at most one nonempty domain list, `allowed_domains` or `blocked_domains`. Filters apply to local fetch. Filtered search requires a compatible native provider. Set `search = false` when using filters with local-only fetch.
+
+## MCP servers
+
+Enable `mcp` on the Py runtime host and use `uv run --extra mcp py`. Use only trusted configurations. Global tool search can launch every configured command. Give each server a short description. Use a URL with optional headers for HTTP, a command with optional arguments and environment variables for stdio, or a [named plugin factory](plugins.md#in-process-mcp-servers) for in-process use. Set `allowed_tools` to limit discovery and execution by exact name. An empty list denies all tools. Remove obsolete MCP keys `native`, `local`, `tool_prefix` and `defer_loading`.
+
+Inside Code Mode, `await mcp_servers(query="docs")` searches configured names and descriptions offline. `await mcp_search(query="search", server="docs")` returns `tools`, `total` and per-server `errors`. Omit `server` to search all servers. Both helpers accept `offset` and return up to 20 rows. Use `await mcp_describe(server="docs", tool="search_docs")` for the input schema and `await mcp_call(server="docs", tool="search_docs", arguments={"query": "setup"})` to call it.
+
+Use `/mcp` for connection state, `/mcp <server>` for tools and schemas and `/mcp refresh [server]` to reconnect. Py shares tool lists in memory until a server invalidates its list, a refresh, reload or shutdown.
 
 ## Managing Plugins from the CLI
 

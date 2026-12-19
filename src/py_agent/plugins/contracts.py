@@ -12,6 +12,7 @@ from py_agent.protocol import ModelCatalogEntry, PanelSpec, PanelView, ReloadReq
 if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
+    from fastmcp import FastMCP
     from pydantic_ai.capabilities import AbstractCapability
     from pydantic_ai.models import Model
     from pydantic_ai_harness.ask_user import Answerer
@@ -27,6 +28,7 @@ type SlashCommandHandler = Callable[[str], Awaitable[SlashCommandResult] | Slash
 type ReloadHandler = Callable[[ReloadRequest], None]
 type PromptHook = Callable[[str], str]
 type ToolHeaderRenderer = Callable[[str, Mapping[str, object]], str | None]
+type McpFactory = Callable[[], FastMCP]
 
 
 def _empty_config() -> Mapping[str, object]:
@@ -74,6 +76,7 @@ class PluginContext:
     session: SessionExtension | None = None
     skill_dirs: tuple[Path, ...] = ()
     agent_dirs: tuple[Path, ...] = ()
+    mcp_factories: Callable[[], Mapping[str, McpFactory]] = dict
 
     @property
     def workspace(self) -> Path:
@@ -149,6 +152,7 @@ class PyPlugin:
     - `tui_extension(ctx)` for TUI commands, status badges, prompt hooks, and tool renderers
     - `interface_extension(interface, ctx)` for custom interfaces beyond `"tui"`
     - `skill_dirs` / `agent_dirs` to bundle companion `SKILL.md` skills or YAML agents
+    - `mcp_servers` to supply named, lazy FastMCP factories for the MCP plugin
     """
 
     name: str = ""
@@ -158,6 +162,7 @@ class PyPlugin:
     resource_root: Path | None = None
     skill_dirs: Sequence[Path] = ()
     agent_dirs: Sequence[Path] = ()
+    mcp_servers: Mapping[str, McpFactory] = MappingProxyType({})
 
     @property
     def native_capabilities(self) -> tuple[type[CoreCapability], ...]:

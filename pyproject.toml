@@ -26,6 +26,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mcp = ["fastmcp>=4.2.10,<5"]
 web = ["pydantic-ai-slim[duckduckgo,web-fetch]>=2.82.0"]
 x = [
     "keyring>=25.0.0",
