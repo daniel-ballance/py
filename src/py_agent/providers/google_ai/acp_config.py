@@ -103,7 +103,10 @@ async def open_acp_session(
     stack: AsyncExitStack,
     launch: ACPSessionLaunch,
 ) -> tuple[ACPConnection, str, ACPThinkingOption | None]:
-    """Spawn `agy acp`, initialize MCP + system prompt, and select the target model."""
+    """Spawn `agy acp`, initialize MCP + system prompt, and select the target model.
+
+    The thinking option is read after the switch, because each model advertises its own levels.
+    """
     conn: ACPConnection
     conn, _proc = await stack.enter_async_context(
         spawn_acp_agent_process(
@@ -128,12 +131,17 @@ async def open_acp_session(
         system_prompt=build_acp_system_prompt(launch.effective_instructions),
     )
     model_cfg_id, _ = extract_model_options(session_resp.config_options)
-    thinking_option = extract_thinking_option(session_resp.config_options)
+    default_model_options = session_resp.config_options
+    selected_model_options = None
     if model_cfg_id is not None:
         with contextlib.suppress(OSError, RuntimeError, ValueError):
-            await conn.set_config_option(
+            switched = await conn.set_config_option(
                 config_id=model_cfg_id, session_id=session_resp.session_id, value=launch.model_name
             )
+            selected_model_options = getattr(switched, "config_options", None)
+    thinking_option = extract_thinking_option(
+        default_model_options if selected_model_options is None else selected_model_options
+    )
     return conn, session_resp.session_id, thinking_option
 
 

@@ -16,6 +16,7 @@ lazy from pydantic_ai.models.openai_codex import OpenAICodexModel
 from py_agent.config import PySettings
 from py_agent.config.providers import ChatGPTOverride, canonical_model_spec, canonical_provider
 from py_agent.providers._storage import JsonCredentialStore
+from py_agent.providers.profiles import codex_max_effort_profile
 lazy from py_agent.providers.claude import build_model as build_claude_model
 lazy from py_agent.providers.claude import (
     is_claude_authenticated,
@@ -104,21 +105,48 @@ def is_custom_subscription_model(model_ref: str) -> bool:
     return parsed is not None and parsed[0] in CUSTOM_SUBSCRIPTION_PREFIXES
 
 
+def _codex_model(
+    name: str, py_settings: PySettings, settings: ModelSettings | None
+) -> Model | None:
+    """Build Codex eagerly only when it needs options the lazy `openai-codex:` spec cannot carry.
+
+    Without credentials it cannot be built, and the lazy spec reports the missing sign-in when
+    a turn runs.
+    """
+    option = py_settings.model_overrides.get(f"openai-codex:{name}")
+    profile = codex_max_effort_profile(name)
+    if isinstance(option, ChatGPTOverride) and option.service_tier == "fast":
+        fast = OpenAIResponsesModelSettings(openai_service_tier="priority")
+        return OpenAICodexModel(
+            name, profile=profile, settings=merge_model_settings(fast, settings)
+        )
+    if profile.get("openai_responses_supports_max_reasoning_effort") is not True:
+        return None
+    try:
+        return OpenAICodexModel(name, profile=profile, settings=settings)
+    except UserError:
+        return None
+
+
 def resolve_model(
     model_ref: Model | str,
     *,
     settings: ModelSettings | None = None,
     py_settings: PySettings | None = None,
+    efforts: tuple[str, ...] | None = None,
 ) -> Model | str:
-    """Resolve subscription adapters while preserving lazy Pydantic AI defaults."""
+    """Resolve subscription adapters while preserving lazy Pydantic AI defaults.
+
+    `efforts` are the reasoning levels live discovery reported, for backends whose requests
+    would otherwise be limited to a static profile.
+    """
     if not isinstance(model_ref, str):
         return model_ref
     parsed = parse_provider_model(model_ref)
     if parsed and parsed[0] == "openai-codex" and py_settings:
-        option = py_settings.model_overrides.get(f"openai-codex:{parsed[2]}")
-        if isinstance(option, ChatGPTOverride) and option.service_tier == "fast":
-            fast = OpenAIResponsesModelSettings(openai_service_tier="priority")
-            return OpenAICodexModel(parsed[2], settings=merge_model_settings(fast, settings))
+        codex = _codex_model(parsed[2], py_settings, settings)
+        if codex is not None:
+            return codex
     if parsed is None or parsed[0] not in CUSTOM_SUBSCRIPTION_PREFIXES:
         return canonical_model_spec(model_ref)
     prefix, profile, model_name = parsed
@@ -126,10 +154,16 @@ def resolve_model(
     try:
         if prefix == "x":
             return build_x_model(
-                model_name, profile=profile, settings=settings, py_settings=py_settings
+                model_name,
+                profile=profile,
+                settings=settings,
+                py_settings=py_settings,
+                efforts=efforts,
             )
         if prefix == "claude":
-            return build_claude_model(model_name, settings=settings, py_settings=py_settings)
+            return build_claude_model(
+                model_name, settings=settings, py_settings=py_settings, efforts=efforts
+            )
         return build_google_ai_model(model_name, settings=settings, py_settings=py_settings)
     except ImportError as exc:
         msg = (

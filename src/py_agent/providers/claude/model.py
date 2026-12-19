@@ -8,7 +8,7 @@ from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
 from pydantic_ai.messages import ModelResponseStreamEvent
 from pydantic_ai.models import ModelRequestParameters, StreamedResponse
 from pydantic_ai.native_tools import AbstractNativeTool, WebFetchTool, WebSearchTool
-from pydantic_ai.profiles import ModelProfileSpec
+from pydantic_ai.profiles import ModelProfileSpec, merge_profile
 from pydantic_ai.settings import ModelSettings
 lazy from claude_agent_sdk import (
     AssistantMessage,
@@ -176,10 +176,11 @@ class ClaudeModel(BridgedAgentModel):
         settings: ModelSettings | None = None,
     ) -> None:
         resolved_provider = ClaudeProvider() if provider == "claude" else provider
+        session_profile = resolved_provider.model_profile(model_name)
+        if profile is not None and not callable(profile):
+            session_profile = merge_profile(session_profile, profile)
         session = ClaudeSession(
-            model_name=model_name,
-            provider=resolved_provider,
-            profile=resolved_provider.model_profile(model_name),
+            model_name=model_name, provider=resolved_provider, profile=session_profile
         )
         super().__init__(
             model_name,

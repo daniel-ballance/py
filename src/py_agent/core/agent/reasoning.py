@@ -10,13 +10,12 @@ from pydantic_ai.profiles.google import google_model_profile
 from pydantic_ai.profiles.grok import grok_model_profile
 from pydantic_ai.profiles.groq import groq_model_profile
 from pydantic_ai.profiles.mistral import mistral_model_profile
-from pydantic_ai.profiles.openai import openai_model_profile
 from pydantic_ai.profiles.openai_chatgpt import openai_chatgpt_model_profile
-from pydantic_ai.profiles.openai_codex import openai_codex_model_profile
 from pydantic_ai.profiles.qwen import qwen_model_profile
 
 from py_agent.config import ReasoningEffort
 from py_agent.config.providers import canonical_provider
+from py_agent.providers.profiles import codex_model_profile, openai_api_model_profile
 
 ALL_REASONING_LABELS: tuple[str, ...] = (
     "off",
@@ -43,11 +42,11 @@ _PROVIDER_PROFILES: dict[str, _ProfileResolver] = {
     "grok": grok_model_profile,
     "groq": groq_model_profile,
     "mistral": mistral_model_profile,
-    "openai": openai_model_profile,
-    "openai-chat": openai_model_profile,
+    "openai": openai_api_model_profile,
+    "openai-chat": openai_api_model_profile,
     "openai-chatgpt": openai_chatgpt_model_profile,
-    "openai-codex": openai_codex_model_profile,
-    "openai-responses": openai_model_profile,
+    "openai-codex": codex_model_profile,
+    "openai-responses": openai_api_model_profile,
     "qwen": qwen_model_profile,
     "x": grok_model_profile,
     "xai": grok_model_profile,
@@ -131,6 +130,10 @@ def _google_supported_levels(profile: ModelProfile) -> tuple[str, ...]:
     levels: list[str] = []
     if not profile.get("thinking_always_enabled", False):
         levels.append("off")
+    declared = profile.get("google_thinking_levels")
+    if isinstance(declared, (frozenset, set, tuple, list)):
+        names = {str(item).lower() for item in declared}
+        return (*levels, *(lbl for lbl in ALL_REASONING_LABELS if lbl in names))
     if profile.get("google_supports_minimal_thinking_level", True):
         levels.append("minimal")
     levels.extend(["low", "medium", "high"])
@@ -201,9 +204,18 @@ def reasoning_level_to_label(level: ReasoningEffort) -> str:
     return level
 
 
+def order_reasoning_levels(reported: tuple[str, ...]) -> tuple[str, ...]:
+    """Keep the levels Py can request, lowest first."""
+    return tuple(lbl for lbl in ALL_REASONING_LABELS if lbl in reported)
+
+
 def clamp_reasoning_for_model(model_spec: str, requested_label: str) -> str:
     """Clamp a requested reasoning label to the nearest level supported by `model_spec`."""
-    supported = supported_reasoning_levels(model_spec)
+    return clamp_reasoning_to_levels(supported_reasoning_levels(model_spec), requested_label)
+
+
+def clamp_reasoning_to_levels(supported: tuple[str, ...], requested_label: str) -> str:
+    """Clamp a requested reasoning label to the nearest of the `supported` levels."""
     if len(supported) == 0:
         return "off"
     cleaned = requested_label.strip().lower()

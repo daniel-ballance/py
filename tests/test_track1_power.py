@@ -27,17 +27,16 @@ from py_agent.protocol import (
 
 
 def test_supported_reasoning_levels_match_pydantic_ai_provider_profiles() -> None:
-    assert supported_reasoning_levels("openai-codex:gpt-6.3-astra") == (
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-    )
+    top_tier = ("low", "medium", "high", "xhigh", "max")
+    assert supported_reasoning_levels("openai-codex:gpt-6.3-astra") == top_tier
+    assert supported_reasoning_levels("openai:gpt-6.3-astra") == top_tier
+    assert "max" not in supported_reasoning_levels("openai-chat:gpt-6.3-astra")
     assert supported_reasoning_levels("openai:gpt-5.2-pro") == ("medium", "high", "xhigh")
     assert supported_reasoning_levels("openai:o3") == ("low", "medium", "high")
     assert supported_reasoning_levels("openai:gpt-4o") == ()
     assert "off" in supported_reasoning_levels("openai:gpt-5.4")
-    assert "minimal" in supported_reasoning_levels("openai:gpt-5.4")
+    assert "minimal" not in supported_reasoning_levels("openai:gpt-5.4")
+    assert "minimal" in supported_reasoning_levels("openai:gpt-5")
 
     assert supported_reasoning_levels("anthropic:claude-opus-4-7") == (
         "off",
@@ -61,11 +60,15 @@ def test_supported_reasoning_levels_match_pydantic_ai_provider_profiles() -> Non
         "high",
         "xhigh",
     )
-    assert supported_reasoning_levels("google:gemini-3-pro-preview") == ("low", "medium", "high")
+    assert supported_reasoning_levels("google:gemini-3-pro-preview") == ("low", "high")
+    for neon in ("google:gemini-4-neon", "google-ai:gemini-4-neon"):
+        assert supported_reasoning_levels(neon) == ("off", "low", "medium", "high", "xhigh")
+    assert supported_reasoning_levels("google:gemini-4-carbon") == ("off", "low", "medium", "high")
     assert supported_reasoning_levels("google:gemini-2.0-flash") == ()
 
     assert clamp_reasoning_for_model("openai-codex:gpt-6.3-astra", "off") == "low"
-    assert clamp_reasoning_for_model("openai-codex:gpt-6.3-astra", "max") == "xhigh"
+    assert clamp_reasoning_for_model("openai-codex:gpt-6.3-astra", "max") == "max"
+    assert clamp_reasoning_for_model("google:gemini-4-carbon", "max") == "high"
     assert clamp_reasoning_for_model("openai:gpt-4o", "high") == "off"
 
 

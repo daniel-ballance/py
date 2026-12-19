@@ -25,7 +25,11 @@ from py_agent.providers.discovery import (
     parse_x_models_payload,
     save_cached_provider_models,
 )
-from py_agent.providers.metadata import parse_claude_models_payload, parse_codex_models_payload
+from py_agent.providers.metadata import (
+    DiscoveredModel,
+    parse_claude_models_payload,
+    parse_codex_models_payload,
+)
 
 
 def test_parse_codex_models_payload_filters_visibility_and_deduplicates() -> None:
@@ -57,7 +61,7 @@ def test_parse_x_models_payload_excludes_media_and_deduplicates() -> None:
             ]
         }
     )
-    assert parse_x_models_payload(payload) == ["grok-4-0709", "grok-4.7-fast"]
+    assert [m.id for m in parse_x_models_payload(payload)] == ["grok-4-0709", "grok-4.7-fast"]
     assert parse_x_models_payload("{") == []
 
 
@@ -114,9 +118,11 @@ async def test_discover_subscription_models_async_respects_offline_cache_and_ref
 ) -> None:
     calls: list[str] = []
 
-    async def _fake_claude(_settings: PySettings) -> list[str]:
+    fable = [DiscoveredModel(id="claude-fable-5-2"), DiscoveredModel(id="claude-fable-5-1")]
+
+    async def _fake_claude(_settings: PySettings) -> list[DiscoveredModel]:
         calls.append("claude")
-        return ["claude-fable-5-2", "claude-fable-5-1"]
+        return fable
 
     async def _fake_codex() -> list[str]:
         calls.append("openai-codex")
@@ -133,16 +139,22 @@ async def test_discover_subscription_models_async_respects_offline_cache_and_ref
 
     monkeypatch.setenv("PY_OFFLINE_MODELS", "0")
     live = await discover_subscription_models_async(settings, ["claude", "openai-codex"])
-    assert live == {"claude": ("claude-fable-5-2", "claude-fable-5-1")}
+    assert live == {"claude": tuple(fable)}
     assert calls == ["claude", "openai-codex"]
 
     calls.clear()
     cached_hit = await discover_subscription_models_async(settings, ["claude"])
-    assert cached_hit == {"claude": ("claude-fable-5-2", "claude-fable-5-1")}
+    assert cached_hit == {"claude": tuple(fable)}
     assert calls == []
 
     refreshed = await discover_subscription_models_async(settings, ["claude"], force_refresh=True)
-    assert refreshed == {"claude": ("claude-fable-5-2", "claude-fable-5-1")}
+    assert refreshed == {"claude": tuple(fable)}
+    assert calls == ["claude"]
+
+    calls.clear()
+    save_cached_provider_models({"claude": ["claude-fable-5-2"]})
+    upgraded = await discover_subscription_models_async(settings, ["claude"])
+    assert upgraded == {"claude": tuple(fable)}, "bare ids cached by an older Py hide live levels"
     assert calls == ["claude"]
 
 

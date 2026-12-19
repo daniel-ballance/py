@@ -13,10 +13,7 @@ from pydantic_ai_harness.step_persistence import StepStore
 from py_agent.config import PySettings
 from py_agent.core.agent import (
     build_agent,
-    clamp_reasoning_for_model,
     discover_agent_specs,
-    reasoning_level_to_label,
-    supported_reasoning_levels,
 )
 from py_agent.core.agent.builder import AgentBindings
 from py_agent.core.agent.providers import ProviderBindings
@@ -134,10 +131,8 @@ class LocalRuntime:
         """Return runtime status and model-specific reasoning levels for interface chrome."""
         specs = discover_agent_specs(self._settings, extra_dirs=self._plugins.agent_dirs)
         tools = self._bindings.tools.by_thread.get(thread_id, self._bindings.tools.initial)
-        levels = list(supported_reasoning_levels(self._settings.model))
-        effort = clamp_reasoning_for_model(
-            self._settings.model, reasoning_level_to_label(self._settings.reasoning_effort)
-        )
+        levels = list(self._bindings.providers.reasoning_levels(self._settings.model))
+        effort = self._bindings.built_reasoning_label
         bg = self._bindings.background
         return SessionInfo(
             background_compaction=bg.stats(thread_id) if bg is not None else None,

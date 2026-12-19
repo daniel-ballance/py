@@ -3,6 +3,7 @@
 from pydantic_ai.settings import ModelSettings
 
 from py_agent.config import PySettings
+from py_agent.providers.profiles import wire_reasoning_efforts
 from py_agent.providers.x.auth import (
     PROVIDER_NAME,
     StoredXCredentialSource,
@@ -24,10 +25,16 @@ def build_model(
     profile: str | None = None,
     settings: ModelSettings | None = None,
     py_settings: PySettings | None = None,
+    efforts: tuple[str, ...] | None = None,
 ) -> XModel:
-    """Construct an XModel for `x[@<profile>]:<model_name>`."""
+    """Construct an XModel for `x[@<profile>]:<model_name>`.
+
+    `efforts` are the reasoning levels the subscription reported for the model. Without them
+    requests snap to the levels Pydantic AI's Grok profile lists, which omit newer ones.
+    """
     provider = XProvider(profile=profile, settings=py_settings)
-    return XModel(model_name, provider=provider, settings=settings)
+    accepted = None if efforts is None else wire_reasoning_efforts(efforts)
+    return XModel(model_name, provider=provider, profile=accepted, settings=settings)
 
 
 __all__ = [

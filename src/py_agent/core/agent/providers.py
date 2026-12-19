@@ -11,10 +11,12 @@ from pydantic_ai.profiles import ModelProfile, merge_profile
 
 from py_agent.config import PySettings
 from py_agent.config.providers import canonical_model_spec
+from py_agent.core.agent.reasoning import order_reasoning_levels, supported_reasoning_levels
 from py_agent.plugins import PluginRegistry, ProviderExtension
 from py_agent.plugins.builtin import SubscriptionPlugin
 from py_agent.plugins.contracts import IndependentSessions
 from py_agent.providers import PROVIDERS, parse_provider_model, resolve_model
+from py_agent.providers.discovery import load_cached_provider_models
 from py_agent.providers.metadata import DiscoveredModel, with_speed
 
 
@@ -42,12 +44,32 @@ class _WindowModel(WrapperModel):
             yield self
 
 
+_LIVE_EFFORT_PREFIXES = ("x:", "claude:")
+
+
+def reasoning_levels_for(spec: str, details: DiscoveredModel | None) -> tuple[str, ...]:
+    """Return what the provider reported for the model, else what its profile accepts."""
+    if details is None or details.efforts is None:
+        return supported_reasoning_levels(spec)
+    return order_reasoning_levels(details.efforts)
+
+
+def last_cached_details() -> dict[str, DiscoveredModel]:
+    """Read the last catalog on disk, so the first turn knows what a later refresh confirms."""
+    return {
+        f"{prefix}:{item.id}": item
+        for prefix, models in load_cached_provider_models(max_age_seconds=None).items()
+        for item in models
+        if isinstance(item, DiscoveredModel)
+    }
+
+
 class ProviderBindings:
     """Keep provider lookup local to a single agent configuration."""
 
     def __init__(self, settings: PySettings, plugins: PluginRegistry) -> None:
         self.settings = settings
-        self.metadata: dict[str, DiscoveredModel] = {}
+        self.metadata = last_cached_details()
         self.registry = plugins
         self.subscriptions = frozenset(
             p.prefix for p in plugins.plugins if isinstance(p, SubscriptionPlugin)
@@ -67,6 +89,16 @@ class ProviderBindings:
         details = self.metadata.get(canonical_model_spec(spec))
         return details.context_window if details else None
 
+    def reasoning_levels(self, spec: str) -> tuple[str, ...]:
+        """Prefer the levels the provider reported live over the static model profile."""
+        return reasoning_levels_for(spec, self.metadata.get(canonical_model_spec(spec)))
+
+    def wire_efforts(self, spec: str) -> tuple[str, ...] | None:
+        """Levels a model must be rebuilt with, because its backend's profile cannot list them."""
+        key = canonical_model_spec(spec)
+        details = self.metadata.get(key)
+        return details.efforts if details and key.startswith(_LIVE_EFFORT_PREFIXES) else None
+
     def resolve(self, model_ref: Model | str, *, fast_mode: bool | None = None) -> Model | str:
         if not isinstance(model_ref, str):
             return model_ref
@@ -83,6 +115,8 @@ class ProviderBindings:
         if (extension := self.custom.get(prefix)) is not None:
             model = extension.resolve(model_id, profile)
         else:
-            model = resolve_model(model_ref, py_settings=settings)
+            model = resolve_model(
+                model_ref, py_settings=settings, efforts=self.wire_efforts(model_ref)
+            )
         window = settings.context_window(model_ref) or self.discovered_window(model_ref)
         return _WindowModel(model, window) if window is not None else model

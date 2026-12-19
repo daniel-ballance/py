@@ -11,8 +11,9 @@ class TurnModels:
     def __init__(self, bindings: AgentBindings, *, explicit: bool) -> None:
         self.bindings = bindings
         self.explicit = explicit
+        self.built_efforts = bindings.providers.wire_efforts(bindings.providers.settings.model)
         self.observed: dict[str, str] = {}
-        self.cache: dict[tuple[str, bool | None, int | None], Model] = {}
+        self.cache: dict[tuple[object, ...], Model] = {}
 
     def for_turn(self, request: RunRequest) -> Model | str | None:
         model = self.resolve(request.model_override, fast_mode=request.fast_mode)
@@ -29,17 +30,17 @@ class TurnModels:
         settings = providers.settings
         spec = canonical_model_spec(override or settings.model)
         window = settings.context_window(spec) or providers.discovered_window(spec)
-        if (
-            override is None
-            and fast_mode is None
-            and (self.explicit or settings.context_window(spec) is not None or window is None)
-        ):
+        efforts = providers.wire_efforts(spec)
+        as_built = settings.context_window(spec) is not None or window is None
+        refreshed_levels = efforts != self.built_efforts
+        as_built = as_built and not refreshed_levels
+        if override is None and fast_mode is None and (self.explicit or as_built):
             return None
         details = providers.metadata.get(spec)
         if fast_mode is True and (details is None or details.fast_supported is not True):
             msg = f"Fast mode is not advertised for {spec}. Refresh the catalog first."
             raise ValueError(msg)
-        key = (spec, fast_mode, window)
+        key = (spec, fast_mode, window) if efforts is None else (spec, fast_mode, window, efforts)
         if (cached := self.cache.get(key)) is not None:
             return cached
         resolved = providers.resolve(spec, fast_mode=fast_mode)

@@ -1,5 +1,6 @@
 """Anthropic Claude subscription provider via Claude Agent SDK + FastMCP (`claude:<model>`)."""
 
+from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.settings import ModelSettings
 
 from py_agent.config import PySettings
@@ -19,10 +20,18 @@ def build_model(
     *,
     settings: ModelSettings | None = None,
     py_settings: PySettings | None = None,
+    efforts: tuple[str, ...] | None = None,
 ) -> ClaudeModel:
-    """Construct a ClaudeModel for `claude:<model_name>`."""
+    """Construct a ClaudeModel for `claude:<model_name>`.
+
+    `efforts` are the levels Claude Code reported for the model: one without `off` cannot stop
+    thinking, whatever the Anthropic API profile says.
+    """
     provider = ClaudeProvider(settings=py_settings)
-    return ClaudeModel(model_name, provider=provider, settings=settings)
+    live = None
+    if efforts is not None and len(efforts) > 0:
+        live = ModelProfile(thinking_always_enabled="off" not in efforts)
+    return ClaudeModel(model_name, provider=provider, profile=live, settings=settings)
 
 
 __all__ = [

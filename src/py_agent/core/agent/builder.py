@@ -35,10 +35,9 @@ from py_agent.core.agent.activity import CodeModeActivityCapability
 from py_agent.core.agent.context import build_background, context_capabilities
 from py_agent.core.agent.providers import ProviderBindings
 from py_agent.core.agent.reasoning import (
-    clamp_reasoning_for_model,
+    clamp_reasoning_to_levels,
     label_to_reasoning_level,
     reasoning_level_to_label,
-    supported_reasoning_levels,
 )
 from py_agent.core.agent.tools import ObserveTools, initial_inventory
 from py_agent.plugins import PluginRegistry
@@ -94,6 +93,7 @@ class AgentBindings:
     request_reload: ReloadHandler | None = None
     background: BackgroundCompaction | None = None
     interactive_approvals: bool = False
+    built_reasoning_label: str = "off"
     extensions: dict[str, SessionExtension] = field(default_factory=dict)
 
     @property
@@ -109,7 +109,7 @@ class AgentBindings:
             model,
             self.providers.resolve,
             self.request_reload,
-            reasoning_levels=supported_reasoning_levels,
+            reasoning_levels=self.providers.reasoning_levels,
         )
         self.extensions = {}
         for plugin in registry.plugins:
@@ -235,11 +235,11 @@ def build_capabilities(
         if settings.fold_shell_into_code_mode:
             shell_cap = FoldIntoCodeMode(shell_cap)
         capabilities.insert(2, shell_cap)
-    effort = label_to_reasoning_level(
-        clamp_reasoning_for_model(
-            settings.model, reasoning_level_to_label(settings.reasoning_effort)
-        )
+    active.built_reasoning_label = clamp_reasoning_to_levels(
+        active.providers.reasoning_levels(settings.model),
+        reasoning_level_to_label(settings.reasoning_effort),
     )
+    effort = label_to_reasoning_level(active.built_reasoning_label)
     if settings.reasoning_effort is not False and effort is not None and effort is not False:
         capabilities.append(Thinking(effort=effort, summary=True))
     if step_store is not None:

@@ -22,12 +22,14 @@ from py_agent.providers.metadata import (
     ModelListing,
     parse_claude_models_payload,
     parse_codex_models_payload,
+    reported_efforts,
 )
 lazy from py_agent.providers.claude.provider import ClaudeProvider
 lazy from py_agent.providers.google_ai.acp_config import (
     ACPConnection,
     acp_command_args,
     extract_model_options,
+    extract_thinking_option,
 )
 lazy from py_agent.providers.google_ai.auth import subprocess_env
 lazy from py_agent.providers.google_ai.provider import GoogleAIProvider
@@ -37,10 +39,12 @@ CACHE_TTL_SECONDS = 3600.0
 _HTTP_TIMEOUT_SECONDS = 10.0
 _SUBPROCESS_TIMEOUT_SECONDS = 15.0
 _X_EXCLUDED_TAGS: tuple[str, ...] = ("image", "video", "imagine", "embed")
+_DETAILED_PROVIDERS: frozenset[str] = frozenset({"openai-codex", "claude", "google-ai", "x"})
 
 
 class _XModelItem(BaseModel):
     id: str = ""
+    capabilities: dict[str, object] = Field(default_factory=dict)
 
 
 class _XModelsPayload(BaseModel):
@@ -63,18 +67,19 @@ class _DiscoveryACPClient:
         _ = (session_id, update, kwargs)
 
 
-def parse_x_models_payload(raw: bytes | str) -> list[str]:
+def parse_x_models_payload(raw: bytes | str) -> list[DiscoveredModel]:
     """Parse `/models` JSON returned by the X subscription endpoint, filtering chat models."""
     try:
         parsed = _XModelsPayload.model_validate_json(raw)
     except ValidationError:
         return []
-    slugs = [
-        item.id.strip()
-        for item in parsed.data
-        if len(item.id.strip()) > 0 and not any(tag in item.id.lower() for tag in _X_EXCLUDED_TAGS)
-    ]
-    return list(dict.fromkeys(slugs))
+    found: dict[str, DiscoveredModel] = {}
+    for item in parsed.data:
+        name = item.id.strip()
+        if len(name) > 0 and not any(tag in name.lower() for tag in _X_EXCLUDED_TAGS):
+            efforts = reported_efforts(item.capabilities.get("reasoning_effort"))
+            found.setdefault(name, DiscoveredModel(id=name, efforts=efforts))
+    return list(found.values())
 
 
 def _models_cache_path() -> Path:
@@ -158,7 +163,7 @@ async def discover_x_models(
     settings: PySettings,
     *,
     profile: str | None = None,
-) -> list[str]:
+) -> list[DiscoveredModel]:
     """Query `/models` on the signed-in X subscription endpoint."""
     try:
         async with XProvider(profile=profile, settings=settings) as prov:
@@ -196,8 +201,25 @@ async def discover_claude_models(settings: PySettings) -> list[DiscoveredModel]:
     return parse_claude_models_payload(info)
 
 
-async def discover_google_ai_models(settings: PySettings) -> list[str]:
-    """Query live Antigravity models via `agy acp` `session/new` `config_options`."""
+async def _acp_model_efforts(
+    conn: ACPConnection, session_id: str, config_id: str, model: str
+) -> tuple[str, ...] | None:
+    """Select `model` on the discovery session and read the levels it then advertises."""
+    try:
+        resp = await conn.set_config_option(config_id=config_id, session_id=session_id, value=model)
+    except OSError, RuntimeError, ValueError:
+        return None
+    options = getattr(resp, "config_options", None)
+    if options is None:
+        return None
+    thinking = extract_thinking_option(options)
+    if thinking is None:
+        return ()
+    return None if thinking.is_boolean else reported_efforts(thinking.allowed_values)
+
+
+async def discover_google_ai_models(settings: PySettings) -> list[DiscoveredModel]:
+    """Query live Antigravity models and their reasoning levels via `agy acp` `config_options`."""
     try:
         prov = GoogleAIProvider(
             cli_path=settings.google_ai_cli_path,
@@ -221,12 +243,30 @@ async def discover_google_ai_models(settings: PySettings) -> list[str]:
                 client_info=schema.Implementation(name="py", version="0.1.0"),
             )
             resp = await conn.new_session(cwd=str(settings.resolved_workspace), mcp_servers=[])
-            _, models = extract_model_options(getattr(resp, "config_options", None))
-            return models
+            config_id, models = extract_model_options(getattr(resp, "config_options", None))
+            if config_id is None:
+                return [DiscoveredModel(id=name) for name in models]
+            return [
+                DiscoveredModel(
+                    id=name,
+                    efforts=await _acp_model_efforts(conn, resp.session_id, config_id, name),
+                )
+                for name in models
+            ]
     except ImportError:
         return []
     except OSError, RuntimeError, ValueError, TimeoutError:
         return []
+
+
+def _cached_without_details(cached: Mapping[str, Sequence[ModelListing]]) -> set[str]:
+    """Find providers cached as bare ids, which would hide their levels until the entry expires."""
+    return {
+        prefix
+        for prefix, models in cached.items()
+        if prefix in _DETAILED_PROVIDERS
+        and not any(isinstance(item, DiscoveredModel) for item in models)
+    }
 
 
 async def discover_subscription_models_async(
@@ -245,7 +285,12 @@ async def discover_subscription_models_async(
         "claude": lambda: discover_claude_models(settings),
         "google-ai": lambda: discover_google_ai_models(settings),
     }
-    to_fetch = [p for p in ready_prefixes if p in probes and (force_refresh or p not in cached)]
+    stale = _cached_without_details(cached)
+    to_fetch = [
+        p
+        for p in ready_prefixes
+        if p in probes and (force_refresh or p not in cached or p in stale)
+    ]
     if len(to_fetch) == 0:
         return cached
     results = await asyncio.gather(*(probes[p]() for p in to_fetch), return_exceptions=True)

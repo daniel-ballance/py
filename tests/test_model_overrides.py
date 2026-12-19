@@ -61,7 +61,10 @@ async def test_budget_preserves_service_tier_and_independent_provider_sessions(
     assert model.context_window == model.profile["context_window"] == 80000
     assert model.settings == {"openai_service_tier": "priority"}
     assert model.profile["supports_compaction_on_demand"] is False
-    assert providers.resolve("chatgpt:gpt-6.2-sol") == "openai-codex:gpt-6.2-sol"
+    standard = providers.resolve("chatgpt:gpt-6.2-sol")
+    assert isinstance(standard, _WindowModel | OpenAICodexModel)
+    assert dict(standard.profile)["openai_responses_supports_max_reasoning_effort"] is True
+    assert standard.settings is None
     assert providers.resolve("openai:gpt-6.3-astra") == "openai:gpt-6.3-astra"
     async with model.independent_session() as stateless:
         assert stateless is model

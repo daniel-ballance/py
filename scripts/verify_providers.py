@@ -66,9 +66,9 @@ async def live_models(provider: str, settings: PySettings) -> list[str]:
         case "claude":
             return [m.id for m in await discovery.discover_claude_models(settings)]
         case "google-ai":
-            return await discovery.discover_google_ai_models(settings)
+            return [m.id for m in await discovery.discover_google_ai_models(settings)]
         case "x":
-            return await discovery.discover_x_models(settings)
+            return [m.id for m in await discovery.discover_x_models(settings)]
         case _:
             msg = "Unknown subscription provider"
             raise ProbeError(msg)

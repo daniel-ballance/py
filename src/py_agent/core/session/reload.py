@@ -11,13 +11,9 @@ from pydantic_ai import CancellationToken
 
 from py_agent.config import PySettings, load_settings
 from py_agent.config.providers import provider_label
-from py_agent.core.agent import (
-    ALL_REASONING_LABELS,
-    apply_agent_spec_to_settings,
-    resolve_agent_spec,
-    supported_reasoning_levels,
-)
+from py_agent.core.agent import apply_agent_spec_to_settings, resolve_agent_spec
 from py_agent.core.agent.builder import AgentBindings
+from py_agent.core.agent.providers import reasoning_levels_for
 from py_agent.core.session.questions import InteractiveTurn
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.workspace_files import workspace_paths
@@ -39,15 +35,13 @@ from py_agent.providers import CatalogModel, discover_model_catalog_async
 
 def _catalog_entry(item: CatalogModel) -> ModelCatalogEntry:
     details = item.metadata
-    reported = details.efforts if details else ()
-    levels = [level for level in ALL_REASONING_LABELS if level in reported]
     return ModelCatalogEntry(
         spec=item.spec,
         provider=provider_label(item.provider),
         model_id=item.model_id,
         available=item.available,
         source=item.source,
-        reasoning_levels=levels or list(supported_reasoning_levels(item.spec)),
+        reasoning_levels=list(reasoning_levels_for(item.spec, details)),
         context_window=item.context_window,
         max_context_window=details.max_context_window if details else None,
         fast_supported=details.fast_supported if details else None,

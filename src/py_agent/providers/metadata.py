@@ -14,13 +14,17 @@ from py_agent.config.providers import (
 
 
 class DiscoveredModel(BaseModel):
-    """A catalog snapshot. Reported availability never grants access to a feature."""
+    """A catalog snapshot. Reported availability never grants access to a feature.
+
+    `efforts` is `None` when the provider did not report reasoning levels, and empty when the
+    model offers none.
+    """
 
     model_config = ConfigDict(frozen=True, strict=True)
     id: str
     context_window: int | None = Field(default=None, gt=0)
     max_context_window: int | None = Field(default=None, gt=0)
-    efforts: tuple[str, ...] = ()
+    efforts: tuple[str, ...] | None = None
     fast_supported: bool | None = None
     daybreak_available: bool | None = None
 
@@ -42,9 +46,10 @@ def _positive(value: object) -> int | None:
     return value if type(value) is int and value > 0 else None
 
 
-def _efforts(values: object) -> tuple[str, ...]:
-    if not isinstance(values, list):
-        return ()
+def reported_efforts(values: object) -> tuple[str, ...] | None:
+    """Normalize a provider's effort list, keeping "not reported" distinct from "none"."""
+    if not isinstance(values, (list, tuple)):
+        return None
     levels = [v.get("effort") if isinstance(v, dict) else v for v in values]
     return tuple(dict.fromkeys("off" if v == "none" else v for v in levels if isinstance(v, str)))
 
@@ -88,7 +93,7 @@ def parse_codex_models_payload(raw: bytes | str) -> list[DiscoveredModel]:
                 id=name,
                 context_window=_positive(item.get("context_window")),
                 max_context_window=_positive(item.get("max_context_window")),
-                efforts=_efforts(item.get("supported_reasoning_levels")),
+                efforts=reported_efforts(item.get("supported_reasoning_levels")),
                 fast_supported=_fast(item),
                 daybreak_available=_daybreak(item.get("available_access_programs")),
             )
@@ -96,7 +101,11 @@ def parse_codex_models_payload(raw: bytes | str) -> list[DiscoveredModel]:
 
 
 def parse_claude_models_payload(server_info: object) -> list[DiscoveredModel]:
-    """Resolve Claude Code aliases to one row per canonical model."""
+    """Resolve Claude Code aliases to one row per canonical model.
+
+    A model without effort levels still thinks on a token budget, so its levels stay unreported
+    and come from its profile.
+    """
     if not isinstance(server_info, Mapping) or not isinstance(server_info.get("models"), list):
         return []
     found: dict[str, DiscoveredModel] = {}
@@ -106,8 +115,9 @@ def parse_claude_models_payload(server_info: object) -> list[DiscoveredModel]:
         if not isinstance(slug, str) or not slug.strip().startswith("claude-"):
             continue
         name = slug.strip()
-        efforts = _efforts(item.get("supportedEffortLevels"))
-        if item.get("supportsThinkingOff") is True and "off" not in efforts:
+        efforts = reported_efforts(item.get("supportedEffortLevels"))
+        can_stop = item.get("supportsThinkingOff") is True
+        if efforts is not None and can_stop and "off" not in efforts:
             efforts = ("off", *efforts)
         fast = item.get("supportsFastMode")
         found.setdefault(
