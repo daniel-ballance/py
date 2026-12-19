@@ -1,14 +1,25 @@
 """Agent construction, compaction, skills catalog, and capability composition for Py."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from pydantic_ai import Agent
-from pydantic_ai.capabilities import MCP, AbstractCapability, Caching, LocalWorkspace, Thinking
+from pydantic_ai import Agent, RunContext
+from pydantic_ai.capabilities import (
+    MCP,
+    AbstractCapability,
+    Caching,
+    LocalWorkspace,
+    Thinking,
+    WrapperCapability,
+)
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models import Model
+from pydantic_ai.tools import ToolDefinition
+from pydantic_ai.toolsets import AbstractToolset, AgentToolset, PreparedToolset
 from pydantic_ai.workspaces import LocalWorkspaceBackend
 from pydantic_ai_harness import (
+    FOLD_INTO_CODE_MODE,
     ClampOversizedMessages,
     ClearToolResults,
     CodeMode,
@@ -36,6 +47,28 @@ DEFAULT_COMPACTION_TARGET_FRACTION = 0.8
 DEFAULT_MAX_PART_TOKENS = 50_000
 DEFAULT_KEEP_TOOL_PAIRS = 3
 DEFAULT_SUMMARY_KEEP_MESSAGES = 16
+
+
+async def _mark_fold_into_code_mode(
+    ctx: RunContext[None],
+    tool_defs: list[ToolDefinition],
+) -> list[ToolDefinition]:
+    _ = ctx
+    return [
+        replace(td, metadata={**(td.metadata or {}), FOLD_INTO_CODE_MODE: True}) for td in tool_defs
+    ]
+
+
+@dataclass
+class FoldIntoCodeMode(WrapperCapability[None]):
+    """Wrap a capability so its tools carry `FOLD_INTO_CODE_MODE` and execute inside `run_code`."""
+
+    def get_toolset(self) -> AgentToolset[None] | None:
+        """Mark wrapped tools with `FOLD_INTO_CODE_MODE` while keeping lifecycle hooks intact."""
+        inner = self.wrapped.get_toolset()
+        if isinstance(inner, AbstractToolset):
+            return PreparedToolset(inner, _mark_fold_into_code_mode)
+        return inner
 
 
 def _read_file_key(call: ToolCallPart) -> str | None:
@@ -155,7 +188,10 @@ def build_capabilities(
         *build_mcp_capabilities(settings),
     ]
     if len(settings.shell_tools) > 0:
-        capabilities.insert(2, Shell(tools=settings.shell_tools, denied_commands=[]))
+        shell_cap: AbstractCapability[None] = Shell(tools=settings.shell_tools, denied_commands=[])
+        if settings.fold_shell_into_code_mode:
+            shell_cap = FoldIntoCodeMode(shell_cap)
+        capabilities.insert(2, shell_cap)
     selected_model = model if model is not None else settings.model
     subagents = build_subagents_capability(
         settings,

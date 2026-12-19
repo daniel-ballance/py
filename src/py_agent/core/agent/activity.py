@@ -8,11 +8,18 @@ from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import CapabilityEvent, ToolCallPart
 from pydantic_ai.tools import ToolDefinition
+from pydantic_ai_harness import FOLD_INTO_CODE_MODE
 
 TOP_LEVEL_TOOLS: frozenset[str] = frozenset(
     {"run_code", "shell", "load_capability", "delegate_task"}
 )
 MAX_SUMMARY_ARG_CHARS = 60
+
+
+def _is_nested_code_mode_tool(tool_name: str, tool_def: ToolDefinition) -> bool:
+    if (tool_def.metadata or {}).get(FOLD_INTO_CODE_MODE) is True:
+        return True
+    return tool_name not in TOP_LEVEL_TOOLS
 
 
 @dataclass(kw_only=True)
@@ -29,9 +36,12 @@ def summarize_tool_call(tool_name: str, args: Mapping[str, object]) -> str:
     """Build a compact single-line summary of a nested tool invocation."""
     for key in ("path", "pattern", "command", "query", "task_id", "content"):
         raw = args.get(key)
-        if isinstance(raw, str) and len(raw) > 0:
+        if isinstance(raw, str) and len(raw.strip()) > 0:
+            first_line = raw.strip().splitlines()[0]
             clipped = (
-                raw if len(raw) <= MAX_SUMMARY_ARG_CHARS else f"{raw[:MAX_SUMMARY_ARG_CHARS]}…"
+                first_line
+                if len(first_line) <= MAX_SUMMARY_ARG_CHARS
+                else f"{first_line[:MAX_SUMMARY_ARG_CHARS]}…"
             )
             return f"{tool_name}({clipped})"
     items = args.get("items")
@@ -56,8 +66,7 @@ class CodeModeActivityCapability(AbstractCapability[None]):
         args: dict[str, object],
     ) -> dict[str, object]:
         """Emit a started activity event for nested tools executed inside CodeMode."""
-        _ = tool_def
-        if call.tool_name not in TOP_LEVEL_TOOLS:
+        if _is_nested_code_mode_tool(call.tool_name, tool_def):
             await ctx.emit(
                 CodeModeToolActivityEvent(
                     nested_tool_name=call.tool_name,
@@ -78,8 +87,7 @@ class CodeModeActivityCapability(AbstractCapability[None]):
         result: object,
     ) -> object:
         """Emit a finished activity event for nested tools executed inside CodeMode."""
-        _ = tool_def
-        if call.tool_name not in TOP_LEVEL_TOOLS:
+        if _is_nested_code_mode_tool(call.tool_name, tool_def):
             await ctx.emit(
                 CodeModeToolActivityEvent(
                     nested_tool_name=call.tool_name,

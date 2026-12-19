@@ -1,5 +1,6 @@
 """Integration tests for LocalRuntime, CodeMode activity, compaction, Skills, and snapshots."""
 
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -150,5 +151,77 @@ async def test_local_runtime_discovers_and_renders_workspace_skills(tmp_path: Pa
         )
         output = "".join(ev.delta for ev in events if isinstance(ev, TextMessageContentEvent))
         assert "run_code" in output
-        assert "shell" in output
+        assert "shell" not in output
         assert "load_capability" in output
+
+
+@pytest.mark.integration
+async def test_shell_folded_into_code_mode_executes_and_emits_nested_activity(
+    tmp_path: Path,
+) -> None:
+    turn = 0
+
+    async def stream_fn(
+        _messages: list[ModelMessage],
+        info: AgentInfo,
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        nonlocal turn
+        turn += 1
+        if turn == 1:
+            assert sorted(t.name for t in info.function_tools) == ["load_capability", "run_code"]
+            assert "async def shell(" in (info.instructions or "")
+            code = (
+                "import asyncio\n"
+                "a, b = await asyncio.gather(\n"
+                '    shell(command="echo one"), shell(command="echo two")\n'
+                ")\n"
+                'print("RESULT:", "one" in a, "two" in b)'
+            )
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": code}))}
+        else:
+            yield "ok"
+
+    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "fold.db")
+    runtime = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
+    assert "shell" not in runtime.session_info("s1").tool_names
+    assert "run_code" in runtime.session_info("s1").tool_names
+
+    async with runtime:
+        events = await _collect_events(
+            runtime.run_stream(RunRequest(thread_id="s1", prompt="run parallel shell"))
+        )
+
+    nested_events = [
+        ev
+        for ev in events
+        if isinstance(ev, ActivitySnapshotEvent) and ev.activity_type == ACTIVITY_CODE_MODE_TOOL
+    ]
+    summaries = [str(ev.content.get("summary", "")) for ev in nested_events]
+    assert any("shell(echo one)" in s for s in summaries)
+    assert any("shell(echo two)" in s for s in summaries)
+    results = [ev.content for ev in events if isinstance(ev, ToolCallResultEvent)]
+    assert any("RESULT: True True" in str(content) for content in results)
+
+
+@pytest.mark.integration
+async def test_shell_can_be_kept_native_via_setting(tmp_path: Path) -> None:
+    async def list_stream(
+        _messages: list[ModelMessage],
+        info: AgentInfo,
+    ) -> AsyncIterator[str]:
+        yield ",".join(sorted(t.name for t in info.function_tools))
+
+    settings = PySettings(
+        workspace=tmp_path,
+        session_db=tmp_path / ".py" / "native.db",
+        fold_shell_into_code_mode=False,
+    )
+    runtime = LocalRuntime(settings, model=FunctionModel(stream_function=list_stream))
+    assert "shell" in runtime.session_info("s2").tool_names
+    async with runtime:
+        events = await _collect_events(
+            runtime.run_stream(RunRequest(thread_id="s2", prompt="list"))
+        )
+    output = "".join(ev.delta for ev in events if isinstance(ev, TextMessageContentEvent))
+    assert "shell" in output
+    assert "run_code" in output

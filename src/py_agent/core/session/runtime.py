@@ -133,7 +133,9 @@ class LocalRuntime:
             spec.name
             for spec in discover_agent_specs(self._settings, extra_dirs=self._plugins.agent_dirs)
         ]
-        tool_names = ["run_code", *self._settings.shell_tools]
+        tool_names = ["run_code"]
+        if not self._settings.fold_shell_into_code_mode:
+            tool_names.extend(self._settings.shell_tools)
         if self._allow_self_reload:
             tool_names.append("self_reload")
         if self._settings.enable_subagents and len(available_agents) > 0:

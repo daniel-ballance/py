@@ -12,8 +12,8 @@ type ReasoningEffort = Literal["minimal", "low", "medium", "high", "xhigh", "max
 
 DEFAULT_SYSTEM_INSTRUCTIONS = (
     "You are Py, a concise, pragmatic coding agent operating inside the user's workspace. "
-    "Prefer batching read/search/edit file operations in Python via run_code, and use shell "
-    "for commands, tests, and git. Keep answers direct and grounded in verified tool output."
+    "Batch file, search, edit, and shell operations in Python via run_code. "
+    "Keep answers direct and grounded in verified tool output."
 )
 
 
@@ -64,6 +64,7 @@ class PySettings(BaseSettings):
         "grep",
     )
     shell_tools: tuple[str, ...] = ("shell",)
+    fold_shell_into_code_mode: bool = True
     system_instructions: str = DEFAULT_SYSTEM_INSTRUCTIONS
     x_auth_url: str = "https://auth.x.ai"
     x_client_id: str = "b1a00492-073a-47ea-816f-4c329264a828"

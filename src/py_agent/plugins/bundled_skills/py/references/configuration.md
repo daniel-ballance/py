@@ -16,6 +16,8 @@ Nested `[mcp_servers.<name>]` and `[plugins.<name>]` tables deep-merge across gl
 |---|---|---|---|
 | `model` | `str` | `"openai-codex:gpt-6.3-astra"` | Default `<provider>:<model>` spec |
 | `reasoning_effort` | `str \| bool` | `"low"` | `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, `"minimal"`, or `false` |
+| `hide_thinking` | `bool` | `false` | Collapse thinking blocks to a 1-line label by default (`Ctrl+T` / `/thinking hide\|show`) |
+| `fold_shell_into_code_mode` | `bool` | `true` | Fold `shell` into `run_code` via `FOLD_INTO_CODE_MODE`; set `false` to keep `shell` native |
 | `scoped_models` | `list[str]` | `[]` | Ordered model specs or globs (e.g. `"claude:*"`) cycled via `Ctrl+P` / `Alt+P` |
 | `theme` | `str` | `"tokyo-night"` | Active Textual theme name |
 | `enabled_plugins` | `list[str]` | `["git"]` | Enabled built-in plugins (`"git"`, `"plan"`) |
