@@ -7,6 +7,7 @@ from typing import Protocol, Self, runtime_checkable
 from ag_ui.core import BaseEvent, MessagesSnapshotEvent
 
 from py_agent.protocol.models import (
+    ApprovalReply,
     CompactionSummary,
     ForkResult,
     ModelCatalogEntry,
@@ -25,6 +26,13 @@ class CachedSessionInfo(Protocol):
     """A client whose cached session details can change between turns."""
 
     async def refresh_session_info(self, thread_id: str) -> None: ...
+
+
+@runtime_checkable
+class SessionApprovals(Protocol):
+    """Dedicated reply channel for live tool approvals."""
+
+    async def answer_approval(self, thread_id: str, reply: ApprovalReply) -> None: ...
 
 
 @runtime_checkable

@@ -14,11 +14,16 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 lazy from pydantic_ai_harness.ask_user import AskUserRequest, Question
 
+from py_agent.interfaces.tui.approvals import ApprovalDialog
 from py_agent.protocol import (
+    EVENT_APPROVAL,
     EVENT_QUESTION,
     AgentRuntime,
+    ApprovalReply,
+    ApprovalRequest,
     QuestionReply,
     RunRequest,
+    SessionApprovals,
     SessionQuestions,
 )
 
@@ -128,7 +133,7 @@ class _Dialogs:
     def __init__(
         self,
         runtime: AgentRuntime,
-        catalog: SessionQuestions,
+        catalog: SessionQuestions | SessionApprovals,
         thread: str,
         transcript: VerticalScroll,
     ) -> None:
@@ -136,20 +141,31 @@ class _Dialogs:
         self.catalog = catalog
         self.thread = thread
         self.transcript = transcript
-        self.pending: deque[AskUserRequest] = deque()
-        self.dialog: QuestionDialog | None = None
+        self.pending: deque[AskUserRequest | ApprovalRequest] = deque()
+        self.dialog: QuestionDialog | ApprovalDialog | None = None
         self.error: Exception | None = None
 
     def show_next(self) -> None:
         if self.pending and self.dialog is None:
-            self.dialog = QuestionDialog(self.pending.popleft())
+            request = self.pending.popleft()
+            if isinstance(request, ApprovalRequest):
+                self.dialog = ApprovalDialog(request)
+            else:
+                self.dialog = QuestionDialog(request)
             self.transcript.app.push_screen(self.dialog, self._respond)
 
-    async def _respond(self, reply: QuestionReply | None) -> None:
+    async def _respond(self, reply: QuestionReply | ApprovalReply | None) -> None:
         if self.dialog is None or reply is None:
             return
         try:
-            await self.catalog.answer_question(self.thread, reply)
+            if isinstance(reply, ApprovalReply) and isinstance(self.catalog, SessionApprovals):
+                await self.catalog.answer_approval(self.thread, reply)
+            elif isinstance(reply, QuestionReply) and isinstance(self.catalog, SessionQuestions):
+                await self.catalog.answer_question(self.thread, reply)
+            else:
+                self.error = RuntimeError("This runtime does not accept that reply.")
+                self.runtime.cancel(self.thread)
+                return
         except (LookupError, RuntimeError, ValueError) as exc:
             self.error = exc
             self.runtime.cancel(self.thread)
@@ -172,13 +188,18 @@ async def interactive_events(
 ) -> AsyncIterator[BaseEvent]:
     """Only a connected interface with a reply channel advertises interactive tools."""
     catalog = runtime.catalog
-    if not isinstance(catalog, SessionQuestions):
+    if not isinstance(catalog, (SessionQuestions, SessionApprovals)):
         async for event in runtime.run_stream(request):
             yield event
         return
     dialogs = _Dialogs(runtime, catalog, request.thread_id, transcript)
     try:
         async for event in runtime.run_stream(request.model_copy(update={"interactive": True})):
+            if isinstance(event, CustomEvent) and event.name == EVENT_APPROVAL:
+                dialogs.pending.append(ApprovalRequest.model_validate(event.value))
+                dialogs.show_next()
+                notify("Waiting for tool approval")
+                continue
             if isinstance(event, CustomEvent) and event.name == EVENT_QUESTION:
                 dialogs.pending.append(TypeAdapter(AskUserRequest).validate_python(event.value))
                 dialogs.show_next()

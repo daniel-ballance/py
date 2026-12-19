@@ -20,6 +20,7 @@ from py_agent.core.session.questions import InteractiveTurn
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import (
     EVENT_RELOAD_REQUESTED,
+    ApprovalReply,
     ConcurrentRunError,
     ModelCatalogEntry,
     PanelView,
@@ -62,11 +63,17 @@ class LocalRuntimeCatalog:
         if (turn := self._interactive.pop(thread_id, None)) is not None:
             turn.cancel()
 
-    async def answer_question(self, thread_id: str, reply: QuestionReply) -> None:
+    def _interaction(self, thread_id: str) -> InteractiveTurn:
         if (turn := self._interactive.get(thread_id)) is None:
             msg = "No interactive turn is active in this conversation."
             raise LookupError(msg)
-        turn.answer(reply)
+        return turn
+
+    async def answer_question(self, thread_id: str, reply: QuestionReply) -> None:
+        self._interaction(thread_id).answer(reply)
+
+    async def answer_approval(self, thread_id: str, reply: ApprovalReply) -> None:
+        self._interaction(thread_id).decide(reply)
 
     async def session_panel(self, plugin: str, thread_id: str, argument: str = "") -> PanelView:
         if not thread_id.strip():

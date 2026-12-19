@@ -2,11 +2,24 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
+from functools import partial
+from http import HTTPStatus
 
 from ag_ui.core import BaseEvent, CustomEvent
 from ag_ui.encoder import EventEncoder
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
 
-from py_agent.protocol import EVENT_QUESTION
+from py_agent.protocol import (
+    EVENT_APPROVAL,
+    EVENT_QUESTION,
+    AgentRuntime,
+    ApprovalReply,
+    QuestionReply,
+    SessionApprovals,
+    SessionQuestions,
+)
 
 KEEPALIVE_SECONDS = 15.0
 
@@ -17,7 +30,7 @@ async def encode_events(
     """Send SSE comments during a user wait without extending ordinary model timeouts."""
     while event is not None:
         yield encoder.encode(event)
-        if not isinstance(event, CustomEvent) or event.name != EVENT_QUESTION:
+        if not isinstance(event, CustomEvent) or event.name not in (EVENT_QUESTION, EVENT_APPROVAL):
             event = await anext(stream, None)
             continue
         pending = asyncio.ensure_future(anext(stream, None))
@@ -31,3 +44,31 @@ async def encode_events(
             if not pending.done():
                 pending.cancel()
                 await asyncio.gather(pending, return_exceptions=True)
+
+
+def reply_routes(runtime: AgentRuntime) -> list[Route]:
+    """Validate replies against the type of interaction and the original conversation."""
+
+    async def reply(request: Request, *, approval: bool) -> JSONResponse:
+        catalog = runtime.catalog
+        thread = request.path_params["thread_id"]
+        try:
+            body = await request.body()
+            if approval and isinstance(catalog, SessionApprovals):
+                await catalog.answer_approval(thread, ApprovalReply.model_validate_json(body))
+            elif not approval and isinstance(catalog, SessionQuestions):
+                await catalog.answer_question(thread, QuestionReply.model_validate_json(body))
+            else:
+                return JSONResponse(
+                    {"error": "No reply channel."}, status_code=HTTPStatus.NOT_FOUND
+                )
+        except LookupError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTPStatus.NOT_FOUND)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTPStatus.BAD_REQUEST)
+        return JSONResponse({"ok": True})
+
+    return [
+        Route("/sessions/{thread_id}/answers", partial(reply, approval=False), methods=["POST"]),
+        Route("/sessions/{thread_id}/approvals", partial(reply, approval=True), methods=["POST"]),
+    ]

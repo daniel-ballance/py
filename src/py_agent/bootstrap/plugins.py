@@ -169,13 +169,16 @@ def _discover(
                 )
             )
             continue
-        registry.register(
-            plugin,
-            replace=True,
-            source=candidate.source,
-            origin=candidate.origin,
-            revision=revision,
-        )
+        try:
+            registry.register(
+                plugin,
+                replace=True,
+                source=candidate.source,
+                origin=candidate.origin,
+                revision=revision,
+            )
+        except ValueError as exc:
+            diagnostics.append(candidate.model_copy(update={"state": "failed", "detail": str(exc)}))
 
 
 def load_installed_plugins(
@@ -265,10 +268,10 @@ def load_all_plugins(
     registry.set_reload_hook(_reload)
     registry.settings = settings
     _record_skips(registry, settings)
-    if settings.no_plugins or not settings.enabled_plugins:
-        return []
-    disabled = set(settings.disabled_plugins)
     register_builtin_plugins(registry, settings.active_builtins)
+    if settings.no_plugins or not settings.enabled_plugins:
+        return list(registry.inventory.active.values())
+    disabled = set(settings.disabled_plugins)
     if include_entry_points:
         load_installed_plugins(registry, disabled=disabled)
     global_dir = (resolve_py_home() / "plugins").resolve()

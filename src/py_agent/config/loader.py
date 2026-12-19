@@ -143,6 +143,27 @@ def _resolve_initial_workspace(
     return Path.cwd().resolve()
 
 
+def _global_permissions(
+    global_data: dict[str, object], project: dict[str, object]
+) -> dict[str, object] | None:
+    """Keep global rules separate so project arrays can only add restrictions."""
+    names = global_data.get("enabled_plugins")
+    if not isinstance(names, list) or "permissions" not in names:
+        return None
+    selection = {
+        k: global_data[k]
+        for k in ("enabled_plugins", "disabled_plugins", "no_plugins", "plugins")
+        if k in global_data
+    }
+    base = PySettings.model_validate(selection)
+    if "permissions" not in base.active_builtins:
+        return None
+    if project.pop("no_plugins", False):
+        project["enabled_plugins"] = []
+    global_data["plugins"] = base.plugins
+    return base.plugins.pop("permissions", {})
+
+
 def load_settings(
     *,
     workspace: Path | None = None,
@@ -163,7 +184,9 @@ def load_settings(
     )
     project_path = resolved_workspace / ".py" / "config.toml"
     project = _read_toml_file(project_path) if trusted and project_path != global_path else {}
+    global_policy = _global_permissions(global_data, project)
     merged = _strip_env_overridden_keys(_merge_config_layers(global_data, project))
+    merged["global_permissions"] = global_policy
     merged.update(cli_overrides or {})
     merged["workspace"] = resolved_workspace
     merged["project_trusted"] = trusted

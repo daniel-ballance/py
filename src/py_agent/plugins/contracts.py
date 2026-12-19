@@ -63,6 +63,7 @@ class AgentServices:
     tool_notes: list[str] = field(default_factory=list)
     tool_summaries: dict[str, ToolHeaderRenderer] = field(default_factory=dict)
     reasoning_levels: Callable[[str], tuple[str, ...]] | None = None
+    child_capabilities: list[CoreCapability] = field(default_factory=list)
 
 
 @dataclass(slots=True, frozen=True)

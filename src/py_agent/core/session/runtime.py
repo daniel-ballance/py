@@ -78,9 +78,7 @@ class LocalRuntime:
         self._allow_self_reload = allow_self_reload
         self._entered = False
         self._reload_queue = SelfReloadQueue()
-        self._step_store: StepStore = (
-            step_store if step_store is not None else create_step_store(settings)
-        )
+        self._step_store = step_store if step_store is not None else create_step_store(settings)
         self._bindings, self._agent = self._construct_agent(settings, self._plugins)
         self._compacting: set[str] = set()
         self._skills = SkillIndex(settings, self._plugins)
@@ -201,6 +199,8 @@ class LocalRuntime:
                 cancellation_token=token,
                 capabilities=turn.capabilities(self._plugins, self._settings) if turn else None,
             )
+            if turn is not None and "permissions" in self._plugins.names:
+                raw_stream = turn.with_approvals(raw_stream)
             async for event in self._reload_queue.iter_bound(request.thread_id, raw_stream):
                 finished = event.type == EventType.RUN_FINISHED and not token.cancelled
                 reload_ev = self._reload_queue.event_for(request.thread_id, event, token)

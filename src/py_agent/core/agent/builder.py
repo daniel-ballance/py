@@ -9,6 +9,7 @@ from pydantic_ai.capabilities import (
     Thinking,
     WrapperCapability,
 )
+from pydantic_ai.capabilities.abstract import leaf_capabilities
 from pydantic_ai.models import Model
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, AgentToolset, PreparedToolset
@@ -25,8 +26,9 @@ from pydantic_ai_harness import (
     ToolOutputLimits,
     WrapUpAtLimits,
 )
+from pydantic_ai_harness.permissions import Permissions
 from pydantic_ai_harness.step_persistence import StepStore
-from pydantic_ai_harness.sub_agents import DelegationTasks
+from pydantic_ai_harness.sub_agents import DelegationTasks, SubAgents
 
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import CodeModeActivityCapability
@@ -124,19 +126,57 @@ class AgentBindings:
             self.background.discard(thread_id)
 
 
+def _checked_read(policy: Permissions[None], tool: str) -> bool:
+    for rule in (*policy.rules, *policy.managed_rules):
+        if rule.verdict == "allow" or rule.command is not None:
+            continue
+        if (
+            not isinstance(rule.tools, (list, tuple))
+            or tool in rule.tools
+            or "run_code" in rule.tools
+        ):
+            return True
+    return False
+
+
+def _restricted(policy: Permissions[None]) -> bool:
+    return (
+        policy.mode != "full"
+        or policy.max_mode != "full"
+        or bool(policy.protected_paths or policy.protected_commands)
+        or any(rule.verdict != "allow" for rule in (*policy.rules, *policy.managed_rules))
+    )
+
+
 def _code_mode(
     settings: PySettings,
     registry: PluginRegistry,
     observer: ObserveTools,
+    caps: list[AbstractCapability[None]],
+    host: AgentServices,
 ) -> CodeMode[None]:
+    policies = [
+        leaf for cap in caps for leaf in leaf_capabilities(cap) if isinstance(leaf, Permissions)
+    ]
+    eager = any(p.eager_code_mode for p in registry.plugins)
+    read_only = not settings.shell_tools and set(settings.filesystem_tools) <= set(
+        READ_ONLY_FILESYSTEM_TOOLS
+    )
+    if eager and (read_only or any(_restricted(policy) for policy in policies)):
+        host.tool_notes.append(
+            "Eager execution disabled · requires unrestricted tool access (YOLO)."
+        )
+        eager = False
     speculative = tuple(
         tool
         for tool in settings.speculative_tools
-        if tool in settings.filesystem_tools and tool in READ_ONLY_FILESYSTEM_TOOLS
+        if tool in settings.filesystem_tools
+        and tool in READ_ONLY_FILESYSTEM_TOOLS
+        and not any(_checked_read(policy, tool) for policy in policies)
     )
     return CodeMode(
         speculate=speculative or None,
-        eager=any(p.eager_code_mode for p in registry.plugins),
+        eager=eager,
         tools=observer.select,
         native_capabilities=(
             InteractiveCapability,
@@ -160,6 +200,10 @@ def build_capabilities(
     selected_model = model if model is not None else settings.model
     active = bindings or AgentBindings(ProviderBindings(settings, registry))
     host = active.configure(settings, registry, selected_model)
+    plugin_caps = registry.agent_capabilities(settings, agent=host)
+    for cap in plugin_caps:
+        if isinstance(cap, SubAgents) and host.child_capabilities:
+            cap.shared_capabilities = [*cap.shared_capabilities, *host.child_capabilities]
     observer = active.tools
     capabilities: list[AbstractCapability[None]] = [
         local_workspace(
@@ -170,7 +214,7 @@ def build_capabilities(
         ),
         FileSystem(tools=settings.filesystem_tools),
         RepoContext(extra_sources=settings.resolved_global_context_files),
-        _code_mode(settings, registry, observer),
+        _code_mode(settings, registry, observer, plugin_caps, host),
         ToolOutputLimits(tools=["run_code"]),
         DetectLoops(),
         WrapUpAtLimits(),
@@ -194,7 +238,7 @@ def build_capabilities(
     if step_store is not None:
         agent_name = settings.active_agent or "py"
         capabilities.append(ParentSteps(store=step_store, agent_name=agent_name))
-    capabilities.extend(registry.agent_capabilities(settings, agent=host))
+    capabilities.extend(plugin_caps)
     capabilities.append(CodeModeActivityCapability(summaries=host.tool_summaries))
     capabilities.extend(active.sessions)
     capabilities.append(observer)

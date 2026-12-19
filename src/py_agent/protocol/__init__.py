@@ -16,8 +16,11 @@ from py_agent.protocol.models import (
     ACTIVITY_CODE_MODE_TOOL,
     ACTIVITY_CONTEXT_USAGE,
     ACTIVITY_PANEL_CHANGE,
+    EVENT_APPROVAL,
     EVENT_QUESTION,
     EVENT_RELOAD_REQUESTED,
+    ApprovalReply,
+    ApprovalRequest,
     BackgroundCompactionStats,
     CompactionSummary,
     ForkResult,
@@ -39,15 +42,24 @@ from py_agent.protocol.models import (
     SkillSummary,
     parse_reasoning_level,
 )
-from py_agent.protocol.runtime import AgentRuntime, RuntimeCatalog, SessionPanels, SessionQuestions
+from py_agent.protocol.runtime import (
+    AgentRuntime,
+    RuntimeCatalog,
+    SessionApprovals,
+    SessionPanels,
+    SessionQuestions,
+)
 
 __all__ = [
     "ACTIVITY_CODE_MODE_TOOL",
     "ACTIVITY_CONTEXT_USAGE",
     "ACTIVITY_PANEL_CHANGE",
+    "EVENT_APPROVAL",
     "EVENT_QUESTION",
     "EVENT_RELOAD_REQUESTED",
     "AgentRuntime",
+    "ApprovalReply",
+    "ApprovalRequest",
     "BackgroundCompactionStats",
     "CompactionSummary",
     "ConcurrentRunError",
@@ -67,6 +79,7 @@ __all__ = [
     "ReloadSummary",
     "RunRequest",
     "RuntimeCatalog",
+    "SessionApprovals",
     "SessionInfo",
     "SessionPanels",
     "SessionQuestions",

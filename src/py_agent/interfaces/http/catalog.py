@@ -7,6 +7,7 @@ import httpx2
 from pydantic import TypeAdapter
 
 from py_agent.protocol import (
+    ApprovalReply,
     ConcurrentRunError,
     ModelCatalogEntry,
     PanelView,
@@ -64,14 +65,22 @@ class RemoteRuntimeCatalog:
             return
 
     async def answer_question(self, thread_id: str, reply: QuestionReply) -> None:
-        path = f"/sessions/{quote_segment(thread_id)}/answers"
+        await self._reply(thread_id, "answers", reply)
+
+    async def answer_approval(self, thread_id: str, reply: ApprovalReply) -> None:
+        await self._reply(thread_id, "approvals", reply)
+
+    async def _reply(
+        self, thread_id: str, route: str, reply: ApprovalReply | QuestionReply
+    ) -> None:
+        path = f"/sessions/{quote_segment(thread_id)}/{route}"
         try:
             resp = await self._require_client().post(path, json=reply.model_dump(mode="json"))
         except httpx2.HTTPError as exc:
             msg = f"Could not send the answer: {exc}"
             raise RuntimeError(msg) from exc
         if resp.status_code == HTTP_NOT_FOUND:
-            raise LookupError(error_detail(resp, "Question no longer active."))
+            raise LookupError(error_detail(resp, "Request no longer active."))
         if resp.status_code >= HTTP_BAD_REQUEST:
             raise ValueError(error_detail(resp, "Invalid answer."))
 

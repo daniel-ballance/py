@@ -23,6 +23,9 @@ def _format_toml_value(value: object) -> str:
         return str(value)
     if isinstance(value, str):
         return json.dumps(value)
+    if isinstance(value, Mapping):
+        entries = (f"{_format_toml_key(key)} = {_format_toml_value(v)}" for key, v in value.items())
+        return "{ " + ", ".join(entries) + " }"
     if isinstance(value, (list, tuple)):
         inner = ", ".join(_format_toml_value(item) for item in value)
         return f"[{inner}]"

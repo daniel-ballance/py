@@ -75,6 +75,14 @@ def run_plugins_subcommand(sub_argv: Sequence[str]) -> int:
         global_scope=bool(args.global_scope),
     )
     name = args.name.strip()
+    if (
+        action == "disable"
+        and name == "permissions"
+        and settings.global_permissions is not None
+        and not args.global_scope
+    ):
+        print("Global permissions apply here. Use py plugins disable permissions --global.")
+        return 1
     installed = name not in BUILTIN_PLUGIN_FACTORIES and bool(
         entry_points(group=PLUGIN_ENTRY_POINT_GROUP, name=name)
     )

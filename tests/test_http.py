@@ -39,7 +39,9 @@ from py_agent.interfaces.tui.widgets import (
 from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL,
     ACTIVITY_CONTEXT_USAGE,
+    EVENT_APPROVAL,
     EVENT_QUESTION,
+    ApprovalReply,
     QuestionReply,
     RunRequest,
 )
@@ -307,8 +309,10 @@ async def test_interactive_and_headless_clients_share_server(tmp_path: Path) -> 
         assert "ask_user_question" not in remote.session_info("batch").tool_names
 
 
+@pytest.mark.parametrize("name", [EVENT_QUESTION, EVENT_APPROVAL])
 async def test_question_wait_keeps_sse_open_and_closes_on_disconnect(
     monkeypatch: pytest.MonkeyPatch,
+    name: str,
 ) -> None:
     monkeypatch.setattr(http_events, "KEEPALIVE_SECONDS", 0.01)
     closed = asyncio.Event()
@@ -320,9 +324,40 @@ async def test_question_wait_keeps_sse_open_and_closes_on_disconnect(
         finally:
             closed.set()
 
-    event = CustomEvent(name=EVENT_QUESTION, value={"id": "pending"})
+    event = CustomEvent(name=name, value={"id": "pending"})
     stream = http_events.encode_events(stalled(), event, EventEncoder())
     async with asyncio.timeout(2), aclosing(stream):
-        assert "py.question" in await anext(stream)
+        assert name in await anext(stream)
         assert (await anext(stream)).startswith(":")
     assert closed.is_set()
+
+
+@pytest.mark.integration
+async def test_remote_tool_approval(tmp_path: Path) -> None:
+    async def stream(messages, info) -> AsyncIterator[str | DeltaToolCalls]:
+        if len(messages) == 1:
+            args = """{"code":"await write_file(path='note', content='yes')"}"""
+            yield {0: DeltaToolCall(name="run_code", json_args=args)}
+        else:
+            yield "done"
+
+    settings = PySettings(
+        workspace=tmp_path,
+        enabled_plugins=("permissions",),
+        plugins={"permissions": {"protected_paths": ["note"]}},
+    )
+    local = LocalRuntime(settings, model=FunctionModel(stream_function=stream))
+    async with _tcp_runtime(local) as remote, asyncio.timeout(6):
+        view = await remote.catalog.session_panel("permissions", "ui")
+        assert "Protected paths · note" in view.notice
+        req = RunRequest(thread_id="ui", prompt="write", interactive=True)
+        async for event in remote.run_stream(req):
+            if isinstance(event, CustomEvent) and event.name == EVENT_APPROVAL:
+                assert not (tmp_path / "note").exists()
+                key = event.value["id"]
+                with pytest.raises(ValueError, match="once"):
+                    await remote.catalog.answer_approval(
+                        "ui", ApprovalReply(id=key, decision="remember")
+                    )
+                await remote.catalog.answer_approval("ui", ApprovalReply(id=key, decision="allow"))
+    assert (tmp_path / "note").read_text() == "yes"

@@ -32,6 +32,7 @@ def parse_reasoning_level(raw: object) -> ReasoningLevel | None:
 ACTIVITY_CONTEXT_USAGE = "py.context_usage"
 ACTIVITY_CODE_MODE_TOOL = "py.code_mode_tool"
 ACTIVITY_PANEL_CHANGE = "py.panel_change"
+EVENT_APPROVAL = "py.approval"
 EVENT_QUESTION = "py.question"
 EVENT_RELOAD_REQUESTED = "py.reload_requested"
 
@@ -87,6 +88,28 @@ class ReloadSummary(BaseModel):
     model: str
     theme: str = "tokyo-night"
     scoped_models: list[str] = Field(default_factory=list)
+
+
+class ApprovalRequest(BaseModel):
+    """One concrete tool invocation awaiting a human decision."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str
+    agent: str
+    child_id: str | None = None
+    tool: str
+    arguments: dict[str, JsonValue]
+    reason: str
+    remember_subject: str | None = None
+
+
+class ApprovalReply(BaseModel):
+    """Only this request may be answered, never an arbitrary tool call."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str = Field(min_length=1, max_length=128)
+    decision: Literal["allow", "remember", "deny"]
+    feedback: str = Field(default="", max_length=4096)
 
 
 class QuestionReply(BaseModel):

@@ -76,6 +76,18 @@ The TUI opts in when the runtime catalog implements `SessionQuestions`. An HTTP 
 
 Send `"answers": null` to decline the whole request. A malformed response returns HTTP 400 and leaves the question open. Stale and cross-session responses return HTTP 404. Treat question text as model output and show it literally. Answers enter conversation history.
 
+### Tool approvals
+
+The optional `permissions` built-in checks calls inside Code Mode. Another plugin cannot replace an active `permissions` plugin. For a tool that must ask regardless of mode, use Pydantic AI's approval mechanism. Keep side effects inside execution so validation and discovery can run before approval.
+
+An interactive client implements `SessionApprovals` independently of `SessionQuestions`. Display the `py.approval` event's `agent`, optional `child_id`, `tool`, `arguments` and `reason` as literal text. After a human decision, POST to `/sessions/{thread_id}/approvals` with the event's request ID. Each ID is valid once in the active conversation.
+
+```json
+{"id": "request-id", "decision": "deny", "feedback": "Please run the tests first."}
+```
+
+Decisions are `allow` for one call, `deny` with optional feedback, or `remember` when `remember_subject` is present. Remembering covers the same tool and subject within that conversation until reload or shutdown. Decline on Escape and keep consuming the stream while waiting. Stale replies return HTTP 404. Invalid decisions return HTTP 400 and leave the request open.
+
 ### Session state and transcript changes
 
 Return a `SessionExtension` from `session_extension(ctx)` when the plugin needs to restore conversation state. Import `SessionExtension` and `PanelChangeEvent` from `py_agent.plugins.session`. One extension serves multiple conversations, so key any state by thread. The runtime passes the same instance as `ctx.session` in panel calls. It participates in the agent's capability hooks and can implement the following async callbacks.

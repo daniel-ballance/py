@@ -12,16 +12,14 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from py_agent.interfaces.http.events import encode_events
+from py_agent.interfaces.http.events import encode_events, reply_routes
 from py_agent.protocol import (
     AgentRuntime,
     ConcurrentRunError,
     JsonValue,
-    QuestionReply,
     ReasoningLevel,
     RunRequest,
     SessionPanels,
-    SessionQuestions,
     parse_reasoning_level,
 )
 
@@ -238,19 +236,6 @@ def _build_session_routes(runtime: AgentRuntime) -> list[Route]:
 
 
 def _build_interaction_routes(runtime: AgentRuntime) -> list[Route]:
-    async def answer_question(request: Request) -> JSONResponse:
-        catalog = runtime.catalog
-        if not isinstance(catalog, SessionQuestions):
-            return JSONResponse({"error": "No questions available."}, status_code=HTTP_NOT_FOUND)
-        try:
-            reply = QuestionReply.model_validate_json(await request.body())
-            await catalog.answer_question(request.path_params["thread_id"], reply)
-        except LookupError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=HTTP_NOT_FOUND)
-        except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
-        return JSONResponse({"ok": True})
-
     async def session_panel(request: Request) -> JSONResponse:
         catalog = runtime.catalog
         if not isinstance(catalog, SessionPanels):
@@ -270,7 +255,7 @@ def _build_interaction_routes(runtime: AgentRuntime) -> list[Route]:
 
     return [
         Route("/sessions/{thread_id}/panels/{plugin}", session_panel, methods=["POST"]),
-        Route("/sessions/{thread_id}/answers", answer_question, methods=["POST"]),
+        *reply_routes(runtime),
     ]
 
 

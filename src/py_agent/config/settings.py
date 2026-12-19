@@ -77,6 +77,7 @@ class PySettings(BaseSettings):
     enabled_plugins: tuple[str, ...] = ("git", "skills", "chatgpt", "claude", "google-ai", "x")
     no_plugins: bool = False
     disabled_plugins: tuple[str, ...] = ()
+    global_permissions: dict[str, object] | None = Field(default=None, exclude=True, repr=False)
     plugins: dict[str, dict[str, object]] = Field(default_factory=dict)
     mcp_servers: dict[Annotated[str, Field(pattern=r"^[\w.-]+$")], McpServerConfig] = Field(
         default_factory=dict
@@ -112,7 +113,10 @@ class PySettings(BaseSettings):
     def active_builtins(self) -> tuple[str, ...]:
         if self.no_plugins:
             return ()
-        return tuple(name for name in self.enabled_plugins if name not in self.disabled_plugins)
+        names = tuple(name for name in self.enabled_plugins if name not in self.disabled_plugins)
+        if self.global_permissions is not None and "permissions" not in names:
+            return (*names, "permissions")
+        return names
 
     @property
     def resolved_workspace(self) -> Path:

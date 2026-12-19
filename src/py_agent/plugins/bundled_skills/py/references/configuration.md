@@ -51,13 +51,39 @@ Declining skips project TOML (including MCP), drop-in plugins, YAML agents and b
 
 Add `ask_user` for structured questions during interactive TUI turns. Headless requests never load this capability. Add `plan` for the conversation's to-do panel, `subagents` for [managed delegation](agents-and-skills.md#how-delegation-works), `mcp` for configured servers and `self_reload` for agent-requested interactive reloads. Existing explicit lists must include each desired built-in.
 
-`repair_tool_arguments` repairs invalid JSON at the tool boundary. It leaves the Python inside `run_code` alone. `eager` executes complete statements while the model streams them. This can perform irreversible actions even if generation is interrupted.
+`repair_tool_arguments` repairs invalid JSON at the tool boundary. It leaves the Python inside `run_code` alone. `eager` executes complete statements while the model streams them. This can perform irreversible actions even if generation is interrupted. It requires unrestricted access. Check `/session` to see why Py suppressed it.
 
 Enable `background_compaction` to prepare a summary during a run or between turns. Set `clear_at`, `prepare_at` and `compact_at` under `[plugins.background_compaction]` to whole percentages in strictly increasing order between 0 and 100. Defaults are 75, 80 and 90. Preparation may consume tokens even when the summary is discarded. `/session` shows background usage separately.
 
 Enable `web` to prefer native search and fetch independently. Under `[plugins.web]`, `native`, `local`, `search` and `fetch` all default to true. Start with `uv run --extra web py` for local `web_search(query=...)` and `web_fetch(url=...)` fallbacks inside Code Mode. Set `local = false` for native only or `native = false` for Code Mode only. Check `/session` for missing dependencies and effective tools. Local searches use DuckDuckGo. Local fetch runs on the runtime host.
 
 Supply at most one nonempty domain list, `allowed_domains` or `blocked_domains`. Filters apply to local fetch. Filtered search requires a compatible native provider. Set `search = false` when using filters with local-only fetch.
+
+## Tool permissions
+
+Enable `permissions` on the runtime host. Without it Py runs without approval prompts. Configure the built-in under `[plugins.permissions]`. Inspect the active settings with `/permissions`.
+
+- `mode` defaults to `"auto"`. Harness asks about risky shell commands and allows ordinary writes. `"read-only"` asks before shell commands and writes. `"full"` skips these prompts. YAML `metadata.read_only` removes the corresponding tools.
+- `max_mode` defaults to `"full"`. The stricter of the two modes wins. A hold imposed by this ceiling requires a person each time.
+- `protected_paths` contains path globs and `protected_commands` contains shell command patterns. In `auto` or `read-only` these always require a person, even with an allow rule. Py rejects them with an effective mode of `full`.
+- `ask_commands` replaces the default regular expressions that trigger prompts in `auto`. Use `protected_commands` to require approval for specific commands while retaining the default checks.
+- Each `rules` entry has a `verdict` of `"deny"`, `"ask"` or `"allow"`, in decreasing priority. Optional fields are `tools` (a list of tool names or `"all"`), `command` (shell words), `args` (globs for string arguments) and `reason`. All specified fields must match. Use `command` to allow a shell command.
+- `managed_rules` uses the same format. Managed asks require a person. A regular allow cannot override a managed restriction. Neither layer can override a denial.
+- MCP calls ask by default in restricted modes. To allow a specific pair, use an allow rule with `tools = ["mcp_call"]` and exactly `args = { server = "docs", tool = "lookup" }`. Discovery can still start configured servers.
+- Enabling the plugin globally keeps the global policy in effect when a trusted project changes its plugin list. Project modes may tighten it, paths and commands are added, and project allow rules are ignored. An explicit `--no-plugins` launch skips all built-ins.
+
+```toml
+[plugins.permissions]
+mode = "auto"
+protected_paths = [".py/config.toml", ".env*"]
+
+[[plugins.permissions.managed_rules]]
+verdict = "deny"
+command = "git push --force"
+reason = "Force pushes are disabled."
+```
+
+These controls apply at tool invocation. They do not sandbox Python plugins, shell programs or server processes.
 
 ## MCP servers
 

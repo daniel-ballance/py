@@ -57,7 +57,7 @@ class PluginRegistry:
         )
         for idx, existing in enumerate(self._plugins):
             if existing.name == plugin.name:
-                if not replace:
+                if not replace or existing.name == "permissions":
                     msg = f"Duplicate plugin name: {plugin.name}"
                     raise ValueError(msg)
                 self._plugins[idx] = plugin

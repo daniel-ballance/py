@@ -82,10 +82,11 @@ Use `/plugins` to see active plugins, descriptions, origins and diagnostics. Wit
 
 `py plugins list` shows effective states and reports skipped project paths without reading untrusted settings. `py plugins list --trust` loads the project for this invocation, including Python code. Failed imports appear alongside healthy plugins and give the listing a nonzero exit status. Use `py --plugins` for active names only.
 
-An explicit `enabled_plugins` list replaces the defaults. Existing configurations that set it to `["git"]` should add the plugins they want to keep. An empty list skips all discovery. With discovery on, installed and global plugins load automatically unless disabled. Project drop-ins require folder trust.
+An explicit `enabled_plugins` list replaces the defaults. Existing configurations that set it to `["git"]` should add the plugins they want to keep. An empty list skips discovery. A project cannot disable globally enabled `permissions`. With discovery on, installed and global plugins load automatically unless disabled. Project drop-ins require folder trust.
 
 | Opt-in built-in | Behavior |
 | --- | --- |
+| `permissions` | Checks individual tool calls and asks you to approve them in the TUI. |
 | `ask_user` | Offers structured questions during interactive parent turns only. |
 | `plan` | Harness Planning adds a live checklist, expandable change summaries and per-conversation tasks. |
 | `web` | Prefers provider-native search and fetch independently. The `web` extra supplies local fallbacks inside Code Mode. |
@@ -93,7 +94,7 @@ An explicit `enabled_plugins` list replaces the defaults. Existing configuration
 | `subagents` | Delegates to a fresh Py context or a YAML specialist with separate, resumable history. |
 | `self_reload` | Lets the agent request an interactive reload or restart. Manual `/reload` stays available. |
 | `repair_tool_arguments` | Repairs malformed tool-call JSON, including the outer `run_code` arguments. Python errors inside the snippet still surface. |
-| `eager` | Starts complete statements during streaming, including side effects. |
+| `eager` | Starts complete statements during streaming, including side effects. Requires unrestricted access. |
 | `background_compaction` | Prepares a summary during a run or between turns so a later request can use it immediately. |
 
 Package drop-ins may include `skills/` and `agents/` beside `__init__.py`. See the [plugin authoring guide](src/py_agent/plugins/bundled_skills/py/references/plugins.md) for provider, panel and TUI hooks.
@@ -117,6 +118,42 @@ Run `/project-info` for the workspace's Python metadata. The package also suppli
 - `py remove py-project-info` uninstalls the distribution and leaves your settings intact.
 
 Only install trusted packages. Installation can run build code and installed entry points load even in untrusted projects. Package changes use `uv pip` against the interpreter running Py. They affect every workspace using that environment and leave dependency manifests and lockfiles untouched. An exact `uv sync` can remove manually installed packages. Restart running sessions after replacing package code.
+
+### Tool permissions
+
+Py runs tools without approval by default. Enable `permissions` on the runtime host with `uv run py plugins enable permissions --global`, then run `/reload` or restart. Use `/permissions` to inspect the effective policy. Omit `--global` to enable it for a single trusted project.
+
+| Mode | Harness behavior before explicit rules |
+| --- | --- |
+| `auto` (plugin default) | Allow ordinary writes. Ask about commands such as `git push`, `rm -rf`, installs and network clients. |
+| `read-only` | Ask before shell commands and file writes. A YAML profile with `metadata.read_only: true` removes those tools entirely. |
+| `full` | Skip mode prompts. Explicit rules and `max_mode` still apply. |
+
+Each tool inside `run_code` is checked individually. The local and connected TUIs show the agent, tool, arguments and reason. Esc or the initial Enter denies the request. Choose **Allow once**, remember the same tool and command or path for this conversation when offered, or Tab to deny with feedback. Protected or managed requests require a fresh approval. Reloading or closing the runtime clears remembered decisions. This works independently of `ask_user`.
+
+Foreground children send their own requests to the parent TUI. Headless runs and background children deny any call that still needs approval. The `eager` plugin only runs with unrestricted access. See `/session` for the reason when suppressed. Speculation skips reads covered by ask or deny rules.
+
+For example, in `~/.py/config.toml` after enabling the plugin:
+
+```toml
+[plugins.permissions]
+mode = "auto"
+protected_paths = [".py/config.toml", ".env*"]
+protected_commands = ["py plugins disable"]
+
+[[plugins.permissions.rules]]
+verdict = "deny"
+command = "git push --force"
+
+[[plugins.permissions.rules]]
+verdict = "allow"
+tools = ["mcp_call"]
+args = { server = "docs", tool = "lookup" }
+```
+
+`deny` takes precedence over `ask`, then `allow`. In `auto` and `read-only`, MCP discovery is available and calls prompt by default. An exact server and tool pair can exempt a call. See [permission settings](src/py_agent/plugins/bundled_skills/py/references/configuration.md#tool-permissions) for managed rules and command patterns.
+
+Global activation survives project plugin lists and reloads. Projects can add restrictions. An explicit `--no-plugins` launch skips the policy along with all other plugins. These checks govern Py tool calls. Trusted plugins run Python directly, MCP discovery can start configured processes, and shell command checks are heuristic. Use an OS sandbox for isolation.
 
 ### Interactive questions
 
