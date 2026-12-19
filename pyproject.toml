@@ -286,7 +286,7 @@ tests = ["test_switching_models_invalidates_ready_candidate", "test_active_cutov
 
 [[tool.slop-guard-verification.areas]]
 id = "transport"
-paths = ["src/py_agent/interfaces/http", "src/py_agent/protocol", "src/py_agent/plugins/workspace_files.py", "tests/test_http.py", "tests/test_workspace_boundary.py"]
+paths = ["src/py_agent/interfaces/acp", "tests/test_acp", "src/py_agent/interfaces/http", "src/py_agent/protocol", "src/py_agent/plugins/workspace_files.py", "tests/test_http.py", "tests/test_workspace_boundary.py"]
 tests = ["test_connected_prompt_and_client_shell_have_independent_workspaces", "test_http_server_and_remote_runtime_over_real_tcp"]
 checks = ["connected_workspaces"]
 
