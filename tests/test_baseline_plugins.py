@@ -9,6 +9,7 @@ import httpx2
 import pytest
 from ag_ui.core import ActivitySnapshotEvent, EventType
 from pydantic_ai import ModelMessage
+from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.native_tools import WebSearchTool
 
@@ -117,14 +118,24 @@ async def test_custom_provider_initial_override_catalog_and_status(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     plugin = _CustomPlugin()
-    settings = PySettings(workspace=tmp_path, model="custom:a")
+    settings = PySettings(
+        workspace=tmp_path,
+        model="custom:a",
+        model_overrides={
+            "custom:b": {"context_window": 32000},
+            "custom@work:b": {"context_window": 90000},
+        },
+    )
     plugins = PluginRegistry([plugin])
     async with LocalRuntime(settings, plugins=plugins) as runtime:
         catalog = await runtime.catalog.list_models()
-        assert "custom:b" in {m.spec for m in catalog}
+        assert next(m.context_window for m in catalog if m.spec == "custom:b") == 32000
         request = RunRequest(thread_id="one", prompt="hi", model_override="custom@work:b")
         events = [ev async for ev in runtime.run_stream(request)]
         assert events[-1].type == EventType.RUN_FINISHED
+        override = runtime._resolve_override_model("custom@work:b")
+        assert isinstance(override, Model)
+        assert override.context_window == 90000
     assert plugin.calls == [("a", None), ("b", "work")]
     print_provider_statuses(settings, plugins)
     assert "available" in capsys.readouterr().out

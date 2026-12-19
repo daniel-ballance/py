@@ -14,15 +14,18 @@ from pydantic import TypeAdapter
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.messages import (
     BinaryContent,
+    InstructionBaselinePart,
     InstructionPart,
     ModelRequest,
     ModelResponse,
+    TextContent,
     TextPart,
     ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
 )
-from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
+from pydantic_ai.models import Model, ModelRequestContext, ModelRequestParameters, StreamedResponse
+from pydantic_ai.models.openai import OpenAIResponsesModel
 from pydantic_ai.native_tools import (
     CodeExecutionTool,
     ImageGenerationTool,
@@ -419,6 +422,16 @@ async def test_x_oauth_flow_credentials_provider_and_model(
     assert token_creds.expires_at_datetime > datetime.now(UTC) - timedelta(seconds=5)
 
 
+def test_bridged_child_receives_tagged_task_text_without_metadata() -> None:
+    prompt = UserPromptPart(content=["Task", TextContent("Reply CHILD_OK", metadata="private")])
+    request = ModelRequest(parts=[prompt])
+    assert extract_latest_user_prompt([request]) == "Task\nReply CHILD_OK"
+    assert serialize_history_seed([request]) == "Task\nReply CHILD_OK"
+    history = serialize_history_seed([request, ModelResponse(parts=[TextPart(content="ok")])])
+    assert "Reply CHILD_OK" in history
+    assert "private" not in history
+
+
 def test_x_provider_and_model_native_tools() -> None:
     creds = XCredentials(access_token="x-access", refresh_token="x-refresh", expires_at=9999999999)
     provider = XProvider(credentials=creds)
@@ -498,3 +511,30 @@ async def test_registry_reasoning_and_providers_cli(
     assert "openai-codex" in capsys.readouterr().out
     assert cli_main(["providers"]) == 0
     assert "openai-codex" in capsys.readouterr().out
+
+
+async def test_x_native_compaction_prepares_deltas_without_mutating_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    creds = XCredentials(access_token="x-access", refresh_token="x-refresh", expires_at=9999999999)
+    model = XModel("grok-4.7", provider=XProvider(credentials=creds))
+    baseline = InstructionBaselinePart(instructions=[])
+    prompt = UserPromptPart(content="hello")
+    history = ModelRequest(parts=[baseline, prompt])
+    request = ModelRequestContext(
+        model=model,
+        messages=[history],
+        model_settings=None,
+        model_request_parameters=ModelRequestParameters(),
+    )
+    response = ModelResponse(parts=[TextPart(content="ok")])
+
+    async def compact(self, ctx, *, instructions):
+        assert self is model
+        assert instructions == "retain the question"
+        assert ctx.messages[0].parts == [prompt]
+        return response
+
+    monkeypatch.setattr(OpenAIResponsesModel, "compact_messages", compact)
+    assert await model.compact_messages(request, instructions="retain the question") is response
+    assert history.parts == [baseline, prompt]

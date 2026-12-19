@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 from claude_agent_sdk import (
     AssistantMessage,
+    ClaudeAgentOptions,
     ResultMessage,
     StreamEvent,
     TextBlock,
@@ -31,6 +32,7 @@ from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.native_tools import WebFetchTool, WebSearchTool
 from pydantic_ai.settings import ModelSettings
 
+from py_agent.config import PySettings
 from py_agent.providers.claude.auth import is_claude_authenticated, resolve_claude_binary
 from py_agent.providers.claude.auth import subprocess_env as claude_subprocess_env
 from py_agent.providers.claude.events import (
@@ -339,14 +341,22 @@ async def test_claude_model_streaming_and_errors(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fast_mode", [None, False, True])
 async def test_claude_session_full_turn_lifecycle(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, fast_mode: bool | None
 ) -> None:
     fake_bin = tmp_path / "claude"
     fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
 
     class _FakeSDKClient:
-        def __init__(self, *, options: object) -> None:
+        def __init__(self, *, options: ClaudeAgentOptions) -> None:
+            if fast_mode is None:
+                assert options.settings is None
+            else:
+                assert options.settings is not None
+                assert json.loads(options.settings) == {"fastMode": fast_mode}
+            assert options.setting_sources == []
+            assert options.tools == []
             self.options = options
             self.queries: list[object] = []
 
@@ -388,7 +398,12 @@ async def test_claude_session_full_turn_lifecycle(
             )
 
     monkeypatch.setattr("py_agent.providers.claude.session.ClaudeSDKClient", _FakeSDKClient)
-    provider = ClaudeProvider(cli_path=fake_bin)
+    settings = (
+        None
+        if fast_mode is None
+        else PySettings(model_overrides={"claude:claude-opus-4-7": {"fast_mode": fast_mode}})
+    )
+    provider = ClaudeProvider(cli_path=fake_bin, settings=settings)
     model = ClaudeModel("claude-opus-4-7", provider=provider)
     req = ModelRequest(parts=[UserPromptPart(content="hello")], conversation_id="conv-c1")
     response = await model.request([req], ModelSettings(thinking="high"), ModelRequestParameters())

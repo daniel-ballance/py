@@ -131,7 +131,12 @@ class LocalRuntimeCatalog:
                     ):
                         msg = f"Model {entry.spec} does not belong to {extension.prefix}."
                         raise ValueError(msg)
-                    by_spec[entry.spec] = entry
+                    window = settings.context_window(entry.spec)
+                    by_spec[entry.spec] = (
+                        entry.model_copy(update={"context_window": window})
+                        if window is not None
+                        else entry
+                    )
         return list(by_spec.values())
 
     async def rename_session(self, thread_id: str, label: str) -> SessionSummary:

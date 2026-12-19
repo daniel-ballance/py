@@ -110,6 +110,15 @@ def test_configuration_precedence():
     assert _merge_config_layers({}, {"plugins": {"p": 1}}) == {"plugins": {"p": 1}}
 
 
+def test_model_override_precedence_across_subscription_aliases():
+    defaults = {"service_tier": "fast", "context_window": 120000}
+    project = {"context_window": 90000}
+    assert _merge_config_layers(
+        {"model_overrides": {"chatgpt:one": defaults}},
+        {"model_overrides": {"openai-codex:one": project}},
+    ) == {"model_overrides": {"openai-codex:one": {"service_tier": "fast", **project}}}
+
+
 def test_policy_clamps_project_overrides(tmp_path: Path):
     settings = PySettings(workspace=tmp_path, global_permissions={"mode": "auto"})
     config = {

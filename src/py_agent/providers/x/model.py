@@ -1,10 +1,11 @@
 """Pydantic AI Model for SpaceXSI / xAI Grok models via The X Subscription."""
 
+from dataclasses import replace
 from functools import cached_property
 from typing import TYPE_CHECKING, Literal
 
 from pydantic_ai.messages import ModelRequest, ModelResponse
-from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.models import ModelRequestContext, ModelRequestParameters
 from pydantic_ai.models.openai import OpenAIResponsesModel, OpenAIResponsesModelSettings
 from pydantic_ai.native_tools import (
     AbstractNativeTool,
@@ -56,6 +57,17 @@ class XModel(OpenAIResponsesModel):
     def profile(self) -> OpenAIModelProfile:
         """Disable Responses WebSocket mode so per-request x-grok-conv-id headers are sent."""
         return disable_responses_websocket(super().profile)
+
+    async def compact_messages(
+        self, request_context: ModelRequestContext, *, instructions: str | None = None
+    ) -> ModelResponse:
+        """Project stored instruction deltas just as the agent does for ordinary requests."""
+        messages = self.prepare_messages(
+            request_context.messages, request_context.model_request_parameters
+        )
+        return await super().compact_messages(
+            replace(request_context, messages=messages), instructions=instructions
+        )
 
     @classmethod
     def supported_native_tools(cls) -> frozenset[type[AbstractNativeTool]]:

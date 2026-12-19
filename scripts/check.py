@@ -233,12 +233,33 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--tier", type=int, choices=(1, 2, 3), default=TIER_FAST)
     mode.add_argument("--live", action="store_true")
+    mode.add_argument(
+        "--providers",
+        nargs="*",
+        metavar="PROVIDER[:MODEL]",
+        help="Use real subscription quota for the named providers or all signed-in providers.",
+    )
     mode.add_argument("--formal", action="store_true")
     mode.add_argument("--planned", action="store_true")
     mode.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="py-reports-") as raw:
         folder = Path(raw)
+        if args.providers is not None:
+            return subprocess.run(
+                [
+                    *UV,
+                    "--extra",
+                    "subscriptions",
+                    "--extra",
+                    "web",
+                    "python",
+                    "scripts/verify_providers.py",
+                    *args.providers,
+                ],
+                cwd=ROOT,
+                check=False,
+            ).returncode
         if args.live:
             run_live()
         elif args.mutation:

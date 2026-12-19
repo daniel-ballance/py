@@ -46,7 +46,7 @@ async def test_slash_trust_changes_future_launches_only(tmp_path) -> None:
     args = build_parser().parse_args(["-w", str(tmp_path)])
     plugins = PluginRegistry()
     settings = build_settings_from_args(args, plugins=plugins)
-    runtime = LocalRuntime(settings, plugins=plugins)
+    runtime = LocalRuntime(settings, plugins=plugins, model="test")
     app = PyApp(runtime, settings, plugins=plugins)
     async with app.run_test(size=(100, 32)) as pilot:
         assert "/trust" in app._commands.help_text()
@@ -123,6 +123,6 @@ def test_tui_startup_and_restart_keep_temporary_consent(tmp_path, monkeypatch, c
         return 0
 
     monkeypatch.setattr("py_agent.bootstrap.commands.exec_restart_handoff", restart)
-    runtime = LocalRuntime(settings, plugins=plugins)
+    runtime = LocalRuntime(settings, plugins=plugins, model="test")
     assert run_interactive_tui(args, runtime, settings, plugins, (None, False)) == 0
     assert build_parser().parse_args(captured).project_trusted is trusted

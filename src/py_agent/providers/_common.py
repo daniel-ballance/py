@@ -17,6 +17,7 @@ from pydantic_ai.messages import (
     ModelResponse,
     RetryFeedbackPart,
     SystemPromptPart,
+    TextContent,
     TextPart,
     ToolCallPart,
     ToolReturnPart,
@@ -117,6 +118,8 @@ def format_user_part(part: UserPromptPart) -> str:
     for item in content:
         if isinstance(item, str):
             chunks.append(item)
+        elif isinstance(item, TextContent):
+            chunks.append(item.content)
         elif isinstance(item, BinaryContent):
             chunks.append(f"[Attachment: {item.media_type}, {len(item.data)} bytes]")
         else:

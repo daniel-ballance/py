@@ -1,7 +1,7 @@
 """Fast local model catalog builder across signed-in subscriptions and API-key providers."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 
 from py_agent._shims.pydantic_ai_oauth import lookup_context_window
@@ -183,7 +183,12 @@ def _build_catalog_entries(
     _append_extra_spec(entries, seen, cfg.model)
     for pattern in cfg.scoped_models:
         _append_extra_spec(entries, seen, pattern)
-    return entries
+    return [
+        replace(entry, context_window=window)
+        if (window := cfg.context_window(entry.spec)) is not None
+        else entry
+        for entry in entries
+    ]
 
 
 def discover_model_catalog(

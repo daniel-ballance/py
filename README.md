@@ -69,6 +69,26 @@ Run `uv run py --no-plugins` to skip built-ins, installed entry points and drop-
 - The baseline includes loop detection, stale-file reporting, cross-model history labels and a wrap-up reminder for usage limits. `/session` separates model tools, Code Mode tools, native tools and deferred capabilities.
 - By default, above 70% estimated context use, Py tries clearing older tool results. Above 85%, Py tries provider-native compaction, a portable summary and a sliding window in order. `/compact [focus]` runs that strategy on the idle conversation with the selected model. Compaction runs inline. Py retains the source of native summaries in the session database so a different provider can resume a fork.
 
+## Model overrides
+
+Use an exact model ID in `~/.py/config.toml` or a trusted project's `.py/config.toml`. Py merges fields for the same model, with project settings taking precedence. `chatgpt:` and `openai-codex:` identify the same subscription. Use only one spelling per file. A profile like `x@work:grok-4.7` has its own settings.
+
+```toml
+[model_overrides."chatgpt:gpt-6.3-astra"]
+context_window = 200000
+service_tier = "default"  # "fast" requests priority service
+
+[model_overrides."claude:claude-opus-5-5"]
+context_window = 150000
+fast_mode = false
+```
+
+`context_window` is a positive token budget for the picker, context meter and compaction thresholds. It applies to the selected model, including model switches and subagents. Set it within the provider's supported window. Increasing the number cannot unlock a larger window. Keep using `model` and `scoped_models` to choose models.
+
+Speed settings are optional and independent of reasoning effort. [ChatGPT Fast](https://developers.openai.com/codex/speed) requests the Codex priority tier. [Claude Fast Mode](https://code.claude.com/docs/en/fast-mode) uses the Agent SDK's per-session settings. Availability and additional usage depend on the provider, account and model. Py leaves both unset by default. Unknown settings and options belonging to another provider fail validation.
+
+Two features need separate provider support. [Daybreak](https://help.openai.com/en/articles/20001607-using-daybreak-in-codex-cli) depends on the access programs a model offers the signed-in account. Py does not currently select a program. [Ultracode](https://code.claude.com/docs/en/workflows) runs Claude Code workflows with their own subagents. Py currently exposes Claude's native web tools when requested and keeps the Workflow tool disabled.
+
 ## Project trust
 
 Py asks before loading a folder's `.py/config.toml`, Python plugins, YAML agents or skills in `.py/skills` and `.agents/skills`. A project can configure MCP servers and run Python on startup. Choose the folder, its parent and descendants, or just this session. You can also decline for this folder or just this session. Pressing Escape skips project resources for this session.
@@ -318,8 +338,11 @@ Run from the repository root. Py uses a pinned Slop Guard revision in an isolate
 | `uv run --locked python scripts/check.py --tier 2` | Strict static checks, drift check, full pytest suite, coverage, installed-wheel live flows, model replay and any additional checks selected by the reviewed policy |
 | `uv run --locked python scripts/check.py --tier 3` | All verification areas, targeted mutation testing and the formal suite |
 | `uv run --locked python scripts/check.py --live` | Installed-wheel CLI, real TCP with separate workspaces and a SQLite restart, tmux PTY, SVG captures and Tachyon |
+| `uv run --locked python scripts/check.py --providers` | Opt-in subscription checks for all signed-in providers. Consumes quota and may incur charges |
 | `uv run --locked python scripts/check.py --mutation` | Mutate lifecycle, permission, workspace, compaction and configuration decisions |
 | `uv run --locked --group formal python scripts/check.py --formal` | Regenerate and compare the TLC graph, replay model transitions, run Z3 and CrossHair |
+
+Limit live checks with `--providers chatgpt claude` or pin a discovered model with `--providers x:grok-4.7`. Each provider gets a disposable workspace, synthetic history, read-only file access and a fresh database. The checks use live discovery, select reasoning effort, stream a Code Mode read, compact and resume after restart, delegate to a named model, cancel and reuse a thread, and fetch `https://example.com/`. They ignore Py config files, user agents and premium speed options. No verification tier invokes this suite.
 
 The default base is local `main`. Set `SLOP_GUARD_BASE` to the target ref or SHA when working against another branch. CI uses the PR base or the previous push SHA and replays receipts in a separate clean checkout.
 

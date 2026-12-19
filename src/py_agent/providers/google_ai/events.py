@@ -159,6 +159,18 @@ class AntigravityACPClient:
             and name.lower() in _AGY_WEB_SEARCH_TOOL_NAMES
         )
 
+    def _bridged_call(self, name: str | None, payload: object) -> tuple[str | None, object]:
+        """Match both direct ACP names and Antigravity's explicit MCP envelope."""
+        registered = self._session.registered_tool_names
+        server = self._session.server_name
+        if name == "call_mcp_tool":
+            if isinstance(payload, dict) and payload.get("ServerName") == server:
+                tool, args = payload.get("ToolName"), payload.get("Arguments")
+                if isinstance(tool, str) and tool in registered and isinstance(args, dict):
+                    return tool, args
+            return None, None
+        return match_bridged_tool_name(name, server_name=server, registered=registered), payload
+
     async def _handle_native_web_search(
         self,
         update: schema.ToolCallStart | schema.ToolCallProgress,
@@ -195,23 +207,17 @@ class AntigravityACPClient:
     ) -> None:
         call_id = update.tool_call_id
         candidate = getattr(update, "name", None) or update.title
-        py_tool = match_bridged_tool_name(
-            candidate,
-            server_name=self._session.server_name,
-            registered=self._session.registered_tool_names,
-        )
+        py_tool, payload = self._bridged_call(candidate, update.raw_input)
         if py_tool is None:
             if call_id in self._emitted_native_calls or self._is_allowed_native_web_search(
                 candidate
             ):
                 await self._handle_native_web_search(update)
             return
-        if call_id in self._emitted_tool_calls or update.raw_input is None:
+        if call_id in self._emitted_tool_calls or payload is None:
             return
         raw_args: dict[str, object] = (
-            dict(update.raw_input)
-            if isinstance(update.raw_input, dict)
-            else {"input": update.raw_input}
+            dict(payload) if isinstance(payload, dict) else {"input": payload}
         )
         args = strip_synthetic_tool_summary(
             raw_args, self._session.registered_tool_properties.get(py_tool)
@@ -253,17 +259,15 @@ class AntigravityACPClient:
         **kwargs: object,
     ) -> schema.RequestPermissionResponse:
         """Allow ONLY Py's bridged MCP tools and explicitly requested native web search."""
-        _ = (session_id, kwargs)
+        _ = kwargs
         candidate = getattr(tool_call, "name", None) or getattr(tool_call, "title", None)
-        py_tool = match_bridged_tool_name(
-            candidate,
-            server_name=self._session.server_name,
-            registered=self._session.registered_tool_names,
-        )
-        if py_tool is not None or self._is_allowed_native_web_search(candidate):
+        py_tool, _payload = self._bridged_call(candidate, tool_call.raw_input)
+        if self._session.accepts_updates(self, session_id) and (
+            py_tool is not None or self._is_allowed_native_web_search(candidate)
+        ):
             allow_opt = next(
                 (o for o in options if getattr(o, "kind", "") in ("allow_once", "allow_always")),
-                options[0] if len(options) > 0 else None,
+                None,
             )
             if allow_opt is not None:
                 return schema.RequestPermissionResponse(

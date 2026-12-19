@@ -1,14 +1,43 @@
 """Bind active provider plugins to the Pydantic AI model fallback."""
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import replace
 
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.models import Model
+from pydantic_ai.models.wrapper import WrapperModel
+from pydantic_ai.profiles import ModelProfile, merge_profile
 
 from py_agent.config import PySettings
 from py_agent.plugins import PluginRegistry, ProviderExtension
 from py_agent.plugins.builtin import SubscriptionPlugin
+from py_agent.plugins.contracts import IndependentSessions
 from py_agent.providers import PROVIDERS, parse_provider_model, resolve_model
+
+
+class _WindowModel(WrapperModel):
+    """Override the local token budget without editing a shared provider model."""
+
+    def __init__(self, model: Model | str, window: int) -> None:
+        super().__init__(model)
+        self._window = window
+
+    @property
+    def context_window(self) -> int:
+        return self._window
+
+    @property
+    def profile(self) -> ModelProfile:
+        return merge_profile(self.wrapped.profile, ModelProfile(context_window=self._window))
+
+    @asynccontextmanager
+    async def independent_session(self) -> AsyncGenerator[Model]:
+        if isinstance(self.wrapped, IndependentSessions):
+            async with self.wrapped.independent_session() as model:
+                yield _WindowModel(model, self._window)
+        else:
+            yield self
 
 
 class ProviderBindings:
@@ -38,9 +67,12 @@ class ProviderBindings:
         if parsed is None:
             return model_ref
         prefix, profile, model_id = parsed
-        if (extension := self.custom.get(prefix)) is not None:
-            return extension.resolve(model_id, profile)
         if prefix in PROVIDERS and prefix not in self.subscriptions and prefix != "openai-codex":
             msg = f"Subscription provider '{prefix}' is disabled. Enable its plugin first."
             raise UserError(msg)
-        return resolve_model(model_ref, py_settings=self.settings)
+        if (extension := self.custom.get(prefix)) is not None:
+            model = extension.resolve(model_id, profile)
+        else:
+            model = resolve_model(model_ref, py_settings=self.settings)
+        window = self.settings.context_window(model_ref)
+        return _WindowModel(model, window) if window is not None else model

@@ -103,19 +103,18 @@ class ClaudeSession:
         thinking: dict[str, object] | None,
         native_tools: tuple[str, ...],
     ) -> bool:
-        if self._client is None or self._needs_reconnect:
-            return True
-        if (
-            latest_conversation_id(messages) != self._conversation_id
+        return (
+            self._client is None
+            or self._needs_reconnect
+            or latest_conversation_id(messages) != self._conversation_id
             or len(messages) < self._seen_message_count
             or instructions != self._instructions
-        ):
-            return True
-        if not self._turn_in_progress and (
-            effort != self._active_effort or thinking != self._active_thinking
-        ):
-            return True
-        return native_tools != self._active_native_tools
+            or native_tools != self._active_native_tools
+            or (
+                not self._turn_in_progress
+                and (effort != self._active_effort or thinking != self._active_thinking)
+            )
+        )
 
     async def reset(self) -> None:
         """Finish session teardown before propagating caller cancellation."""
@@ -182,6 +181,7 @@ class ClaudeSession:
                 ClaudeOptionsSpec(
                     model=self._model_name,
                     cli_path=binary.path,
+                    fast_mode=self._provider.fast_mode(self._model_name),
                     native_tools=native_tools,
                     system_prompt=prompt_option,
                     mcp_prefix=self.bridge.mcp_tool_prefix(),

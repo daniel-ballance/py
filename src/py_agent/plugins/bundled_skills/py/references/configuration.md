@@ -28,6 +28,7 @@ Declining skips project TOML (including MCP), drop-in plugins, YAML agents and b
 |---|---|---|---|
 | `default_project_trust` | `str` | `"ask"` | Global only. Choose `"ask"`, `"always"` or `"never"` for undecided folders. |
 | `model` | `str` | `"openai-codex:gpt-6.3-astra"` | Default `<provider>:<model>` spec |
+| `model_overrides` | table | `{}` | Per-model context budget and subscription speed options. See [Model overrides](providers-and-tui.md#model-overrides). |
 | `reasoning_effort` | `str \| bool` | `"low"` | `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, `"minimal"`, or `false` |
 | `hide_thinking` | `bool` | `false` | Collapse thinking blocks to a 1-line label by default (`Ctrl+T` / `/thinking hide\|show`) |
 | `fold_shell_into_code_mode` | `bool` | `true` | Fold `shell` into `run_code` via `FOLD_INTO_CODE_MODE`; set `false` to keep `shell` native |

@@ -14,6 +14,12 @@ Py uses `<provider>:<model_id>` syntax everywhere (`config.toml`, `-m/--model`, 
 
 Check status anytime via `py providers`. Fallback credential files are stored with `0600` permissions in `~/.py/auth/` (when OS keyring is unavailable).
 
+## Model overrides
+
+Add a table like `[model_overrides."chatgpt:gpt-6.3-astra"]` in Py's TOML config. Set `context_window` to a positive token count for the picker, context meter and compaction. The provider still determines the maximum. Trusted project settings override individual global fields. Exact IDs include the profile where applicable. `chatgpt:` and `openai-codex:` share a key.
+
+Only ChatGPT accepts `service_tier = "fast"` or `"default"`. Only Claude accepts `fast_mode = true` or `false`. Both speed options can increase usage and depend on account access. Reasoning effort is separate.
+
 ## TUI Slash Commands
 
 - `/model [query]` — open searchable model picker (`Ctrl+L`) or switch directly; `Ctrl+S` saves default to `~/.py/config.toml`, `Tab` toggles scoped/all.

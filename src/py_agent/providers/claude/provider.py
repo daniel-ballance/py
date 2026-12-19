@@ -8,6 +8,7 @@ from pydantic_ai.providers import Provider
 
 from py_agent._shims.pydantic_ai_oauth import lookup_context_window
 from py_agent.config import PySettings
+from py_agent.config.providers import ClaudeOverride
 from py_agent.providers.claude.auth import (
     PROVIDER_NAME,
     ClaudeBinaryInfo,
@@ -63,6 +64,12 @@ class ClaudeProvider(Provider[None]):
         self._cli_path = cli_path
         self._settings = settings
         self._binary: ClaudeBinaryInfo | None = None
+
+    def fast_mode(self, model_name: str) -> bool | None:
+        if self._settings is None:
+            return None
+        override = self._settings.model_overrides.get(f"claude:{model_name}")
+        return override.fast_mode if isinstance(override, ClaudeOverride) else None
 
     @property
     def binary(self) -> ClaudeBinaryInfo:

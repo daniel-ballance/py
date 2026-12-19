@@ -155,8 +155,59 @@ def test_google_ai_auth_and_acp_config(tmp_path: Path, monkeypatch: pytest.Monke
     }
 
 
+async def _check_permissions(client: AntigravityACPClient, server: str, *, envelope: bool):
+    perm_options = [
+        acp_schema.PermissionOption(option_id="allow", name="Allow", kind="allow_once"),
+        acp_schema.PermissionOption(option_id="deny", name="Deny", kind="reject_once"),
+    ]
+    args = {"cmd": "pwd", "toolSummary": "synthetic"}
+    payload = {"ServerName": server, "ToolName": "shell", "Arguments": args}
+    title = "call_mcp_tool" if envelope else "mcp_py_shell"
+    raw = payload if envelope else args
+    for invalid in (
+        {**payload, "ServerName": "other"},
+        {**payload, "ToolName": "unregistered"},
+        {**payload, "Arguments": "pwd"},
+        None,
+    ):
+        denied = await client.request_permission(
+            "acp-1",
+            acp_schema.ToolCallUpdate(tool_call_id="bad", title="call_mcp_tool", raw_input=invalid),
+            perm_options,
+        )
+        assert denied.outcome.outcome == "cancelled"
+    permitted = acp_schema.ToolCallUpdate(tool_call_id="c1", title=title, raw_input=raw)
+    stale = await client.request_permission("stale", permitted, perm_options)
+    assert stale.outcome.outcome == "cancelled"
+    denied_only = await client.request_permission("acp-1", permitted, perm_options[1:])
+    assert denied_only.outcome.outcome == "cancelled"
+    allowed_mcp = await client.request_permission(
+        "acp-1",
+        permitted,
+        perm_options,
+    )
+    assert getattr(allowed_mcp.outcome, "option_id", None) == "allow"
+
+    denied_host = await client.request_permission(
+        "acp-1",
+        acp_schema.ToolCallUpdate(tool_call_id="c2", title="run_shell_command"),
+        perm_options,
+    )
+    assert getattr(denied_host.outcome, "outcome", None) == "cancelled"
+
+    allowed_search = await client.request_permission(
+        "acp-1",
+        acp_schema.ToolCallUpdate(tool_call_id="c3", title="search_web", kind="search"),
+        perm_options,
+    )
+    assert getattr(allowed_search.outcome, "option_id", None) == "allow"
+
+    return title, raw
+
+
 @pytest.mark.asyncio
-async def test_google_ai_acp_client_and_permissions(tmp_path: Path) -> None:
+@pytest.mark.parametrize("envelope", [False, True])
+async def test_google_ai_acp_client_and_permissions(tmp_path: Path, *, envelope: bool) -> None:
     fake_agy = tmp_path / "agy"
     fake_agy.write_text("#!/bin/sh\n", encoding="utf-8")
     provider = GoogleAIProvider(
@@ -194,30 +245,7 @@ async def test_google_ai_acp_client_and_permissions(tmp_path: Path) -> None:
     session._turn_in_progress = True
     session._get_bridge().turns.begin_turn()
 
-    perm_options = [
-        acp_schema.PermissionOption(option_id="allow", name="Allow", kind="allow_once"),
-        acp_schema.PermissionOption(option_id="deny", name="Deny", kind="reject_once"),
-    ]
-    allowed_mcp = await client.request_permission(
-        "acp-1",
-        acp_schema.ToolCallUpdate(tool_call_id="c1", title="mcp_py_shell"),
-        perm_options,
-    )
-    assert getattr(allowed_mcp.outcome, "option_id", None) == "allow"
-
-    denied_host = await client.request_permission(
-        "acp-1",
-        acp_schema.ToolCallUpdate(tool_call_id="c2", title="run_shell_command"),
-        perm_options,
-    )
-    assert getattr(denied_host.outcome, "outcome", None) == "cancelled"
-
-    allowed_search = await client.request_permission(
-        "acp-1",
-        acp_schema.ToolCallUpdate(tool_call_id="c3", title="search_web", kind="search"),
-        perm_options,
-    )
-    assert getattr(allowed_search.outcome, "option_id", None) == "allow"
+    title, raw = await _check_permissions(client, session.server_name, envelope=envelope)
 
     await client.session_update(
         "acp-1",
@@ -257,8 +285,8 @@ async def test_google_ai_acp_client_and_permissions(tmp_path: Path) -> None:
         acp_schema.ToolCallStart(
             session_update="tool_call",
             tool_call_id="mcp-1",
-            title="mcp_py_shell",
-            raw_input={"cmd": "pwd", "toolSummary": "synthetic"},
+            title=title,
+            raw_input=raw,
         ),
     )
     assert acp_map_stop_reason("max_tokens") == "length"

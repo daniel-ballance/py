@@ -7,6 +7,7 @@ unions requiring a boundary builder for dynamic system_prompt/mcp_servers/effort
 Remove when: review-by: 2027-06-01
 """
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -30,6 +31,7 @@ class ClaudeOptionsSpec:
     mcp_http_config: dict[str, object]
     effort: str | None
     thinking: dict[str, object] | None
+    fast_mode: bool | None = None
 
 
 def find_bundled_claude_cli() -> Path | None:
@@ -53,6 +55,7 @@ def build_claude_agent_options(spec: ClaudeOptionsSpec) -> ClaudeAgentOptions:
     """Construct stripped-down ClaudeAgentOptions wired exclusively to Py's FastMCP bridge."""
     return ClaudeAgentOptions(
         model=spec.model,
+        settings=json.dumps({"fastMode": spec.fast_mode}) if spec.fast_mode is not None else None,
         cli_path=spec.cli_path,
         tools=list(spec.native_tools),
         setting_sources=[],

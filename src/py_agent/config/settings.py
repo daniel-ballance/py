@@ -16,6 +16,13 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from py_agent.config.paths import bundled_skills_dir, resolve_py_home
+from py_agent.config.providers import (
+    ChatGPTOverride,
+    ClaudeOverride,
+    ModelOverrides,
+    canonical_model_spec,
+    canonical_overrides,
+)
 
 type ReasoningEffort = Literal["minimal", "low", "medium", "high", "xhigh", "max"] | bool
 
@@ -65,6 +72,7 @@ class PySettings(BaseSettings):
     reasoning_effort: ReasoningEffort = "low"
     hide_thinking: bool = False
     scoped_models: tuple[str, ...] = ()
+    model_overrides: ModelOverrides = Field(default_factory=dict)
     theme: str = "tokyo-night"
     workspace: Path = Field(default_factory=Path.cwd)
     project_trusted: bool = Field(default=False, exclude=True)
@@ -102,6 +110,23 @@ class PySettings(BaseSettings):
     claude_cli_path: Path | None = None
     google_ai_cli_path: Path | None = None
     google_ai_disable_telemetry: bool = True
+
+    @field_validator("model_overrides")
+    @classmethod
+    def _model_overrides(cls, overrides: ModelOverrides) -> ModelOverrides:
+        result = canonical_overrides(overrides)
+        for key, override in result.items():
+            if isinstance(override, ChatGPTOverride) and not key.startswith("openai-codex:"):
+                msg = f"{key} does not support the ChatGPT service_tier option"
+                raise ValueError(msg)
+            if isinstance(override, ClaudeOverride) and not key.startswith("claude:"):
+                msg = f"{key} does not support the Claude fast_mode option"
+                raise ValueError(msg)
+        return result
+
+    def context_window(self, spec: str) -> int | None:
+        override = self.model_overrides.get(canonical_model_spec(spec))
+        return override.context_window if override is not None else None
 
     @field_validator("project_trusted", mode="before")
     @classmethod

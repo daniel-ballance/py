@@ -9,6 +9,7 @@ from py_agent.config.paths import (
     resolve_legacy_xdg_config_dir,
     resolve_py_home,
 )
+from py_agent.config.providers import canonical_overrides
 from py_agent.config.settings import PySettings
 from py_agent.config.trust import TrustPrompt, resolve_project_trust
 
@@ -109,11 +110,14 @@ def _merge_config_layers(
     for key, value in project_data.items():
         existing = merged.get(key)
         if (
-            key in {"mcp_servers", "plugins"}
+            key in {"mcp_servers", "plugins", "model_overrides"}
             and isinstance(existing, dict)
             and isinstance(value, dict)
         ):
-            merged[key] = _merge_nested_tables(existing, value, servers=key == "mcp_servers")
+            incoming = value
+            if key == "model_overrides":
+                existing, incoming = canonical_overrides(existing), canonical_overrides(value)
+            merged[key] = _merge_nested_tables(existing, incoming, servers=key == "mcp_servers")
         else:
             merged[key] = value
     return merged

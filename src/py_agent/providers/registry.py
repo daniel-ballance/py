@@ -5,14 +5,16 @@ from pathlib import Path
 
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.models import Model
-from pydantic_ai.settings import ModelSettings
+from pydantic_ai.settings import ModelSettings, merge_model_settings
 lazy import acp
 lazy import claude_agent_sdk
 lazy import fastmcp
 lazy import openai
+lazy from pydantic_ai.models.openai import OpenAIResponsesModelSettings
+lazy from pydantic_ai.models.openai_codex import OpenAICodexModel
 
 from py_agent.config import PySettings
-from py_agent.config.providers import canonical_model_spec, canonical_provider
+from py_agent.config.providers import ChatGPTOverride, canonical_model_spec, canonical_provider
 from py_agent.providers._storage import JsonCredentialStore
 lazy from py_agent.providers.claude import build_model as build_claude_model
 lazy from py_agent.providers.claude import (
@@ -108,10 +110,15 @@ def resolve_model(
     settings: ModelSettings | None = None,
     py_settings: PySettings | None = None,
 ) -> Model | str:
-    """Resolve `x:`, `claude:`, or `google-ai:` into a Pydantic AI Model; pass others through."""
+    """Resolve subscription adapters while preserving lazy Pydantic AI defaults."""
     if not isinstance(model_ref, str):
         return model_ref
     parsed = parse_provider_model(model_ref)
+    if parsed and parsed[0] == "openai-codex" and py_settings:
+        option = py_settings.model_overrides.get(f"openai-codex:{parsed[2]}")
+        if isinstance(option, ChatGPTOverride) and option.service_tier == "fast":
+            fast = OpenAIResponsesModelSettings(openai_service_tier="priority")
+            return OpenAICodexModel(parsed[2], settings=merge_model_settings(fast, settings))
     if parsed is None or parsed[0] not in CUSTOM_SUBSCRIPTION_PREFIXES:
         return canonical_model_spec(model_ref)
     prefix, profile, model_name = parsed
