@@ -1,9 +1,7 @@
 # Written by `slop-guard approve`. An owner records approval here; do not edit by hand.
 
 [python]
-digest = "sha256:10c48470bb0342cb1a10bf0150affc9c5dec6f237d611de3f1acc83bfb38714b"
+digest = "sha256:de45176d39d0689f81c7251b17178c36ed40ab5c77b75eefd9b841e117d7c357"
 paths = [
-    "scripts/check.py",
-    "tests/test_decisions.py",
-    "verification/manifest.json",
+    "pyproject.toml",
 ]
