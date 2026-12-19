@@ -68,13 +68,41 @@ An explicit `enabled_plugins` list replaces the defaults. Existing configuration
 | `plan` | Harness Planning adds a live checklist, expandable change summaries and per-conversation tasks. |
 | `web` | Prefers provider-native search and fetch independently. The `web` extra supplies local fallbacks inside Code Mode. |
 | `mcp` | Attaches configured `[mcp_servers.*]` entries. |
-| `subagents` | Offers eligible YAML profiles for delegation. Direct `--agent` selection works independently. |
+| `subagents` | Delegates to a fresh Py context or a YAML specialist with separate, resumable history. |
 | `self_reload` | Lets the agent request an interactive reload or restart. Manual `/reload` stays available. |
 | `repair_tool_arguments` | Repairs malformed tool-call JSON, including the outer `run_code` arguments. Python errors inside the snippet still surface. |
 | `eager` | Starts complete statements during streaming, including side effects. |
 | `background_compaction` | Prepares a summary during a run or between turns so a later request can use it immediately. |
 
 Package drop-ins may include `skills/` and `agents/` beside `__init__.py`. See the [plugin authoring guide](src/py_agent/plugins/bundled_skills/py/references/plugins.md) for provider, panel and TUI hooks.
+
+### Subagents
+
+Run `uv run py plugins enable subagents` and restart Py or use `/reload`. No YAML profiles are required. Py loads Harness delegation and task controls on demand outside Code Mode. The parent can run up to four children concurrently, steer them, answer questions and resume a finished task by ID. Children share the workspace and usage budget. Only the parent can delegate.
+
+Each child starts with a self-contained task and gets its own history. A `self` child uses Py's bound tools and Code Mode. A YAML specialist uses its own tools and can specify a model and effort. The parent receives results and questions. Child transcripts stay in separate Harness task files alongside the session database, by default under `.py/sessions.db.subagents/`.
+
+- `/subagents` lists tasks for this conversation. Active tasks also appear above the composer.
+- `/subagents <id>` opens that child's history in a separate view. Press Esc to return.
+- `/subagents cancel <id>` stops a running task. A unique ID prefix works for either command.
+
+Background tasks can continue between turns while the runtime stays open. Reports that arrive while the parent is idle reach its next turn. Reloading or closing the runtime stops outstanding work. Saved histories remain available for explicit follow-ups. A fork starts with its own task list.
+
+#### Model choices
+
+New `self` tasks inherit the parent's active model and reasoning effort by default. To offer alternatives, name each allowed pair in the plugin configuration. The parent sees the option name, model, effort and optional description. Each selection fixes both model and effort. The example requires the Claude provider and the `claude` extra.
+
+```toml
+[plugins.subagents]
+max_running_tasks = 4
+
+[plugins.subagents.models."big brain"]
+model = "claude:claude-fable-5-2"
+reasoning_effort = "low"
+description = "Difficult reviews"
+```
+
+With this menu, selecting `big brain` always requests Low. If the parent itself is using Fable at another effort, a fresh `self` task can still inherit that pair. A resumed task reuses its previous menu key unless another key is selected. The TUI's `scoped_models` list is independent.
 
 ### Web search and fetch
 

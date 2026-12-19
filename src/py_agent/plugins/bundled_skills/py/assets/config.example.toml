@@ -35,6 +35,16 @@ file = ".py/notes.md"
 # prepare_at = 80
 # compact_at = 90
 
+# Optional delegation menu. Enable subagents and the corresponding providers first.
+# With no menu, self uses the parent's active model and reasoning effort.
+# [plugins.subagents]
+# max_running_tasks = 4
+#
+# [plugins.subagents.models."big brain"]
+# model = "claude:claude-fable-5-2"
+# reasoning_effort = "low"
+# description = "Difficult reviews"
+
 # Deferred MCP server example (requires the mcp plugin)
 # [mcp_servers.docs]
 # url = "https://docs.example.com/mcp"

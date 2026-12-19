@@ -89,7 +89,7 @@ class LocalRuntime:
         self._thread_labels: dict[str, str] = {}
         self._catalog = LocalRuntimeCatalog(
             is_busy=lambda thread: thread in self._active_tokens or thread in self._compacting,
-            get_providers=lambda: self._bindings.providers,
+            get_bindings=lambda: self._bindings,
             rename_fn=self._rename_session_impl,
             delete_fn=self._delete_session_impl,
             reload_fn=self._reload_impl,
@@ -126,8 +126,7 @@ class LocalRuntime:
         /,
     ) -> None:
         """Exit the underlying Pydantic AI agent and close cached override models."""
-        if self._bindings.background is not None:
-            await self._bindings.background.close()
+        await self._bindings.close()
         for override_model in self._override_models.values():
             await override_model.__aexit__(exc_type, exc_val, exc_tb)
         self._override_models.clear()
@@ -309,7 +308,11 @@ class LocalRuntime:
         self._bindings.discard_compaction(thread_id)
         self._thread_labels.pop(thread_id, None)
         self._bindings.tools.by_thread.pop(thread_id, None)
-        return await delete_thread(self._step_store, thread_id)
+        deleted = await delete_thread(self._step_store, thread_id)
+        if deleted:
+            for extension in self._bindings.sessions:
+                await extension.delete_session(thread_id)
+        return deleted
 
     async def _reload_impl(self) -> ReloadSummary:
         if self._active_tokens or self._compacting:
@@ -320,8 +323,7 @@ class LocalRuntime:
         if self._entered:
             await new_agent.__aenter__()
         old_agent = self._agent
-        if self._bindings.background is not None:
-            await self._bindings.background.close()
+        await self._bindings.close()
         self._plugins.adopt(new_plugins, new_settings)
         self._settings, self._bindings, self._agent = new_settings, bindings, new_agent
         self._skills = SkillIndex(new_settings, new_plugins)

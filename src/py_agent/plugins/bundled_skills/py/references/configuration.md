@@ -28,7 +28,7 @@ Nested `[mcp_servers.<name>]` and `[plugins.<name>]` tables deep-merge across gl
 | `mcp_servers.<name>` | `table` | `{}` | MCP server definitions (`url`, `headers`, `allowed_tools`, `tool_prefix`, `defer_loading`, `native`, `local`) |
 | `skill_dirs` | `list[str]` | `[]` | Extra skill directories prepended ahead of default search paths |
 | `agent_dirs` | `list[str]` | `[]` | Extra YAML agent directories prepended ahead of default search paths |
-| `enable_subagents` | `bool` | `true` | Allow the opt-in `subagents` plugin to expose YAML agents |
+| `enable_subagents` | `bool` | `true` | Allow the opt-in `subagents` plugin to delegate to `self` and YAML agents |
 | `telemetry_enabled` | `bool` | `false` | Opt-in Logfire / OpenTelemetry instrumentation |
 | `logfire_service_name` | `str` | `"py"` | Service name reported to Logfire when telemetry is enabled |
 | `claude_cli_path` | `str \| null` | `null` | Optional explicit path to the `claude` CLI binary |
@@ -36,7 +36,7 @@ Nested `[mcp_servers.<name>]` and `[plugins.<name>]` tables deep-merge across gl
 
 ## Opt-in built-ins
 
-Add `plan` for the conversation's to-do panel, `subagents` for YAML delegation, `mcp` for configured servers and `self_reload` for agent-requested interactive reloads. Existing explicit lists must include each desired built-in.
+Add `plan` for the conversation's to-do panel, `subagents` for [managed delegation](agents-and-skills.md#how-delegation-works), `mcp` for configured servers and `self_reload` for agent-requested interactive reloads. Existing explicit lists must include each desired built-in.
 
 `repair_tool_arguments` repairs invalid JSON at the tool boundary. It leaves the Python inside `run_code` alone. `eager` executes complete statements while the model streams them. This can perform irreversible actions even if generation is interrupted.
 

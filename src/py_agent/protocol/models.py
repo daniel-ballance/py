@@ -99,12 +99,15 @@ class PanelSpec(BaseModel):
     command: str
     description: str
     events: str
+    live_commands: bool = False
 
 
 class PanelView(BaseModel):
     """Plain text rendered by the active runtime's plugin."""
 
     text: str = ""
+    detail: str = ""
+    refresh: bool = False
     badge: str = ""
     notice: str = ""
     row_styles: list[Literal["heading", "active", "normal", "done", "cancelled", "muted"]] = Field(

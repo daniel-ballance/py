@@ -2,8 +2,13 @@
 
 from collections.abc import Callable
 from functools import partial
+from typing import ClassVar
 
+from textual.app import ComposeResult
+from textual.binding import Binding, BindingType
+from textual.containers import Vertical, VerticalScroll
 from textual.content import Content
+from textual.screen import ModalScreen
 from textual.widgets import Static
 
 from py_agent.interfaces.tui.indicators import styled
@@ -30,6 +35,26 @@ def panel_lines(view: PanelView, width: int) -> list[Content]:
     return rows
 
 
+class PanelDetail(ModalScreen[None]):
+    """Keep a plugin's drill-down separate from the conversation transcript."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "close", "Close")]
+
+    def __init__(self, command: str, text: str) -> None:
+        super().__init__()
+        self._heading = f"{command.capitalize()}  ·  Esc to close"
+        self._text = text
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="panel-dialog"):
+            yield Static(self._heading, classes="modal-title", markup=False)
+            with VerticalScroll():
+                yield Static(self._text, markup=False, id="panel-content")
+
+    def action_close(self) -> None:
+        self.dismiss()
+
+
 class PluginPanels(Static):
     """Keep plain-text panels and badges scoped to the selected thread."""
 
@@ -43,6 +68,7 @@ class PluginPanels(Static):
         self._refresh_status = refresh_status
         self._specs: dict[str, PanelSpec] = {}
         self._views: dict[str, PanelView] = {}
+        self._scheduled: set[str] = set()
 
     def extension(self, specs: dict[str, PanelSpec]) -> TuiExtension:
         return TuiExtension(
@@ -86,6 +112,12 @@ class PluginPanels(Static):
                 rows[height - 1] = hint.truncate(width, ellipsis=True)
         self.update(Content("\n").join(rows))
 
+    async def _poll(self, name: str) -> None:
+        self._scheduled.discard(name)
+        view = self._views.get(name)
+        if view is not None and view.refresh:
+            await self._invoke(name, "")
+
     async def _invoke(self, name: str, argument: str) -> str:
         catalog = self._runtime.catalog
         thread = self._thread()
@@ -97,8 +129,14 @@ class PluginPanels(Static):
             return str(exc)
         if thread != self._thread() or name not in self._specs:
             return ""
-        self._views[name] = view
+        self._views[name] = view.model_copy(update={"detail": "", "notice": ""})
+        if view.refresh and name not in self._scheduled:
+            self._scheduled.add(name)
+            self.set_timer(0.75, partial(self._poll, name))
         self.display = any(v.text for v in self._views.values())
         self._render_views()
         self._refresh_status()
+        if argument and view.detail:
+            self.app.push_screen(PanelDetail(self._specs[name].command, view.detail))
+            return ""
         return view.notice

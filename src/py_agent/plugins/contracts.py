@@ -59,6 +59,7 @@ class AgentServices:
     request_reload: ReloadHandler | None = None
     tool_notes: list[str] = field(default_factory=list)
     tool_summaries: dict[str, ToolHeaderRenderer] = field(default_factory=dict)
+    reasoning_levels: Callable[[str], tuple[str, ...]] | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -69,6 +70,7 @@ class PluginContext:
     config: Mapping[str, object] = field(default_factory=_empty_config)
 
     agent: AgentServices | None = None
+    session: SessionExtension | None = None
     skill_dirs: tuple[Path, ...] = ()
     agent_dirs: tuple[Path, ...] = ()
 

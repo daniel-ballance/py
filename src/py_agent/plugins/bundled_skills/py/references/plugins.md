@@ -31,14 +31,18 @@ Subclass `PyPlugin`, set `name`, and override only the parts you use:
 
 - `agent_capabilities(ctx)` can return several capabilities. The default implementation calls `agent_capability(ctx)`. Use the `native_capabilities` property for a tuple of capability classes whose tools stay outside Code Mode.
 - `provider(ctx)` returns a `ProviderExtension` scoped to this configuration. Its resolver receives the model ID and optional profile from `prefix@profile:model`. It returns a Pydantic AI model or model spec. Optional callbacks include synchronous `status()`, asynchronous `login(profile)` and asynchronous `models(force_refresh)` returning protocol `ModelCatalogEntry` values. Each model spec must belong to the extension prefix.
-- Models that own a stateful session can implement the optional `IndependentSessions` protocol from `py_agent.plugins`. The model's `independent_session()` returns an async context manager that yields a separate model with the same account and settings and closes its resources on exit. Background compaction uses this hook for concurrent requests. Models without the hook share the serving instance.
+- Models that own a stateful session can implement the optional `IndependentSessions` protocol from `py_agent.plugins`. The model's `independent_session()` returns an async context manager that yields a separate model with the same account and settings and closes its resources on exit. Delegated children and background compaction use this hook for concurrent requests. Models without the hook share the serving instance.
 - Declare `panel = PanelSpec(command="tasks", description="Show tasks", events="tasks.")` and implement `async session_panel(ctx, thread_id, argument)` returning a `PanelView`. Import both models from `py_agent.protocol`. Use the supplied thread ID for all reads and changes. The TUI requests the view on session changes and matching capability events. It renders `text` as plain text, `badge` in the footer, and `notice` as the command reply. The same hook serves HTTP clients.
+- Return `PanelView(refresh=True)` while a panel needs updates between turns. For explicit commands with arguments, `detail` opens a separate scrollable text view. Set `PanelSpec.live_commands=True` only when the plugin can handle those commands safely during a turn.
 - Set `PanelView.row_styles` to one role per line to style rows and truncate them to the terminal width. Roles are `heading`, `active`, `normal`, `done`, `cancelled` and `muted`. Leave the list empty for a plain panel.
 - Slash commands must be unique and may not shadow a built-in. The TUI refreshes command handlers, tool renderers, prompt hooks and badges together on `/reload`.
 
 ### Session state and transcript changes
 
-Return a `SessionExtension` from `session_extension(ctx)` when the plugin needs to restore conversation state. Import `SessionExtension` and `PanelChangeEvent` from `py_agent.plugins.session`. One extension serves multiple conversations, so key any state by thread. It participates in the agent's capability hooks and can also implement two async callbacks.
+Return a `SessionExtension` from `session_extension(ctx)` when the plugin needs to restore conversation state. Import `SessionExtension` and `PanelChangeEvent` from `py_agent.plugins.session`. One extension serves multiple conversations, so key any state by thread. The runtime passes the same instance as `ctx.session` in panel calls. It participates in the agent's capability hooks and can implement the following async callbacks.
+
+- `close()` drains plugin-owned work on shutdown and reload, before releasing model resources.
+- `delete_session(thread_id)` releases state for a deleted conversation.
 
 - `fork_session(source, target, messages, *, current)` initializes the child before its first checkpoint. For historical forks use the selected messages. Only a current fork can use the parent's live state.
 - `after_compaction(thread, messages, kept_from)` runs when a compacted history is adopted. Insert any missing context before the unchanged tail and return its new start index. Keep the user's request last.
@@ -49,7 +53,7 @@ To annotate a tool result, create a `PanelChange(summary=..., detail=..., compac
 
 - `ctx.settings` — the resolved `PySettings` instance.
 - `ctx.workspace` — shortcut for `ctx.settings.resolved_workspace`.
-- During capability registration, `ctx.agent.tool_notes` accepts notices for `/session`. Register `ctx.agent.tool_summaries[name]` to label a nested Code Mode tool in both live and resumed transcripts. Return a short plain-text label suitable for storage and display to HTTP clients.
+- During capability registration, use `ctx.agent.resolve(spec)` to route model IDs and `ctx.agent.reasoning_levels(spec)` to check effort support when provided. `ctx.agent.tool_notes` accepts notices for `/session`. Register `ctx.agent.tool_summaries[name]` to label a nested Code Mode tool in both live and resumed transcripts. Return a short plain-text label suitable for storage and display to HTTP clients.
 - `ctx.config` — read-only `Mapping[str, object]` populated from `[plugins.<your_name>]` in `~/.py/config.toml` and `.py/config.toml`.
 
 ### `TuiExtension`

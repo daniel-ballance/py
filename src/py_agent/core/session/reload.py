@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 
 from ag_ui.core import BaseEvent, CustomEvent, EventType
 from pydantic_ai import CancellationToken
@@ -14,7 +15,7 @@ from py_agent.core.agent import (
     resolve_agent_spec,
     supported_reasoning_levels,
 )
-from py_agent.core.agent.providers import ProviderBindings
+from py_agent.core.agent.builder import AgentBindings
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import (
     EVENT_RELOAD_REQUESTED,
@@ -36,13 +37,13 @@ class LocalRuntimeCatalog:
         self,
         *,
         is_busy: Callable[[str], bool],
-        get_providers: Callable[[], ProviderBindings],
+        get_bindings: Callable[[], AgentBindings],
         rename_fn: Callable[[str, str], Awaitable[SessionSummary]],
         delete_fn: Callable[[str], Awaitable[bool]],
         reload_fn: Callable[[], Awaitable[ReloadSummary]],
     ) -> None:
         self._is_busy = is_busy
-        self._get_providers = get_providers
+        self._get_bindings = get_bindings
         self._rename_fn = rename_fn
         self._delete_fn = delete_fn
         self._reload_fn = reload_fn
@@ -52,14 +53,16 @@ class LocalRuntimeCatalog:
         if not thread_id.strip():
             msg = "No active session."
             raise ValueError(msg)
-        if argument and self._is_busy(thread_id):
-            msg = "Wait for this turn to finish before changing the panel."
-            raise ConcurrentRunError(msg)
-        providers = self._get_providers()
+        bindings = self._get_bindings()
+        providers = bindings.providers
         for item in providers.registry.plugins:
             if item.name == plugin and item.panel is not None:
+                if argument and not item.panel.live_commands and self._is_busy(thread_id):
+                    msg = "Wait for this turn to finish before changing the panel."
+                    raise ConcurrentRunError(msg)
                 ctx = providers.registry.context_for(item, providers.settings)
-                return await item.session_panel(ctx, thread_id, argument)
+                bound = replace(ctx, session=bindings.extensions.get(plugin))
+                return await item.session_panel(bound, thread_id, argument)
         msg = f"Unknown session panel: {plugin}"
         raise LookupError(msg)
 
@@ -67,7 +70,7 @@ class LocalRuntimeCatalog:
         """Return selectable models auto-discovered from signed-in providers + API keys."""
         force = self._force_next_refresh
         self._force_next_refresh = False
-        providers = self._get_providers()
+        providers = self._get_bindings().providers
         settings = providers.settings
         catalog = await discover_model_catalog_async(
             settings, force_refresh=force, subscriptions=providers.subscriptions

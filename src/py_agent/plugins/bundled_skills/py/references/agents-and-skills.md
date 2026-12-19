@@ -19,9 +19,23 @@ Under `metadata:` in an agent YAML file:
 
 ### How Delegation Works
 
-- With the `subagents` plugin enabled, when eligible YAML specs exist and `enable_subagents = true`, Py attaches Harness `SubAgents` with `defer_loading=True` (`id="sub_agents"`).
-- On turn 1, the main agent sees a single compact deferred entry listing available specialist names and loads `delegate_task` on demand via `load_capability(id="sub_agents")`.
-- Inspect discovered agents anytime with `py --agents` (CLI) or `/agents` (TUI), or launch directly into one with `py --agent reviewer`.
+Enable the optional `subagents` plugin with `py plugins enable subagents` and restart Py or run `/reload`. Leave `enable_subagents` enabled. Direct `py --agent reviewer` selection works independently.
+
+- Load `sub_agents` with `load_capability` to expose the native Harness tools. A fresh `self` works without YAML. It uses the parent's bound capabilities including Code Mode. Specialists keep their own instructions and tools. The active profile is excluded from the specialist list. Use `py --agents` or `/agents` to inspect available profiles.
+- Give `delegate_task` a self-contained task. Each child has an independent history and shares the workspace. Use `background=true` for independent work. Only the parent delegates. A conversation can run four tasks at once by default.
+- Omit `model` on a new `self` task to inherit the active model and effort. A specialist's explicit YAML settings take precedence over these defaults. A named menu choice sets both model and effort for the delegation. Configure an optional `description` to guide selection.
+- Inspect with `list_tasks` or `check_task`, steer with `message_task`, reply to questions with `answer_task` and stop with `cancel_task`. Resume a task with its ID and the same agent name to retain its history. The previous menu key is reused when omitted. A user-stopped task cannot be automatically resumed.
+- `/subagents` lists tasks for this thread. `/subagents <id>` opens a separate read-only history. `/subagents cancel <id>` stops a running task. Unique ID prefixes work. `/fork` starts a separate task list. Deleting a session with the plugin enabled removes its saved tasks.
+
+```toml
+[plugins.subagents]
+max_running_tasks = 4
+
+[plugins.subagents.models."big brain"]
+model = "claude:claude-fable-5-2"
+reasoning_effort = "low"
+description = "Difficult reviews"
+```
 
 See [../assets/specialist_agent.yaml](../assets/specialist_agent.yaml) for a ready-to-use template.
 

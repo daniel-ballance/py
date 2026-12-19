@@ -27,6 +27,7 @@ from pydantic_ai_harness import (
     WrapUpAtLimits,
 )
 from pydantic_ai_harness.step_persistence import StepStore
+from pydantic_ai_harness.sub_agents import DelegationTasks
 
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import CodeModeActivityCapability
@@ -36,6 +37,7 @@ from py_agent.core.agent.reasoning import (
     clamp_reasoning_for_model,
     label_to_reasoning_level,
     reasoning_level_to_label,
+    supported_reasoning_levels,
 )
 from py_agent.core.agent.tools import ObserveTools, initial_inventory
 from py_agent.plugins import PluginRegistry
@@ -68,13 +70,50 @@ class FoldIntoCodeMode(WrapperCapability[None]):
         return inner
 
 
+class ParentSteps(StepPersistence[None]):
+    """Managed children have their own Harness history outside the session picker."""
+
+    async def for_run(self, ctx: RunContext[None]) -> AbstractCapability[None]:
+        if DelegationTasks.child_id() is not None:
+            return AbstractCapability()
+        return await super().for_run(ctx)
+
+
 @dataclass
 class AgentBindings:
     providers: ProviderBindings
     tools: ObserveTools = field(default_factory=ObserveTools)
     request_reload: ReloadHandler | None = None
     background: BackgroundCompaction | None = None
-    sessions: tuple[SessionExtension, ...] = ()
+    extensions: dict[str, SessionExtension] = field(default_factory=dict)
+
+    @property
+    def sessions(self) -> tuple[SessionExtension, ...]:
+        return tuple(self.extensions.values())
+
+    def configure(
+        self, settings: PySettings, registry: PluginRegistry, model: Model | str
+    ) -> AgentServices:
+        """Bind plugin state once for this runtime and expose its provider services."""
+        self.background = build_background(settings, registry)
+        self.extensions = {
+            plugin.name: extension
+            for plugin in registry.plugins
+            if (extension := plugin.session_extension(registry.context_for(plugin, settings)))
+            is not None
+        }
+        return AgentServices(
+            model,
+            self.providers.resolve,
+            self.request_reload,
+            reasoning_levels=supported_reasoning_levels,
+        )
+
+    async def close(self) -> None:
+        for extension in self.sessions:
+            await extension.close()
+        if self.background is not None:
+            await self.background.close()
 
     def discard_compaction(self, thread_id: str) -> None:
         if self.background is not None:
@@ -113,15 +152,8 @@ def build_capabilities(
     )
     selected_model = model if model is not None else settings.model
     active = bindings or AgentBindings(ProviderBindings(settings, registry))
-    host = AgentServices(selected_model, active.providers.resolve, active.request_reload)
+    host = active.configure(settings, registry, selected_model)
     observer = active.tools
-    active.background = build_background(settings, registry)
-    active.sessions = tuple(
-        extension
-        for plugin in registry.plugins
-        if (extension := plugin.session_extension(registry.context_for(plugin, settings)))
-        is not None
-    )
     capabilities: list[AbstractCapability[None]] = [
         LocalWorkspace(settings.resolved_workspace),
         FileSystem(tools=settings.filesystem_tools),
@@ -149,7 +181,7 @@ def build_capabilities(
         capabilities.append(Thinking(effort=effort, summary=True))
     if step_store is not None:
         agent_name = settings.active_agent or "py"
-        capabilities.append(StepPersistence(store=step_store, agent_name=agent_name))
+        capabilities.append(ParentSteps(store=step_store, agent_name=agent_name))
     capabilities.extend(registry.agent_capabilities(settings, agent=host))
     capabilities.append(CodeModeActivityCapability(summaries=host.tool_summaries))
     capabilities.extend(active.sessions)

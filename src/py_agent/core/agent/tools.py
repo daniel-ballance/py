@@ -7,6 +7,7 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai_harness import Skills
+from pydantic_ai_harness.sub_agents import DelegationTasks
 
 from py_agent.config import PySettings
 
@@ -56,6 +57,9 @@ class ObserveTools(AbstractCapability[None]):
     async def prepare_model_request(
         self, ctx: RunContext[None], request_context: ModelRequestContext
     ) -> ModelRequestContext:
+        if DelegationTasks.child_id() is not None:
+            self._pending.pop(ctx.conversation_id or "", None)
+            return request_context
         params = request_context.model_request_parameters
         requested = params.native_tools
         if params.native_tools or params.deferred_capabilities:

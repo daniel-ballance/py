@@ -354,12 +354,12 @@ Input:ansi .input--cursor {
     overflow-x: hidden;
 }
 
-SessionTreeModal, ModelPickerModal, ScopedModelsModal, ThinkingPickerModal, SessionPickerModal {
+PanelDetail, SessionTreeModal, ModelPickerModal, ScopedModelsModal, ThinkingPickerModal, SessionPickerModal {
     align: center middle;
     background: rgba(15, 16, 23, 0.75);
 }
 
-#tree-dialog, #model-dialog, #scoped-dialog, #thinking-dialog, #session-dialog {
+#panel-dialog, #tree-dialog, #model-dialog, #scoped-dialog, #thinking-dialog, #session-dialog {
     width: 82%;
     max-width: 100;
     height: 72%;

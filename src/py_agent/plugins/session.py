@@ -29,6 +29,12 @@ class PanelChangeEvent(CapabilityEvent, namespace="py_panel"):
 class SessionExtension(AbstractCapability[None]):
     """Agent hooks and stateless callbacks shared by live and idle operations."""
 
+    async def close(self) -> None:
+        """Drain runtime-owned work before releasing models or switching plugins."""
+
+    async def delete_session(self, thread_id: str) -> None:
+        """Release state belonging to a deleted conversation."""
+
     async def fork_session(
         self, source: str, target: str, messages: list[ModelMessage], *, current: bool
     ) -> None:
