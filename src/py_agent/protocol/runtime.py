@@ -43,6 +43,13 @@ class SessionQuestions(Protocol):
 
 
 @runtime_checkable
+class SessionWorkspace(Protocol):
+    """Optional runtime-owned file suggestions. File contents travel only with a turn."""
+
+    async def workspace_paths(self, token: str | None = None) -> list[str]: ...
+
+
+@runtime_checkable
 class SessionPanels(Protocol):
     """Optional session actions exposed by local and HTTP catalogs."""
 

@@ -1,0 +1,176 @@
+"""Exercise the TUI against a separate runtime workspace over the real HTTP transport."""
+
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import httpx2
+import pytest
+from pydantic_ai import ModelMessage
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai_harness.step_persistence import InMemoryStepStore
+
+from py_agent.bootstrap.plugins import load_all_plugins
+from py_agent.config import PySettings, bundled_skills_dir
+from py_agent.core.session import LocalRuntime
+from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
+from py_agent.interfaces.tui import PyApp
+from py_agent.interfaces.tui.file_index import runtime_paths
+from py_agent.interfaces.tui.widgets import Composer, StatusBar, SystemNoticeCard, ToolCallCard
+from py_agent.plugins import PluginRegistry
+from py_agent.protocol import RunRequest
+
+
+def _setup(root: Path) -> PySettings:
+    (root / ".py").mkdir(parents=True)
+    (root / "guide.md").write_text(f"{root.name} guide")
+    (root / f"unique-{root.name}.txt").write_text(f"{root.name} only")
+    (root / ".py/notes.md").write_text(f"{root.name} notes")
+    return PySettings(workspace=root, enabled_plugins=(), project_trusted=True)
+
+
+@pytest.mark.tui
+async def test_connected_prompt_and_client_shell_have_independent_workspaces(
+    tmp_path: Path,
+) -> None:
+    client = _setup(tmp_path / "client")
+    server = _setup(tmp_path / "runtime")
+    (client.workspace / "CLAUDE.md").write_text("client context")
+    (server.workspace / "README.md").write_text("runtime context")
+    (server.workspace / "other.txt").write_text("unrequested content")
+    captured = []
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        captured.append(str(messages[-1]))
+        yield "done"
+
+    async with LocalRuntime(server, model=FunctionModel(stream_function=stream)) as runtime:
+        transport = httpx2.ASGITransport(app=create_http_app(runtime))
+        remote = RemoteHttpRuntime("http://test", transport=transport)
+        app = PyApp(remote, client, thread_id="main")
+        async with app.run_test(size=(120, 44)) as pilot:
+            banner = str(app.query_one("#welcome-banner").render())
+            assert "README.md" in banner
+            assert "CLAUDE.md" not in banner
+            assert "unique-runtime.txt" in app._state.workspace_files
+            assert "unique-client.txt" not in app._state.workspace_files
+            await app._handle_slash_command("/session")
+            await pilot.pause()
+            stats = str(app.query(SystemNoticeCard).last().render())
+            assert str(server.resolved_session_db) in stats
+            assert str(client.resolved_session_db) not in stats
+            composer = app.query_one(Composer)
+            for line, expected in [
+                ("open unique-", "open unique-runtime.txt"),
+                ("!cat unique-", "!cat unique-client.txt"),
+                ("!!cat unique-", "!!cat unique-client.txt"),
+                ("  !cat unique-", "  !cat unique-client.txt"),
+            ]:
+                composer.clear_input()
+                composer.insert(line)
+                await pilot.press("tab")
+                await pilot.pause()
+                assert composer.text == expected
+            for command in ("!!echo private-output", "!cat guide.md; echo @other.txt"):
+                composer.load_text(command)
+                await pilot.press("enter")
+                await app._bang.wait_all()
+            assert "client shell" in str(app.query(ToolCallCard).last()._header_view.render())
+            composer.load_text("Read @guide.md and @unique-client.txt please")
+            await pilot.press("enter")
+            assert app._active_task is not None
+            await app._active_task
+            assert len(captured) == 1
+            assert "runtime guide" in captured[0]
+            assert "client guide" in captured[0]
+            assert "TUI client" in captured[0]
+            assert "private-output" not in captured[0]
+            assert "client only" not in captured[0]
+            assert "unrequested content" not in captured[0]
+            snapshot = str(await remote.load_messages_snapshot("main"))
+            assert "runtime guide" in snapshot
+            assert "client only" not in snapshot
+
+
+@pytest.mark.tui
+async def test_notes_and_reload_use_only_the_server(tmp_path: Path) -> None:
+    client = _setup(tmp_path / "client")
+    server = _setup(tmp_path / "runtime")
+    server.enabled_plugins = ("notes",)
+    directory = server.workspace / ".py/plugins"
+    directory.mkdir()
+    asset = bundled_skills_dir() / "py/assets/hybrid_plugin.py.example"
+    (directory / "notes.py").write_text(asset.read_text())
+    registry = PluginRegistry()
+    load_all_plugins(registry, server, include_entry_points=False)
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        yield "ok"
+
+    async with LocalRuntime(
+        server, plugins=registry, model=FunctionModel(stream_function=stream)
+    ) as runtime:
+        transport = httpx2.ASGITransport(app=create_http_app(runtime))
+        remote = RemoteHttpRuntime("http://test", transport=transport)
+        app = PyApp(remote, client, thread_id="main")
+        async with app.run_test(size=(120, 36)) as pilot:
+            assert "notes:1" in str(app.query_one(StatusBar).render())
+            await app._handle_slash_command("/notes")
+            await pilot.pause()
+            assert "runtime notes" in str(app.query(SystemNoticeCard).last().render())
+            await app._handle_slash_command("/notes clear")
+            await pilot.pause()
+            assert "notes:" not in str(app.query_one(StatusBar).render())
+            assert not (server.workspace / ".py/notes.md").exists()
+            assert (client.workspace / ".py/notes.md").read_text() == "client notes"
+            (server.workspace / "new.md").touch()
+            await app._handle_slash_command("/reload")
+            assert "new.md" in app._state.workspace_files
+            assert "unique-client.txt" not in app._state.workspace_files
+
+
+async def test_references_are_explicit_bounded_and_workspace_relative(tmp_path: Path) -> None:
+    settings = _setup(tmp_path / "runtime")
+    root = settings.workspace
+    (tmp_path / "unrelated.txt").write_text("unrelated text")
+    (root / "external").symlink_to(tmp_path / "unrelated.txt")
+    (root / "oversize.txt").write_text("Z" * 50000)
+    received = []
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        received.append(str(messages[-1]))
+        yield "ok"
+
+    async with LocalRuntime(
+        settings, model=FunctionModel(stream_function=stream), step_store=InMemoryStepStore()
+    ) as runtime:
+        assert runtime.session_info("plain").session_db is None
+        assert "external" not in await runtime.catalog.workspace_paths()
+        assert not await runtime.catalog.workspace_paths("../")
+        assert not await runtime.catalog.workspace_paths("ext")
+        for name, refs in (
+            ("plain", ()),
+            ("attached", ("oversize.txt", "external", "../unrelated.txt")),
+        ):
+            request = RunRequest(thread_id=name, prompt="Check @oversize.txt", file_references=refs)
+            _ = [ev async for ev in runtime.run_stream(request)]
+    assert "ZZZ" not in received[0]
+    assert received[1].count("Z") == 24000
+    assert "unrelated text" not in received[1]
+    assert "(truncated)" in received[1]
+
+
+@pytest.mark.tui
+async def test_missing_remote_listing_has_no_local_fallback(tmp_path: Path) -> None:
+    client = _setup(tmp_path / "client")
+
+    def unavailable(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(404)
+
+    async with httpx2.AsyncClient(
+        base_url="http://test", transport=httpx2.MockTransport(unavailable)
+    ) as http:
+        remote = RemoteHttpRuntime("http://test")
+        remote._client = http
+        assert await runtime_paths(remote.catalog) == []
+        assert not await runtime_paths(remote.catalog, "gui")
+        assert (client.workspace / "guide.md").is_file()

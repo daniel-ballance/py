@@ -14,7 +14,7 @@ from textual.widget import Widget
 from py_agent.config import PySettings, is_ssh_session
 from py_agent.interfaces.tui.chrome import reasoning_label_to_level
 from py_agent.interfaces.tui.composer import Composer, write_system_clipboard
-from py_agent.interfaces.tui.file_index import scan_workspace_files
+from py_agent.interfaces.tui.file_index import FilePrompt, TurnPrompt, runtime_paths
 from py_agent.interfaces.tui.indicators import PendingQueueStrip, WorkingIndicator
 from py_agent.interfaces.tui.panels import DiffNotice
 from py_agent.interfaces.tui.session_ops import CompletionCatalog, refresh_slash_completions
@@ -108,7 +108,7 @@ class TuiSessionState:
     session_label: str | None = None
     models_cache: list[ModelCatalogEntry] = field(default_factory=list)
     workspace_files: list[str] = field(default_factory=list)
-    queued_prompts: deque[tuple[str, str]] = field(default_factory=deque)
+    queued_prompts: deque[tuple[TurnPrompt, str]] = field(default_factory=deque)
     prompt_hooks: tuple[PromptHook, ...] = ()
 
 
@@ -126,9 +126,9 @@ def create_session_state(settings: PySettings, thread_id: str | None) -> TuiSess
     )
 
 
-def build_run_request(state: TuiSessionState, prompt: str) -> RunRequest:
+def build_run_request(state: TuiSessionState, prompt: TurnPrompt) -> RunRequest:
     """Build a RunRequest applying plugin prompt hooks plus model/reasoning overrides."""
-    final_prompt = prompt
+    final_prompt = str(prompt)
     for hook in state.prompt_hooks:
         final_prompt = hook(final_prompt)
     reasoning_override = (
@@ -139,6 +139,7 @@ def build_run_request(state: TuiSessionState, prompt: str) -> RunRequest:
     return RunRequest(
         thread_id=state.turn_state.session_id,
         prompt=final_prompt,
+        file_references=prompt.references if isinstance(prompt, FilePrompt) else (),
         model_override=state.model if state.model != state.base_model else None,
         reasoning_effort=reasoning_override,
     )
@@ -159,7 +160,7 @@ class TurnRunner:
     handle_reload: Callable[[ReloadRequest], None]
 
 
-async def execute_turn(runner: TurnRunner, transcript: VerticalScroll, prompt: str) -> None:
+async def execute_turn(runner: TurnRunner, transcript: VerticalScroll, prompt: TurnPrompt) -> None:
     """Execute one streaming turn and finalize TurnState, reload handoff, and queue draining."""
     runner.stream.reset()
     runner.indicator.start("Working")
@@ -211,7 +212,6 @@ class MountContext:
     slash_menu: SlashCommandMenu
     available_themes: Sequence[str]
     contributions: Sequence[TuiExtension]
-    plugin_names: tuple[str, ...]
     initial_thread_requested: bool
 
 
@@ -226,7 +226,7 @@ async def hydrate_mounted_session(ctx: MountContext) -> None:
     st.session_label = info.session_label
     st.scoped_models = tuple(ctx.settings.scoped_models)
     st.models_cache = await ctx.runtime.catalog.list_models()
-    st.workspace_files = scan_workspace_files(ctx.settings.resolved_workspace)
+    st.workspace_files = await runtime_paths(ctx.runtime.catalog)
     skills = await ctx.runtime.list_skill_summaries()
     sessions = await ctx.runtime.list_sessions()
     ctx.slash_menu.set_commands(
@@ -244,8 +244,9 @@ async def hydrate_mounted_session(ctx: MountContext) -> None:
     )
     ctx.banner.refresh_banner(
         workspace=info.workspace,
+        files=st.workspace_files,
         skills=ctx.runtime.list_skills(),
-        plugins=ctx.plugin_names,
+        plugins=[row.name for row in info.plugin_inventory if row.state == "enabled"],
     )
     if len(st.turn_state.session_id) == 0:
         st.turn_state = switch_session(st.turn_state, await ctx.runtime.new_session())

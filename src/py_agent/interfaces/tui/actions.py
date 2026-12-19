@@ -129,7 +129,7 @@ async def _emit_session_stats(cb: CommandCallbacks) -> None:
             thread_id=st.turn_state.session_id,
             label=st.session_label or info.session_label,
             workspace=info.workspace,
-            db_path=str(cb.settings.resolved_session_db),
+            db_path=info.session_db or "Managed by runtime",
             model=st.model,
             reasoning=st.reasoning_label,
             agent_name=info.agent_name,

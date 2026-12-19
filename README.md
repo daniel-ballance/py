@@ -42,6 +42,24 @@ uv run py --sessions
 uv run py --telemetry
 ```
 
+## Which workspace does the TUI use?
+
+With `--connect`, the runtime owns the agent's workspace. The client owns your terminal.
+
+| Action | Where it runs | What reaches the model |
+| --- | --- | --- |
+| `@path` in a prompt | Runtime | Bounded text from the file when the turn starts |
+| `Tab` in a prompt and `@` suggestions | Runtime | Only references you submit |
+| `!command` | Client | Command and up to 4,000 characters of output in your next prompt after completion |
+| `!!command` | Client | Nothing from the command |
+| `Tab` in either shell mode | Client | Local path completion only |
+| `/status`, `/diff` and the example `/notes` | Runtime | Nothing from the command |
+| Clipboard, external editor and `/export` | Client | Only text you submit |
+
+Py resolves explicit references within the runtime workspace. It considers up to 64 paths, reads up to 24,000 bytes per text file and includes up to 64,000 bytes of file content per turn. Missing files, binary files and paths outside the workspace stay as plain mentions. Py never substitutes a client file. Local shell output cannot trigger file expansion.
+
+Client shell commands time out after 60 seconds. Press Escape while the agent is idle to cancel running client commands. Switching sessions or quitting cancels them and drops pending shell context. Commands you type directly run with your local permissions. The agent's tool policy applies to the agent's calls.
+
 ## Agent baseline
 
 Run `uv run py --no-plugins` to skip built-ins, installed entry points and drop-ins for the process, including reloads. By default the model calls `run_code` to use the filesystem and shell. The shell runs with the user's permissions. Use trusted workspaces and plugins.

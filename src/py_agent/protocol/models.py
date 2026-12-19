@@ -120,11 +120,18 @@ class QuestionReply(BaseModel):
     answers: dict[str, list[str] | Annotated[str, Field(max_length=4096)]] | None
 
 
+MAX_REFERENCE_PATH = 4096
+MAX_REFERENCES = 64
+
+
 class RunRequest(BaseModel):
     """Input for a single agent turn over the AG-UI protocol boundary."""
 
     thread_id: str
     prompt: str
+    file_references: tuple[Annotated[str, Field(max_length=MAX_REFERENCE_PATH)], ...] = Field(
+        default=(), max_length=MAX_REFERENCES
+    )
     interactive: StrictBool = False
     run_id: str | None = None
     model_override: str | None = None
@@ -207,6 +214,7 @@ class SessionInfo(BaseModel):
     thread_id: str
     model: str
     workspace: str
+    session_db: str | None = None
     skills_count: int
     tool_names: list[str] = Field(default_factory=list)
     nested_tool_names: list[str] = Field(default_factory=list)

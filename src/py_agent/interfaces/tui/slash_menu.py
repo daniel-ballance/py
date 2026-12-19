@@ -142,7 +142,7 @@ def build_slash_command_specs(
     return specs
 
 
-def format_queue_notice(queued_prompts: Iterable[tuple[str, str]]) -> str:
+def format_queue_notice(queued_prompts: Iterable[tuple[object, str]]) -> str:
     """Format queued follow-up prompts for `/queue` inspection."""
     items = list(queued_prompts)
     if len(items) == 0:
@@ -152,7 +152,7 @@ def format_queue_notice(queued_prompts: Iterable[tuple[str, str]]) -> str:
     return "\n".join(lines)
 
 
-def apply_queue_command(queued_prompts: deque[tuple[str, str]], *, clear: bool) -> str:
+def apply_queue_command[T](queued_prompts: deque[tuple[T, str]], *, clear: bool) -> str:
     """Clear or format the follow-up queue and return the notice text."""
     if clear:
         count = len(queued_prompts)
@@ -264,7 +264,11 @@ class SlashCommandMenu(Static):
 
         offset = len(composer_text) if cursor_offset is None else cursor_offset
         at_token = extract_at_token(composer_text, offset)
-        if at_token is not None and len(self._workspace_files) > 0:
+        if (
+            at_token is not None
+            and self._workspace_files
+            and not composer_text.lstrip().startswith("!")
+        ):
             paths = fuzzy_filter_paths(
                 self._workspace_files, at_token[2], limit=MAX_VISIBLE_SLASH_ITEMS
             )

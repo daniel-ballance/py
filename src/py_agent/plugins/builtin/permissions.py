@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai import ApprovalRequired, RunContext, UserError
-from pydantic_ai.capabilities import AbstractCapability, HandleDeferredToolCalls
+from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai_harness import DenyUnanswered
@@ -17,6 +17,7 @@ from pydantic_ai_harness.permissions import (
     PermissionVerdict,
 )
 
+from py_agent.plugins.approvals import InteractiveApprovals
 from py_agent.plugins.builtin.approvals import handle_approvals
 from py_agent.plugins.contracts import CoreCapability, PluginContext, PyPlugin
 from py_agent.protocol import PanelSpec, PanelView
@@ -131,7 +132,7 @@ class PermissionsPlugin(PyPlugin):
         caps: list[CoreCapability] = [policy.build()]
         if policy.effective != "full":
             caps.append(McpApproval(policy))
-        caps.append(HandleDeferredToolCalls(handle_approvals))
+        caps.append(InteractiveApprovals(handle_approvals))
         if ctx.agent is not None:
             ctx.agent.tool_notes.append(f"Permissions · {policy.effective} (/permissions)")
             ctx.agent.child_capabilities.extend(caps)

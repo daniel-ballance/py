@@ -84,6 +84,18 @@ class RemoteRuntimeCatalog:
         if resp.status_code >= HTTP_BAD_REQUEST:
             raise ValueError(error_detail(resp, "Invalid answer."))
 
+    async def workspace_paths(self, token: str | None = None) -> list[str]:
+        params = {} if token is None else {"token": token}
+        try:
+            response = await self._require_client().get("/workspace/paths", params=params)
+            if response.status_code == HTTP_NOT_FOUND:
+                return []
+            response.raise_for_status()
+        except httpx2.HTTPError as exc:
+            msg = "Could not load runtime workspace paths."
+            raise RuntimeError(msg) from exc
+        return TypeAdapter(list[str]).validate_json(response.content)
+
     async def session_panel(self, plugin: str, thread_id: str, argument: str = "") -> PanelView:
         path = f"/sessions/{quote_segment(thread_id)}/panels/{quote_segment(plugin)}"
         try:

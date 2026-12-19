@@ -1,5 +1,7 @@
 """Tests for Track 1: model-aware reasoning efforts, ! vs !! shell, prompt history, and /theme."""
 
+import asyncio
+import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Self
@@ -9,7 +11,7 @@ from ag_ui.core import BaseEvent, MessagesSnapshotEvent, RunFinishedEvent, RunSt
 
 from py_agent.config import PySettings
 from py_agent.core.agent import clamp_reasoning_for_model, supported_reasoning_levels
-from py_agent.interfaces.tui import PyApp
+from py_agent.interfaces.tui import PyApp, shell_exec
 from py_agent.interfaces.tui.widgets import Composer, StatusBar, SystemNoticeCard, ToolCallCard
 from py_agent.protocol import (
     CompactionSummary,
@@ -237,3 +239,68 @@ async def test_bang_vs_double_bang_context_history_shift_tab_and_theme(tmp_path:
         await pilot.press("down")
         await pilot.pause()
         assert composer.text == "unsent draft"
+
+
+@pytest.mark.tui
+async def test_late_bang_output_stays_with_originating_session(tmp_path: Path, monkeypatch) -> None:
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def delayed(command: str, cwd: Path) -> tuple[str, int]:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+        return "old output", 0
+
+    monkeypatch.setattr(shell_exec, "execute_direct_shell", delayed)
+    runtime = _RecordingRuntime(model="test", levels=["low"], default_effort="low")
+    app = PyApp(runtime, PySettings(workspace=tmp_path), thread_id="original")
+    async with app.run_test() as pilot:
+        composer = app.query_one(Composer)
+        composer.load_text("!echo old")
+        await pilot.press("enter")
+        await asyncio.wait_for(started.wait(), 3)
+        await app._handle_slash_command("/new")
+        await asyncio.wait_for(app._bang.wait_all(), 3)
+        assert cancelled.is_set()
+        composer.load_text("fresh prompt")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert runtime.requests[0].thread_id != "original"
+        assert runtime.requests[0].prompt == "fresh prompt"
+
+
+@pytest.mark.tui
+@pytest.mark.parametrize("action", ["escape", "exit"])
+async def test_client_shell_cancel_reaps_the_process(tmp_path: Path, action: str) -> None:
+    runtime = _RecordingRuntime(model="test", levels=["low"], default_effort="low")
+    app = PyApp(runtime, PySettings(workspace=tmp_path))
+    async with app.run_test() as pilot:
+        app.query_one(Composer).load_text("!!echo $$ > owner; exec sleep 60")
+        await pilot.press("enter")
+        async with asyncio.timeout(4):
+            while not (tmp_path / "owner").exists():
+                await pilot.pause(0.01)
+        pid = int((tmp_path / "owner").read_text())
+        if action == "escape":
+            await pilot.press("escape")
+            await asyncio.wait_for(app._bang.wait_all(), 3)
+            assert "cancelled" in str(app.query_one(ToolCallCard)._result_view.render())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+async def test_client_shell_timeout_and_output_limit(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(shell_exec, "DIRECT_SHELL_TIMEOUT_SECONDS", 0.25)
+    result, status = await shell_exec.execute_direct_shell(
+        "echo $$ > pid; sleep 60; wait", tmp_path
+    )
+    assert status == 124
+    assert "timed out" in result
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((tmp_path / "pid").read_text()), 0)
+    monkeypatch.setattr(shell_exec, "MAX_SHELL_BYTES", 8)
+    result, status = await shell_exec.execute_direct_shell("printf abcdefghijkl", tmp_path)
+    assert status == 0
+    assert result == "abcdefgh\n… (truncated)"

@@ -20,6 +20,7 @@ from py_agent.protocol import (
     ReasoningLevel,
     RunRequest,
     SessionPanels,
+    SessionWorkspace,
     parse_reasoning_level,
 )
 
@@ -71,8 +72,10 @@ def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
     model_override: str | None = None
     reasoning_effort: ReasoningLevel | None = None
     interactive = False
+    references: tuple[str, ...] = ()
     if isinstance(run_input.forwarded_props, dict):
         interactive = run_input.forwarded_props.get("interactive") is True
+        references = run_input.forwarded_props.get("fileReferences", ())
         raw_override = run_input.forwarded_props.get("modelOverride")
         if isinstance(raw_override, str) and len(raw_override.strip()) > 0:
             model_override = raw_override
@@ -84,6 +87,7 @@ def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
         run_id=run_input.run_id,
         prompt=prompt,
         interactive=interactive,
+        file_references=references,
         model_override=model_override,
         reasoning_effort=reasoning_effort,
         state=state,
@@ -109,6 +113,11 @@ def parse_agent_payload(raw_body: bytes) -> RunRequest:
 
 
 def _build_agent_routes(runtime: AgentRuntime) -> list[Route]:
+    async def workspace_paths(request: Request) -> JSONResponse:
+        if not isinstance(catalog := runtime.catalog, SessionWorkspace):
+            return JSONResponse([], status_code=HTTP_NOT_FOUND)
+        return JSONResponse(await catalog.workspace_paths(request.query_params.get("token")))
+
     async def health(_request: Request) -> JSONResponse:
         return JSONResponse({"ok": True, "service": "py", "protocol": "ag-ui/1.0"})
 
@@ -141,6 +150,7 @@ def _build_agent_routes(runtime: AgentRuntime) -> list[Route]:
 
     return [
         Route("/health", health, methods=["GET"]),
+        Route("/workspace/paths", workspace_paths, methods=["GET"]),
         Route("/info", info, methods=["GET"]),
         Route("/agent", run_agent, methods=["POST"]),
     ]

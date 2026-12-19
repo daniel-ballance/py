@@ -21,7 +21,7 @@ from py_agent.interfaces.tui.actions import (
 from py_agent.interfaces.tui.commands import SlashCommandRouter
 from py_agent.interfaces.tui.composer import Composer
 from py_agent.interfaces.tui.extensions import TuiExtensions
-from py_agent.interfaces.tui.file_index import expand_at_file_references
+from py_agent.interfaces.tui.file_index import TurnPrompt, attach_paths
 from py_agent.interfaces.tui.indicators import JumpToEndBar, PendingQueueStrip, WorkingIndicator
 from py_agent.interfaces.tui.lifecycle import (
     create_session_state,
@@ -37,7 +37,7 @@ from py_agent.interfaces.tui.palette import PY_APP_BINDINGS, PyCommandProvider
 from py_agent.interfaces.tui.session_ops import (
     edit_text_in_external_editor,
 )
-from py_agent.interfaces.tui.shell_exec import BangShellBuffer, parse_bang_input
+from py_agent.interfaces.tui.shell_exec import BangShellBuffer
 from py_agent.interfaces.tui.slash_menu import (
     SlashCommandMenu,
 )
@@ -50,6 +50,7 @@ from py_agent.interfaces.tui.widgets import (
 )
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import AgentRuntime, TurnPhase, TurnState, request_cancel, start_turn
+from py_agent.protocol.runtime import CachedSessionInfo
 
 CTRL_C_EXIT_WINDOW_SECONDS = 1.0
 
@@ -75,7 +76,6 @@ class PyApp(App[str | None]):
         super().__init__(ansi_color=True)
         self.theme = settings.theme if settings.theme in self.available_themes else "tokyo-night"
         self._runtime, self._settings, self._plugins = runtime, settings, plugins
-        self._plugin_names: tuple[str, ...] = plugins.names if plugins is not None else ()
         self._state = create_session_state(settings, thread_id)
         self._queued_prompts = self._state.queued_prompts
         self._bang = BangShellBuffer()
@@ -144,7 +144,7 @@ class PyApp(App[str | None]):
     def compose(self) -> ComposeResult:
         """Build the Pi-inspired TUI layout."""
         with TranscriptScroll():
-            yield WelcomeBanner(str(self._settings.resolved_workspace))
+            yield WelcomeBanner("")
         yield self._jump_to_end
         yield self._working_indicator
         yield self._pending_queue
@@ -161,7 +161,7 @@ class PyApp(App[str | None]):
         transcript = self.query_one("#transcript", TranscriptScroll)
         transcript.can_focus = False
         composer = self.query_one("#composer", Composer)
-        composer.set_workspace(self._settings.resolved_workspace)
+        composer.set_workspace(self._settings.resolved_workspace, self._runtime.catalog)
         await hydrate_mounted_session(
             MountContext(
                 runtime=self._runtime,
@@ -173,7 +173,6 @@ class PyApp(App[str | None]):
                 slash_menu=self._slash_menu,
                 available_themes=list(self.available_themes),
                 contributions=self._contributions,
-                plugin_names=self._plugin_names,
                 initial_thread_requested=self._initial_thread_requested,
             )
         )
@@ -192,6 +191,8 @@ class PyApp(App[str | None]):
 
     async def on_unmount(self) -> None:
         """Cancel any active turn and cleanly release the runtime."""
+        self._bang.clear_context()
+        await self._bang.wait_all()
         self._state.queued_prompts.clear()
         self._working_indicator.stop()
         if self._plugins is not None:
@@ -215,6 +216,7 @@ class PyApp(App[str | None]):
     def action_cancel_run(self) -> None:
         """Cancel the currently running agent turn and restore queued prompts to the editor."""
         if self._state.turn_state.phase != TurnPhase.RUNNING:
+            self._bang.cancel()
             return
         if self._runtime.cancel(self._state.turn_state.session_id):
             restored = restore_queue_to_composer(self, self._state)
@@ -229,6 +231,7 @@ class PyApp(App[str | None]):
 
     def _reset_session_buffers(self) -> None:
         self._bang.clear_context()
+        self._queued_prompts.clear()
         self._stream.reset_session()
         self._extensions.panels.reset()
         self.call_later(self._extensions.panels.refresh_views)
@@ -237,27 +240,24 @@ class PyApp(App[str | None]):
     async def _on_composer_submitted(self, message: Composer.Submitted) -> None:
         prompt = message.value
         if prompt.startswith("!"):
-            cmd, include = parse_bang_input(prompt)
-            if len(cmd) == 0:
-                self._append_notice("Usage: !<cmd> (in context) or !!<cmd>", is_error=True)
-                return
-            task = self._bang.launch(
-                cmd,
-                self._settings.resolved_workspace,
-                self.query_one("#transcript", TranscriptScroll),
-                include_in_context=include,
-            )
-            task.add_done_callback(
-                lambda _: self.call_later(self._extensions.panels.refresh_views, "py.workspace")
-            )
+            panels = self._extensions.panels
+            try:
+                self._bang.submit(
+                    prompt,
+                    self._settings.resolved_workspace,
+                    self.query_one("#transcript", TranscriptScroll),
+                    None
+                    if isinstance(self._runtime.catalog, CachedSessionInfo)
+                    else lambda: self.call_later(panels.refresh_views, "py.workspace"),
+                )
+            except ValueError as exc:
+                self._append_notice(str(exc), is_error=True)
             return
         if prompt.startswith("/"):
             await self._handle_slash_command(prompt)
             return
-        expanded = expand_at_file_references(prompt, self._settings.resolved_workspace)
-        await self._start_prompt_turn(
-            self._bang.prepend_to_prompt(expanded), display_text=message.display
-        )
+        submitted = attach_paths(prompt, self._bang.prepend_to_prompt(prompt))
+        await self._start_prompt_turn(submitted, display_text=message.display)
 
     @on(Composer.ExitRequested)
     def _on_composer_exit(self) -> None:
@@ -292,7 +292,7 @@ class PyApp(App[str | None]):
         self.query_one("#transcript", TranscriptScroll).snap_to_bottom()
         self.query_one("#composer", Composer).focus()
 
-    async def _start_prompt_turn(self, prompt: str, *, display_text: str) -> None:
+    async def _start_prompt_turn(self, prompt: TurnPrompt, *, display_text: str) -> None:
         if self._state.turn_state.is_active:
             self._state.queued_prompts.append((prompt, display_text))
             idx = len(self._state.queued_prompts)
@@ -320,7 +320,7 @@ class PyApp(App[str | None]):
         if selected_thread is not None and selected_thread != self._state.turn_state.session_id:
             self.call_later(self._handle_slash_command, f"/resume {selected_thread}")
 
-    async def _execute_turn(self, prompt: str) -> None:
+    async def _execute_turn(self, prompt: TurnPrompt) -> None:
         runner = TurnRunner(
             runtime=self._runtime,
             state=self._state,

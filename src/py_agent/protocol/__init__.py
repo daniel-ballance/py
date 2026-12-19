@@ -48,6 +48,7 @@ from py_agent.protocol.runtime import (
     SessionApprovals,
     SessionPanels,
     SessionQuestions,
+    SessionWorkspace,
 )
 
 __all__ = [
@@ -84,6 +85,7 @@ __all__ = [
     "SessionPanels",
     "SessionQuestions",
     "SessionSummary",
+    "SessionWorkspace",
     "SkillSummary",
     "TokenTotals",
     "TurnPhase",

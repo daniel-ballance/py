@@ -42,6 +42,7 @@ from py_agent.core.agent.reasoning import (
 )
 from py_agent.core.agent.tools import ObserveTools, initial_inventory
 from py_agent.plugins import PluginRegistry
+from py_agent.plugins.approvals import InteractiveApprovals
 from py_agent.plugins.builtin import resolve_registry
 from py_agent.plugins.builtin.background_compaction import BackgroundCompaction
 from py_agent.plugins.builtin.skills import skills_enabled
@@ -92,6 +93,7 @@ class AgentBindings:
     tools: ObserveTools = field(default_factory=ObserveTools)
     request_reload: ReloadHandler | None = None
     background: BackgroundCompaction | None = None
+    interactive_approvals: bool = False
     extensions: dict[str, SessionExtension] = field(default_factory=dict)
 
     @property
@@ -115,6 +117,17 @@ class AgentBindings:
             if (extension := plugin.session_extension(ctx)) is not None:
                 self.extensions[plugin.name] = extension
         return host
+
+    def bind_capabilities(
+        self, caps: list[AbstractCapability[None]], host: AgentServices
+    ) -> list[Permissions[None]]:
+        """Wire shared child policy and the optional approval channel once per composition."""
+        for cap in caps:
+            if isinstance(cap, SubAgents) and host.child_capabilities:
+                cap.shared_capabilities = [*cap.shared_capabilities, *host.child_capabilities]
+        leaves = [leaf for cap in caps for leaf in leaf_capabilities(cap)]
+        self.interactive_approvals = any(isinstance(leaf, InteractiveApprovals) for leaf in leaves)
+        return [leaf for leaf in leaves if isinstance(leaf, Permissions)]
 
     async def close(self) -> None:
         for extension in self.sessions:
@@ -153,12 +166,9 @@ def _code_mode(
     settings: PySettings,
     registry: PluginRegistry,
     observer: ObserveTools,
-    caps: list[AbstractCapability[None]],
+    policies: list[Permissions[None]],
     host: AgentServices,
 ) -> CodeMode[None]:
-    policies = [
-        leaf for cap in caps for leaf in leaf_capabilities(cap) if isinstance(leaf, Permissions)
-    ]
     eager = any(p.eager_code_mode for p in registry.plugins)
     read_only = not settings.shell_tools and set(settings.filesystem_tools) <= set(
         READ_ONLY_FILESYSTEM_TOOLS
@@ -200,9 +210,7 @@ def build_capabilities(
     active = bindings or AgentBindings(ProviderBindings(settings, registry))
     host = active.configure(settings, registry, selected_model)
     plugin_caps = registry.agent_capabilities(settings, agent=host)
-    for cap in plugin_caps:
-        if isinstance(cap, SubAgents) and host.child_capabilities:
-            cap.shared_capabilities = [*cap.shared_capabilities, *host.child_capabilities]
+    policies = active.bind_capabilities(plugin_caps, host)
     observer = active.tools
     capabilities: list[AbstractCapability[None]] = [
         local_workspace(
@@ -213,7 +221,7 @@ def build_capabilities(
         ),
         FileSystem(tools=settings.filesystem_tools),
         RepoContext(extra_sources=settings.resolved_global_context_files),
-        _code_mode(settings, registry, observer, plugin_caps, host),
+        _code_mode(settings, registry, observer, policies, host),
         ToolOutputLimits(tools=["run_code"]),
         DetectLoops(),
         WrapUpAtLimits(),

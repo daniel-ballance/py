@@ -1,9 +1,10 @@
-"""Hybrid PyPlugin example pairing a deferred Pydantic AI capability with TUI hooks.
+"""Use one runtime scratchpad for a deferred tool, /notes and the footer badge.
 
 Copy to `.py/plugins/notes.py` (project) or `~/.py/plugins/notes.py` (global),
 optionally configure `[plugins.notes]` in `config.toml`, then run `/reload`.
 """
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,10 +15,26 @@ from py_agent.plugins import (
     CoreCapability,
     PluginContext,
     PyPlugin,
-    SlashCommand,
     ToolRenderer,
     TuiExtension,
 )
+from py_agent.protocol import PanelSpec, PanelView
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+
+
+def _view(path: Path, argument: str) -> PanelView:
+    if argument.lower() == "clear":
+        path.unlink(missing_ok=True)
+        return PanelView(notice="Cleared workspace notes.")
+    if argument:
+        msg = "Usage: /notes [clear]"
+        raise ValueError(msg)
+    notes = _read(path)
+    count = sum(1 for line in notes.splitlines() if line.strip())
+    return PanelView(notice=notes or "No notes recorded yet.", badge=f"notes:{count}" if count else "")
 
 
 @dataclass(kw_only=True)
@@ -41,16 +58,14 @@ class NotesCapability(AbstractCapability[None]):
                 msg = "Note text must not be empty."
                 raise ValueError(msg)
             notes_path.parent.mkdir(parents=True, exist_ok=True)
-            existing = notes_path.read_text(encoding="utf-8") if notes_path.is_file() else ""
-            notes_path.write_text(f"{existing}- {cleaned}\n", encoding="utf-8")
+            with notes_path.open("a", encoding="utf-8") as stream:
+                stream.write(f"- {cleaned}\n")
             return f"Recorded note in {notes_path.name}."
 
         @toolset.tool_plain
         def read_notes() -> str:
             """Return all recorded workspace notes."""
-            if not notes_path.is_file():
-                return "No notes recorded yet."
-            return notes_path.read_text(encoding="utf-8").strip() or "No notes recorded yet."
+            return _read(notes_path) or "No notes recorded yet."
 
         _ = (add_note, read_notes)
         return toolset
@@ -62,34 +77,29 @@ class NotesPlugin(PyPlugin):
     name = "notes"
     description = "Persistent workspace notes via deferred `notes` capability and `/notes`."
 
+    panel = PanelSpec(
+        command="notes", description="Show workspace notes or /notes clear.", events="py.workspace"
+    )
+
     def _notes_path(self, ctx: PluginContext) -> Path:
         configured = ctx.config.get("file")
         relative = configured if isinstance(configured, str) and len(configured) > 0 else ".py/notes.md"
-        return ctx.workspace / relative
+        path = ctx.workspace / relative
+        if path.is_symlink() or not path.resolve().is_relative_to(ctx.workspace):
+            msg = "Choose a notes file inside the runtime workspace."
+            raise ValueError(msg)
+        return path
 
     def agent_capability(self, ctx: PluginContext) -> CoreCapability:
         return NotesCapability(notes_path=self._notes_path(ctx))
 
+    async def session_panel(self, ctx: PluginContext, thread_id: str, argument: str) -> PanelView:
+        _ = thread_id
+        return await asyncio.to_thread(_view, self._notes_path(ctx), argument)
+
     def tui_extension(self, ctx: PluginContext) -> TuiExtension:
-        notes_path = self._notes_path(ctx)
-
-        def _show_notes(arg: str) -> str:
-            if arg.strip().lower() == "clear":
-                notes_path.unlink(missing_ok=True)
-                return "Cleared workspace notes."
-            if not notes_path.is_file():
-                return "No notes recorded yet."
-            return notes_path.read_text(encoding="utf-8").strip() or "No notes recorded yet."
-
-        def _count_badge() -> str:
-            if not notes_path.is_file():
-                return ""
-            count = sum(1 for line in notes_path.read_text(encoding="utf-8").splitlines() if line.strip())
-            return f"notes:{count}" if count > 0 else ""
-
+        _ = ctx
         return TuiExtension(
-            commands=[SlashCommand("notes", "Show workspace notes (or `/notes clear`)", _show_notes)],
-            status_items=[_count_badge],
             tool_renderers=[
                 ToolRenderer(
                     "add_note",

@@ -1,9 +1,11 @@
 """Py AG-UI 1.0 adapter enriching event streams with context usage and CodeMode activity."""
 
+import asyncio
 from collections import defaultdict, deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from itertools import groupby
+from pathlib import Path
 from uuid import uuid4
 
 from ag_ui.core import (
@@ -39,6 +41,7 @@ from py_agent.core.agent import CodeModeToolActivityEvent
 from py_agent.core.agent.activity import REPLAY_SUMMARIES
 from py_agent.core.session.questions import InteractiveTurn
 from py_agent.plugins.session import PanelChangeEvent
+from py_agent.plugins.workspace_files import expand_at_file_references
 from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL,
     ACTIVITY_CONTEXT_USAGE,
@@ -123,13 +126,18 @@ def dump_snapshot(history: list[ModelMessage] | None) -> MessagesSnapshotEvent:
     return MessagesSnapshotEvent(messages=dumped)
 
 
-def build_run_input(request: RunRequest) -> RunAgentInput:
+async def build_run_input(request: RunRequest, workspace: Path) -> RunAgentInput:
+    prompt = request.prompt
+    if request.file_references:
+        prompt = await asyncio.to_thread(
+            expand_at_file_references, prompt, workspace, references=request.file_references
+        )
     run_id = request.run_id if request.run_id is not None else f"run-{uuid4().hex[:12]}"
     return RunAgentInput(
         thread_id=request.thread_id,
         run_id=run_id,
         state=request.state,
-        messages=[UserMessage(id=f"user-{uuid4().hex[:12]}", content=request.prompt)],
+        messages=[UserMessage(id=f"user-{uuid4().hex[:12]}", content=prompt)],
         tools=[],
         context=[],
         forwarded_props={},

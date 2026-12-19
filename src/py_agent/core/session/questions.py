@@ -16,8 +16,8 @@ lazy from pydantic_ai_harness.ask_user import (
 from py_agent.config import PySettings
 from py_agent.core.agent.builder import InteractiveCapability
 from py_agent.plugins import PluginRegistry
+from py_agent.plugins.approvals import current_approver
 from py_agent.protocol import EVENT_APPROVAL, ApprovalReply, ApprovalRequest, QuestionReply
-lazy from py_agent.plugins.builtin.approvals import current_approver
 
 
 @dataclass

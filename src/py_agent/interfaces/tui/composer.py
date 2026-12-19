@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from textual import events
+from textual import events, work
 from textual.message import Message
 from textual.widgets import TextArea
 
@@ -17,6 +17,7 @@ from py_agent.interfaces.tui.file_index import (
     offset_to_location,
 )
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
+from py_agent.protocol import RuntimeCatalog
 
 PASTE_COLLAPSE_MIN_LINES = 3
 PASTE_COLLAPSE_MIN_CHARS = 500
@@ -120,6 +121,7 @@ class Composer(TextArea):
             highlight_cursor_line=False,
         )
         self.cursor_blink = False
+        self._catalog: Path | RuntimeCatalog | None = workspace
         self._slash_menu, self._workspace = slash_menu, workspace
         self._pastes: dict[str, str] = {}
         self._paste_counter = 0
@@ -128,13 +130,12 @@ class Composer(TextArea):
         self._history_index: int | None = None
         self._draft_text, self._suppress_next_filter = "", False
 
-    def set_workspace(self, workspace: Path | None) -> None:
-        """Configure the workspace root used for Tab filesystem path completion."""
-        self._workspace = workspace
+    def set_workspace(self, workspace: Path | None, catalog: RuntimeCatalog | None = None) -> None:
+        self._workspace, self._catalog = workspace, workspace if catalog is None else catalog
 
     def on_text_area_changed(self, _event: TextArea.Changed) -> None:
         """Toggle bash-mode styling and keep the inline completion popup filtered."""
-        self.set_class(self.text.startswith("!"), "bash-mode")
+        self.set_class(self.text.lstrip().startswith("!"), "bash-mode")
         if self._suppress_next_filter:
             self._suppress_next_filter = False
             return
@@ -213,8 +214,7 @@ class Composer(TextArea):
 
     def _completion_offset(self) -> int:
         offset = location_to_offset(self.text, self.cursor_location)
-        at_start_non_mention = offset == 0 and len(self.text) > 0 and not self.text.startswith("@")
-        return len(self.text) if at_start_non_mention else offset
+        return len(self.text) if not offset and not self.text.startswith("@") else offset
 
     def _apply_menu_selection(self, menu: SlashCommandMenu, *, allow_submit: bool) -> None:
         old_text, offset = self.text, self._completion_offset()
@@ -254,11 +254,12 @@ class Composer(TextArea):
             return False
         return True
 
-    def _complete_workspace_path(self) -> None:
-        if self._workspace is None:
-            return
-        offset = location_to_offset(self.text, self.cursor_location)
-        if (done := complete_path_in_text(self._workspace, self.text, offset)) is not None:
+    @work(exclusive=True, group="completion")
+    async def _complete_workspace_path(self) -> None:
+        text, cursor = self.text, self.cursor_location
+        root = self._workspace if text.lstrip().startswith("!") else self._catalog
+        done = await complete_path_in_text(root, text, location_to_offset(text, cursor))
+        if done is not None and (text, cursor) == (self.text, self.cursor_location):
             self.load_text(done[0])
             self.move_cursor(offset_to_location(done[0], done[1]))
 

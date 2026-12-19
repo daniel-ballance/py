@@ -25,6 +25,7 @@ from py_agent.interfaces.tui.approvals import ApprovalDialog
 from py_agent.interfaces.tui.composer import Composer
 from py_agent.plugins import PluginRegistry, PyPlugin
 from py_agent.plugins.builtin import builtin_registry
+from py_agent.plugins.builtin.permissions import PermissionsPlugin
 from py_agent.protocol import EVENT_APPROVAL, ApprovalReply, ApprovalRequest, RunRequest
 
 _WRITE = "await write_file(path='note.txt', content='[bold]test[/bold]')"
@@ -141,6 +142,28 @@ async def test_global_policy_survives_trusted_configuration_and_reload(settings)
         assert [req async for req in _run(runtime, interactive=False)] == []
         assert not (root / "note.txt").exists()
     assert not load_settings(workspace=root, cli_overrides={"no_plugins": True}).active_builtins
+
+
+async def test_approval_channel_follows_capability_even_with_another_plugin_name(settings):
+    class ReviewPlugin(PermissionsPlugin):
+        name = "review"
+
+    settings.plugins["review"] = {"mode": "read-only"}
+    registry = PluginRegistry([ReviewPlugin()])
+    async with LocalRuntime(settings, plugins=registry, model=_script(_WRITE)) as runtime:
+        async for request in _run(runtime):
+            assert request.tool == "write_file"
+            await runtime.catalog.answer_approval(
+                "main", ApprovalReply(id=request.id, decision="allow")
+            )
+        assert (settings.workspace / "note.txt").is_file()
+
+    class UnrelatedPlugin(PyPlugin):
+        name = "permissions"
+
+    registry = PluginRegistry([UnrelatedPlugin()])
+    async with LocalRuntime(settings, plugins=registry, model=_script(_WRITE)) as runtime:
+        assert not runtime._bindings.interactive_approvals
 
 
 async def test_auto_allows_writes_but_asks_on_protected_paths(settings):

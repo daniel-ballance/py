@@ -76,6 +76,7 @@ class LocalRuntime:
         self._entered = False
         self._reload_queue = SelfReloadQueue()
         self._step_store = step_store if step_store is not None else create_step_store(settings)
+        self._session_db = str(settings.resolved_session_db) if step_store is None else None
         self._bindings, self._agent = self._construct_agent(settings, self._plugins)
         self._compacting: set[str] = set()
         self._skills = SkillIndex(settings, self._plugins)
@@ -130,10 +131,7 @@ class LocalRuntime:
 
     def session_info(self, thread_id: str) -> SessionInfo:
         """Return runtime status and model-specific reasoning levels for interface chrome."""
-        available_agents = [
-            spec.name
-            for spec in discover_agent_specs(self._settings, extra_dirs=self._plugins.agent_dirs)
-        ]
+        specs = discover_agent_specs(self._settings, extra_dirs=self._plugins.agent_dirs)
         tools = self._bindings.tools.by_thread.get(thread_id, self._bindings.tools.initial)
         levels = list(supported_reasoning_levels(self._settings.model))
         effort = clamp_reasoning_for_model(
@@ -145,6 +143,7 @@ class LocalRuntime:
             thread_id=thread_id,
             model=self._settings.model,
             workspace=str(self._settings.resolved_workspace),
+            session_db=self._session_db,
             skills_count=len(self._skills.names),
             skills_enabled=self._skills.enabled,
             tool_names=tools.declared,
@@ -156,7 +155,7 @@ class LocalRuntime:
             reasoning_effort=effort,
             reasoning_levels=levels,
             agent_name=self._settings.active_agent or "py",
-            available_agents=available_agents,
+            available_agents=[spec.name for spec in specs],
             session_label=self._thread_labels.get(thread_id),
             panels=panel_specs(self._plugins),
         )
@@ -177,7 +176,7 @@ class LocalRuntime:
             adapter = PyAGUIAdapter(
                 interaction=turn,
                 agent=self._agent,
-                run_input=build_run_input(request),
+                run_input=await build_run_input(request, self._settings.resolved_workspace),
                 ag_ui_version=AG_UI_PROTOCOL_VERSION,
                 include_usage=True,
                 panel_events=tuple(
@@ -198,7 +197,7 @@ class LocalRuntime:
                 cancellation_token=token,
                 capabilities=turn.capabilities(self._plugins, self._settings) if turn else None,
             )
-            if turn is not None and "permissions" in self._plugins.names:
+            if turn is not None and self._bindings.interactive_approvals:
                 raw_stream = turn.with_approvals(raw_stream)
             async for event in self._reload_queue.iter_bound(request.thread_id, raw_stream):
                 finished = event.type == EventType.RUN_FINISHED and not token.cancelled

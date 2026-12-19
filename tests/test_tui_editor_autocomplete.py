@@ -9,15 +9,14 @@ from textual.widgets import Button
 
 from py_agent.interfaces.tui import composer as composer_mod
 from py_agent.interfaces.tui.composer import Composer, write_system_clipboard
-from py_agent.interfaces.tui.file_index import (
+from py_agent.interfaces.tui.file_index import extract_at_token, fuzzy_filter_paths
+from py_agent.interfaces.tui.slash_menu import BUILTIN_SLASH_SPECS, SlashCommandMenu
+from py_agent.plugins.workspace_files import (
     IGNORED_DIRS,
     complete_path_token,
     expand_at_file_references,
-    extract_at_token,
-    fuzzy_filter_paths,
     scan_workspace_files,
 )
-from py_agent.interfaces.tui.slash_menu import BUILTIN_SLASH_SPECS, SlashCommandMenu
 
 
 class _HarnessApp(App[None]):

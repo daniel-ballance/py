@@ -35,7 +35,7 @@ Subclass `PyPlugin`, set `name`, and override only the parts you use:
 - Declare `panel = PanelSpec(command="tasks", description="Show tasks", events="tasks.")` and implement `async session_panel(ctx, thread_id, argument)` returning a `PanelView`. Import both models from `py_agent.protocol`. Use the supplied thread ID for all reads and changes. Omit `events` for a command that runs only when invoked. With an event prefix, the TUI also requests the view at startup, on session changes, on reload and on matching capability events. It renders `text` as plain text, `badge` in the footer, and `notice` as the command reply. The same hook serves HTTP clients.
 - Use `ctx.workspace` in a panel for files owned by the runtime. A `tui_extension` runs on the client. With `--connect`, those workspaces can differ.
 - A single command receives its arguments verbatim. Adding `extra_commands={"diff": "Show changes"}` to a panel with `command="status"` passes the verb for every command, such as `"status"` or `"diff staged"`. An automatic refresh passes an empty string. Keep that path cheap and free of side effects.
-- Set `events="py.workspace"` to refresh after a turn or a TUI shell command. Return `PanelView(refresh=True)` only while a panel needs polling. Set `PanelSpec.live_commands=True` only for commands that can safely run during a turn.
+- Set `events="py.workspace"` to refresh after a turn. An in-process TUI also refreshes these panels after a local shell command. Return `PanelView(refresh=True)` only while a panel needs polling. Set `PanelSpec.live_commands=True` only for commands that can safely run during a turn.
 - On explicit commands, `detail` opens a scrollable text view. Use `detail_format="diff"` for an inline card with a title and stats in `notice` and a unified patch in `detail`. Set `expanded=True` to open the card immediately. The TUI keeps this snapshot out of model history.
 - Set `PanelView.row_styles` to one role per line to style rows and truncate them to the terminal width. Roles are `heading`, `active`, `normal`, `done`, `cancelled` and `muted`. Leave the list empty for a plain panel.
 - Slash commands must be unique and may not shadow a built-in. The TUI refreshes command handlers, tool renderers, prompt hooks and badges together on `/reload`.
@@ -83,6 +83,8 @@ Send `"answers": null` to decline the whole request. A malformed response return
 
 The optional `permissions` built-in checks calls inside Code Mode. Another plugin cannot replace an active `permissions` plugin. For a tool that must ask regardless of mode, use Pydantic AI's approval mechanism. Keep side effects inside execution so validation and discovery can run before approval.
 
+Py detects the `InteractiveApprovals` capability during agent composition. It enables the approval channel for interactive turns independently of plugin names. The `permissions` built-in supplies this handler and Harness's `DenyUnanswered` fallback. A plugin implementing its own handler can import `InteractiveApprovals` and `current_approver` from `py_agent.plugins.approvals`. Use `current_approver.get()` only during a live turn and handle the absence of an approver explicitly.
+
 An interactive client implements `SessionApprovals` independently of `SessionQuestions`. Display the `py.approval` event's `agent`, optional `child_id`, `tool`, `arguments` and `reason` as literal text. After a human decision, POST to `/sessions/{thread_id}/approvals` with the event's request ID. Each ID is valid once in the active conversation.
 
 ```json
@@ -115,8 +117,8 @@ Accepts normal Python lists (no 1-tuple trailing commas required):
 
 ```python
 TuiExtension(
-    commands=[SlashCommand("notes", "Show workspace notes", handler)],
-    status_items=[lambda: "notes:3"],
+    commands=[SlashCommand("hello", "Show a local greeting", handler)],
+    status_items=[lambda: "hello"],
     prompt_hooks=[lambda prompt: prompt],
     tool_renderers=[ToolRenderer("add_note", lambda name, args: f"note: {args.get('text', '')}")],
 )

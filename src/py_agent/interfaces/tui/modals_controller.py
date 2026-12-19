@@ -16,7 +16,7 @@ from py_agent.config import (
 from py_agent.config.trust import project_resources
 from py_agent.interfaces.tui.actions import CommandCallbacks, apply_model_change
 from py_agent.interfaces.tui.chrome import cycle_reasoning_label
-from py_agent.interfaces.tui.file_index import scan_workspace_files
+from py_agent.interfaces.tui.file_index import runtime_paths
 from py_agent.interfaces.tui.lifecycle import (
     TranscriptScroll,
     TuiSessionState,
@@ -248,7 +248,7 @@ class TuiModalController:
         st.base_reasoning_label = info.reasoning_effort
         st.scoped_models = tuple(summary.scoped_models)
         st.models_cache = await self._host.runtime.catalog.list_models()
-        st.workspace_files = scan_workspace_files(self._host.settings.resolved_workspace)
+        st.workspace_files = await runtime_paths(self._host.runtime.catalog)
         skills = await self._host.runtime.list_skill_summaries()
         sessions = await self._host.runtime.list_sessions()
         self._host.slash_menu.set_commands(

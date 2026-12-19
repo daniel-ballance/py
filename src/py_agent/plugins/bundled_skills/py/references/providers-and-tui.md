@@ -30,7 +30,8 @@ Check status anytime via `py providers`. Fallback credential files are stored wi
 - `/plugins` shows plugin names, sources, descriptions and diagnostics. With `--connect` it separates the server and client inventories.
 - `/reload` refreshes settings, plugins, skills, agents and models. Reports added, removed and changed plugins. Failed discovery keeps the previous registry active on that host.
 - `/copy`, `/export [path]`, `/theme [name]`, `/skills`, `/agents`, `/hotkeys`, `/clear`, `/quit`.
-- `!<cmd>` runs a shell command on the client and includes its output in the next turn. `!!<cmd>` keeps the output local. File references such as `@README.md` also read from the client and send the expanded text with the prompt.
+- `!<cmd>` runs a shell command on the client. Once it finishes, the next prompt in this session includes the command and bounded output. `!!<cmd>` keeps the output local. Tab completes client paths in both modes. Escape cancels client commands when the agent is idle. Switching sessions discards pending output and cancels running commands.
+- `@README.md` attaches a text file from the runtime workspace when the turn starts. Normal Tab completion and fuzzy `@` suggestions use runtime paths too. With `--connect`, the client never substitutes its own files. Run `/reload` to refresh the suggestions.
 
 ## Keybindings
 

@@ -125,7 +125,10 @@ class RemoteHttpRuntime:
         """POST an AG-UI 1.0 RunAgentInput and stream parsed BaseEvent instances over SSE."""
         client = self._require_client()
         run_id = request.run_id if request.run_id is not None else f"run-{uuid4().hex[:12]}"
-        forwarded: dict[str, str | bool] = {"interactive": request.interactive}
+        forwarded: dict[str, str | bool | list[str]] = {
+            "interactive": request.interactive,
+            "fileReferences": list(request.file_references),
+        }
         if request.model_override is not None:
             forwarded["modelOverride"] = request.model_override
         if request.reasoning_effort is not None:

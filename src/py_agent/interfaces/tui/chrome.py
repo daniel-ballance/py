@@ -246,14 +246,6 @@ def build_footer_content(data: FooterRenderData, *, width: int) -> Content:
     return Content.assemble(line_one, Content("\n"), line_two)
 
 
-def _discover_context_files(workspace: str) -> list[str]:
-    root = Path(workspace)
-    if not root.is_dir():
-        return []
-    candidates = ("AGENTS.md", "CLAUDE.md", "README.md")
-    return [name for name in candidates if (root / name).is_file()]
-
-
 def _render_pixel_cell(top: str, bottom: str) -> Content:
     match _LOGO_COLORS.get(top), _LOGO_COLORS.get(bottom):
         case None, None:
@@ -283,11 +275,12 @@ def build_welcome_content(
     workspace: str,
     skills: Sequence[str],
     plugins: Sequence[str],
+    files: Sequence[str] = (),
 ) -> Content:
     """Build the compact Pi-style startup block with the 5x5 Py pixel emblem and resources."""
     ws_display = shorten_workspace_path(workspace)
     logo_r0, logo_r1, logo_r2 = _render_py_logo_rows()
-    hint1 = "  esc cancel · ctrl+cx2 quit · ! bash · shift+tab think · ctrl+vx2 paste"
+    hint1 = "  esc cancel · ctrl+cx2 quit · ! client shell · shift+tab think · ctrl+vx2 paste"
     hint2 = "  ctrl+l model · ctrl+p cycle · ctrl+o tools · ctrl+t thinking · / commands"
     row1 = Content.assemble(
         logo_r0,
@@ -300,7 +293,7 @@ def build_welcome_content(
     lines: list[Content] = [row1, row2, row3]
 
     sections: list[tuple[str, Sequence[str]]] = [
-        ("Context", _discover_context_files(workspace)),
+        ("Context", [name for name in ("AGENTS.md", "CLAUDE.md", "README.md") if name in files]),
         ("Skills", skills),
         ("Plugins", plugins),
     ]
@@ -335,6 +328,9 @@ class WelcomeBanner(Static):
         workspace: str,
         skills: Sequence[str],
         plugins: Sequence[str],
+        files: Sequence[str] = (),
     ) -> None:
         """Update the startup block with resolved runtime workspace, skills, and plugins."""
-        self.update(build_welcome_content(workspace=workspace, skills=skills, plugins=plugins))
+        self.update(
+            build_welcome_content(workspace=workspace, skills=skills, plugins=plugins, files=files)
+        )

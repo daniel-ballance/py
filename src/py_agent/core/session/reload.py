@@ -1,5 +1,6 @@
 """In-process runtime reload and `self_reload` agent tool handoff helpers."""
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -18,6 +19,7 @@ from py_agent.core.agent import (
 from py_agent.core.agent.builder import AgentBindings
 from py_agent.core.session.questions import InteractiveTurn
 from py_agent.plugins import PluginRegistry
+from py_agent.plugins.workspace_files import workspace_paths
 from py_agent.protocol import (
     EVENT_RELOAD_REQUESTED,
     ApprovalReply,
@@ -74,6 +76,10 @@ class LocalRuntimeCatalog:
 
     async def answer_approval(self, thread_id: str, reply: ApprovalReply) -> None:
         self._interaction(thread_id).decide(reply)
+
+    async def workspace_paths(self, token: str | None = None) -> list[str]:
+        root = self._get_bindings().providers.settings.resolved_workspace
+        return await asyncio.to_thread(workspace_paths, root, token)
 
     async def session_panel(self, plugin: str, thread_id: str, argument: str = "") -> PanelView:
         if not thread_id.strip():

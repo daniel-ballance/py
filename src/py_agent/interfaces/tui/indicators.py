@@ -280,7 +280,7 @@ class PendingQueueStrip(Static):
         super().__init__("", id="pending-queue-strip", markup=False)
         self.display = False
 
-    def update_queue(self, items: Sequence[tuple[str, str]]) -> None:
+    def update_queue(self, items: Sequence[tuple[object, str]]) -> None:
         """Hide when empty or display up to two clipped queued prompt previews."""
         if len(items) == 0:
             self.display = False
@@ -288,7 +288,7 @@ class PendingQueueStrip(Static):
             return
         rows: list[Content] = []
         for idx, (raw, display) in enumerate(items[:MAX_QUEUE_PREVIEW_ITEMS], start=1):
-            chosen = " ".join((display if len(display.strip()) > 0 else raw).split())
+            chosen = " ".join((display if display.strip() else str(raw)).split())
             clipped = chosen if len(chosen) <= MAX_QUEUE_PREVIEW_CHARS else f"{chosen[:71]}…"
             lbl, val = styled(f"Queued #{idx}: ", "bold #bb9af7"), styled(clipped, "#a9b1d6")
             rows.append(Content.assemble(lbl, val))
