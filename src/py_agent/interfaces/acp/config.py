@@ -15,9 +15,7 @@ DISCOVERY_SECONDS = 5
 
 def _model_name(spec: str) -> str:
     provider, sep, model = spec.partition(":")
-    if sep and provider_label(provider) == "chatgpt":
-        return f"ChatGPT:{model}"
-    return spec
+    return f"{provider_label(provider)}:{model}" if sep else spec
 
 
 @dataclass

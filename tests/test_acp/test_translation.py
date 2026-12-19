@@ -60,7 +60,7 @@ def test_picker_labels_preserve_model_and_reasoning_ids(controls):
 
     model, reasoning = controls.options()
     names = {option.value: option.name for option in model.options}
-    assert names[spec] == "ChatGPT:gpt-6.3-astra"
+    assert names[spec] == "chatgpt:gpt-6.3-astra"
     assert names["sample:a"] == "sample:a"
     assert [(option.value, option.name) for option in reasoning.options] == [
         ("high", "High"),
