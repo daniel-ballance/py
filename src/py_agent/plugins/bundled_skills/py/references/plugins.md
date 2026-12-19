@@ -33,7 +33,17 @@ Subclass `PyPlugin`, set `name`, and override only the parts you use:
 - `provider(ctx)` returns a `ProviderExtension` scoped to this configuration. Its resolver receives the model ID and optional profile from `prefix@profile:model`. It returns a Pydantic AI model or model spec. Optional callbacks include synchronous `status()`, asynchronous `login(profile)` and asynchronous `models(force_refresh)` returning protocol `ModelCatalogEntry` values. Each model spec must belong to the extension prefix.
 - Models that own a stateful session can implement the optional `IndependentSessions` protocol from `py_agent.plugins`. The model's `independent_session()` returns an async context manager that yields a separate model with the same account and settings and closes its resources on exit. Background compaction uses this hook for concurrent requests. Models without the hook share the serving instance.
 - Declare `panel = PanelSpec(command="tasks", description="Show tasks", events="tasks.")` and implement `async session_panel(ctx, thread_id, argument)` returning a `PanelView`. Import both models from `py_agent.protocol`. Use the supplied thread ID for all reads and changes. The TUI requests the view on session changes and matching capability events. It renders `text` as plain text, `badge` in the footer, and `notice` as the command reply. The same hook serves HTTP clients.
+- Set `PanelView.row_styles` to one role per line to style rows and truncate them to the terminal width. Roles are `heading`, `active`, `normal`, `done`, `cancelled` and `muted`. Leave the list empty for a plain panel.
 - Slash commands must be unique and may not shadow a built-in. The TUI refreshes command handlers, tool renderers, prompt hooks and badges together on `/reload`.
+
+### Session state and transcript changes
+
+Return a `SessionExtension` from `session_extension(ctx)` when the plugin needs to restore conversation state. Import `SessionExtension` and `PanelChangeEvent` from `py_agent.plugins.session`. One extension serves multiple conversations, so key any state by thread. It participates in the agent's capability hooks and can also implement two async callbacks.
+
+- `fork_session(source, target, messages, *, current)` initializes the child before its first checkpoint. For historical forks use the selected messages. Only a current fork can use the parent's live state.
+- `after_compaction(thread, messages, kept_from)` runs when a compacted history is adopted. Insert any missing context before the unchanged tail and return its new start index. Keep the user's request last.
+
+To annotate a tool result, create a `PanelChange(summary=..., detail=..., compact=True)` from `py_agent.protocol` and call `await ctx.emit(PanelChangeEvent.record(part, change))` on its outer `ToolReturnPart` before step persistence. This records the same detail for live display and replay. Keep the default `compact=False` when other actions or output also need to remain visible.
 
 ### `PluginContext`
 

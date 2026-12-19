@@ -1,7 +1,9 @@
 """SQLite StepPersistence helpers, history hydration, compaction, and branching forks."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import TypedDict, Unpack
 from uuid import uuid4
 
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
@@ -18,8 +20,13 @@ from pydantic_ai_harness.step_persistence import (
 
 from py_agent.config import PySettings
 from py_agent.config.paths import ensure_database_directory
-from py_agent.core.agent.context import COMPACTED_TOOL_PLACEHOLDER, build_compaction_capability
+from py_agent.core.agent.context import (
+    COMPACTED_TOOL_PLACEHOLDER,
+    SessionCompaction,
+    build_compaction_capability,
+)
 from py_agent.core.agent.native_history import restore_history
+from py_agent.plugins.session import SessionExtension
 from py_agent.protocol import CompactionSummary, ForkResult, SessionSummary
 
 
@@ -88,27 +95,38 @@ async def _persist_snapshot(store: StepStore, spec: _SnapshotWrite) -> None:
     )
 
 
+class _CompactionOptions(TypedDict, total=False):
+    keep_recent_messages: int | None
+    focus: str | None
+    extensions: tuple[SessionExtension, ...]
+
+
 async def compact_thread_history(
     store: StepStore,
     thread_id: str,
     *,
     model: Model | str,
-    keep_recent_messages: int | None = None,
-    focus: str | None = None,
+    **options: Unpack[_CompactionOptions],
 ) -> CompactionSummary:
     """Run the same strategy as automatic compaction and commit only changed histories."""
     history = await load_thread_history(store, thread_id) or []
     if history:
         model = infer_model(model)
         history = await restore_history(store, history, model)
+    keep_recent_messages = options.get("keep_recent_messages")
+    extensions = options.get("extensions", ())
     strategy = build_compaction_capability(store)
     if keep_recent_messages is not None:
         recent = history[max(0, len(history) - max(0, keep_recent_messages)) :]
         strategy = ClearToolResults(
             keep_pairs=len(_tool_returns(recent)), placeholder=COMPACTED_TOOL_PLACEHOLDER
         )
+    if extensions:
+        strategy = SessionCompaction(wrapped=strategy, extensions=extensions)
     compacted = (
-        await compact_now(strategy, history, model=model, conversation_id=thread_id, focus=focus)
+        await compact_now(
+            strategy, history, model=model, conversation_id=thread_id, focus=options.get("focus")
+        )
         if history
         else history
     )
@@ -139,6 +157,10 @@ async def _resolve_fork_source(
     run_id: str | None,
 ) -> tuple[str, list[ModelMessage]]:
     if run_id is not None:
+        record = await store.get_run(run_id=run_id)
+        if record is None or record.conversation_id != thread_id:
+            msg = "No matching checkpoint in this conversation."
+            raise LookupError(msg)
         return run_id, await fork_run(store, run_id=run_id)
     runs = await store.list_runs(conversation_id=thread_id)
     for record in reversed(runs):
@@ -156,10 +178,13 @@ async def fork_thread_history(
     *,
     run_id: str | None = None,
     label: str | None = None,
+    initialize: Callable[[str, list[ModelMessage]], Awaitable[None]] | None = None,
 ) -> ForkResult:
     """Fork a persisted thread checkpoint into a new child thread with recorded lineage."""
     source_run_id, messages = await _resolve_fork_source(store, thread_id, run_id)
     new_thread_id = f"py-{uuid4().hex[:12]}"
+    if initialize is not None:
+        await initialize(new_thread_id, messages)
     cleaned_label = label.strip() if label is not None and len(label.strip()) > 0 else None
     metadata: dict[str, str] = {
         "kind": "fork",

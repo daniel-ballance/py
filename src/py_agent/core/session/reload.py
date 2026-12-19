@@ -4,6 +4,9 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from ag_ui.core import BaseEvent, CustomEvent, EventType
+from pydantic_ai import CancellationToken
+
 from py_agent.config import PySettings, load_settings
 from py_agent.config.providers import provider_label
 from py_agent.core.agent import (
@@ -14,6 +17,7 @@ from py_agent.core.agent import (
 from py_agent.core.agent.providers import ProviderBindings
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import (
+    EVENT_RELOAD_REQUESTED,
     ConcurrentRunError,
     ModelCatalogEntry,
     PanelView,
@@ -145,6 +149,21 @@ class SelfReloadQueue:
             msg = "A self_reload is already queued for this turn."
             raise RuntimeError(msg)
         self._pending[thread_id] = request
+
+    def event_for(
+        self, thread_id: str, event: BaseEvent, token: CancellationToken
+    ) -> CustomEvent | None:
+        if event.type == EventType.RUN_ERROR:
+            self.discard(thread_id)
+            return None
+        if event.type != EventType.RUN_FINISHED or token.cancelled:
+            return None
+        pending = self.pop(thread_id)
+        return (
+            None
+            if pending is None
+            else CustomEvent(name=EVENT_RELOAD_REQUESTED, value=pending.model_dump(mode="json"))
+        )
 
     def pop(self, thread_id: str) -> ReloadRequest | None:
         """Pop and return any pending reload request for thread_id."""

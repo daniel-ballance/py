@@ -8,6 +8,7 @@ from pydantic_ai.capabilities import (
     CompactionRequest,
     CompactionResult,
     NativeCompaction,
+    WrapperCapability,
 )
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model, ModelRequestContext
@@ -34,6 +35,7 @@ from py_agent.plugins.builtin.background_compaction import (
     BackgroundCompaction,
     BackgroundCompactionPlugin,
 )
+from py_agent.plugins.session import SessionExtension
 
 CLEAR_FRACTION = 0.70
 COMPACT_FRACTION = 0.85
@@ -147,16 +149,43 @@ class ContextThresholds(AbstractCapability[None]):
         return result
 
 
+@dataclass(kw_only=True)
+class SessionCompaction(WrapperCapability[None]):
+    """Carry plugin context across a successful compaction, including the cutover request."""
+
+    extensions: tuple[SessionExtension, ...]
+
+    async def compact_history(
+        self, ctx: RunContext[None], request: CompactionRequest
+    ) -> CompactionResult | None:
+        result = await self.wrapped.compact_history(ctx, request)
+        if result is not None and ctx.conversation_id is not None and result.kept_from is not None:
+            for extension in self.extensions:
+                result.kept_from = await extension.after_compaction(
+                    ctx.conversation_id, result.messages, result.kept_from
+                )
+        return result
+
+
 def context_capabilities(
-    store: StepStore | None, background: BackgroundCompaction | None = None
+    store: StepStore | None,
+    background: BackgroundCompaction | None = None,
+    extensions: tuple[SessionExtension, ...] = (),
 ) -> list[AbstractCapability[None]]:
     clear: ClearToolResults[None] = ClearToolResults(
         keep_pairs=3, min_clear_tokens=2048, placeholder=COMPACTED_TOOL_PLACEHOLDER
     )
-    return [
-        ClampOversizedMessages(max_part_tokens=50_000),
+    handlers: list[AbstractCapability[None]] = [
         ContextThresholds(clear=clear, store=store, background=background),
         build_compaction_capability(store),
         clear,
+    ]
+    if extensions:
+        handlers = [
+            SessionCompaction(wrapped=handler, extensions=extensions) for handler in handlers
+        ]
+    return [
+        ClampOversizedMessages(max_part_tokens=50_000),
+        *handlers,
         ReportContextUsage(measure_after_compaction=True),
     ]

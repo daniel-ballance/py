@@ -42,6 +42,7 @@ from py_agent.plugins import PluginRegistry
 from py_agent.plugins.builtin import builtin_registry
 from py_agent.plugins.builtin.background_compaction import BackgroundCompaction
 from py_agent.plugins.contracts import AgentServices, ReloadHandler
+from py_agent.plugins.session import SessionExtension
 from py_agent.plugins.specs import READ_ONLY_FILESYSTEM_TOOLS, resolve_agent_spec
 
 
@@ -73,6 +74,7 @@ class AgentBindings:
     tools: ObserveTools = field(default_factory=ObserveTools)
     request_reload: ReloadHandler | None = None
     background: BackgroundCompaction | None = None
+    sessions: tuple[SessionExtension, ...] = ()
 
     def discard_compaction(self, thread_id: str) -> None:
         if self.background is not None:
@@ -114,6 +116,12 @@ def build_capabilities(
     host = AgentServices(selected_model, active.providers.resolve, active.request_reload)
     observer = active.tools
     active.background = build_background(settings, registry)
+    active.sessions = tuple(
+        extension
+        for plugin in registry.plugins
+        if (extension := plugin.session_extension(registry.context_for(plugin, settings)))
+        is not None
+    )
     capabilities: list[AbstractCapability[None]] = [
         LocalWorkspace(settings.resolved_workspace),
         FileSystem(tools=settings.filesystem_tools),
@@ -125,7 +133,7 @@ def build_capabilities(
         WrapUpAtLimits(),
         ReportStaleFiles(),
         LabelCrossModelHistory(),
-        *context_capabilities(step_store, active.background),
+        *context_capabilities(step_store, active.background, active.sessions),
         Caching(),
     ]
     if len(settings.shell_tools) > 0:
@@ -144,6 +152,7 @@ def build_capabilities(
         agent_name = settings.active_agent or "py"
         capabilities.append(StepPersistence(store=step_store, agent_name=agent_name))
     capabilities.extend(registry.agent_capabilities(settings, agent=host))
+    capabilities.extend(active.sessions)
     capabilities.append(observer)
     observer.initial = initial_inventory(capabilities, settings)
     return capabilities

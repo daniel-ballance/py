@@ -1,17 +1,62 @@
 """Py AG-UI 1.0 adapter enriching event streams with context usage and CodeMode activity."""
 
+from collections import defaultdict, deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from uuid import uuid4
 
-from ag_ui.core import ActivitySnapshotEvent, BaseEvent, RunAgentInput, UserMessage
-from pydantic_ai.messages import CapabilityEvent, CompactionEndEvent, CompactionStartEvent
+from ag_ui.core import (
+    ActivitySnapshotEvent,
+    BaseEvent,
+    MessagesSnapshotEvent,
+    RunAgentInput,
+    ToolMessage,
+    UserMessage,
+)
+from pydantic_ai.messages import (
+    CapabilityEvent,
+    CompactionEndEvent,
+    CompactionStartEvent,
+    ModelMessage,
+    ModelRequest,
+    ToolReturnPart,
+)
 from pydantic_ai.ui import NativeEvent, UIEventStream
 from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
 from pydantic_ai_harness.compaction import ContextUsageMeasuredEvent
 
 from py_agent.core.agent import CodeModeToolActivityEvent
-from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, ACTIVITY_CONTEXT_USAGE, RunRequest
+from py_agent.plugins.session import PanelChangeEvent
+from py_agent.protocol import (
+    ACTIVITY_CODE_MODE_TOOL,
+    ACTIVITY_CONTEXT_USAGE,
+    ACTIVITY_PANEL_CHANGE,
+    RunRequest,
+)
+
+AG_UI_PROTOCOL_VERSION = "1.0.0"
+
+
+def dump_snapshot(history: list[ModelMessage] | None) -> MessagesSnapshotEvent:
+    """Preserve app-authored card annotations without exposing the rest of tool metadata."""
+    if history is None or len(history) == 0:
+        return MessagesSnapshotEvent(messages=[])
+    dumped = PyAGUIAdapter.dump_messages(history, ag_ui_version=AG_UI_PROTOCOL_VERSION)
+    changes: dict[str, deque[object]] = defaultdict(deque)
+    for request in history:
+        if isinstance(request, ModelRequest):
+            for part in request.parts:
+                if isinstance(part, ToolReturnPart):
+                    metadata = part.metadata if isinstance(part.metadata, dict) else {}
+                    changes[part.tool_call_id].append(metadata.get(ACTIVITY_PANEL_CHANGE))
+    for message in dumped:
+        if (
+            isinstance(message, ToolMessage)
+            and (pending := changes[message.tool_call_id])
+            and (change := pending.popleft()) is not None
+        ):
+            message.metadata = {**(message.metadata or {}), ACTIVITY_PANEL_CHANGE: change}
+    return MessagesSnapshotEvent(messages=dumped)
 
 
 def build_run_input(request: RunRequest) -> RunAgentInput:
@@ -73,6 +118,16 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
                     "toolCallId": event.nested_tool_call_id,
                     "status": event.status,
                     "summary": event.summary,
+                },
+            )
+            return
+        if isinstance(event, PanelChangeEvent):
+            yield ActivitySnapshotEvent(
+                message_id=self.new_message_id(),
+                activity_type=ACTIVITY_PANEL_CHANGE,
+                content={
+                    "toolCallId": event.outer_call_id,
+                    "change": event.change.model_dump(mode="json"),
                 },
             )
             return

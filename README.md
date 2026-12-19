@@ -65,7 +65,7 @@ An explicit `enabled_plugins` list replaces the defaults. Existing configuration
 
 | Opt-in built-in | Behavior |
 | --- | --- |
-| `plan` | Harness Planning drives a live to-do panel. `/plan` shows the current conversation's list and `/plan clear` clears it. |
+| `plan` | Harness Planning adds a live checklist, expandable change summaries and per-conversation tasks. |
 | `web` | Enables supported native search and fetch tools. Local fallback requires the `web` extra and `local = true` under `[plugins.web]`. |
 | `mcp` | Attaches configured `[mcp_servers.*]` entries. |
 | `subagents` | Offers eligible YAML profiles for delegation. Direct `--agent` selection works independently. |
@@ -75,6 +75,16 @@ An explicit `enabled_plugins` list replaces the defaults. Existing configuration
 | `background_compaction` | Prepares a summary during a run or between turns so a later request can use it immediately. |
 
 Package drop-ins may include `skills/` and `agents/` beside `__init__.py`. See the [plugin authoring guide](src/py_agent/plugins/bundled_skills/py/references/plugins.md) for provider, panel and TUI hooks.
+
+### Planning
+
+Run `uv run py plugins enable plan` and start Py or use `/reload`. The agent gets Harness Planning's six standard tools inside Code Mode. Subtasks and dependencies stay off.
+
+The TUI shows up to ten tasks above the composer, with active work first, followed by pending, completed and cancelled tasks. Step numbers stay in plan order. Both ✓ completed and ⊘ cancelled steps count toward progress. The panel disappears when everything is resolved. Use `/plan` for the full list in order or `/plan clear` to clear this conversation's plan.
+
+Click a plan change in the transcript to see the checklist as it was then. Code that also runs other tools or prints output keeps its normal tool card. Plans persist in SQLite and work with both local and HTTP sessions. `/fork` copies the current plan. A fork from a specific checkpoint copies the plan recorded there, so older checkpoints saved before plan tracking start with an empty list. Branches update independently.
+
+When compaction removes the current plan, Py includes Harness's plan reminder in the first request after compaction. This also works with the optional `background_compaction` plugin.
 
 ### Background compaction
 

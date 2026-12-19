@@ -5,13 +5,8 @@ from types import TracebackType
 from typing import Self
 from uuid import uuid4
 
-from ag_ui.core import (
-    BaseEvent,
-    CustomEvent,
-    EventType,
-    MessagesSnapshotEvent,
-)
-from pydantic_ai import Agent, CancellationToken, ModelSettings
+from ag_ui.core import BaseEvent, EventType, MessagesSnapshotEvent
+from pydantic_ai import Agent, CancellationToken, ModelMessage, ModelSettings
 from pydantic_ai.models import Model, infer_model
 from pydantic_ai_harness.step_persistence import StepStore
 
@@ -25,7 +20,12 @@ from py_agent.core.agent import (
 )
 from py_agent.core.agent.builder import AgentBindings
 from py_agent.core.agent.providers import ProviderBindings
-from py_agent.core.session.agui import PyAGUIAdapter, build_run_input
+from py_agent.core.session.agui import (
+    AG_UI_PROTOCOL_VERSION,
+    PyAGUIAdapter,
+    build_run_input,
+    dump_snapshot,
+)
 from py_agent.core.session.reload import (
     LocalRuntimeCatalog,
     SelfReloadQueue,
@@ -45,7 +45,6 @@ from py_agent.plugins import PluginRegistry
 from py_agent.plugins.builtin import builtin_registry
 from py_agent.plugins.builtin.skills import SkillIndex
 from py_agent.protocol import (
-    EVENT_RELOAD_REQUESTED,
     CompactionSummary,
     ConcurrentRunError,
     ForkResult,
@@ -55,8 +54,6 @@ from py_agent.protocol import (
     SessionSummary,
     SkillSummary,
 )
-
-AG_UI_PROTOCOL_VERSION = "1.0.0"
 
 
 class LocalRuntime:
@@ -200,7 +197,7 @@ class LocalRuntime:
             )
             async for event in self._reload_queue.iter_bound(request.thread_id, raw_stream):
                 finished = event.type == EventType.RUN_FINISHED and not token.cancelled
-                reload_ev = self._maybe_reload_event(request.thread_id, event, token)
+                reload_ev = self._reload_queue.event_for(request.thread_id, event, token)
                 if reload_ev is not None:
                     yield reload_ev
                 yield event
@@ -224,21 +221,6 @@ class LocalRuntime:
             self._override_models[model_override] = resolved
         return resolved
 
-    def _maybe_reload_event(
-        self, thread_id: str, event: BaseEvent, token: CancellationToken
-    ) -> CustomEvent | None:
-        if event.type == EventType.RUN_ERROR:
-            self._reload_queue.discard(thread_id)
-            return None
-        if event.type != EventType.RUN_FINISHED or token.cancelled:
-            return None
-        pending = self._reload_queue.pop(thread_id)
-        return (
-            None
-            if pending is None
-            else CustomEvent(name=EVENT_RELOAD_REQUESTED, value=pending.model_dump(mode="json"))
-        )
-
     def cancel(self, thread_id: str) -> bool:
         """Cancel the active run on the thread if one is running."""
         if (token := self._active_tokens.get(thread_id)) is None:
@@ -257,10 +239,7 @@ class LocalRuntime:
     async def load_messages_snapshot(self, thread_id: str) -> MessagesSnapshotEvent:
         """Convert persisted thread history into an AG-UI 1.0 MessagesSnapshotEvent."""
         history = await load_thread_history(self._step_store, thread_id)
-        if history is None or len(history) == 0:
-            return MessagesSnapshotEvent(messages=[])
-        dumped = PyAGUIAdapter.dump_messages(history, ag_ui_version=AG_UI_PROTOCOL_VERSION)
-        return MessagesSnapshotEvent(messages=dumped)
+        return dump_snapshot(history)
 
     async def compact_session(
         self,
@@ -287,6 +266,7 @@ class LocalRuntime:
                 model=model,
                 keep_recent_messages=keep_recent_messages,
                 focus=focus,
+                extensions=self._bindings.sessions,
             )
         finally:
             self._compacting.remove(thread_id)
@@ -299,7 +279,15 @@ class LocalRuntime:
         label: str | None = None,
     ) -> ForkResult:
         """Fork a persisted session checkpoint into a new child branch thread."""
-        return await fork_thread_history(self._step_store, thread_id, run_id=run_id, label=label)
+
+        async def initialize(target: str, messages: list[ModelMessage]) -> None:
+            current = run_id is None and thread_id not in self._active_tokens
+            for extension in self._bindings.sessions:
+                await extension.fork_session(thread_id, target, messages, current=current)
+
+        return await fork_thread_history(
+            self._step_store, thread_id, run_id=run_id, label=label, initialize=initialize
+        )
 
     def list_skills(self) -> list[str]:
         return list(self._skills.names)

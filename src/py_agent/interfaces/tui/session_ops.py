@@ -18,10 +18,7 @@ from ag_ui.core import (
 from textual.app import App
 from textual.containers import VerticalScroll
 
-from py_agent.config import (
-    is_ssh_session,
-    resolve_external_editor,
-)
+from py_agent.config import is_ssh_session, resolve_external_editor
 from py_agent.interfaces.tui.composer import write_system_clipboard
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
@@ -32,7 +29,13 @@ from py_agent.interfaces.tui.widgets import (
     format_tool_result_content,
 )
 from py_agent.plugins import ToolHeaderRenderer
-from py_agent.protocol import ModelCatalogEntry, ReloadRequest, ReloadSummary, SessionSummary
+from py_agent.protocol import (
+    ACTIVITY_PANEL_CHANGE,
+    ModelCatalogEntry,
+    ReloadRequest,
+    ReloadSummary,
+    SessionSummary,
+)
 
 RESTART_SENTINEL_PREFIX = "__py_restart__:"
 _REASONING_ORDER: tuple[str, ...] = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -330,6 +333,7 @@ async def hydrate_snapshot_messages(
             and (found := hydrated_tools.get(message.tool_call_id)) is not None
         ):
             found.set_result(message.content)
+            found.set_panel_change((message.metadata or {}).get(ACTIVITY_PANEL_CHANGE))
     return rendered, last_assistant
 
 

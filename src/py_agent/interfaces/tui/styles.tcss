@@ -183,6 +183,10 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
     border-bottom: block #2d1b24;
 }
 
+.tool-card.tool-compact {
+    border: none;
+}
+
 .tool-header {
     color: $text;
 }

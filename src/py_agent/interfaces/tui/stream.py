@@ -24,7 +24,7 @@ from ag_ui.core import (
 from pydantic import ValidationError
 from textual.containers import VerticalScroll
 
-from py_agent.interfaces.tui.session_ops import hydrate_snapshot_messages
+from py_agent.interfaces.tui.session_ops import extract_context_usage, hydrate_snapshot_messages
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
@@ -36,6 +36,7 @@ from py_agent.plugins import ToolHeaderRenderer
 from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL,
     ACTIVITY_CONTEXT_USAGE,
+    ACTIVITY_PANEL_CHANGE,
     EVENT_RELOAD_REQUESTED,
     AgentRuntime,
     ReloadRequest,
@@ -142,16 +143,9 @@ class TranscriptStreamController:
 
     async def handle_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         """Apply one AG-UI 1.0 event to the transcript, returning True when rendered."""
-        if (
-            isinstance(event, ActivitySnapshotEvent)
-            and event.activity_type == "py.capability"
-            and self.on_activity is not None
-        ):
-            await self.on_activity(str(event.content.get("kind", "")))
-            return True
         return (
             await self._handle_run_event(transcript, event)
-            or self._handle_activity_event(event)
+            or await self._handle_activity_event(event)
             or await self._handle_reasoning_event(transcript, event)
             or await self._handle_text_event(transcript, event)
             or await self._handle_tool_event(transcript, event)
@@ -171,9 +165,7 @@ class TranscriptStreamController:
         return count
 
     async def hydrate_snapshot(
-        self,
-        transcript: VerticalScroll,
-        snapshot: MessagesSnapshotEvent,
+        self, transcript: VerticalScroll, snapshot: MessagesSnapshotEvent
     ) -> int:
         """Render persisted AG-UI 1.0 messages into the transcript and return message count."""
         count, last_text = await hydrate_snapshot_messages(
@@ -218,20 +210,30 @@ class TranscriptStreamController:
             case _:
                 return False
 
-    def _handle_activity_event(self, event: BaseEvent) -> bool:
+    async def _handle_activity_event(self, event: BaseEvent) -> bool:
         if not isinstance(event, ActivitySnapshotEvent) or not isinstance(event.content, dict):
             return False
+        if event.activity_type == "py.capability" and self.on_activity is not None:
+            await self.on_activity(str(event.content.get("kind", "")))
+            return True
+        if event.activity_type == ACTIVITY_PANEL_CHANGE:
+            card = self._tool_cards.get(str(event.content.get("toolCallId", "")))
+            if card is not None:
+                card.set_panel_change(event.content.get("change"))
+            return True
+        return self._handle_runtime_activity(event)
+
+    def _handle_runtime_activity(self, event: ActivitySnapshotEvent) -> bool:
         if event.activity_type == "py.compaction":
             phase = "Compacting" if event.content.get("status") == "started" else "Working"
             self._notify_phase(phase)
             return True
         if event.activity_type == ACTIVITY_CONTEXT_USAGE:
-            fraction, window = event.content.get("fraction"), event.content.get("windowTokens")
-            if isinstance(window, int) and window > 0:
+            window, fraction = extract_context_usage(event.content)
+            if window is not None:
                 self.context_window_tokens = window
-            if isinstance(fraction, (int, float)):
-                clamped = max(0.0, min(1.0, fraction))
-                self.context_fraction, self.context_percent = clamped, round(clamped * 100)
+            if fraction is not None:
+                self.context_fraction, self.context_percent = fraction, round(fraction * 100)
                 return True
         if event.activity_type == ACTIVITY_CODE_MODE_TOOL:
             summary, status = event.content.get("summary"), event.content.get("status")
@@ -341,10 +343,8 @@ class TranscriptStreamController:
         if event.usage is None:
             return
         for entry in event.usage:
-            if entry.input_tokens is not None and entry.input_tokens >= 0:
-                self.input_tokens += entry.input_tokens
-            if entry.output_tokens is not None and entry.output_tokens >= 0:
-                self.output_tokens += entry.output_tokens
-            if entry.cached_input_tokens is not None and entry.cached_input_tokens >= 0:
-                self.cached_input_tokens += entry.cached_input_tokens
-                self.session_cached_input_tokens += entry.cached_input_tokens
+            self.input_tokens += max(0, entry.input_tokens or 0)
+            self.output_tokens += max(0, entry.output_tokens or 0)
+            cached = max(0, entry.cached_input_tokens or 0)
+            self.cached_input_tokens += cached
+            self.session_cached_input_tokens += cached

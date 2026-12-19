@@ -96,7 +96,7 @@ class PySettings(BaseSettings):
 
     @property
     def resolved_plan_db(self) -> Path:
-        """Return the SQLite path for the Plan Mode plugin store."""
+        """Return the SQLite path for the plan plugin store."""
         if self.plan_db is not None:
             return self.plan_db.expanduser().resolve()
         return self.resolved_workspace / ".py" / "plans.db"

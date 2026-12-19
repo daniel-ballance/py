@@ -3,10 +3,31 @@
 from collections.abc import Callable
 from functools import partial
 
+from textual.content import Content
 from textual.widgets import Static
 
+from py_agent.interfaces.tui.indicators import styled
 from py_agent.plugins import SlashCommand, TuiExtension
 from py_agent.protocol import AgentRuntime, PanelSpec, PanelView, SessionPanels
+
+_STYLES = {
+    "heading": "bold #7aa2f7",
+    "active": "bold #e0af68",
+    "done": "#9ece6a",
+    "cancelled": "strike #787c99",
+    "muted": "#787c99",
+}
+
+
+def panel_lines(view: PanelView, width: int) -> list[Content]:
+    """Style only known roles and trim by terminal cells, preserving plain task text."""
+    rows = []
+    for i, line in enumerate(view.text.splitlines()):
+        role = view.row_styles[i] if i < len(view.row_styles) else "normal"
+        style = _STYLES.get(role)
+        row = styled(line, style) if style is not None else Content(line)
+        rows.append(row.truncate(width, ellipsis=True) if view.row_styles else row)
+    return rows
 
 
 class PluginPanels(Static):
@@ -47,6 +68,24 @@ class PluginPanels(Static):
             if not kind or kind.startswith(spec.events):
                 await self._invoke(name, "")
 
+    def on_resize(self) -> None:
+        if self.display:
+            self._render_views()
+
+    def _render_views(self) -> None:
+        width = max(1, self.content_size.width or self.app.size.width - 4)
+        rows = [line for view in self._views.values() for line in panel_lines(view, width)]
+        maximum = self.styles.max_height
+        if maximum is not None:
+            height = int(maximum.resolve(self.app.size, self.app.size))
+            if 1 < height < len(rows):
+                commands = " · ".join(
+                    f"/{self._specs[key].command}" for key, view in self._views.items() if view.text
+                )
+                hint = styled(f"  … {commands}", _STYLES["muted"])
+                rows[height - 1] = hint.truncate(width, ellipsis=True)
+        self.update(Content("\n").join(rows))
+
     async def _invoke(self, name: str, argument: str) -> str:
         catalog = self._runtime.catalog
         thread = self._thread()
@@ -59,8 +98,7 @@ class PluginPanels(Static):
         if thread != self._thread() or name not in self._specs:
             return ""
         self._views[name] = view
-        text = "\n".join(v.text for v in self._views.values() if v.text)
-        self.update(text)
-        self.display = bool(text)
+        self.display = any(v.text for v in self._views.values())
+        self._render_views()
         self._refresh_status()
         return view.notice

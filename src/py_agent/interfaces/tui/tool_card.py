@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ag_ui.core import ContentPart
+from pydantic import ValidationError
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.content import Content
@@ -31,6 +32,7 @@ from py_agent.interfaces.tui.tool_format import (
     with_hint,
 )
 from py_agent.plugins import ToolHeaderRenderer
+from py_agent.protocol import PanelChange
 
 MAX_ACTIVITY_LINES, MAX_COLLAPSED_ACTIVITIES, ELAPSED_TICK_SECONDS = 8, 4, 1.0
 
@@ -66,11 +68,14 @@ class ToolCallCard(Vertical):
         self._activities: list[_NestedActivity] = []
         self._activity_lines: list[str] = []
         self._full_result = ""
+        self._change: PanelChange | None = None
         self._elapsed_timer: Timer | None = None
         hdr = build_header_content(tool_name, "", expanded=self._expanded)
         self._header_view = Static(hdr, classes="tool-header", markup=False)
         self._activity_view = Static("", classes="tool-activity", markup=False)
         self._result_view = Static("", classes="tool-result", markup=False)
+        self._change_view = Static("", classes="tool-activity", markup=False)
+        self._change_view.display = False
         self._activity_view.display, self._result_view.display = False, False
         init_foot = styled("Running…", "#565f89")
         self._footer_view = Static(init_foot, classes="tool-footer", markup=False)
@@ -81,7 +86,13 @@ class ToolCallCard(Vertical):
         return f"Tool: {self.tool_name} ({'done' if self._done else 'running…'})"
 
     def compose(self) -> ComposeResult:
-        yield from (self._header_view, self._activity_view, self._result_view, self._footer_view)
+        yield from (
+            self._header_view,
+            self._activity_view,
+            self._change_view,
+            self._result_view,
+            self._footer_view,
+        )
 
     def on_mount(self) -> None:
         if not self._done and self._elapsed_timer is None:
@@ -180,6 +191,36 @@ class ToolCallCard(Vertical):
         else:
             self._footer_view.update(styled(f"Took {elapsed}", "#565f89"))
 
+        self._render_change()
+
+    def set_panel_change(self, payload: object) -> None:
+        """Keep the summary tied to this call even when the active panel has moved on."""
+        if payload is None:
+            return
+        try:
+            self._change = PanelChange.model_validate(payload)
+        except ValidationError:
+            return
+        self._render_change()
+
+    def _render_change(self) -> None:
+        change = self._change
+        if change is None or not self._done:
+            return
+        compact = change.compact and not self._has_error
+        self.set_class(compact, "tool-compact")
+        if compact:
+            marker = "▾" if self._expanded else "▸"
+            self._header_view.update(styled(f"{marker} {change.summary}", "bold #7aa2f7"))
+            self._footer_view.display = self._activity_view.display = False
+            self._result_view.display = self._expanded
+            self._result_view.update(Content(change.detail))
+        else:
+            self._change_view.display = True
+            self._change_view.update(
+                Content(change.summary + ("\n" + change.detail if self._expanded else ""))
+            )
+
     def append_footer_note(self, note: str) -> None:
         """Append a subtle muted suffix to the tool card's footer line."""
         existing = str(self._footer_view.render())
@@ -193,6 +234,7 @@ class ToolCallCard(Vertical):
             self._render_header()
             self._render_activities()
             self._render_body()
+            self._render_change()
 
     def _render_body(self) -> None:
         exp, err, args = self._expanded, self._has_error, self._parsed_args
@@ -205,7 +247,11 @@ class ToolCallCard(Vertical):
             self._result_view.update(body)
 
     def on_click(self) -> None:
-        if self._result_view.display or self.tool_name in {"run_code", "shell"}:
+        if (
+            self._change is not None
+            or self._result_view.display
+            or self.tool_name in {"run_code", "shell"}
+        ):
             self.set_expanded(expanded=not self._expanded)
 
 

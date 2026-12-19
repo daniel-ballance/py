@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from pydantic_ai.capabilities import AbstractCapability
     from pydantic_ai.models import Model
 
+    from py_agent.plugins.session import SessionExtension
+
     type CoreCapability = AbstractCapability[None]
 else:
     type CoreCapability = object
@@ -156,6 +158,11 @@ class PyPlugin:
     async def session_panel(self, ctx: PluginContext, thread_id: str, argument: str) -> PanelView:
         """Read or update this thread's panel when `panel` is declared."""
         raise NotImplementedError
+
+    def session_extension(self, ctx: PluginContext) -> SessionExtension | None:
+        """Bind optional checkpoint and context hooks to this runtime."""
+        _ = ctx
+        return None
 
     def provider(self, ctx: PluginContext) -> ProviderExtension | None:
         """Contribute an optional model provider, scoped to this plugin's settings."""

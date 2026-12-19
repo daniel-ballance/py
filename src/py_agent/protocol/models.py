@@ -31,6 +31,7 @@ def parse_reasoning_level(raw: object) -> ReasoningLevel | None:
 
 ACTIVITY_CONTEXT_USAGE = "py.context_usage"
 ACTIVITY_CODE_MODE_TOOL = "py.code_mode_tool"
+ACTIVITY_PANEL_CHANGE = "py.panel_change"
 EVENT_RELOAD_REQUESTED = "py.reload_requested"
 
 
@@ -106,6 +107,17 @@ class PanelView(BaseModel):
     text: str = ""
     badge: str = ""
     notice: str = ""
+    row_styles: list[Literal["heading", "active", "normal", "done", "cancelled", "muted"]] = Field(
+        default_factory=list
+    )
+
+
+class PanelChange(BaseModel):
+    """Plain text for a single tool card, including its details at the time of the call."""
+
+    summary: str
+    detail: str
+    compact: bool = False
 
 
 class BackgroundCompactionStats(BaseModel):
