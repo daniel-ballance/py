@@ -44,6 +44,21 @@ def test_banner_never_wraps_and_keeps_the_emblem_whole(width: int) -> None:
         assert hint in hints
 
 
+def test_compact_welcome_keeps_shortcuts_and_resources_in_view() -> None:
+    content = build_welcome_content(
+        workspace="/w",
+        skills=("demo",),
+        plugins=("git", "py" * 80),
+        files=("README.md",),
+        width=56,
+    )
+    lines = content.plain.splitlines()
+    assert len(lines) <= 8
+    assert all(len(line) <= 56 for line in lines)
+    assert "f1 palette" in content.plain
+    assert "[Plugins] git" in content.plain
+
+
 def test_tool_results_hide_framework_plumbing_and_humanise_answers() -> None:
     raw = (
         "Plan updated.\n<plan_reminder>\n1. [in_progress] Do it\n</plan_reminder>\n"

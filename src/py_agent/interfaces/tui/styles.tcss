@@ -454,9 +454,17 @@ ApprovalDialog, QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal,
 
 #thinking-dialog {
     width: 56;
-    max-width: 72;
+    max-width: 94%;
     height: auto;
-    max-height: 18;
+    max-height: 94%;
+    padding: 0 1;
+}
+
+#thinking-dialog #thinking-list {
+    height: auto;
+    max-height: 7;
+    border: none;
+    padding: 0;
 }
 
 .tree-title, .modal-title {
@@ -479,22 +487,24 @@ ApprovalDialog, QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal,
     margin-bottom: 1;
 }
 
-#session-dialog, #tree-dialog, #model-dialog {
+#session-dialog, #tree-dialog, #model-dialog, #scoped-dialog {
     width: 94%;
     height: 90%;
     max-height: 32;
     padding: 0 1;
 }
 
-#session-dialog .modal-title, #session-dialog .modal-hint, #model-dialog .modal-title, #model-dialog .modal-hint {
+#session-dialog .modal-title, #session-dialog .modal-hint,
+#scoped-dialog .modal-title, #scoped-dialog .modal-hint,
+#model-dialog .modal-title, #model-dialog .modal-hint {
     padding: 0;
 }
 
-#session-dialog #session-search, #model-dialog #model-search {
+#session-dialog #session-search, #model-dialog #model-search, #scoped-dialog #scoped-search {
     margin-bottom: 0;
 }
 
-#session-dialog #session-list, #model-dialog #model-list {
+#session-dialog #session-list, #model-dialog #model-list, #scoped-dialog #scoped-list {
     border: none;
     padding: 0;
 }

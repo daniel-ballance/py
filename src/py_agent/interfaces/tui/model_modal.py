@@ -65,7 +65,7 @@ class _PickerBase[T](ModalScreen[T | None]):
         Binding("pagedown", "navigate('page_down')", "PgDn", show=False, priority=True),
     ]
     _prefix: ClassVar[str]
-    _hint: ClassVar[str]
+    _hint: str
     _placeholder: ClassVar[str] = ""
     _search_cls: ClassVar[type[Input]] = Input
     _title_text: str = ""
@@ -138,9 +138,7 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
 
     _prefix: ClassVar[str] = "model"
     _placeholder: ClassVar[str] = "Search models (e.g. opus, grok, gemini, astra)..."
-    _hint: ClassVar[str] = (
-        "Enter use now · Ctrl+S save as default · Tab scoped/all · ● current ★ scoped · Esc close"
-    )
+    _hint: str = "Enter use · Ctrl+S save · Tab scoped/all · ● current ★ scoped · Esc close"
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+f", "toggle_fast", "Toggle Fast", priority=True),
         Binding("ctrl+s", "activate('save')", "Save default", priority=True),
@@ -163,13 +161,14 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
         self._scoped = tuple(scoped_models)
         scoped = resolve_scoped(self._models, self._scoped) if self._scoped else []
         self._scoped_specs = {m.spec for m in scoped}
+        if not scoped:
+            self._hint = "Enter use · Ctrl+S save default · Esc close"
         self._scoped_only, self._initial_query = False, initial_query
         self._title_text = "Select Model (All)" if self._scoped else "Select Model"
         self._visible: list[ModelCatalogEntry] = []
 
     def _refresh(self, query: str, *, initial: bool = False) -> None:
-        scoped = self._scoped_only and bool(self._scoped)
-        pool = resolve_scoped(self._models, self._scoped) if scoped else self._models
+        pool = resolve_scoped(self._models, self._scoped) if self._scoped_only else self._models
         self._visible = resolve_model_query(query, pool)[1]
         rows: list[tuple[str, str | Content]] = []
         specs = self._scoped_specs
@@ -235,7 +234,7 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
             )
 
     def action_toggle_scope(self) -> None:
-        if not self._scoped:
+        if not self._scoped_specs:
             return
         self._scoped_only = not self._scoped_only
         self._title_text = f"Select Model ({'Scoped' if self._scoped_only else 'All'})"
@@ -250,8 +249,9 @@ class ScopedModelsModal(_PickerBase[list[str]]):
     _prefix: ClassVar[str] = "scoped"
     _placeholder: ClassVar[str] = "Filter models..."
     _search_cls: ClassVar[type[Input]] = _ScopeSearchInput
-    _hint: ClassVar[str] = (
-        "Enter toggle · Ctrl+S save · Ctrl+A all · Ctrl+X clear · Ctrl+P provider · Alt+↑/↓ reorder"
+    _hint: str = (
+        "Enter toggle · Ctrl+S save · Esc close\n"
+        "Ctrl+A all · Ctrl+X clear · Ctrl+P provider\nAlt+Up/Down move"
     )
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+s", "activate('save')", "Save", priority=True),
@@ -331,7 +331,7 @@ class ThinkingPickerModal(_PickerBase[ThinkingSelectionResult]):
     """Interactive modal for choosing or saving the active reasoning effort level."""
 
     _prefix: ClassVar[str] = "thinking"
-    _hint: ClassVar[str] = "Enter select · Ctrl+S save default · Esc close"
+    _hint: str = "Enter select · Ctrl+S save default · Esc close"
     BINDINGS: ClassVar[list[BindingType]] = [Binding("ctrl+s", "activate('save')", priority=True)]
 
     def __init__(self, levels: _StrSeq, current_level: str, *, model: str) -> None:
@@ -341,7 +341,7 @@ class ThinkingPickerModal(_PickerBase[ThinkingSelectionResult]):
 
     def _refresh(self, query: str, *, initial: bool = False) -> None:
         _ = (query, initial)
-        rows = [(lv, f"{'●' if lv == self._current else ' '} {lv}") for lv in self._levels]
+        rows = [(lv, f"{'*' if lv == self._current else ' '} {lv}") for lv in self._levels]
         self._populate(rows, self._current)
 
     def action_activate(self, mode: str = "once") -> None:

@@ -105,11 +105,13 @@ def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
         narrow = wait_for_pane_text(session, "ctrl+c twice quit")
         _assert_emblem_whole(narrow)
         captures.append("=== NARROW (44x30) ===\n" + narrow)
-        subprocess.run(
-            ["tmux", "resize-window", "-t", session, "-x", "90", "-y", "30"],
-            check=True,
-            capture_output=True,
-        )
+        subprocess.run(["tmux", "resize-window", "-t", session, "-x", "60", "-y", "18"], check=True)
+        time.sleep(0.25)
+        compact = wait_for_pane_text(session, "f1 palette")
+        _assert_emblem_whole(compact)
+        assert "! shell" in compact, compact
+        captures.append("=== COMPACT STARTUP ===\n" + compact)
+        subprocess.run(["tmux", "resize-window", "-t", session, "-x", "90", "-y", "30"], check=True)
         time.sleep(0.25)
         send_tmux_line(session, "/help")
         captures.append(
@@ -231,6 +233,10 @@ def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
         time.sleep(0.2)
 
+        send_tmux_line(session, "/scoped-models")
+        captures.append("=== Scoped 60x18 ===\n" + wait_for_pane_text(session, "[ ]"))
+        subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
+        time.sleep(0.2)
         send_tmux_line(session, "/tree")
         tree = wait_for_pane_text(session, "Session Tree")
         assert "Seed session for modals" in tree, tree

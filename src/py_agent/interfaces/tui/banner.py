@@ -13,6 +13,7 @@ LOGO_WIDTH = 5
 LOGO_GAP = 2
 STACK_BELOW_WIDTH = 32
 DEFAULT_BANNER_WIDTH = 100
+COMPACT_WIDTH = 68
 _MUTED, _KEY, _TITLE = "#565f89", "#7aa2f7", "bold #c0caf5"
 _SEP = " · "
 BANNER_HINTS: tuple[tuple[str, str], ...] = (
@@ -70,11 +71,11 @@ def _hint(key: str, label: str) -> Content:
     return Content.assemble(Content(key, [Span(0, len(key), _KEY)]), Content(f" {label}"))
 
 
-def pack_hints(width: int) -> list[Content]:
+def pack_hints(width: int, *, compact: bool = False) -> list[Content]:
     """Greedily pack hints into rows no wider than `width`, never splitting one hint."""
     rows: list[Content] = []
     current: Content | None = None
-    for key, label in BANNER_HINTS:
+    for key, label in BANNER_HINTS[:5] if compact else BANNER_HINTS:
         item = _hint(key, label)
         if current is None:
             current = item
@@ -106,7 +107,12 @@ def _title_row(workspace: str, width: int) -> Content:
 
 
 def _resource_lines(
-    files: Sequence[str], skills: Sequence[str], plugins: Sequence[str], width: int
+    files: Sequence[str],
+    skills: Sequence[str],
+    plugins: Sequence[str],
+    width: int,
+    *,
+    compact: bool,
 ) -> list[Content]:
     lines: list[Content] = []
     sections: list[tuple[str, Sequence[str]]] = [
@@ -118,6 +124,10 @@ def _resource_lines(
         if len(items) == 0:
             continue
         header = f"[{title}]"
+        if compact:
+            row = Content.assemble((f"{header:<10}", "#e0af68"), (", ".join(items), "#a9b1d6"))
+            lines.append(row.truncate(width, ellipsis=True))
+            continue
         body = textwrap.fill(
             ", ".join(items),
             width=max(width, 12),
@@ -146,6 +156,9 @@ def build_welcome_content(
 ) -> Content:
     """Lay text beside the emblem, indenting overflow rows so the emblem never wraps apart."""
     total = width if width is not None and width > 0 else DEFAULT_BANNER_WIDTH
+    compact = (
+        STACK_BELOW_WIDTH <= total <= COMPACT_WIDTH and sum(map(bool, (files, skills, plugins))) > 1
+    )
     logo = render_logo_rows()
     indent = LOGO_WIDTH + LOGO_GAP
     if total < STACK_BELOW_WIDTH:
@@ -153,14 +166,19 @@ def build_welcome_content(
         lines = [*logo, *text_rows]
     else:
         room = total - indent
-        text_rows = [_title_row(shorten_workspace_path(workspace), room), *pack_hints(room)]
+        text_rows = [
+            _title_row(shorten_workspace_path(workspace), room),
+            *pack_hints(room, compact=compact),
+        ]
         blank = Content(" " * LOGO_WIDTH)
         lines = []
         for idx in range(max(len(logo), len(text_rows))):
             left = logo[idx] if idx < len(logo) else blank
             right = text_rows[idx] if idx < len(text_rows) else Content("")
             lines.append(Content.assemble(left, Content(" " * LOGO_GAP), right))
-    lines.extend(_resource_lines(files, skills, plugins, total))
+    if compact:
+        lines.append(Content(""))
+    lines.extend(_resource_lines(files, skills, plugins, total, compact=compact))
     return Content("\n").join(lines)
 
 
