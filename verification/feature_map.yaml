@@ -52,7 +52,7 @@ flows:
   - id: tui_svg_state_gallery
     kind: tui
     entrypoint: "Built-wheel PyApp Pilot SVG exports for idle (80x24), stream+tools (120x40), /model modal, and compact (60x18)"
-    description: "Verify composer viewport bounds and render visual proof SVGs for idle, active tool stream, open modal, and compact 60x18 TUI states."
+    description: "Verify composer viewport bounds, check thinking headings and Ctrl+T show/hide, and render visual proof SVGs for idle, active tool stream, open modal, and compact 60x18 TUI states."
     proof: "tui_idle_compact.svg, tui_stream_tools_wide.svg, tui_modal_model.svg, and tui_compact_60x18.svg verified with expected markers in report.json"
 
   - id: live_tachyon_profile

@@ -345,7 +345,7 @@ async def test_thinking_block_inline_hide_persist_and_zero_char_removal(tmp_path
         ReasoningMessageStartEvent(message_id="rm-empty", role="reasoning"),
         ReasoningMessageEndEvent(message_id="rm-empty"),
         ReasoningMessageStartEvent(message_id="rm-real", role="reasoning"),
-        ReasoningMessageContentEvent(message_id="rm-real", delta="Checking catalog entries."),
+        ReasoningMessageContentEvent(message_id="rm-real", delta="**Checking catalog entries.**"),
         ReasoningMessageEndEvent(message_id="rm-real"),
         TextMessageStartEvent(message_id="m1", role="assistant"),
         TextMessageContentEvent(message_id="m1", delta="All checked."),
@@ -357,6 +357,8 @@ async def test_thinking_block_inline_hide_persist_and_zero_char_removal(tmp_path
 
     async with app.run_test(size=(100, 28)) as pilot:
         composer = app.query_one("#composer", Composer)
+        await pilot.press("ctrl+t", "ctrl+t")
+        assert not app._state.thinking_collapsed
         composer.load_text("check catalog")
         await pilot.press("enter")
         await pilot.pause()
@@ -366,7 +368,8 @@ async def test_thinking_block_inline_hide_persist_and_zero_char_removal(tmp_path
         blocks = list(app.query(ThinkingBlock))
         assert len(blocks) == 1
         assert blocks[0].hidden is False
-        assert "Checking catalog entries." in str(blocks[0].render())
+        assert str(blocks[0].render()) == "Checking catalog entries."
+        assert blocks[0].full_text == "**Checking catalog entries.**"
 
         await pilot.press("ctrl+t")
         await pilot.pause()

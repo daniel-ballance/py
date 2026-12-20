@@ -1,5 +1,6 @@
 """Pi-style flat dim-italic thinking block with hide/show toggle and zero-char cleanup."""
 
+import re
 from typing import Protocol
 
 from textual.app import App
@@ -8,6 +9,8 @@ from textual.widgets import Static
 
 from py_agent.config import PySettings, resolve_config_target, update_hide_thinking
 from py_agent.interfaces.tui.indicators import styled
+
+_HEADING = re.compile(r"^\*\*([^*\n]+)\*\*$", re.MULTILINE)
 
 
 class _ThinkingState(Protocol):
@@ -76,7 +79,7 @@ class ThinkingBlock(Static):
         if len(text) == 0:
             self.update(styled("Thinking…", "italic #6e779c"))
             return
-        self.update(styled(text, "italic #7a84a8"))
+        self.update(styled(_HEADING.sub(r"\1", text), "italic #7a84a8"))
 
 
 def set_thinking_hidden(
@@ -104,3 +107,6 @@ def toggle_all_thinking(
 ) -> None:
     """Toggle hide/show state across all mounted and future ThinkingBlocks and persist it."""
     set_thinking_hidden(app, state, stream, settings, hidden=not state.thinking_collapsed)
+    if not app.query(ThinkingBlock):
+        message = "Thinking blocks hidden" if state.thinking_collapsed else "Thinking blocks shown"
+        app.notify(message, timeout=1.5)

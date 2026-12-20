@@ -131,6 +131,7 @@ from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
+from py_agent.interfaces.tui.thinking_view import ThinkingBlock
 from py_agent.interfaces.tui.widgets import Composer
 
 
@@ -178,6 +179,13 @@ async def run() -> None:
             app_wide.export_screenshot(title="Py Stream + Tools (120x40)"), encoding="utf-8"
         )
         results["stream_tools_wide"] = "tui_stream_tools_wide.svg"
+        block = ThinkingBlock("**Checking the example**")
+        await app_wide.query_one("#transcript").mount(block)
+        assert str(block.render()) == "Checking the example"
+        await pilot.press("ctrl+t")
+        assert "ctrl+t to show" in str(block.render())
+        await pilot.press("ctrl+t")
+        assert str(block.render()) == "Checking the example"
 
         composer.load_text("/model")
         await pilot.press("enter")
