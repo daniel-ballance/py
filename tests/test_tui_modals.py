@@ -91,6 +91,7 @@ def _sample_sessions() -> list[SessionSummary]:
             run_count=9,
             last_started_at=datetime(2026, 3, 2, 12, 0, tzinfo=UTC),
             label=None,
+            preview="Unexpected timeout",
         ),
         SessionSummary(
             thread_id="t-beta",
@@ -384,6 +385,16 @@ async def test_session_picker_search_sort_named_and_resume() -> None:
         await pilot.pause()
         assert [opt.id for opt in opt_list.options] == ["t-active", "t-beta", "t-heavy"]
 
+        search = modal.query_one(Input)
+        search.value = "timeOUT"
+        await pilot.pause()
+        assert [opt.id for opt in opt_list.options] == ["t-heavy"]
+        search.value = "xyz"
+        await pilot.pause()
+        assert "No matching" in str(modal.query_one("#session-status", Static).render())
+        search.value = ""
+        await pilot.pause()
+        assert "No matching" not in str(modal.query_one("#session-status", Static).render())
         await pilot.press("ctrl+n")
         await pilot.pause()
         assert [opt.id for opt in opt_list.options] == ["t-active", "t-beta"]
@@ -444,6 +455,8 @@ async def test_session_picker_inline_rename_and_delete() -> None:
 
         await pilot.press("ctrl+r")
         await pilot.pause()
+        await pilot.press("enter")
+        assert "Enter a name" in str(status.render())
         for ch in "Heavy Run":
             await pilot.press(ch)
         await pilot.press("enter")

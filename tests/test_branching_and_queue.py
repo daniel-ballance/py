@@ -87,6 +87,7 @@ async def test_fork_session_preserves_parent_lineage_and_isolates_branches(
             assert sessions[forked.thread_id].parent_thread_id == root_id
             assert sessions[forked.thread_id].label == "experiment-a"
             assert sessions[root_id].parent_thread_id is None
+            assert sessions[root_id].preview == sessions[forked.thread_id].preview == "root"
 
 
 @pytest.mark.tui
@@ -131,7 +132,9 @@ async def test_tui_fork_and_interactive_session_tree_modal(tmp_path: Path) -> No
         assert len(root_node.children) == 1
         assert root_node.children[0].data == fork_thread
 
-        app.screen.dismiss(root_thread)
+        assert tree_widget.cursor_node is root_node.children[0]
+        assert "Root prompt" in str(root_node.label)
+        await pilot.press("up", "enter")
         await pilot.pause()
         assert app._turn_state.session_id == root_thread
 

@@ -8,6 +8,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Vertical
 from textual.content import Content
+from textual.events import Resize
 from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
@@ -15,7 +16,7 @@ from textual.widgets.option_list import Option
 from py_agent.protocol import SessionSummary
 
 _SORT_MODES: tuple[str, ...] = ("recent", "runs", "name")
-_SEARCH_PLACEHOLDER = "Search sessions by ID or name..."
+_SEARCH_PLACEHOLDER = "Search prompts, names or IDs"
 _RENAME_PLACEHOLDER = "Enter new session name (Enter to save, Esc to cancel)..."
 
 type RenameCallback = Callable[[str, str], Awaitable[SessionSummary]]
@@ -35,7 +36,7 @@ def _sort_sessions(sessions: Sequence[SessionSummary], mode: str) -> list[Sessio
     if mode == "name":
         return sorted(
             sessions,
-            key=lambda s: ((s.label or s.thread_id).lower(), s.thread_id),
+            key=lambda s: (session_title(s).lower(), s.thread_id),
         )
     return sorted(
         sessions,
@@ -50,8 +51,15 @@ def _matches_session(session: SessionSummary, query: str, *, named_only: bool) -
     cleaned = query.strip().lower()
     if len(cleaned) == 0:
         return True
-    label_text = (session.label or "").lower()
-    return cleaned in session.thread_id.lower() or cleaned in label_text
+    return any(
+        cleaned in value.lower()
+        for value in (session.thread_id, session.label or "", session.preview or "")
+    )
+
+
+def session_title(session: SessionSummary) -> str:
+    """Prefer the user's explicit title, then the first prompt, then the ID."""
+    return session.label or session.preview or session.thread_id
 
 
 def format_local_time(moment: datetime, *, now: datetime | None = None) -> str:
@@ -66,18 +74,17 @@ def format_local_time(moment: datetime, *, now: datetime | None = None) -> str:
     return local.strftime("%Y-%m-%d %H:%M")
 
 
-def _format_session_row(session: SessionSummary, *, active_thread_id: str) -> str:
-    marker = "●" if session.thread_id == active_thread_id else " "
-    name = (
-        f"{session.label} ({session.thread_id})"
-        if session.label is not None and len(session.label.strip()) > 0
-        else session.thread_id
-    )
+def _format_session_row(session: SessionSummary, active_thread_id: str, width: int) -> Content:
+    marker = "* " if session.thread_id == active_thread_id else "  "
     run_word = "run" if session.run_count == 1 else "runs"
-    parts = [marker, name, f"({session.run_count} {run_word})"]
+    details = f"  {session.run_count} {run_word}"
     if session.last_started_at is not None:
-        parts.append(format_local_time(session.last_started_at))
-    return " ".join(parts)
+        details += f"  {format_local_time(session.last_started_at)}"
+    title = Content(marker + session_title(session))
+    space = max(8, width - len(details))
+    return Content.assemble(
+        title.truncate(space, ellipsis=True, pad=True), Content(details).stylize("dim")
+    )
 
 
 class SessionPickerModal(ModalScreen[str | None]):
@@ -135,6 +142,16 @@ class SessionPickerModal(ModalScreen[str | None]):
         self._refresh_list("", highlight_id=self._active_thread_id)
         self.query_one("#session-search", Input).focus()
 
+    def on_resize(self, _event: Resize) -> None:
+        current = self._highlighted_session()
+        if current is not None:
+            query = (
+                self._saved_query
+                if self._renaming_thread_id is not None
+                else self.query_one(Input).value
+            )
+            self._refresh_list(query, highlight_id=current.thread_id)
+
     def _title_text(self) -> str:
         mode = _SORT_MODES[self._sort_idx]
         suffix = " · named only" if self._named_only else ""
@@ -159,12 +176,16 @@ class SessionPickerModal(ModalScreen[str | None]):
         opt_list.clear_options()
         highlight_idx = 0
         for idx, session in enumerate(self._visible):
-            label = _format_session_row(session, active_thread_id=self._active_thread_id)
-            opt_list.add_option(Option(Content(label), id=session.thread_id))
+            label = _format_session_row(
+                session, self._active_thread_id, opt_list.content_size.width - 4
+            )
+            opt_list.add_option(Option(label, id=session.thread_id))
             if highlight_id is not None and session.thread_id == highlight_id:
                 highlight_idx = idx
-        if len(self._visible) > 0:
+        if self._visible:
             opt_list.highlighted = highlight_idx
+        if self._renaming_thread_id is None:
+            self._set_status("" if self._visible else "No matching sessions.")
 
     def _exit_rename_mode(self, *, highlight_id: str | None = None) -> None:
         self._renaming_thread_id = None
@@ -185,12 +206,15 @@ class SessionPickerModal(ModalScreen[str | None]):
         if self._renaming_thread_id is not None:
             thread_id = self._renaming_thread_id
             if self._on_rename is not None:
+                if not event.value.strip():
+                    self._set_status("Enter a name or press Esc to cancel.")
+                    return
                 updated = await self._on_rename(thread_id, event.value.strip())
                 self._sessions = [
                     updated if s.thread_id == thread_id else s for s in self._sessions
                 ]
-                self._set_status(f"Renamed {thread_id}.")
             self._exit_rename_mode(highlight_id=thread_id)
+            self._set_status(f"Renamed {thread_id}.")
             return
         if (session := self._highlighted_session()) is not None:
             self.dismiss(session.thread_id)

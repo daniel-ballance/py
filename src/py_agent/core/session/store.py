@@ -26,6 +26,7 @@ from py_agent.core.agent.context import (
     build_compaction_capability,
 )
 from py_agent.core.agent.native_history import restore_history
+from py_agent.core.agent.preview import first_prompt
 from py_agent.plugins.session import SessionExtension
 from py_agent.protocol import CompactionSummary, ForkResult, SessionSummary
 
@@ -278,6 +279,17 @@ async def delete_thread(store: StepStore, thread_id: str) -> bool:
     return True
 
 
+async def _first_prompt(store: StepStore, records: list[RunRecord]) -> str | None:
+    """Use indexed run metadata, falling back to the first checkpoint for older sessions."""
+    for record in records:
+        if (preview := record.metadata.get("preview")) is not None:
+            return preview
+        snapshot = await store.latest_snapshot(run_id=record.run_id)
+        if snapshot is not None and (title := first_prompt(snapshot.messages)) is not None:
+            return title
+    return None
+
+
 async def summarize_sessions(store: StepStore) -> list[SessionSummary]:
     """Aggregate persisted runs into per-thread summaries with branch lineage."""
     runs = await store.list_runs()
@@ -300,6 +312,7 @@ async def summarize_sessions(store: StepStore) -> list[SessionSummary]:
             SessionSummary(
                 thread_id=thread_id,
                 run_count=len(content_runs),
+                preview=await _first_prompt(store, content_runs),
                 last_run_id=last.run_id,
                 last_started_at=last.started_at,
                 parent_thread_id=parent_thread,

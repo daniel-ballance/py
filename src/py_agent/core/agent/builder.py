@@ -33,6 +33,7 @@ from pydantic_ai_harness.sub_agents import DelegationTasks, SubAgents
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import CodeModeActivityCapability
 from py_agent.core.agent.context import build_background, context_capabilities
+from py_agent.core.agent.preview import first_prompt
 from py_agent.core.agent.providers import ProviderBindings
 from py_agent.core.agent.reasoning import (
     clamp_reasoning_to_levels,
@@ -83,7 +84,11 @@ class ParentSteps(StepPersistence[None]):
     async def for_run(self, ctx: RunContext[None]) -> AbstractCapability[None]:
         if DelegationTasks.child_id() is not None:
             return AbstractCapability()
-        return await super().for_run(ctx)
+        steps = await super().for_run(ctx)
+        preview = first_prompt(ctx.messages) if len(ctx.messages) == 1 else None
+        if isinstance(steps, ParentSteps) and preview is not None:
+            return replace(steps, metadata={**steps.metadata, "preview": preview})
+        return steps
 
 
 @dataclass

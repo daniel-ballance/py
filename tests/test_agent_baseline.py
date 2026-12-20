@@ -7,7 +7,13 @@ from pathlib import Path
 import pytest
 from ag_ui.core import ActivitySnapshotEvent, EventType
 from pydantic_ai import ModelMessage, ModelResponse
-from pydantic_ai.messages import CompactionPart, ModelRequest, TextPart, UserPromptPart
+from pydantic_ai.messages import (
+    BinaryContent,
+    CompactionPart,
+    ModelRequest,
+    TextPart,
+    UserPromptPart,
+)
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.profiles import ModelProfile
@@ -18,9 +24,20 @@ from pydantic_ai_harness.step_persistence import InMemoryStepStore
 from py_agent.config import PySettings
 from py_agent.core.agent import build_capabilities, build_compaction_capability
 from py_agent.core.agent.native_history import restore_history
+from py_agent.core.agent.preview import first_prompt
 from py_agent.core.session import LocalRuntime
 from py_agent.core.session.store import create_step_store, load_thread_history
 from py_agent.protocol import RunRequest
+
+
+def test_session_preview_excludes_images_shell_output_and_file_contents() -> None:
+    image = BinaryContent(data=b"abc", media_type="image/png")
+    shell = "[User shell command on the TUI client]\n$ ls\nresult\n(exit code: 0)\n\n"
+    prompt = shell + '  Fix   @a.py\n  please\n\n<referenced_file path="a.py">\nprivate'
+    message = ModelRequest(parts=[UserPromptPart(content=[image, prompt])])
+    assert first_prompt([message]) == "Fix @a.py please"
+    assert first_prompt([ModelRequest(parts=[UserPromptPart(content=[image, " "])])]) is None
+    assert first_prompt([ModelRequest(parts=[UserPromptPart(content="x" * 400)])]) == "x" * 160
 
 
 def test_baseline_and_opt_ins(tmp_path: Path) -> None:

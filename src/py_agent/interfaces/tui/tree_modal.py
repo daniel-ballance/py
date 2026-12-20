@@ -10,19 +10,15 @@ from textual.screen import ModalScreen
 from textual.widgets import Static, Tree
 from textual.widgets.tree import TreeNode
 
+from py_agent.interfaces.tui.session_modal import session_title
 from py_agent.protocol import SessionSummary
 
 
 def format_session_node_label(session: SessionSummary, *, active_thread_id: str) -> str:
     """Build a concise tree node label with branch label, run count, and active badge."""
-    parts = [session.thread_id]
-    if session.label is not None and len(session.label) > 0:
-        parts.append(f"[{session.label}]")
+    marker = "* " if session.thread_id == active_thread_id else ""
     run_word = "run" if session.run_count == 1 else "runs"
-    parts.append(f"({session.run_count} {run_word})")
-    if session.thread_id == active_thread_id:
-        parts.append("● active")
-    return " ".join(parts)
+    return f"{marker}{session_title(session)} ({session.run_count} {run_word})"
 
 
 class SessionTreeModal(ModalScreen[str | None]):
@@ -45,7 +41,7 @@ class SessionTreeModal(ModalScreen[str | None]):
         """Render the centered session tree modal."""
         with Vertical(id="tree-dialog"):
             yield Static(
-                "Session Tree — Enter to switch branch, Esc to close",
+                "Session Tree · Enter switch · Esc close",
                 classes="tree-title",
                 markup=False,
             )
@@ -63,7 +59,7 @@ class SessionTreeModal(ModalScreen[str | None]):
 
         active_node = self._attach_children(tree.root, None, children_map)
         if active_node is not None:
-            tree.move_cursor(active_node)
+            self.call_after_refresh(tree.move_cursor, active_node)
         tree.focus()
 
     def _attach_children(

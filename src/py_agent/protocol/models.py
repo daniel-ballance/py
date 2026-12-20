@@ -159,6 +159,7 @@ class SessionSummary(BaseModel):
 
     thread_id: str
     run_count: int
+    preview: str | None = None
     last_run_id: str | None = None
     last_started_at: datetime | None = None
     parent_thread_id: str | None = None

@@ -460,24 +460,29 @@ ApprovalDialog, QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal,
     margin-bottom: 1;
 }
 
-#model-dialog {
+#session-dialog, #tree-dialog, #model-dialog {
     width: 94%;
     height: 90%;
     max-height: 32;
     padding: 0 1;
 }
 
-#model-dialog .modal-title, #model-dialog .modal-hint {
+#session-dialog .modal-title, #session-dialog .modal-hint, #model-dialog .modal-title, #model-dialog .modal-hint {
     padding: 0;
 }
 
-#model-dialog #model-search {
+#session-dialog #session-search, #model-dialog #model-search {
     margin-bottom: 0;
 }
 
-#model-dialog #model-list {
+#session-dialog #session-list, #model-dialog #model-list {
     border: none;
     padding: 0;
+}
+
+#session-status {
+    height: auto;
+    color: $text-muted;
 }
 
 #model-details {

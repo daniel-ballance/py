@@ -214,12 +214,19 @@ def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -
         captures.append("=== /sessions ===\n" + wait_for_pane_text(session, "modal-seed-1"))
 
         send_tmux_line(session, "/resume")
-        captures.append("=== /resume ===\n" + wait_for_pane_text(session, "Sessions"))
+        subprocess.run(["tmux", "resize-window", "-t", session, "-x", "60", "-y", "18"], check=True)
+        time.sleep(0.3)
+        picker = wait_for_pane_text(session, "Sessions")
+        assert "Seed session for modals" in picker, picker
+        assert "1 run" in picker, picker
+        captures.append("=== /resume 60x18 ===\n" + picker)
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
         time.sleep(0.2)
 
         send_tmux_line(session, "/tree")
-        captures.append("=== /tree ===\n" + wait_for_pane_text(session, "Session Tree"))
+        tree = wait_for_pane_text(session, "Session Tree")
+        assert "Seed session for modals" in tree, tree
+        captures.append("=== /tree ===\n" + tree)
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
         time.sleep(0.2)
 

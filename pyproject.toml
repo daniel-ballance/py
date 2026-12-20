@@ -331,6 +331,7 @@ needs = ["sessions"]
 tests = ["test_resume_active_thread_keeps_turn_and_pending_context"]
 checks = ["tui_pty_modals_model_session_tree", "tui_svg_state_gallery"]
 scenarios = [
+    "Search /resume by first prompt at 60x18, verify run count and local time, then switch from a fork to its parent with Up and Enter in /tree.",
     "Launch py in a real terminal, open /model, /sessions, and /tree, verify filtering, selection, and Escape dismissal restore composer focus cleanly.",
 ]
 
