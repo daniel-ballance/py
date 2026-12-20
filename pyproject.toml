@@ -365,7 +365,8 @@ paths = [
     "src/py_agent/interfaces/tui/terminal_keys.py",
     "src/py_agent/core/session/steering.py",
     "src/py_agent/config/keybindings.py",
-    "tests/test_queue_controls.py",
+    "tests/test_queue_controls.py", "tests/test_prompt_replay.py",
+    "src/py_agent/core/session/prompt_replay.py",
     "verification/live/queue_flows.py",
     "verification/live/loopback_driver.py",
     "tests/test_steering.py",
@@ -389,9 +390,11 @@ tests = ["test_late_bang_output_stays_with_originating_session",
     "test_queue_configuration_layers", "test_invalid_queue_bindings_are_rejected",
     "test_legacy_and_extended_alt_enter", "test_remapped_queue_and_interrupt_restore_draft",
     "test_late_steers_precede_file_followups", "test_withdraw_head_promotes_next_held_steer",
-    "test_interactive_terminal_key_lifetime"]
+    "test_interactive_terminal_key_lifetime", "test_attachment_server_restart_and_acp_replay",
+    "test_replay_preserves_literal_markup_and_multimodal_parts"]
 checks = ["tui_pty_composer_slash_and_at_files", "tui_pty_turn_stream_and_tools"]
 scenarios = [
+    "Replay an attached @file after restarting both the connected client and server. Keep model context separate from the original user text in the TUI and ACP.",
     "Verify raw ESC+CR, CSI-u Alt+Enter, Ctrl+Q and plain Enter. Reject unknown actions, invalid chords and duplicate assignments.",
     "Queue a follow-up while steering in tmux. Require two successive corrections on one run and two later turns, then repeat with each queue set to all and remapped submit, follow-up and dequeue.",
     "Check /hotkeys, composer, pending strip and interrupt hints against the active bindings. Return an entire collapsed paste to the editor with the draft intact.",

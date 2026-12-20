@@ -12,7 +12,7 @@ from pydantic_ai.messages import ModelMessage, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from py_agent.config import PySettings
-from py_agent.core.session import LocalRuntime
+from py_agent.core.session import LocalRuntime, create_step_store, load_thread_history
 from py_agent.interfaces.http import RemoteHttpRuntime
 from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.widgets import Composer, SystemNoticeCard, UserMessageCard
@@ -93,8 +93,23 @@ async def test_steering_at_request_boundary(tmp_path: Path, *, tool: bool, mode)
         fork = await runtime.fork_session("t")
     async with LocalRuntime(settings, model=model) as runtime:
         for key in ("t", fork.thread_id):
-            history = await runtime.load_messages_snapshot(key)
-            assert [m.content for m in history.messages if isinstance(m, UserMessage)] == inputs[-1]
+            await _assert_model_prompts(runtime, settings, key, inputs[-1])
+
+
+async def _assert_model_prompts(runtime, settings, key, expected):
+    history = await runtime.load_messages_snapshot(key)
+    assert [m.content for m in history.messages if isinstance(m, UserMessage)] == [
+        "initial",
+        "change",
+        "read @note",
+    ]
+    stored = await load_thread_history(create_step_store(settings), key)
+    assert [
+        part.content
+        for message in stored or []
+        for part in message.parts
+        if isinstance(part, UserPromptPart)
+    ] == expected
 
 
 @pytest.mark.integration

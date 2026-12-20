@@ -18,6 +18,7 @@ from ag_ui.core import (
     TextMessageEndEvent,
     ToolCallResultEvent,
     ToolMessage,
+    UserMessage,
 )
 from pydantic import TypeAdapter
 from pydantic_ai.messages import (
@@ -44,6 +45,7 @@ from py_agent.core.agent.activity import (
     summarize_tool_call,
 )
 from py_agent.core.agent.code_group import edit_pairs, missing_path
+from py_agent.core.session.prompt_replay import project_user_prompt
 from py_agent.core.session.questions import InteractiveTurn
 from py_agent.plugins.session import PanelChangeEvent
 from py_agent.plugins.tool_activity import CODE_GROUP
@@ -153,6 +155,8 @@ def dump_snapshot(history: list[ModelMessage] | None) -> MessagesSnapshotEvent:
                 if isinstance(part, ToolReturnPart):
                     changes[part.tool_call_id].append(_tool_annotations(part))
     for message in dumped:
+        if isinstance(message, UserMessage):
+            project_user_prompt(message)
         if (
             isinstance(message, AssistantMessage)
             and message.content is not None
