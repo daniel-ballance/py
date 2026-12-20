@@ -271,7 +271,7 @@ tests = ["test_baseline_and_opt_ins", "test_code_mode_limits_only_the_outer_resu
 
 [[tool.slop-guard-verification.areas]]
 id = "sessions"
-paths = ["src/py_agent/core/session", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_session_resume.py", "tests/properties"]
+paths = ["src/py_agent/core/session", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/properties"]
 tests = [
     "test_same_session_preserves_usage", "test_concurrent_pairs_get_independent_histories_and_resume",
     "test_per_turn_request_limit[uncapped]", "test_per_turn_request_limit[configured]",
@@ -411,6 +411,7 @@ needs = ["transport", "sessions"]
 tests = ["test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context"]
 checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery"]
 scenarios = [
+    "After restart, compare each public child ID, call order, status, command output and edit hunk to its live group.",
     "Read a missing file inside run_code and verify the failed lookup has a cross both live and on replay.",
     "Print two indented lines and return an edit result from the same script. Check both lines retain the same indentation.",
     "Edit a file inside run_code, check that the card shows coloured removed and added lines, and verify that the diff survives /resume.",

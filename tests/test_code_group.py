@@ -1,0 +1,90 @@
+"""Real harness transcripts and boundaries for public nested activity."""
+
+import json
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import pytest
+from ag_ui.core import ActivitySnapshotEvent, ToolCallResultEvent, ToolMessage
+from pydantic_ai.messages import ModelMessage, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+
+from py_agent.config import PySettings
+from py_agent.core.agent.code_group import Script, public_args
+from py_agent.core.session import LocalRuntime
+from py_agent.plugins.tool_activity import CODE_GROUP, MAX_GROUP_OUTPUT, CodeCall, CodeGroup
+from py_agent.protocol import RunRequest
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_live_group_survives_restart(tmp_path: Path, *, cancel: bool) -> None:
+    (tmp_path / "calc.py").write_text("header\n" * 9 + "old\n")
+    code = """await read_file(path='calc.py')
+await edit_file(path='calc.py', old_text='old', new_text='new')
+try:
+    await edit_file(path='absent.py', old_text='a', new_text='b')
+except Exception:
+    print('caught')
+await write_file(path='note.txt', content='sample')
+"""
+    code += "await shell(command='sleep 5')" if cancel else "await shell(command='exit 7')"
+
+    async def run(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        if len(messages) == 1:
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": code}))}
+        else:
+            yield "done"
+
+    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    model = FunctionModel(stream_function=run)
+    group = None
+    async with LocalRuntime(settings, model=model) as runtime:
+        async for event in runtime.run_stream(RunRequest(thread_id="s", prompt="edit")):
+            if (
+                cancel
+                and isinstance(event, ActivitySnapshotEvent)
+                and event.content.get("toolName") == "shell"
+            ):
+                assert runtime.cancel("s")
+            if isinstance(event, ToolCallResultEvent):
+                group = (event.metadata or {})[CODE_GROUP]
+    assert group is not None
+    async with LocalRuntime(settings, model=model) as reopened:
+        saved = await reopened.load_messages_snapshot("s")
+        result = next(m for m in saved.messages if isinstance(m, ToolMessage))
+        assert (result.metadata or {})[CODE_GROUP] == group
+    calls = CodeGroup.model_validate(group).calls
+    assert [row.order for row in calls] == list(range(1, 6))
+    assert [row.status for row in calls] == [
+        "finished",
+        "finished",
+        "failed",
+        "finished",
+        "interrupted" if cancel else "failed",
+    ]
+    assert "calc.py" in calls[0].card_output
+    assert "@@ -7,4 +7,4 @@" in calls[1].diff
+    assert "File not found" in calls[2].card_output
+    assert calls[3].card_args["content"] == "sample"
+
+
+def test_public_output_budget_preserves_outcomes_and_shell_tail() -> None:
+    script = Script()
+    unknown = ToolCallPart(tool_name="custom", args={"secret": "hidden"})
+    assert public_args(unknown) == {}
+    for i in range(40):
+        name = "read_file" if i else "shell"
+        key = f"part__{i + 1}"
+        row = CodeCall(tool_call_id=key, tool_name=name, summary=name, card_args={"path": "a"})
+        script.calls[key] = row
+        script.finish(
+            row, ToolCallPart(tool_name=name, args={}), "a" * MAX_GROUP_OUTPUT + "end", ""
+        )
+    assert script.remaining == 0
+    assert script.calls["part__1"].card_output.endswith("end")
+    assert "later output omitted" in script.calls["part__2"].card_output
+    assert "limit reached" in script.calls["part__4"].card_output
+    assert len(CodeGroup.model_validate(script.group(interrupted=False)).calls) == 40

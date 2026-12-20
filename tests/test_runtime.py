@@ -23,7 +23,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 from pydantic_ai_harness.step_persistence import ContinuableSnapshot, InMemoryStepStore, RunRecord
 
 from py_agent.config import PySettings
-from py_agent.core.agent.activity import edit_pairs
+from py_agent.core.agent.code_group import edit_pairs
 from py_agent.core.session import COMPACTED_TOOL_PLACEHOLDER, LocalRuntime
 from py_agent.core.session.agui import _file_activities
 from py_agent.core.session.store import summarize_sessions

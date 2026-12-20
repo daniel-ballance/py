@@ -41,12 +41,12 @@ lazy from pydantic_ai_harness.ask_user import AskUserRequest, AskUserRequestedEv
 from py_agent.core.agent import CodeModeToolActivityEvent
 from py_agent.core.agent.activity import (
     REPLAY_SUMMARIES,
-    edit_pairs,
-    missing_path,
     summarize_tool_call,
 )
+from py_agent.core.agent.code_group import edit_pairs, missing_path
 from py_agent.core.session.questions import InteractiveTurn
 from py_agent.plugins.session import PanelChangeEvent
+from py_agent.plugins.tool_activity import CODE_GROUP
 from py_agent.plugins.workspace_files import expand_at_file_references
 from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL,
@@ -127,7 +127,11 @@ def _tool_annotations(part: ToolReturnPart) -> dict[str, object]:
         return annotations
     if (change := part.metadata.get(ACTIVITY_PANEL_CHANGE)) is not None:
         annotations[ACTIVITY_PANEL_CHANGE] = change
+    if part.outcome != "success":
+        annotations["py.tool_outcome"] = part.outcome
     if part.tool_name == "run_code":
+        if CODE_GROUP in part.metadata:
+            annotations[CODE_GROUP] = part.metadata[CODE_GROUP]
         summaries = part.metadata.get(REPLAY_SUMMARIES)
         rows = list(summaries) if isinstance(summaries, list) else []
         rows.extend(_file_activities(part.metadata))
@@ -219,6 +223,10 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
         async for item in super().handle_function_tool_result(event):
             if isinstance(item, ToolCallResultEvent) and event.part.outcome != "success":
                 item.metadata = {**(item.metadata or {}), "py.tool_outcome": event.part.outcome}
+            if isinstance(item, ToolCallResultEvent) and event.part.tool_name == "run_code":
+                group = _tool_annotations(event.part).get(CODE_GROUP)
+                if group is not None:
+                    item.metadata = {**(item.metadata or {}), CODE_GROUP: group}
             yield item
 
     async def handle_capability_event(
@@ -248,13 +256,14 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
                 message_id=self.new_message_id(),
                 activity_type=ACTIVITY_CODE_MODE_TOOL,
                 content={
-                    "toolName": event.nested_tool_name,
-                    "toolCallId": event.nested_tool_call_id,
-                    "status": event.status,
-                    **({"missing": True} if event.missing else {}),
-                    "summary": event.summary,
-                    **({"edits": event.edits} if event.edits else {}),
-                    **({"path": event.path} if event.path is not None else {}),
+                    **event.row.model_dump(exclude_defaults=True),
+                    "status": event.row.status,
+                    "parentCallId": event.row.parent,
+                    **(
+                        {"path": path}
+                        if (path := event.row.card_args.get("path")) is not None
+                        else {}
+                    ),
                 },
             )
             return

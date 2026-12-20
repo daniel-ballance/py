@@ -51,6 +51,7 @@ def _verify_persisted_turn(env: BuiltWheelEnv, workspace: Path, db_path: Path, t
                 f"        snap = str(await rt.load_messages_snapshot({thread!r}))",
                 "    assert 'TOOL_RESULT: hello.py prints 42.' in snap, snap",
                 "    assert 'ECHO_OK:' in snap, snap",
+                "    assert 'py.code_group' in snap and '@@ -1 +1 @@' in snap, snap",
                 "asyncio.run(check())",
             ]
         )

@@ -2,15 +2,25 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Literal
 
 from pydantic_ai import CallToolsNode, ModelRequestNode, RunContext
-from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.capabilities import AbstractCapability, WrapToolExecuteHandler, on_event
 from pydantic_ai.capabilities.abstract import AgentNode, NodeResult
-from pydantic_ai.messages import CapabilityEvent, ModelResponse, ToolCallPart, ToolReturnPart
+from pydantic_ai.exceptions import ModelRetry, ToolFailed, ToolFailedError, ToolRetryError
+from pydantic_ai.messages import (
+    CapabilityEvent,
+    FunctionToolResultEvent,
+    ModelResponse,
+    ToolCallPart,
+    ToolReturnPart,
+)
 from pydantic_ai.tools import ToolDefinition
+from pydantic_ai_harness.code_mode import SpeculativeCallClaimedEvent
+from pydantic_ai_harness.file_system import FileEditedEvent
 
+from py_agent.core.agent.code_group import Script, public_args
 from py_agent.plugins import ToolHeaderRenderer
+from py_agent.plugins.tool_activity import CodeCall
 
 MAX_SUMMARY_ARG_CHARS = 60
 REPLAY_SUMMARIES = "py.tool_summaries"
@@ -28,35 +38,7 @@ def _is_nested_code_mode_tool(ctx: RunContext[None], call: ToolCallPart) -> bool
 class CodeModeToolActivityEvent(CapabilityEvent, namespace="py_code_mode"):
     """Internal capability event announcing nested CodeMode tool lifecycle steps."""
 
-    nested_tool_name: str
-    nested_tool_call_id: str
-    status: Literal["started", "finished"]
-    summary: str
-    path: str | None = None
-    missing: bool = False
-    edits: list[dict[str, str]] = field(default_factory=list)
-
-
-def missing_path(kind: object, path: object, result: object) -> bool:
-    """Distinguish a missing path even when the harness reports a successful lookup."""
-    return (
-        kind in ("file_system.read_file", "file_system.file_info")
-        and result == f"Path not found: {path}"
-    )
-
-
-def edit_pairs(args: object) -> list[dict[str, str]]:
-    """Expose only replacement text from public filesystem edits."""
-    if not isinstance(args, dict):
-        return []
-    edits = args.get("replacements")
-    return [
-        {"old_text": part["old_text"], "new_text": part["new_text"]}
-        for part in (edits if isinstance(edits, list) else [args])
-        if isinstance(part, dict)
-        and isinstance(part.get("old_text"), str)
-        and isinstance(part.get("new_text"), str)
-    ]
+    row: CodeCall
 
 
 def summarize_tool_call(tool_name: str, args: Mapping[str, object]) -> str:
@@ -123,51 +105,80 @@ class CodeModeActivityCapability(AbstractCapability[None]):
                     self._record(part)
         return result
 
-    async def before_tool_execute(
-        self,
-        ctx: RunContext[None],
-        *,
-        call: ToolCallPart,
-        tool_def: ToolDefinition,
-        args: dict[str, object],
-    ) -> dict[str, object]:
-        """Emit a started activity event for nested tools executed inside CodeMode."""
-        _ = tool_def
-        if _is_nested_code_mode_tool(ctx, call):
-            await ctx.emit(
-                CodeModeToolActivityEvent(
-                    nested_tool_name=call.tool_name,
-                    nested_tool_call_id=call.tool_call_id,
-                    status="started",
-                    path=path if isinstance(path := args.get("path"), str) else None,
-                    summary=self._summary(call.tool_name, args),
-                )
-            )
-        return args
+    async def for_run(self, ctx: RunContext[None]) -> CodeModeActivityCapability:
+        _ = ctx
+        return CodeModeActivityCapability(summaries=self.summaries)
 
-    async def after_tool_execute(
+    _scripts: dict[str, Script] = field(default_factory=dict)
+    _diffs: dict[str, str] = field(default_factory=dict)
+    _speculative: dict[str, CodeCall] = field(default_factory=dict)
+
+    @on_event(FileEditedEvent)
+    async def edited(self, ctx: RunContext[None], event: FileEditedEvent) -> None:
+        _ = ctx
+        if event.tool_call_id is not None:
+            self._diffs[event.tool_call_id] = event.diff
+
+    @on_event(SpeculativeCallClaimedEvent)
+    async def claimed(self, ctx: RunContext[None], event: SpeculativeCallClaimedEvent) -> None:
+        """Publish speculative reads only once the interpreter actually uses them."""
+        row = self._speculative.pop(event.launch_id, None)
+        if row is not None:
+            row.tool_call_id = event.nested_tool_call_id
+            self._scripts.setdefault(row.parent, Script()).calls[row.tool_call_id] = row
+            started = CodeCall(
+                tool_call_id=row.tool_call_id,
+                tool_name=row.tool_name,
+                card_args=row.card_args,
+                summary=row.summary,
+            )
+            await ctx.emit(CodeModeToolActivityEvent(row=started))
+            await ctx.emit(CodeModeToolActivityEvent(row=row))
+
+    @on_event(FunctionToolResultEvent)
+    async def settled(self, ctx: RunContext[None], event: FunctionToolResultEvent) -> None:
+        _ = ctx
+        part = event.part
+        if part.tool_name == "run_code" and part.ui_visibility in (None, "public"):
+            self._scripts.pop(part.tool_call_id, Script()).annotate(part)
+
+    async def wrap_tool_execute(
         self,
         ctx: RunContext[None],
         *,
         call: ToolCallPart,
         tool_def: ToolDefinition,
         args: dict[str, object],
-        result: object,
+        handler: WrapToolExecuteHandler,
     ) -> object:
-        """Emit a finished activity event for nested tools executed inside CodeMode."""
+        """Record only public dispatches, preserving the original result and error semantics."""
         _ = tool_def
-        if _is_nested_code_mode_tool(ctx, call):
-            await ctx.emit(
-                CodeModeToolActivityEvent(
-                    nested_tool_name=call.tool_name,
-                    nested_tool_call_id=call.tool_call_id,
-                    status="finished",
-                    missing=missing_path(call.tool_kind, args.get("path"), result),
-                    edits=edit_pairs(call.args)
-                    if call.tool_kind == "file_system.edit_file"
-                    and call.ui_visibility in (None, "public")
-                    else [],
-                    summary=self._summary(call.tool_name, args),
-                )
-            )
-        return result
+        if call.tool_name == "run_code":
+            self._scripts.setdefault(call.tool_call_id, Script())
+        if call.ui_visibility not in (None, "public") or not _is_nested_code_mode_tool(ctx, call):
+            return await handler(args)
+        key = call.tool_call_id
+        row = CodeCall(
+            tool_call_id=key,
+            tool_name=call.tool_name,
+            card_args=public_args(call),
+            summary=self._summary(call.tool_name, args),
+        )
+        script = self._scripts.setdefault(row.parent, Script())
+        speculative = "__spec_" in key
+        if speculative:
+            self._speculative[key] = row
+        else:
+            script.calls[key] = row
+            await ctx.emit(CodeModeToolActivityEvent(row=row.model_copy(deep=True)))
+        try:
+            result = await handler(args)
+        except (ModelRetry, ToolFailed, ToolRetryError, ToolFailedError) as exc:
+            script.fail(row, exc)
+            raise
+        else:
+            script.finish(row, call, result, self._diffs.pop(key, ""))
+            return result
+        finally:
+            if not speculative and row.status != "started":
+                await ctx.emit(CodeModeToolActivityEvent(row=row))

@@ -23,7 +23,7 @@ from py_agent.core.session.agui import (
     build_run_input,
     dump_snapshot,
 )
-from py_agent.core.session.interrupted import save_interrupted_reply, track_partial_reply
+from py_agent.core.session.interrupted import PartialTurn
 from py_agent.core.session.reload import (
     LocalRuntimeCatalog,
     SelfReloadQueue,
@@ -174,7 +174,7 @@ class LocalRuntime:
         token = CancellationToken()
         self._active_tokens[request.thread_id] = token
         finished = False
-        partial: list[str] = []
+        partial = PartialTurn()
         try:
             history = await load_thread_history(self._step_store, request.thread_id)
             turn = (
@@ -203,7 +203,7 @@ class LocalRuntime:
             if turn is not None and self._bindings.interactive_approvals:
                 raw_stream = turn.with_approvals(raw_stream)
             async for event in self._reload_queue.iter_bound(request.thread_id, raw_stream):
-                track_partial_reply(partial, event)
+                partial.observe(event)
                 finished = event.type == EventType.RUN_FINISHED and not token.cancelled
                 reload_ev = self._reload_queue.event_for(request.thread_id, event, token)
                 if reload_ev is not None:
@@ -211,9 +211,7 @@ class LocalRuntime:
                 yield event
         finally:
             if token.cancelled:
-                await save_interrupted_reply(
-                    self._step_store, request.thread_id, request.prompt, "".join(partial)
-                )
+                await partial.save(self._step_store, request.thread_id, request.prompt)
             if not finished:
                 self._bindings.discard_compaction(request.thread_id)
             self._catalog.end_interaction(request.thread_id)
