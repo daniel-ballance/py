@@ -30,6 +30,8 @@ from ag_ui.core import (
 )
 from pydantic import ValidationError
 
+from py_agent.plugins.recall_view import HISTORY, READ, RECALL_TOOLS, SEARCH, without_recall_echoes
+from py_agent.plugins.tool_activity import CODE_GROUP, CodeCall, CodeGroup
 from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL,
     ACTIVITY_CONTEXT_USAGE,
@@ -61,6 +63,9 @@ _KINDS = {
     "read_file": "read",
     "write_file": "edit",
     "edit_file": "edit",
+    HISTORY: "search",
+    SEARCH: "search",
+    READ: "read",
     "grep": "search",
     "list_files": "search",
     "shell": "execute",
@@ -111,6 +116,16 @@ def _result(
         raw_output=error or text,
         content=[acp.ContentToolCallContent(content=acp.TextContentBlock(text=error or text))],
     )
+
+
+def _recalls(group: object) -> list[CodeCall]:
+    if group is None:
+        return []
+    try:
+        rows = CodeGroup.model_validate(group).calls
+    except ValidationError:
+        return []
+    return [row for row in rows if row.tool_name in RECALL_TOOLS]
 
 
 def _plan(change: object) -> Iterator[Update]:
@@ -196,10 +211,10 @@ class Projection:
                 yield acp.SessionToolCallUpdate.model_validate(
                     {**call.model_dump(exclude_none=True), "status": "in_progress"}
                 )
-            case ToolCallResultEvent(tool_call_id=key, content=content):
+            case ToolCallResultEvent(tool_call_id=key):
                 self.pending.pop(key, None)
                 self.arguments.pop(key, None)
-                yield _result(key, content, failed="py.tool_outcome" in (event.metadata or {}))
+                yield from self._completed(event)
 
     def activity(self, event: ActivitySnapshotEvent) -> Iterator[Update]:
         data = event.content
@@ -244,7 +259,22 @@ class Projection:
             )
         elif data.get("status") == "finished":
             self.pending.pop(key, None)
-            yield acp.SessionToolCallUpdate(tool_call_id=key, status="completed")
+            if name in RECALL_TOOLS:
+                update = _result(key, data.get("cardOutput"))
+                yield update.model_copy(update={"title": title, "name": name, "kind": _KINDS[name]})
+            else:
+                yield acp.SessionToolCallUpdate(tool_call_id=key, status="completed")
+
+    def _completed(self, event: ToolMessage | ToolCallResultEvent) -> Iterator[Update]:
+        meta, content = event.metadata or {}, event.content
+        calls = _recalls(meta.get(CODE_GROUP))
+        if isinstance(event, ToolMessage):
+            for row in calls:
+                yield from self._nested(row.model_dump())
+        if isinstance(content, str):
+            content = without_recall_echoes(content, calls)
+        error = event.error if isinstance(event, ToolMessage) else None
+        yield _result(event.tool_call_id, content, error, failed="py.tool_outcome" in meta)
 
     def finish(self, status: str) -> Iterator[Update]:
         for key in self.pending:
@@ -276,7 +306,7 @@ class Projection:
                     )
                 case ToolMessage():
                     self.pending.pop(message.tool_call_id, None)
-                    yield _result(message.tool_call_id, message.content, message.error)
+                    yield from self._completed(message)
                     yield from _plan((message.metadata or {}).get(ACTIVITY_PANEL_CHANGE))
         yield from self.finish("cancelled")
 

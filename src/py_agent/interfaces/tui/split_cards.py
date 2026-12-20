@@ -18,6 +18,7 @@ from py_agent.interfaces.tui.tool_format import (
     nested_edit_lines,
 )
 from py_agent.plugins import ToolHeaderRenderer, ToolRenderer
+from py_agent.plugins.recall_view import RECALL_TOOLS
 from py_agent.plugins.tool_activity import CODE_GROUP, MAX_CALL_OUTPUT, CodeCall, CodeGroup
 from py_agent.protocol import ACTIVITY_PANEL_CHANGE
 
@@ -101,7 +102,11 @@ class NestedCard(ToolCallCard):
                 self._result_view.display = True
                 return
         super()._render_body()
-        compact = self.tool_name == "read_file" and not self._expanded and not self._has_error
+        compact = (
+            self.tool_name in ("read_file", *RECALL_TOOLS)
+            and not self._expanded
+            and not self._has_error
+        )
         self.set_class(compact, "compact-read")
         if compact:
             self._result_view.display = False

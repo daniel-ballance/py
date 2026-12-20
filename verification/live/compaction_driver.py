@@ -5,14 +5,17 @@ import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from pydantic_ai.messages import CompactionPart, ModelResponse, UserPromptPart
-from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.messages import CompactionPart, ModelResponse, ToolReturnPart, UserPromptPart
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.profiles import ModelProfile
+from textual.widgets import Static
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
+from py_agent.interfaces.tui.split_cards import NestedCard
 from py_agent.interfaces.tui.widgets import AssistantMessageView, Composer, SystemNoticeCard
+from py_agent.protocol import RunRequest
 
 
 class GatedModel(FunctionModel):
@@ -60,6 +63,63 @@ class GatedModel(FunctionModel):
             yield "ack"
 
 
+class RecallModel(GatedModel):
+    async def compact_messages(self, request_context, *, instructions=None):
+        assert instructions is None
+        assert "OSPREY" in str(request_context.messages)
+        return ModelResponse(
+            parts=[CompactionPart(provider_name=self.system, encrypted_content="routing rules")],
+            provider_name=self.system,
+        )
+
+    async def respond(self, messages, info):
+        part = next(
+            p for p in messages[-1].parts if isinstance(p, (UserPromptPart, ToolReturnPart))
+        )
+        if isinstance(part, UserPromptPart) and part.content == "What was the codename?":
+            assert "OSPREY" not in str(messages)
+            assert "search_conversation_history" in info.instructions
+            code = 'await search_conversation_history(query="codename")'
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": code}))}
+        elif isinstance(part, ToolReturnPart):
+            assert "OSPREY" in part.content
+            yield "OSPREY"
+        else:
+            yield "ack"
+
+
+async def recall_after_loss() -> str:
+    settings = PySettings(workspace=Path.cwd())
+    async with LocalRuntime(settings, model=RecallModel()) as runtime:
+        request = RunRequest(thread_id="original", prompt="The codename is OSPREY")
+        events = [event async for event in runtime.run_stream(request)]
+        assert events
+        assert (await runtime.compact_session("original")).compacted
+        child = await runtime.fork_session("original")
+    for replay in (False, True):
+        runtime = LocalRuntime(settings, model=RecallModel())
+        app = PyApp(runtime, settings, thread_id=child.thread_id)
+        async with app.run_test(size=(60, 18)) as pilot:
+            async with asyncio.timeout(6):
+                await pilot.pause()
+                if not replay:
+                    app.query_one(Composer).load_text("What was the codename?")
+                    await pilot.press("enter")
+                while not app.query(NestedCard) or app.query_one(Composer).has_class("running"):
+                    await pilot.pause()
+                await pilot.pause()
+                row = app.query_one(NestedCard).row
+                assert row.summary == 'recall "codename" · 1 match', row
+                assert app.query(AssistantMessageView).last().full_text == "OSPREY"
+                await pilot.press("ctrl+o")
+                await pilot.pause()
+                card = app.query_one(NestedCard)
+                view = card.query_one(".tool-result", Static)
+                assert view.display
+                assert "User: The codename is OSPREY" in str(view.content), view.content
+    return "OSPREY"
+
+
 async def run() -> None:
     settings = PySettings(workspace=Path.cwd(), enabled_plugins=("background_compaction",))
     model = GatedModel()
@@ -99,7 +159,16 @@ async def run() -> None:
         snapshot = await reopened.load_messages_snapshot(thread)
         prompts = [m.content for m in snapshot.messages if m.role == "user"]
         assert prompts == ["BLUEBIRD", "Continue during preparation", "Recall"], prompts
-    print(json.dumps({"worker_pending": True, "adopted": True, "recall": "BLUEBIRD"}))
+    print(
+        json.dumps(
+            {
+                "worker_pending": True,
+                "adopted": True,
+                "recall": "BLUEBIRD",
+                "searched_after_loss": await recall_after_loss(),
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

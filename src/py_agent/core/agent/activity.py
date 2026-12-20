@@ -21,6 +21,7 @@ from pydantic_ai_harness.file_system import FileEditedEvent
 
 from py_agent.core.agent.code_group import Script, public_args
 from py_agent.plugins import ToolHeaderRenderer
+from py_agent.plugins.recall_view import RECALL_TOOLS, recall_title
 from py_agent.plugins.tool_activity import CodeCall
 
 MAX_SUMMARY_ARG_CHARS = 60
@@ -69,6 +70,8 @@ class CodeModeActivityCapability(AbstractCapability[None]):
     summaries: dict[str, ToolHeaderRenderer] = field(default_factory=dict)
 
     def _summary(self, name: str, args: Mapping[str, object]) -> str:
+        if name in RECALL_TOOLS:
+            return recall_title(name, args)
         if (render := self.summaries.get(name)) is not None:
             return render(name, args) or summarize_tool_call(name, args)
         return summarize_tool_call(name, args)

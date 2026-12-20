@@ -8,11 +8,15 @@ from contextlib import closing
 from pathlib import Path
 from typing import Literal, cast
 
+import httpx2
 import pytest
+from acp.experimental.v2 import schema as acp
 from ag_ui.core import (
+    ActivitySnapshotEvent,
     BaseEvent,
     RunFinishedEvent,
     ToolCallResultEvent,
+    ToolMessage,
 )
 from pydantic_ai import Agent, Tool
 from pydantic_ai.messages import (
@@ -36,6 +40,8 @@ from pydantic_ai_harness.work_log import InMemoryWorkLogStore
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime, create_step_store, load_thread_history
+from py_agent.interfaces.acp.events import Projection
+from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.plugins.builtin.recall import (
     PublicHistory,
     PublicSnapshots,
@@ -44,6 +50,7 @@ from py_agent.plugins.builtin.recall import (
 )
 from py_agent.plugins.builtin.recall_store import SqliteWorkLog
 from py_agent.plugins.recall_view import RECALL_TOOLS
+from py_agent.plugins.tool_activity import CODE_GROUP, CodeGroup
 from py_agent.protocol import AgentRuntime, RunRequest
 
 _HISTORY = 'await search_conversation_history(query="codename")'
@@ -178,6 +185,40 @@ async def test_snapshot_fallback_and_public_only(tmp_path: Path) -> None:
     record = (await store.list_runs(conversation_id="one"))[0]
     messages = await PublicSnapshots(store).run_history(run_id=record.run_id)
     assert "BELUGA" in str(messages)
+
+
+@pytest.mark.integration
+async def test_recall_remote_and_acp_replay(tmp_path: Path) -> None:
+    async with LocalRuntime(PySettings(workspace=tmp_path), model=_Model()) as local:
+        transport = httpx2.ASGITransport(app=create_http_app(local))
+        async with RemoteHttpRuntime("http://testserver", transport=transport) as remote:
+            await _turn(remote, "remote", "codename PENGUIN")
+            events = await _turn(remote, "remote", "run: " + _HISTORY)
+            snap = await remote.load_messages_snapshot("remote")
+    results = [e for e in events if isinstance(e, ToolCallResultEvent)]
+    group = CodeGroup.model_validate((results[-1].metadata or {})[CODE_GROUP])
+    row = group.calls[0]
+    assert "PENGUIN" in row.card_output
+    assert "[run:" not in row.card_output
+    assert any(
+        isinstance(e, ActivitySnapshotEvent) and e.content.get("summary") == row.summary
+        for e in events
+    )
+    saved = next(m for m in snap.messages if isinstance(m, ToolMessage))
+    assert (saved.metadata or {})[CODE_GROUP] == group.model_dump()
+    projection = Projection(tmp_path)
+    streamed = [update for e in events for update in projection.event(e)]
+    for updates in (streamed, list(Projection(tmp_path).replay(snap))):
+        calls = [
+            u
+            for u in updates
+            if isinstance(u, acp.SessionToolCallUpdate) and u.status == "completed"
+        ]
+        assert any(
+            u.title == row.summary and u.kind == "search" and "PENGUIN" in str(u.content)
+            for u in calls
+        )
+        assert "[run:" not in str(calls)
 
 
 async def test_idempotent_tool_records(tmp_path: Path) -> None:

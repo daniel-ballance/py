@@ -171,7 +171,7 @@ The nearest saved folder in `~/.py/trust.json` wins after command-line overrides
 
 ## Plugins
 
-The default built-ins are `git`, `skills`, `chatgpt`, `claude`, `google-ai` and `x`. The model picker labels the Codex subscription `chatgpt`. Both `chatgpt:` and `openai-codex:` select it. `openai:` uses the API. Pydantic AI can still resolve its own provider IDs when plugins are off.
+The default built-ins are `git`, `skills`, `chatgpt`, `claude`, `google-ai`, `x` and `recall`. The model picker labels the Codex subscription `chatgpt`. Both `chatgpt:` and `openai-codex:` select it. `openai:` uses the API. Pydantic AI can still resolve its own provider IDs when plugins are off.
 
 ```bash
 uv run py plugins list
@@ -375,6 +375,14 @@ The TUI shows up to ten tasks above the composer, with active work first, follow
 Click a plan change in the transcript to see the checklist as it was then. Code that also runs other tools or prints output keeps its normal tool card. Plans persist in SQLite and work with both local and HTTP sessions. `/fork` copies the current plan. A fork from a specific checkpoint copies the plan recorded there, so older checkpoints saved before plan tracking start with an empty list. Branches update independently.
 
 When compaction removes the current plan, Py includes Harness's plan reminder in the first request after compaction. This also works with the optional `background_compaction` plugin.
+
+### Finding earlier details
+
+The default `recall` plugin lets the model search the current conversation for details left out of a summary. It can also search and read earlier public tool results, including calls inside `run_code` whose output the script never printed. Press `Ctrl+O` to see the matching excerpts. If the answer seems incomplete, ask Py to search the session for a distinctive word.
+
+Py indexes saved messages on demand and stores successful public tool results in the same SQLite session database. Those results can contain file contents and command output. A fork inherits messages and logged results up to its checkpoint. Later changes on other branches stay separate. Deleting a session removes its search index and tool log. Py retains the underlying session snapshots.
+
+For `--connect` and ACP, recall runs on the agent host. If you use an explicit `enabled_plugins` list, add `recall` there or run `py plugins enable recall`. Use `py plugins disable recall` to stop collecting new results and offering the search tools.
 
 ### Background compaction
 

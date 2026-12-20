@@ -31,6 +31,7 @@ class CodeCall(BaseModel):
     card_args: dict[str, str | int] = Field(default_factory=dict)
     card_output: str = ""
     clipped_digest: str = ""
+    echo_chars: int = Field(default=0, ge=0, exclude_if=lambda size: size == 0)
     elapsed: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     missing: bool = False
     diff: str = ""

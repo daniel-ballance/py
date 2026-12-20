@@ -6,6 +6,7 @@ from time import monotonic
 
 from pydantic_ai.messages import ToolCallPart, ToolReturn, ToolReturnPart
 
+from py_agent.plugins.recall_view import RECALL_TOOLS, recall_details
 from py_agent.plugins.tool_activity import (
     CODE_GROUP,
     MAX_CALL_OUTPUT,
@@ -92,6 +93,12 @@ class Script:
     def finish(self, row: CodeCall, call: ToolCallPart, result: object, diff: str) -> None:
         row.status = "finished"
         value = result.return_value if isinstance(result, ToolReturn) else result
+        if row.tool_name in RECALL_TOOLS:
+            detail, body = recall_details(row.tool_name, value)
+            row.summary += f" · {detail}"
+            row.card_output = self._take(body)
+            row.clipped_digest = output_digest(str(value))
+            row.echo_chars = len(str(value))
         if isinstance(value, str) and row.card_args:
             if (
                 row.tool_name == "shell"

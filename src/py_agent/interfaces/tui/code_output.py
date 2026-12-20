@@ -9,6 +9,7 @@ from textual.content import Content
 from py_agent.interfaces.tui.indicators import styled, truncate_preview
 from py_agent.interfaces.tui.tool_display import code_mode_text, strip_framework_text
 from py_agent.interfaces.tui.tool_format import DIFF_COLLAPSED_LINES, with_hint
+from py_agent.plugins.recall_view import without_recall_echoes
 from py_agent.plugins.tool_activity import MAX_CALL_OUTPUT, CodeCall, output_digest
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
@@ -57,6 +58,7 @@ def _unique_print(text: str, results: list[str]) -> str:
 
 def script_output(raw: str, calls: Sequence[CodeCall]) -> str:
     """Deduplicate individual printed and returned values, including joined reads."""
+    raw = without_recall_echoes(raw, calls)
     clipped = {row.clipped_digest for row in calls if row.clipped_digest}
     if clipped and output_digest(raw) in clipped:
         return ""
