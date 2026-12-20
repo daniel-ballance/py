@@ -46,6 +46,12 @@ ReleaseSteer ==
     /\ pending_steers' = pending_steers - 1
     /\ UNCHANGED <<session_id, phase, active_runs, completed_turns, input_tokens, output_tokens>>
 
+ReleaseAll ==
+    /\ phase = "running"
+    /\ pending_steers > 0
+    /\ pending_steers' = 0
+    /\ UNCHANGED <<session_id, phase, active_runs, completed_turns, input_tokens, output_tokens>>
+
 RequestCancel ==
     /\ phase = "running"
     /\ phase' = "cancelling"
@@ -88,6 +94,7 @@ Next ==
     \/ StartTurn
     \/ RequestSteer
     \/ ReleaseSteer
+    \/ ReleaseAll
     \/ RequestCancel
     \/ \E in_d \in TokenDeltas, out_d \in TokenDeltas : FinishTurn(in_d, out_d)
     \/ \E s \in Sessions : SwitchSession(s)
@@ -113,6 +120,10 @@ SteeringPreservesRun ==
         (phase = "running" /\ active_runs' = active_runs /\ session_id' = session_id
         /\ completed_turns' = completed_turns /\ input_tokens' = input_tokens
         /\ output_tokens' = output_tokens)]_vars
+
+DeliverySize ==
+    [][(phase = "running" /\ phase' = "running" /\ pending_steers' < pending_steers) =>
+        (pending_steers' = pending_steers - 1 \/ pending_steers' = 0)]_vars
 
 SingleActiveRun ==
     (phase = "idle") <=> (active_runs = 0)

@@ -67,6 +67,7 @@ def test_steering_decisions():
     assert first == TurnState("a", TurnPhase.RUNNING, 2, idle.tokens, 1)
     assert request_steer(first).pending_steers == 2
     assert release_steer(request_steer(first)) == first
+    assert release_steer(request_steer(first), together=True) == running
     assert release_steer(first) == running
     assert request_cancel(first) == request_cancel(running)
     assert finish_turn(first) == finish_turn(running)

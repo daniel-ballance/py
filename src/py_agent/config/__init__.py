@@ -18,6 +18,7 @@ from py_agent.config.paths import (
 )
 from py_agent.config.settings import (
     DEFAULT_SYSTEM_INSTRUCTIONS,
+    DeliveryMode,
     McpServerConfig,
     PySettings,
     ReasoningEffort,
@@ -37,6 +38,7 @@ from py_agent.config.writer import (
 __all__ = [
     "DEFAULT_GLOBAL_CONFIG_PATH",
     "DEFAULT_SYSTEM_INSTRUCTIONS",
+    "DeliveryMode",
     "McpServerConfig",
     "PySettings",
     "ReasoningEffort",

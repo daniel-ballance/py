@@ -171,6 +171,7 @@ class LocalRuntime(LocalTurnControl):
             msg = f"Thread '{request.thread_id}' already has an active run."
             raise ConcurrentRunError(msg)
         steering = Steering(
+            mode=self._settings.steering_mode,
             model=request.model_override or self._settings.model,
             run_id=request.run_id,
             workspace=self._settings.resolved_workspace,

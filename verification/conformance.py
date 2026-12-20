@@ -47,6 +47,7 @@ def _label(action: str, source: str, target: str) -> str:
         "StartTurn": "start",
         "RequestSteer": "steer",
         "ReleaseSteer": "release",
+        "ReleaseAll": "batch",
         "RequestCancel": "cancel",
         "SwitchSession": f"switch.{target.split(':', maxsplit=1)[0]}",
         "ResumeCurrent": f"switch.{source.split(':', maxsplit=1)[0]}",
@@ -113,8 +114,8 @@ def step(state: TurnState, command: str) -> TurnState:
             return start_turn(state)
         case ["steer"]:
             return request_steer(state)
-        case ["release"]:
-            return release_steer(state)
+        case ["release" | "batch"]:
+            return release_steer(state, together=command == "batch")
         case ["cancel"]:
             return request_cancel(state)
         case ["switch", session]:
@@ -163,6 +164,7 @@ def explore(graph: Graph) -> list[str]:
         "start",
         "steer",
         "release",
+        "batch",
         "cancel",
         "finish.10.0",
         "finish.0.10",
@@ -195,8 +197,11 @@ def detect_faults(graph: Graph) -> list[str]:
     def drop_steer(state: TurnState, command: str) -> TurnState:
         return state if command == "steer" else step(state, command)
 
+    def batch_one(state: TurnState, command: str) -> TurnState:
+        return step(state, "release" if command == "batch" else command)
+
     detected = []
-    for fault in (reset, drop_usage, cancel_early, drop_steer):
+    for fault in (reset, drop_usage, cancel_early, drop_steer, batch_one):
         try:
             replay(graph, fault)
         except AssertionError:

@@ -90,12 +90,18 @@ def request_steer(state: TurnState) -> TurnState:
     return replace(state, pending_steers=state.pending_steers + 1)
 
 
-def release_steer(state: TurnState) -> TurnState:
-    """One instruction has been delivered or withdrawn by its author."""
+def delivery_count(pending: int, *, together: bool) -> int:
+    """Size of the next FIFO delivery at a request or turn boundary."""
+    return pending if together else min(1, pending)
+
+
+def release_steer(state: TurnState, *, together: bool = False) -> TurnState:
+    """Acknowledge a single delivery or withdrawal, or an entire request batch."""
     if state.phase != TurnPhase.RUNNING or state.pending_steers <= 0:
         msg = "No pending steer in a running turn."
         raise LifecycleError(msg)
-    return replace(state, pending_steers=state.pending_steers - 1)
+    count = delivery_count(state.pending_steers, together=together)
+    return replace(state, pending_steers=state.pending_steers - count)
 
 
 def request_cancel(state: TurnState) -> TurnState:

@@ -21,7 +21,8 @@ from py_agent.protocol import EVENT_STEERED, RunRequest, SteerRequest
 
 @pytest.mark.integration
 @pytest.mark.parametrize("tool", [True, False])
-async def test_steering_at_request_boundary(tmp_path: Path, *, tool: bool) -> None:
+@pytest.mark.parametrize("mode", ["one-at-a-time", "all"])
+async def test_steering_at_request_boundary(tmp_path: Path, *, tool: bool, mode) -> None:
     ready, release = asyncio.Event(), asyncio.Event()
     inputs = []
     (tmp_path / "note").write_text("right workspace")
@@ -43,7 +44,7 @@ async def test_steering_at_request_boundary(tmp_path: Path, *, tool: bool) -> No
             await release.wait()
             yield " response"
 
-    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    settings = PySettings(workspace=tmp_path, enabled_plugins=(), steering_mode=mode)
     model = FunctionModel(stream_function=stream)
     change = SteerRequest(id="a", prompt="change")
     async with LocalRuntime(settings, model=model) as runtime:
@@ -75,9 +76,11 @@ async def test_steering_at_request_boundary(tmp_path: Path, *, tool: bool) -> No
         )
         release.set()
         events = await task
-        assert len(inputs) == 2, (inputs, events)
+        assert len(inputs) == (2 if mode == "all" else 3), (inputs, events)
+        if mode == "one-at-a-time":
+            assert inputs[1] == ["initial", "change"]
         assert inputs[1][:2] == ["initial", "change"]
-        assert "right workspace" in inputs[1][-1]
+        assert "right workspace" in inputs[-1][-1]
         assert [
             SteerRequest.model_validate(e.value).id
             for e in events
@@ -91,7 +94,7 @@ async def test_steering_at_request_boundary(tmp_path: Path, *, tool: bool) -> No
     async with LocalRuntime(settings, model=model) as runtime:
         for key in ("t", fork.thread_id):
             history = await runtime.load_messages_snapshot(key)
-            assert [m.content for m in history.messages if isinstance(m, UserMessage)] == inputs[1]
+            assert [m.content for m in history.messages if isinstance(m, UserMessage)] == inputs[-1]
 
 
 @pytest.mark.integration
@@ -218,3 +221,35 @@ async def test_remote_cancel_only_targets_the_active_turn() -> None:
         assert flag.is_set()
         await asyncio.gather(*remote._background_tasks)
     assert calls == ["/sessions/active/cancel"]
+
+
+@pytest.mark.integration
+async def test_withdraw_head_promotes_next_held_steer(tmp_path: Path):
+    started, release = asyncio.Event(), asyncio.Event()
+    received = []
+
+    async def stream(messages, info):
+        received.append(messages[-1].parts[-1].content)
+        started.set()
+        await release.wait()
+        yield "ok"
+
+    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    async with LocalRuntime(settings, model=FunctionModel(stream_function=stream)) as runtime:
+
+        async def drive():
+            event = None
+            async for event in runtime.run_stream(RunRequest(thread_id="work", prompt="begin")):
+                if isinstance(event, CustomEvent) and event.name == EVENT_STEERED:
+                    await asyncio.sleep(0.05)
+            assert isinstance(event, RunFinishedEvent)
+
+        task = asyncio.create_task(drive())
+        await asyncio.wait_for(started.wait(), 3)
+        for item in ("first", "second", "third", "second"):
+            assert await runtime.steer("work", SteerRequest(id=item, prompt=item))
+        assert not await runtime.steer("work", SteerRequest(id="second", prompt="different"))
+        assert await runtime.steer("work", SteerRequest(id="first", prompt=None))
+        release.set()
+        await asyncio.wait_for(task, 5)
+        assert received == ["begin", "second", "third"]

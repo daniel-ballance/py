@@ -24,6 +24,7 @@ from py_agent.config.providers import (
     canonical_overrides,
 )
 
+type DeliveryMode = Literal["one-at-a-time", "all"]
 type ReasoningEffort = Literal["minimal", "low", "medium", "high", "xhigh", "max"] | bool
 
 DEFAULT_SYSTEM_INSTRUCTIONS = (
@@ -71,6 +72,8 @@ class PySettings(BaseSettings):
     model: str = "openai-codex:gpt-6.3-astra"
     reasoning_effort: ReasoningEffort = "low"
     request_limit: int | None = Field(default=None, gt=0)
+    steering_mode: DeliveryMode = "one-at-a-time"
+    follow_up_mode: DeliveryMode = "one-at-a-time"
     hide_thinking: bool = False
     scoped_models: tuple[str, ...] = ()
     model_overrides: ModelOverrides = Field(default_factory=dict)
