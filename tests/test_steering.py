@@ -173,17 +173,25 @@ async def test_edit_and_recover_live_input(
         assert app._turn_state.pending_steers == 0
         if outcome != "accept":
             monkeypatch.setattr(runtime, "steer", unavailable)
-        await send("redirect")
+        if outcome == "late":
+            composer.load_text("follow")
+            await pilot.press("alt+enter")
+            await send("redirect")
+            await send("second")
+            expected = ["start", "redirect", "second", "follow"]
+        else:
+            await send("redirect")
+            expected = ["start", "redirect"]
         if outcome == "disconnect":
             await pilot.press("alt+up")
             assert app._turn_state.pending_steers == 1
         release.set()
-        for _ in range(2):
+        for _ in range(4):
             if app._active_task:
                 await app._active_task
             await pilot.pause()
-        assert received == ["start", "redirect"]
-        assert len(app.query(UserMessageCard)) == 2
+        assert received == expected
+        assert len(app.query(UserMessageCard)) == len(expected)
         assert app._turn_state.pending_steers == 0
         assert not app._queued_prompts
 

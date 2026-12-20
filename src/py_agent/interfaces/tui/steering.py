@@ -36,7 +36,8 @@ async def submit_pending(
         return
     if not accepted and key in state.steering:
         state.turn_state = release_steer(state.turn_state)
-        state.queued_prompts.appendleft(state.steering.pop(key))
+        state.queued_prompts.insert(state.missed_steers, state.steering.pop(key))
+        state.missed_steers += 1
 
 
 async def display_steer(
@@ -56,6 +57,7 @@ def handoff_steers(state: TuiSessionState) -> None:
     """At turn end, retry unclaimed instructions ahead of explicit follow-ups."""
     state.queued_prompts.extendleft(reversed(state.steering.values()))
     state.steering.clear()
+    state.missed_steers = 0
 
 
 async def withdraw(runtime: AgentRuntime, state: TuiSessionState) -> list[tuple[TurnPrompt, str]]:
@@ -73,6 +75,8 @@ async def withdraw(runtime: AgentRuntime, state: TuiSessionState) -> list[tuple[
 
 
 async def queue_notice(runtime: AgentRuntime, state: TuiSessionState, *, clear: bool) -> str:
+    if clear:
+        state.missed_steers = 0
     prefix = ""
     if state.steering:
         if clear:
@@ -95,6 +99,7 @@ def restore_queue_to_composer(app: App[str | None], state: TuiSessionState) -> i
         return 0
     items = [display for _prompt, display in state.queued_prompts]
     state.queued_prompts.clear()
+    state.missed_steers = 0
     composer = app.query_one("#composer", Composer)
     existing = composer.text.strip()
     replace_composer_text(composer, "\n\n".join([*items, existing] if existing else items))
