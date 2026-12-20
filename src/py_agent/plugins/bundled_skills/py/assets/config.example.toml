@@ -3,6 +3,7 @@
 
 model = "openai-codex:gpt-6.3-astra"
 reasoning_effort = "low"
+# request_limit = 100  # Optional model requests per turn; uncapped by default.
 theme = "tokyo-night"
 
 # Models cycled with Ctrl+P / Alt+P (exact specs or globs)

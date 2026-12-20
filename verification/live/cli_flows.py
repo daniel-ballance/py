@@ -141,7 +141,7 @@ def run_headless_cli_print_and_json(env: BuiltWheelEnv, _artifact_dir: Path) -> 
             [
                 str(env.py_bin),
                 "-p",
-                "JSON smoke",
+                "LONG_TURN_CHECK",
                 "--json",
                 "--connect",
                 srv.url,
@@ -160,7 +160,12 @@ def run_headless_cli_print_and_json(env: BuiltWheelEnv, _artifact_dir: Path) -> 
         if "RUN_STARTED" not in types or "RUN_FINISHED" not in types:
             msg = f"Missing AG-UI lifecycle events in --json output: {types}"
             raise AssertionError(msg)
-    return {"passed": True, "event_types": types}
+        tool_results = types.count("TOOL_CALL_RESULT")
+        text = "".join(ev["delta"] for ev in events if ev["type"] == "TEXT_MESSAGE_CONTENT")
+        if tool_results != 51 or text != "Long turn complete.":
+            msg = f"Unexpected long turn: {tool_results} tool results, final text {text!r}"
+            raise AssertionError(msg)
+    return {"passed": True, "event_types": types, "tool_results": tool_results}
 
 
 def run_connected_workspaces(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:

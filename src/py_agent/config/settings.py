@@ -70,6 +70,7 @@ class PySettings(BaseSettings):
     cli_overrides: dict[str, object] = Field(default_factory=dict, exclude=True, repr=False)
     model: str = "openai-codex:gpt-6.3-astra"
     reasoning_effort: ReasoningEffort = "low"
+    request_limit: int | None = Field(default=None, gt=0)
     hide_thinking: bool = False
     scoped_models: tuple[str, ...] = ()
     model_overrides: ModelOverrides = Field(default_factory=dict)

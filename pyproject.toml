@@ -271,8 +271,12 @@ tests = ["test_baseline_and_opt_ins", "test_code_mode_limits_only_the_outer_resu
 
 [[tool.slop-guard-verification.areas]]
 id = "sessions"
-paths = ["src/py_agent/core/session", "src/py_agent/protocol", "tests/test_session_resume.py", "tests/properties"]
-tests = ["test_same_session_preserves_usage", "test_concurrent_pairs_get_independent_histories_and_resume"]
+paths = ["src/py_agent/core/session", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_session_resume.py", "tests/properties"]
+tests = [
+    "test_same_session_preserves_usage", "test_concurrent_pairs_get_independent_histories_and_resume",
+    "test_per_turn_request_limit[uncapped]", "test_per_turn_request_limit[configured]",
+]
+checks = ["headless_cli_print_and_json"]
 gates = ["conformance"]
 
 [[tool.slop-guard-verification.areas]]

@@ -30,6 +30,7 @@ Declining skips project TOML (including MCP), drop-in plugins, YAML agents and b
 | `model` | `str` | `"openai-codex:gpt-6.3-astra"` | Default `<provider>:<model>` spec |
 | `model_overrides` | table | `{}` | Per-model context budget and subscription speed options. See [Model overrides](providers-and-tui.md#model-overrides). |
 | `reasoning_effort` | `str \| bool` | `"low"` | `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, `"minimal"`, or `false` |
+| `request_limit` | `int` | unset | Optional positive limit on model requests per turn, including the final answer. Omit for no cap. |
 | `hide_thinking` | `bool` | `false` | Collapse thinking blocks to a 1-line label by default (`Ctrl+T` / `/thinking hide\|show`) |
 | `fold_shell_into_code_mode` | `bool` | `true` | Fold `shell` into `run_code` via `FOLD_INTO_CODE_MODE`; set `false` to keep `shell` native |
 | `scoped_models` | `list[str]` | `[]` | Ordered model specs or globs (e.g. `"claude:*"`) cycled via `Ctrl+P` / `Alt+P` |

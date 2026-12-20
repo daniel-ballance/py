@@ -55,6 +55,14 @@ async def main() -> None:
         _ = info
         last_text = str(messages[-1])
         first_user = str(messages[0])
+        if "LONG_TURN_CHECK" in first_user:
+            rounds = len(messages) // 2
+            if rounds >= 51:
+                yield "Long turn complete."
+            else:
+                args = json.dumps({"code": str(rounds)})
+                yield {0: DeltaToolCall(name="run_code", json_args=args)}
+            return
         if "TOOL_CHECK" in last_text and len(messages) == 1:
             code = '{"code": "await read_file(path=\\'hello.py\\')"}'
             yield {0: DeltaToolCall(name="run_code", json_args=code)}

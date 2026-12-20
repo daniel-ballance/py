@@ -103,6 +103,7 @@ Run `uv run py --no-plugins` to skip built-ins, installed entry points and drop-
 
 - Code Mode can start `read_file`, `list_files` and `grep` while arguments stream. The optional `eager` plugin can also execute writes and shell commands before generation finishes. Those effects can survive cancellation.
 - Harness bounds the final `run_code` result. Code inside the snippet can process a large read and use `read_tool_result` or `grep_tool_result` to inspect overflow. Filesystem limits still apply.
+- By default, Py does not cap model requests per turn. To set a ceiling, use a positive integer such as `request_limit = 100` at the top level of `config.toml` or set `PY_REQUEST_LIMIT=100` on the runtime host. A request can call several tools; the final answer also counts as a request.
 - The baseline includes loop detection, stale-file reporting, cross-model history labels and a wrap-up reminder for usage limits. `/session` separates model tools, Code Mode tools, native tools and deferred capabilities.
 - By default, above 70% estimated context use, Py tries clearing older tool results. Above 85%, Py tries provider-native compaction, a portable summary and a sliding window in order. `/compact [focus]` runs that strategy on the idle conversation with the selected model. Compaction runs inline. Py retains the source of native summaries in the session database so a different provider can resume a fork.
 

@@ -30,6 +30,38 @@ async def _collect_events(stream: AsyncIterator[BaseEvent]) -> list[BaseEvent]:
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("limit", "expected_tools"), [(None, 51), (2, 1)], ids=["uncapped", "configured"]
+)
+async def test_per_turn_request_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: int | None, expected_tools: int
+) -> None:
+    if limit is None:
+        monkeypatch.delenv("PY_REQUEST_LIMIT", raising=False)
+    else:
+        monkeypatch.setenv("PY_REQUEST_LIMIT", str(limit))
+    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    assert settings.request_limit == limit
+
+    async def stream_fn(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        # Honor the harness's final-request wrap-up just as a provider would.
+        tool_rounds = len(messages) // 2
+        if (info.model_settings or {}).get("tool_choice") == "none" or tool_rounds >= 51:
+            yield "Done."
+            return
+        args = json.dumps({"code": str(tool_rounds)})
+        yield {0: DeltaToolCall(name="run_code", json_args=args)}
+
+    async with LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn)) as runtime:
+        request = RunRequest(thread_id="long", prompt="Keep working")
+        events = await _collect_events(runtime.run_stream(request))
+        assert sum(isinstance(ev, ToolCallResultEvent) for ev in events) == expected_tools
+        assert any(isinstance(ev, RunFinishedEvent) for ev in events)
+
+
+@pytest.mark.integration
 async def test_local_runtime_executes_code_mode_emits_activities_and_compacts(
     tmp_path: Path,
 ) -> None:

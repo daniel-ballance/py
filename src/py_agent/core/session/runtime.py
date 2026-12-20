@@ -6,7 +6,7 @@ from typing import Self
 from uuid import uuid4
 
 from ag_ui.core import BaseEvent, EventType, MessagesSnapshotEvent
-from pydantic_ai import Agent, CancellationToken, ModelMessage, ModelSettings
+from pydantic_ai import Agent, CancellationToken, ModelMessage, ModelSettings, UsageLimits
 from pydantic_ai.models import Model
 from pydantic_ai_harness.step_persistence import StepStore
 
@@ -192,6 +192,7 @@ class LocalRuntime:
                 message_history=history,
                 model=model,
                 model_settings=model_settings,
+                usage_limits=UsageLimits(request_limit=self._settings.request_limit),
                 cancellation_token=token,
                 capabilities=turn.capabilities(self._plugins, self._settings) if turn else None,
             )
