@@ -87,6 +87,8 @@ async def test_fork_session_preserves_parent_lineage_and_isolates_branches(
             assert sessions[forked.thread_id].parent_thread_id == root_id
             assert sessions[forked.thread_id].label == "experiment-a"
             assert sessions[root_id].parent_thread_id is None
+            assert sessions[root_id].latest_prompt == "root step 2"
+            assert sessions[forked.thread_id].latest_prompt == "branch step"
             assert sessions[root_id].preview == sessions[forked.thread_id].preview == "root"
 
 

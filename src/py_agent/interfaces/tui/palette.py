@@ -95,6 +95,7 @@ class PyCommandProvider(Provider):
                     matcher.match(f"Resume session: {session_title(session)}"),
                     matcher.match(session.thread_id),
                     matcher.match(session.preview or ""),
+                    matcher.match(session.latest_prompt or ""),
                 ),
                 session,
             )

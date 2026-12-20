@@ -18,8 +18,9 @@ from ag_ui.core import (
     UserMessage,
 )
 from pydantic_ai import ModelMessage
+from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
-from pydantic_ai_harness.step_persistence import InMemoryStepStore, RunRecord
+from pydantic_ai_harness.step_persistence import ContinuableSnapshot, InMemoryStepStore, RunRecord
 
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import edit_pairs
@@ -338,3 +339,16 @@ async def test_session_without_a_checkpoint_has_no_preview() -> None:
     (session,) = await summarize_sessions(store)
     assert session.thread_id == "new"
     assert session.preview is None
+
+    cache: dict[str, str] = {}
+    await store.save_snapshot(
+        ContinuableSnapshot(
+            run_id="first",
+            step_index=0,
+            state="complete",
+            messages=[ModelRequest(parts=[UserPromptPart("legacy title")])],
+        )
+    )
+    assert (await summarize_sessions(store, previews=cache))[0].preview == "legacy title"
+    assert cache == {"first": "legacy title"}
+    assert (await summarize_sessions(store, previews=cache))[0].preview == "legacy title"

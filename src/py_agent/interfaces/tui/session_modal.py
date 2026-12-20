@@ -1,5 +1,6 @@
 """Interactive Textual modal for searching, sorting, renaming, deleting, and resuming sessions."""
 
+from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
 from typing import ClassVar
@@ -15,6 +16,7 @@ from textual.widgets.option_list import Option
 
 from py_agent.protocol import SessionSummary
 
+_SHORT_TIME_WIDTH, _TWO_PROMPT_WIDTH = 56, 30
 _SORT_MODES: tuple[str, ...] = ("recent", "runs", "name")
 _SEARCH_PLACEHOLDER = "Search prompts, names or IDs"
 _RENAME_PLACEHOLDER = "Enter new session name (Enter to save, Esc to cancel)..."
@@ -53,7 +55,12 @@ def _matches_session(session: SessionSummary, query: str, *, named_only: bool) -
         return True
     return any(
         cleaned in value.lower()
-        for value in (session.thread_id, session.label or "", session.preview or "")
+        for value in (
+            session.thread_id,
+            session.label or "",
+            session.preview or "",
+            session.latest_prompt or "",
+        )
     )
 
 
@@ -74,17 +81,34 @@ def format_local_time(moment: datetime, *, now: datetime | None = None) -> str:
     return local.strftime("%Y-%m-%d %H:%M")
 
 
-def _format_session_row(session: SessionSummary, active_thread_id: str, width: int) -> Content:
+def _format_session_row(
+    session: SessionSummary, active_thread_id: str, width: int, *, repeated: bool = False
+) -> Content:
     marker = "* " if session.thread_id == active_thread_id else "  "
     run_word = "run" if session.run_count == 1 else "runs"
     details = f"  {session.run_count} {run_word}"
     if session.last_started_at is not None:
         details += f"  {format_local_time(session.last_started_at)}"
-    title = Content(marker + session_title(session))
+    if repeated:
+        details = f"  {session.thread_id[-5:]}" + details
+    if width < _SHORT_TIME_WIDTH and session.last_started_at:
+        stamp = format_local_time(session.last_started_at)
+        short = (
+            stamp[-5:]
+            if stamp.startswith("today ")
+            else session.last_started_at.astimezone().strftime("%b %d")
+        )
+        details = details.replace(stamp, short)
+    title = session_title(session)
+    prefix = "fork · " if session.parent_thread_id is not None else ""
     space = max(8, width - len(details))
-    return Content.assemble(
-        title.truncate(space, ellipsis=True, pad=True), Content(details).stylize("dim")
-    )
+    latest = session.latest_prompt
+    show_latest = bool(latest and latest != title and space >= _TWO_PROMPT_WIDTH)
+    tail = space // 2 if show_latest else 0
+    name = Content(marker + prefix + title).truncate(space - tail, ellipsis=True, pad=True)
+    if show_latest:
+        name += Content(f" · {latest}").truncate(tail, ellipsis=True, pad=True).stylize("dim")
+    return Content.assemble(name, Content(details).stylize("dim"))
 
 
 class SessionPickerModal(ModalScreen[str | None]):
@@ -175,9 +199,13 @@ class SessionPickerModal(ModalScreen[str | None]):
         opt_list = self.query_one("#session-list", OptionList)
         opt_list.clear_options()
         highlight_idx = 0
+        prefixes = Counter(session_title(s)[:18].casefold() for s in self._visible)
         for idx, session in enumerate(self._visible):
             label = _format_session_row(
-                session, self._active_thread_id, opt_list.content_size.width - 4
+                session,
+                self._active_thread_id,
+                opt_list.content_size.width - 4,
+                repeated=prefixes[session_title(session)[:18].casefold()] > 1,
             )
             opt_list.add_option(Option(label, id=session.thread_id))
             if highlight_id is not None and session.thread_id == highlight_id:

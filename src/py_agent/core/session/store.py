@@ -191,6 +191,8 @@ async def fork_thread_history(
         "kind": "fork",
         "parent_thread_id": thread_id,
     }
+    if (preview := first_prompt(messages)) is not None:
+        metadata["preview"] = preview
     if cleaned_label is not None:
         metadata["label"] = cleaned_label
 
@@ -279,20 +281,26 @@ async def delete_thread(store: StepStore, thread_id: str) -> bool:
     return True
 
 
-async def _first_prompt(store: StepStore, records: list[RunRecord]) -> str | None:
+async def _first_prompt(
+    store: StepStore, records: list[RunRecord], cache: dict[str, str]
+) -> str | None:
     """Use indexed run metadata, falling back to the first checkpoint for older sessions."""
     for record in records:
-        if (preview := record.metadata.get("preview")) is not None:
+        if (preview := record.metadata.get("preview") or cache.get(record.run_id)) is not None:
             return preview
         snapshot = await store.latest_snapshot(run_id=record.run_id)
         if snapshot is not None and (title := first_prompt(snapshot.messages)) is not None:
+            cache[record.run_id] = title
             return title
     return None
 
 
-async def summarize_sessions(store: StepStore) -> list[SessionSummary]:
+async def summarize_sessions(
+    store: StepStore, *, previews: dict[str, str] | None = None
+) -> list[SessionSummary]:
     """Aggregate persisted runs into per-thread summaries with branch lineage."""
     runs = await store.list_runs()
+    cache = previews if previews is not None else {}
     grouped: dict[str, list[RunRecord]] = {}
     for record in runs:
         thread_id = record.conversation_id
@@ -312,7 +320,8 @@ async def summarize_sessions(store: StepStore) -> list[SessionSummary]:
             SessionSummary(
                 thread_id=thread_id,
                 run_count=len(content_runs),
-                preview=await _first_prompt(store, content_runs),
+                preview=await _first_prompt(store, content_runs, cache),
+                latest_prompt=last.metadata.get("latest_prompt"),
                 last_run_id=last.run_id,
                 last_started_at=last.started_at,
                 parent_thread_id=parent_thread,

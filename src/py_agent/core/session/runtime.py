@@ -89,6 +89,7 @@ class LocalRuntime:
         self._active_tokens: dict[str, CancellationToken] = {}
         self._override_models = TurnModels(self._bindings, explicit=model is not None)
         self._thread_labels: dict[str, str] = {}
+        self._previews: dict[str, str] = {}
         self._catalog = LocalRuntimeCatalog(
             is_busy=lambda thread: thread in self._active_tokens or thread in self._compacting,
             get_bindings=lambda: self._bindings,
@@ -229,8 +230,7 @@ class LocalRuntime:
         return True
 
     async def list_sessions(self) -> list[SessionSummary]:
-        """List persisted conversation threads from StepPersistence."""
-        sessions = await summarize_sessions(self._step_store)
+        sessions = await summarize_sessions(self._step_store, previews=self._previews)
         self._thread_labels.update({s.thread_id: s.label for s in sessions if s.label is not None})
         return sessions
 

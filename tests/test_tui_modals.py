@@ -34,7 +34,11 @@ from py_agent.interfaces.tui.model_modal import (
     fuzzy_match_score,
     resolve_model_query,
 )
-from py_agent.interfaces.tui.session_modal import SessionPickerModal
+from py_agent.interfaces.tui.session_modal import (
+    SessionPickerModal,
+    _format_session_row,
+    _matches_session,
+)
 from py_agent.protocol import BackgroundCompactionStats, ModelCatalogEntry, SessionSummary
 
 
@@ -568,3 +572,21 @@ def test_write_session_export_html_and_markdown(tmp_path: Path) -> None:
     assert "### Tool Call: `shell`" in md_text
     assert "### Tool Result (`c1`)" in md_text
     assert "## Assistant" in md_text
+
+
+def test_repeated_sessions_keep_a_distinct_key_in_compact_rows() -> None:
+    session = SessionSummary(
+        thread_id="py-abcde",
+        run_count=5,
+        preview="Check the login screen",
+        latest_prompt="Fix the alignment",
+        last_started_at=datetime.now(UTC),
+        parent_thread_id="root",
+    )
+    assert _matches_session(session, "alignment", named_only=False)
+    for width in (42, 90):
+        row = _format_session_row(session, "", width, repeated=True)
+        assert "abcde" in row.plain
+        assert "fork" in row.plain
+        assert row.cell_length == width
+        assert ("alignment" in row.plain) == (width == 90)

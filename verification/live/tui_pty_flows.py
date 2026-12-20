@@ -203,6 +203,21 @@ def run_tmux_composer_slash_and_at_files(env: BuiltWheelEnv, artifact_dir: Path)
     return _save_capture(artifact_dir, "tmux_composer_slash.txt", captures)
 
 
+def _check_latest_prompt(session: str, captures: list[str]) -> None:
+    subprocess.run(["tmux", "resize-window", "-t", session, "-x", "120", "-y", "40"], check=True)
+    send_tmux_line(session, "Resolve alignment")
+    wait_for_pane_text(session, "ECHO_OK: turn 3")
+    send_tmux_line(session, "/resume")
+    wait_for_pane_text(session, "Sessions · sort")
+    subprocess.run(["tmux", "send-keys", "-t", session, "-l", "alignment"], check=True)
+    latest = wait_for_pane_text(session, "· Resolve alignment")
+    assert "Seed session for modals" in latest, latest
+    captures.append("=== LATEST PROMPT ===\n" + latest)
+    subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
+    subprocess.run(["tmux", "resize-window", "-t", session, "-x", "60", "-y", "18"], check=True)
+    time.sleep(0.3)
+
+
 def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
     client_ws = env.tmp_dir / "tmux-modals-ws"
     client_ws.mkdir(parents=True, exist_ok=True)
@@ -244,6 +259,7 @@ def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
         time.sleep(0.2)
 
+        _check_latest_prompt(session, captures)
         send_tmux_line(session, "/scoped-models")
         captures.append("=== Scoped 60x18 ===\n" + wait_for_pane_text(session, "[ ]"))
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)

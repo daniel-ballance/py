@@ -85,9 +85,10 @@ class ParentSteps(StepPersistence[None]):
         if DelegationTasks.child_id() is not None:
             return AbstractCapability()
         steps = await super().for_run(ctx)
-        preview = first_prompt(ctx.messages) if len(ctx.messages) == 1 else None
+        preview = first_prompt(ctx.messages[-1:])
         if isinstance(steps, ParentSteps) and preview is not None:
-            return replace(steps, metadata={**steps.metadata, "preview": preview})
+            key = "preview" if len(ctx.messages) == 1 else "latest_prompt"
+            return replace(steps, metadata={**steps.metadata, key: preview})
         return steps
 
 
