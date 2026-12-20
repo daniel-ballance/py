@@ -356,6 +356,7 @@ paths = [
 ]
 needs = ["sessions"]
 tests = ["test_resume_active_thread_keeps_turn_and_pending_context",
+    "test_colliding_model_labels",
     "test_narrow_layout[False]", "test_narrow_layout[True]",
     "test_suspend_binding", "test_session_shortcuts[ctrl+p-ctrl+backspace]",
     "test_session_shortcuts[f6-f7]",
