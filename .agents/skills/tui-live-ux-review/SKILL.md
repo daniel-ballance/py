@@ -241,6 +241,9 @@ python3 "$U" launch py --timings --size normal --env PY_HOME="$home" -- -m opena
   then restores the previous focus. Keystrokes the user types in that window of time go to Py.
 - Run only one input sequence at a time. The driver checks focus before input. A second
   `launch` with the same title only resizes the existing process, even after switching branches.
+- Desktop scrolling needs x and y even when Cua lists them as optional. The driver uses the
+  centre of the focused Ghostty window in Hyprland desktop coordinates. Check the transcript
+  moved and the jump-to-latest hint appeared before testing Ctrl+End.
 - Window-scoped clicks can fail with `background_unavailable` or `screenshot_context_missing`.
   Use Ctrl+O for group expansion and test individual card clicks with Textual's Pilot.
 - A listener may run after `ctx.emit()` returns. Build result cards from the

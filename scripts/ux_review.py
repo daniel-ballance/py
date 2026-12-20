@@ -214,7 +214,7 @@ def focus(address: str) -> None:
     dispatch(f'hl.dsp.focus({{ window = "address:{address}" }})')
 
 
-def step(target: dict[str, object], name: str, rest: list[str]) -> None:
+def step(target: dict[str, object], window: dict[str, Any], name: str, rest: list[str]) -> None:
     desktop: dict[str, object] = {"scope": "desktop"}
     match name:
         case "shot":
@@ -235,10 +235,10 @@ def step(target: dict[str, object], name: str, rest: list[str]) -> None:
         case "click":
             cua("click", {**target, "x": int(rest[0]), "y": int(rest[1])})
         case "scroll":
-            cua(
-                "scroll",
-                {**desktop, "direction": rest[0], "amount": int(rest[1]) if rest[1:] else 3},
-            )
+            x, y = window["at"]
+            w, h = window["size"]
+            desktop.update(x=x + w // 2, y=y + h // 2, direction=rest[0])
+            cua("scroll", {**desktop, "amount": int(rest[1]) if rest[1:] else 3})
         case "sleep":
             time.sleep(float(rest[0]))
         case _:
@@ -267,7 +267,7 @@ def do_steps(title: str, tokens: list[str]) -> None:
                     sys.exit(f"could not focus {title}, refusing desktop input")
             elif previous and previous != mine and active_address() == mine:
                 focus(previous)  # hand focus back while waiting or capturing
-            step(target, name, rest)
+            step(target, window, name, rest)
             time.sleep(STEP_GAP_SECONDS)
     finally:
         if previous and previous != mine and active_address() != previous:
