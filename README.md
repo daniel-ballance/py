@@ -163,7 +163,7 @@ follow_up_mode = "one-at-a-time"
 "app.editor.external" = "ctrl+g"
 ```
 
-Stock Ghostty intercepts Pi’s Ctrl+Shift+F, Ctrl+Shift+Up/Down and Ctrl+Shift+O. Py keeps those shortcuts and lists alternatives first: **Alt+G** for search, **Alt+K** / **Alt+J** for the previous / next prompt and **Alt+I** for the previous `/tree` filter.
+Stock Ghostty intercepts Pi’s Ctrl+Shift+F, Ctrl+Shift+Up/Down and Ctrl+Shift+O. Py keeps those shortcuts and lists alternatives first: **Alt+G** for search, **Alt+K** / **Alt+J** for the previous / next prompt and **Alt+I** for the previous `/tree` filter. If you already assign Alt+G, Alt+K, Alt+J or Alt+I to another action in the same context, your binding wins and that action keeps only Pi’s key. Two explicit assignments of one key still fail.
 
 Press Alt+G to search the transcript, including expandable tool output. Enter and Shift+Enter cycle through matches. Esc returns to your draft.
 

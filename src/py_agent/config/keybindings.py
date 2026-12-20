@@ -123,6 +123,13 @@ TREE_KEYS: dict[str, tuple[str, ...]] = {
     "app.tree.filter.cycleBackward": ("alt+i", "ctrl+shift+o"),
 }
 DEFAULTS = TREE_KEYS | EDITOR_KEYS | SELECTION_KEYS | SESSION_KEYS | MODEL_KEYS | THINKING_KEYS
+# Terminal-safe aliases added after these chords were already user-assignable.
+_FALLBACKS = {
+    SEARCH: "alt+g",
+    "tui.altScreen.previousPrompt": "alt+k",
+    "tui.altScreen.nextPrompt": "alt+j",
+    "app.tree.filter.cycleBackward": "alt+i",
+}
 _SHARED = ({"app.clear", "tui.input.copy"}, {"app.exit", "tui.editor.deleteCharForward"})
 _NAMED = re.compile(
     r"enter|escape|tab|backspace|delete|minus|underscore|up|down|left|right|"
@@ -169,8 +176,19 @@ def _bindings(value: object) -> object:
         result[action] = tuple(
             dict.fromkeys(_chord(key, tree=action in TREE_KEYS) for key in entries)
         )
+    _yield_fallbacks(result, {str(action) for action in value})
     _validate_bindings(result)
     return result
+
+
+def _yield_fallbacks(result: dict[str, tuple[str, ...]], chosen: set[str]) -> None:
+    """Let an explicit binding take a fallback chord from an action the user left at default."""
+    for action, key in _FALLBACKS.items():
+        if action in chosen:
+            continue
+        scope = COMPOSER_KEYS if action in COMPOSER_KEYS else SELECTION_KEYS | TREE_KEYS
+        if any(key in result[other] for other in chosen & scope.keys()):
+            result[action] = tuple(k for k in result[action] if k != key)
 
 
 def _validate_bindings(result: dict[str, tuple[str, ...]]) -> None:

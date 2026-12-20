@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from ag_ui.core import AssistantMessage, MessagesSnapshotEvent, UserMessage
+from pydantic import ValidationError
 from pydantic_ai.models.test import TestModel as LocalModel
 from textual.widgets import Static
 
@@ -11,8 +12,9 @@ from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp, SessionTreeModal
 from py_agent.interfaces.tui.composer import Composer
-from py_agent.interfaces.tui.hotkeys import format_hotkeys_reference, shortcut
+from py_agent.interfaces.tui.hotkeys import format_hotkeys_reference, label, shortcut
 from py_agent.interfaces.tui.lifecycle import TranscriptScroll
+from py_agent.interfaces.tui.model_modal import ModelPickerModal
 from py_agent.interfaces.tui.session_ops import hydrate_snapshot_messages
 from py_agent.interfaces.tui.transcript_search import SearchInput
 from py_agent.interfaces.tui.widgets import UserMessageCard
@@ -109,3 +111,45 @@ async def test_terminal_fallbacks(tmp_path: Path):
         status = str(modal.query_one("#tree-filter", Static).content)
         assert "Filter: userOnly" in status  # backward cycling skips views identical to default
         assert "Alt+I prev" in status
+
+
+@pytest.mark.parametrize(
+    ("custom", "action", "kept"),
+    [
+        ({"app.model.select": "alt+g"}, "tui.altScreen.search", ("ctrl+shift+f",)),
+        ({"tui.editor.cursorDown": "alt+j"}, "tui.altScreen.nextPrompt", ("ctrl+shift+down",)),
+        ({"tui.editor.cursorUp": "alt+k"}, "tui.altScreen.previousPrompt", ("ctrl+shift+up",)),
+        ({"tui.select.up": "alt+i"}, "app.tree.filter.cycleBackward", ("ctrl+shift+o",)),
+        ({"app.tree.editLabel": "alt+i"}, "app.tree.filter.cycleBackward", ("ctrl+shift+o",)),
+    ],
+)
+def test_explicit_bindings_take_fallback_chords(custom, action, kept):
+    keys = PySettings.model_validate({"keybindings": custom}).keybindings
+    assert keys[action] == kept
+    assert next(iter(custom.values())) in keys[next(iter(custom))]
+    assert "Alt" not in label(keys, action)
+
+
+def test_fallbacks_stay_outside_conflicting_scope_and_duplicates_still_fail():
+    keys = PySettings.model_validate({"keybindings": {"app.session.rename": "alt+g"}}).keybindings
+    assert keys["tui.altScreen.search"] == ("alt+g", "ctrl+shift+f")
+    explicit = {"app.model.select": "alt+g", "tui.altScreen.search": "alt+g"}
+    with pytest.raises(ValidationError, match="already assigned"):
+        PySettings.model_validate({"keybindings": explicit})
+
+
+@pytest.mark.tui
+async def test_custom_alt_g_opens_model_picker(tmp_path: Path):
+    settings = PySettings.model_validate(
+        {"workspace": tmp_path, "enabled_plugins": (), "keybindings": {"app.model.select": "alt+g"}}
+    )
+    app = PyApp(LocalRuntime(settings, model=LocalModel()), settings)
+    async with app.run_test(size=(60, 18)) as pilot:
+        assert shortcut("tui.altScreen.search") == "Ctrl+Shift+F"
+        await pilot.press("alt+g")
+        await pilot.pause()
+        assert isinstance(app.screen, ModelPickerModal)
+        await pilot.press("escape")
+        await pilot.pause()
+        await pilot.press("ctrl+shift+f")
+        assert isinstance(app.focused, SearchInput)
