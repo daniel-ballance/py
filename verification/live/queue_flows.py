@@ -189,11 +189,12 @@ def check_remapped_queue(env, workspace, captures):
     ):
         wait_for_pane_text(session, "F2 send")
         subprocess.run(
-            ["tmux", "resize-window", "-t", session, "-x", "120", "-y", "86"], check=True
+            ["tmux", "resize-window", "-t", session, "-x", "120", "-y", "100"], check=True
         )
         send(session, "/hotkeys", "F2")
         hotkeys = wait_for_pane_text(session, "Queue a follow-up after the turn")
         for key, label in (
+            ('"app.suspend" = "f8"', "requires shell job control"),
             ("F2", "Send or steer"),
             ("F3", "Queue a follow-up"),
             ("F4", "Edit queued"),

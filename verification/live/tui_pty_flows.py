@@ -17,7 +17,7 @@ from verification.live.env import (
     wait_for_pane_text,
     wait_for_tmux_exit,
 )
-from verification.live.job_control import check_suspend, configure_shortcuts
+from verification.live.job_control import check_latest_prompt, check_suspend, configure_shortcuts
 from verification.live.queue_flows import check_queue, check_remapped_queue
 
 
@@ -265,27 +265,6 @@ def run_tmux_composer_slash_and_at_files(env: BuiltWheelEnv, artifact_dir: Path)
     }
 
 
-def _check_latest_prompt(session: str, captures: list[str]) -> None:
-    subprocess.run(["tmux", "resize-window", "-t", session, "-x", "120", "-y", "40"], check=True)
-    send_tmux_line(session, "Resolve alignment")
-    wait_for_pane_text(session, "ECHO_OK: turn 3")
-    send_tmux_line(session, "/resume")
-    wait_for_pane_text(session, "Sessions · sort")
-    subprocess.run(["tmux", "send-keys", "-t", session, "C-p"], check=True)
-    paths = wait_for_pane_text(session, "srv-modals/workspace", occurrences=3)
-    assert any("│" in row and "srv-modals/workspace" in row for row in paths.splitlines())
-    captures.append(paths)
-    subprocess.run(["tmux", "send-keys", "-t", session, "F7"], check=True)
-    captures.append(wait_for_pane_text(session, "Cannot delete the active session"))
-    subprocess.run(["tmux", "send-keys", "-t", session, "-l", "alignment"], check=True)
-    latest = wait_for_pane_text(session, "· Resolve alignment")
-    assert "Seed session for modals" in latest, latest
-    captures.append("=== LATEST PROMPT ===\n" + latest)
-    subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
-    subprocess.run(["tmux", "resize-window", "-t", session, "-x", "60", "-y", "18"], check=True)
-    time.sleep(0.3)
-
-
 def _check_tree(session: str, captures: list[str]) -> None:
     send_tmux_line(session, "/tree")
     tree = wait_for_pane_text(session, "· Resol")
@@ -344,7 +323,7 @@ def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
         time.sleep(0.2)
 
-        _check_latest_prompt(session, captures)
+        check_latest_prompt(session, captures)
         send_tmux_line(session, "/scoped-models")
         captures.append("=== Scoped 60x18 ===\n" + wait_for_pane_text(session, "[ ]"))
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)

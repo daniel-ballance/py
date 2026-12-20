@@ -184,7 +184,7 @@ _HOTKEY_SECTIONS = (
     (
         "Session Picker",
         (
-            ("app.session.togglePath", "Toggle workspace paths"),
+            ("app.session.togglePath", "Toggle runtime workspace"),
             ("app.session.deleteNoninvasive", "Delete only with empty search"),
             ("app.session.rename", "Inline rename highlighted session"),
             ("app.session.delete", "Delete highlighted session (inactive only)"),
@@ -201,6 +201,12 @@ def format_hotkeys_reference(keys: Keybindings = DEFAULTS) -> str:
     for title, bindings in _HOTKEY_SECTIONS:
         lines.extend(("", title))
         for actions, desc in bindings:
+            if actions == "app.suspend" and not keys[actions]:
+                lines.append(
+                    '  Unbound (optional)       Suspend: "app.suspend" = "f8" under [keybindings]'
+                    " (requires shell job control)"
+                )
+                continue
             names = actions.split()
             if all(name in DEFAULTS and not DEFAULTS[name] and not keys[name] for name in names):
                 continue
