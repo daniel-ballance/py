@@ -196,7 +196,8 @@ async def run() -> None:
     results = {}
 
     def make_app() -> PyApp:
-        rt = GalleryRuntime(settings, model=FunctionModel(stream_function=stream_fn))
+        model = FunctionModel(stream_function=stream_fn, model_name="claude-opus-5-5")
+        rt = GalleryRuntime(settings, model=model)
         return PyApp(rt, settings)
 
     app_idle = make_app()
@@ -226,6 +227,9 @@ async def run() -> None:
         if app_wide._active_task is not None:
             await app_wide._active_task
         await pilot.pause()
+        footer = str(app_wide.query_one("#status-bar").render()).splitlines()[1]
+        assert "$0." in footer and "(sub)" in footer, footer
+        results["footer_session_cost"] = "$" + footer.split("$", 1)[1].split()[0]
         (out_dir / "tui_stream_tools_wide.svg").write_text(
             app_wide.export_screenshot(title="Py Stream + Tools (120x40)"), encoding="utf-8"
         )
@@ -326,7 +330,15 @@ def run_tui_svg_state_gallery(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
             "bytes": len(text.encode("utf-8")),
             "sha256": sha256_file(svg_path),
         }
-    return {"passed": True, "svgs": artifacts, "compaction": _compaction_proof(env)}
+    if not mapping.get("footer_session_cost", "").startswith("$"):
+        msg = "The priced turn did not show the session spend in the footer"
+        raise AssertionError(msg)
+    return {
+        "passed": True,
+        "svgs": artifacts,
+        "footer_session_cost": mapping["footer_session_cost"],
+        "compaction": _compaction_proof(env),
+    }
 
 
 def _compaction_proof(env: BuiltWheelEnv) -> dict[str, Any]:
