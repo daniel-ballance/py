@@ -22,6 +22,7 @@ from py_agent.interfaces.tui.approvals import ApprovalDialog
 from py_agent.interfaces.tui.questions import QuestionDialog
 from py_agent.interfaces.tui.widgets import Composer
 from py_agent.protocol import ApprovalRequest
+from textual.widgets import Static
 
 
 async def run() -> None:
@@ -61,6 +62,22 @@ async def run() -> None:
         deny_reply = await asyncio.wait_for(deny_fut, timeout=5)
         assert deny_reply.decision == "deny", deny_reply
 
+        edit_req = ApprovalRequest(
+            id="apr-2",
+            agent="py",
+            tool="edit_file",
+            arguments={"path": "a.py", "old_text": "x = 1", "new_text": "x = 2"},
+            reason="Read-only mode asks before every file write.",
+        )
+        diff_fut = asyncio.get_running_loop().create_future()
+        app.push_screen(ApprovalDialog(edit_req), diff_fut.set_result)
+        await pilot.pause()
+        shown = str(app.screen.query_one("#approval-args", Static).render())
+        assert "-x = 1" in shown and "+x = 2" in shown, shown
+        assert '"old_text"' not in shown, shown
+        await pilot.press("escape")
+        assert (await asyncio.wait_for(diff_fut, timeout=5)).decision == "deny"
+
         q_req = AskUserRequest(
             id="q-1",
             questions=(
@@ -96,6 +113,7 @@ async def run() -> None:
         "passed": True,
         "approval_allow": True,
         "approval_deny": True,
+        "approval_diff": True,
         "question": True,
         "cancel": True,
     }
