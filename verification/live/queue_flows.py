@@ -125,7 +125,7 @@ def check_yank(session):
     wait_for_pane_text(session, "F2 send", absent=("QRING",))
     subprocess.run([*typed, "check-"], check=True)
     wait_for_pane_text(session, "check-")
-    press(session, "F9")
+    subprocess.run([*typed, "\x1b[49;3u"], check=True)
     wait_for_pane_text(session, "check-QRING")
     press(session, "C-u")
     wait_for_pane_text(session, "F2 send", absent=("check-QRING",))
@@ -165,7 +165,7 @@ def check_remapped_queue(env, workspace, captures):
         '"tui.input.submit" = "f2"\n'
         '"app.message.followUp" = "f3"\n'
         '"app.message.dequeue" = "f4"\n'
-        '"tui.editor.yank" = "f9"\n'
+        '"tui.editor.yank" = "alt+1"\n'
         '"tui.editor.cursorLineStart" = "f5"\n'
         '"tui.altScreen.previousPrompt" = "f14"\n'
         '"tui.altScreen.halfPageDown" = "f13"\n'
@@ -198,6 +198,8 @@ def check_remapped_queue(env, workspace, captures):
             ("F2", "Send or steer"),
             ("F3", "Queue a follow-up"),
             ("F4", "Edit queued"),
+            ("Alt+1", "Yank latest"),
+            ("Alt+Y", "Cycle deletions after yank"),
             ("F6", "Open model picker"),
             ("F14 / Alt+J / Ctrl+Shift+Down", "Jump to previous / next user message"),
             ("Alt+I / Ctrl+Shift+O", "Previous filter"),

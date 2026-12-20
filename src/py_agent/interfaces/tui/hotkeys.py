@@ -195,17 +195,21 @@ _HOTKEY_SECTIONS = (
 )
 
 
+_UNBOUND_HINTS = {
+    "app.suspend": '  Unbound (optional)       Suspend: "app.suspend" = "f8" under [keybindings]'
+    " (requires shell job control)",
+    "tui.editor.yank": '  Unbound                  Yank: set "tui.editor.yank" = "f9" in [keybindings]',
+}
+
+
 def format_hotkeys_reference(keys: Keybindings = DEFAULTS) -> str:
     """Show all active shortcuts and any disabled defaults."""
     lines = ["Py Keyboard Shortcuts"]
     for title, bindings in _HOTKEY_SECTIONS:
         lines.extend(("", title))
         for actions, desc in bindings:
-            if actions == "app.suspend" and not keys[actions]:
-                lines.append(
-                    '  Unbound (optional)       Suspend: "app.suspend" = "f8" under [keybindings]'
-                    " (requires shell job control)"
-                )
+            if actions in _UNBOUND_HINTS and not keys[actions]:
+                lines.append(_UNBOUND_HINTS[actions])
                 continue
             names = actions.split()
             if all(name in DEFAULTS and not DEFAULTS[name] and not keys[name] for name in names):

@@ -1,4 +1,4 @@
-"""Character search and a composer-local, unbounded Pi kill ring."""
+"""Character search and a composer-local, bounded kill ring."""
 
 from collections import deque
 
@@ -7,8 +7,28 @@ from textual.widgets import TextArea
 
 from py_agent.interfaces.tui.file_index import location_to_offset, offset_to_location
 
+RING_ENTRIES = 32
+RING_BYTES = 1024 * 1024
+_MODIFIERS = {
+    side + name
+    for side in ("", "left_", "right_")
+    for name in ("alt", "shift", "control", "ctrl", "meta", "super", "hyper")
+}
 _JUMPS = {"ctrl+]", "alt+ctrl+]"}
 _KILLS = {"ctrl+w", "alt+d", "ctrl+u", "ctrl+k"}
+
+
+class KillRing(deque[str]):
+    """Keep the newest kill intact even when it exceeds the UTF-8 budget."""
+
+    def __init__(self) -> None:
+        super().__init__(maxlen=RING_ENTRIES)
+
+    def push(self, text: str) -> None:
+        self.append(text)
+        size = sum(len(entry.encode()) for entry in self)
+        while size > RING_BYTES and len(self) > 1:
+            size -= len(self.popleft().encode())
 
 
 class EditorArea(TextArea):
@@ -19,10 +39,12 @@ class EditorArea(TextArea):
     _yanked: tuple[str, tuple[int, int]] | None = None
 
     def on_mount(self) -> None:
-        self._ring: deque[str] = deque()
+        self._ring = KillRing()
 
     async def handle_edit(self, event: events.Key) -> bool:
         key = event.key
+        if key.rsplit("+", 1)[-1] in _MODIFIERS:
+            return True
         pending, self._jump = self._jump, None
         accumulate, self._last_kill = self._last_kill, False
         previous, self._yanked = self._yanked, None
@@ -32,12 +54,10 @@ class EditorArea(TextArea):
         if pending is not None and event.is_printable and event.character is not None:
             self._find_character(event.character, forward=pending == "ctrl+]")
             return True
-        if self.read_only:
-            return False
-        if key in _KILLS:
+        if not self.read_only and key in _KILLS:
             await self._kill(key, accumulate=accumulate)
             return True
-        if key in {"tui.editor.yank", "alt+y"}:
+        if not self.read_only and key in {"tui.editor.yank", "alt+y"}:
             if self._ring:
                 self._yank(previous, rotate=key == "alt+y")
             return True
@@ -67,7 +87,7 @@ class EditorArea(TextArea):
             if accumulate:
                 last = self._ring.pop()
                 deleted = deleted + last if key in {"ctrl+w", "ctrl+u"} else last + deleted
-            self._ring.append(deleted)
+            self._ring.push(deleted)
             self._last_kill = True
 
     def _yank(self, previous: tuple[str, tuple[int, int]] | None, *, rotate: bool) -> None:
