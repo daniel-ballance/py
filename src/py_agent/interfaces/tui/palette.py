@@ -5,8 +5,10 @@ from functools import partial
 from typing import Protocol, runtime_checkable
 
 from textual.binding import Binding, BindingType
-from textual.command import Hit, Hits, Provider
+from textual.command import DiscoveryHit, Hit, Hits, Provider
+from textual.content import Content
 
+from py_agent.interfaces.tui.session_modal import session_title
 from py_agent.protocol import AgentRuntime
 
 type PaletteEntry = tuple[str, str, Callable[[], None]]
@@ -53,7 +55,17 @@ def _builtin_palette_entries(host: PaletteHost) -> list[PaletteEntry]:
 
 
 class PyCommandProvider(Provider):
-    """Provides built-in commands, discovered skills, and persisted sessions to Ctrl+P."""
+    """Provide actions, skills, and persisted sessions to the F1 palette."""
+
+    async def discover(self) -> Hits:
+        """Open with useful commands before the first keystroke."""
+        host = self._host()
+        if host is not None:
+            for label, help_text, cmd in _BUILTIN_PALETTE_SPECS:
+                if cmd in {"/model", "/thinking", "/resume", "/new", "/tree", "/hotkeys"}:
+                    yield DiscoveryHit(
+                        label, partial(host.run_palette_command, cmd), help=help_text
+                    )
 
     async def search(self, query: str) -> Hits:
         """Yield matching Command Palette hits for the current query."""
@@ -71,18 +83,25 @@ class PyCommandProvider(Provider):
             for skill in await host.runtime.list_skill_summaries()
             if skill.user_invocable
         )
-        entries.extend(
-            (
-                f"Resume session: {session.thread_id}",
-                f"{session.run_count} persisted run(s)",
-                partial(host.run_palette_command, f"/resume {session.thread_id}"),
-            )
-            for session in (await host.runtime.list_sessions())[:10]
-        )
         for label, help_text, callback in entries:
             score = matcher.match(label)
             if score > 0:
                 yield Hit(score, matcher.highlight(label), callback, help=help_text)
+        for session in (await host.runtime.list_sessions())[:10]:
+            label = f"Resume session: {session_title(session)}"
+            help_text = f"{session.thread_id} · {session.run_count} " + (
+                "run" if session.run_count == 1 else "runs"
+            )
+            callback = partial(host.run_palette_command, f"/resume {session.thread_id}")
+            score = max(
+                matcher.match(label),
+                matcher.match(session.thread_id),
+                matcher.match(session.preview or ""),
+            )
+            if score > 0:
+                width = max(20, min(82, self.screen.size.width - 12))
+                shown = Content(label).truncate(width, ellipsis=True).plain
+                yield Hit(score, matcher.highlight(shown), callback, help=help_text)
 
     def _host(self) -> PaletteHost | None:
         app = self.app

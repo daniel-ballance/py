@@ -325,11 +325,21 @@ async def test_tui_hydrates_resumed_session_compacts_and_invokes_skill(tmp_path:
         assert len(list(app.query(ToolCallCard))) >= 1
         assert len(list(app.query(AssistantMessageView))) >= 2
 
-        provider = PyCommandProvider(app.screen)
-        skill_hits = [hit async for hit in provider.search("check-repo")]
-        session_hits = [hit async for hit in provider.search(first_session)]
-        assert len(skill_hits) >= 1
-        assert len(session_hits) >= 1
+        await _check_palette(app, first_session)
+
+
+async def _check_palette(app: PyApp, first_session: str) -> None:
+    provider = PyCommandProvider(app.screen)
+    commands = [hit.text async for hit in provider.discover()]
+    assert "Switch model" in commands
+    assert "Resume session picker" in commands
+    assert all(not cmd.discover for cmd in app.get_system_commands(app.screen))
+    prompts = [hit async for hit in provider.search("Read a.txt")]
+    assert any("Read a.txt" in str(hit.text) for hit in prompts)
+    skill_hits = [hit async for hit in provider.search("check-repo")]
+    session_hits = [hit async for hit in provider.search(first_session)]
+    assert len(skill_hits) >= 1
+    assert len(session_hits) >= 1
 
 
 @pytest.mark.tui

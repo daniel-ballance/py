@@ -370,6 +370,25 @@ Input:ansi .input--cursor {
     overflow-x: hidden;
 }
 
+CommandPalette:ansi {
+    background: rgba(15, 16, 23, 0.75);
+}
+
+CommandPalette > Vertical {
+    margin-top: 1;
+    width: 94%;
+    max-width: 90;
+}
+
+CommandPalette CommandList {
+    max-height: 60vh;
+}
+
+CommandPalette CommandList:ansi > .option-list--option-highlighted {
+    background: $primary 30%;
+    color: $text;
+}
+
 ApprovalDialog, QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal, ScopedModelsModal, ThinkingPickerModal, SessionPickerModal {
     align: center middle;
     background: rgba(15, 16, 23, 0.75);

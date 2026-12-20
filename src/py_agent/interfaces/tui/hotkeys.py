@@ -8,6 +8,7 @@ _HOTKEY_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("Ctrl+C", "Clear the editor (twice quickly: quit)"),
             ("Ctrl+D", "Quit when the editor is empty"),
             ("Shift+Tab", "Cycle thinking level"),
+            ("F1", "Open command palette"),
             ("Ctrl+L", "Open model picker"),
             ("Ctrl+P / Alt+P", "Cycle scoped models forward / backward"),
             ("Ctrl+O", "Expand or collapse tool output"),

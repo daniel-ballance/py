@@ -2,11 +2,13 @@
 
 import asyncio
 import time
+from collections.abc import Iterable
 from typing import ClassVar
 
 from textual import events, on
-from textual.app import App, ComposeResult
+from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import BindingType
+from textual.screen import Screen
 
 from py_agent.config import PySettings
 from py_agent.interfaces.tui.actions import (
@@ -124,12 +126,16 @@ class PyApp(App[str | None]):
 
     @property
     def runtime(self) -> AgentRuntime:
-        """Expose the active AG-UI runtime to the Command Palette provider."""
         return self._runtime
 
     def queue_startup_prompt(self, prompt: str) -> None:
         """Schedule a continuation prompt to run immediately once the TUI finishes mounting."""
         self._startup_prompt = prompt
+
+    def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
+        """Keep Textual utilities searchable while reserving discovery for Py."""
+        for command in super().get_system_commands(screen):
+            yield command._replace(discover=False)
 
     def run_palette_command(self, raw_command: str) -> None:
         """Dispatch a slash command chosen from the Command Palette."""

@@ -19,6 +19,7 @@ BANNER_HINTS: tuple[tuple[str, str], ...] = (
     ("esc", "interrupt"),
     ("ctrl+c twice", "quit"),
     ("/", "commands"),
+    ("f1", "palette"),
     ("!", "shell"),
     ("shift+tab", "thinking level"),
     ("ctrl+l", "model"),
