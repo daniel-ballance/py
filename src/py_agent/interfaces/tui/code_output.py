@@ -57,6 +57,20 @@ def _unique_print(text: str, results: list[str]) -> str:
     return text
 
 
+def _without_echoes(
+    value: list[object] | dict[str, object], echoes: set[str], clipped: set[str]
+) -> list[object] | dict[str, object]:
+    def keep(item: object) -> bool:
+        return not isinstance(item, str) or (
+            strip_framework_text(item) not in echoes
+            and (not clipped or output_digest(item) not in clipped)
+        )
+
+    if isinstance(value, dict):
+        return {name: item for name, item in value.items() if keep(item)}
+    return [item for item in value if keep(item)]
+
+
 def script_output(raw: str, calls: Sequence[CodeCall]) -> str:
     """Deduplicate individual printed and returned values, including joined reads."""
     raw = without_recall_echoes(raw, calls)
@@ -82,13 +96,8 @@ def script_output(raw: str, calls: Sequence[CodeCall]) -> str:
         value = original
         if key == "output" and isinstance(value, str):
             value = _unique_print(value, results)
-        if key == "result" and isinstance(value, list) and all(isinstance(i, str) for i in value):
-            value = [
-                item
-                for item in value
-                if strip_framework_text(item) not in echoes
-                and (not clipped or output_digest(item) not in clipped)
-            ]
+        if key == "result" and isinstance(value, (list, dict)):
+            value = _without_echoes(value, echoes, clipped)
             if not value and original:
                 continue
         if (

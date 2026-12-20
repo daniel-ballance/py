@@ -158,6 +158,8 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             assert "✓ read hello.py" in edited, edited
             assert "✓ edit hello.py" in edited, edited
             assert "Script output" in edited, edited
+            assert "file_echo" not in edited, edited
+            assert "edit_echo" not in edited, edited
             assert "1 +print(43)" in edited, edited
             assert "-print(42)" in edited, edited
             captures.append("=== NESTED EDIT ===\n" + edited)
@@ -187,6 +189,8 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             "next_row",
         ):
             assert fragment in saved, saved
+        assert "file_echo" not in saved, saved
+        assert "edit_echo" not in saved, saved
         captures.append("=== SPLIT CARDS AFTER RESTART ===\n" + saved)
         delivery = check_queue(session, reopened, captures)
         send_tmux_line(session, "/quit")
