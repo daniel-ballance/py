@@ -21,7 +21,9 @@ from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from py_agent.config import PySettings
+from py_agent.core.agent.activity import edit_pairs
 from py_agent.core.session import COMPACTED_TOOL_PLACEHOLDER, LocalRuntime
+from py_agent.core.session.agui import _file_activities
 from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, ACTIVITY_CONTEXT_USAGE, RunRequest
 
 
@@ -258,3 +260,61 @@ async def test_shell_can_be_kept_native_via_setting(tmp_path: Path) -> None:
     output = "".join(ev.delta for ev in events if isinstance(ev, TextMessageContentEvent))
     assert "shell" in output
     assert "run_code" in output
+
+
+@pytest.mark.integration
+async def test_completed_code_mode_edits_are_projected_live_and_on_resume(tmp_path: Path) -> None:
+    (tmp_path / "hello.py").write_text("a", encoding="utf-8")
+    code = (
+        "await read_file(path='hello.py')\n"
+        "await edit_file(path='hello.py',old_text='a',new_text='b')\n"
+        "await edit_file(path='hello.py',replacements=[{'old_text':'b','new_text':'c'}])"
+    )
+
+    async def stream_fn(
+        messages: list[ModelMessage], _info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        if len(messages) == 1:
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": code}))}
+        else:
+            yield "done"
+
+    model = FunctionModel(stream_function=stream_fn)
+    async with LocalRuntime(PySettings(workspace=tmp_path), model=model) as runtime:
+        events = await _collect_events(runtime.run_stream(RunRequest(thread_id="s", prompt="edit")))
+        snapshot = await runtime.load_messages_snapshot("s")
+    edits = [
+        ev.content
+        for ev in events
+        if isinstance(ev, ActivitySnapshotEvent) and "edits" in ev.content
+    ]
+    assert [item["edits"] for item in edits] == [
+        [{"old_text": "a", "new_text": "b"}],
+        [{"old_text": "b", "new_text": "c"}],
+    ]
+    assert all(item["status"] == "finished" for item in edits)
+    result = next(m for m in snapshot.messages if isinstance(m, ToolMessage))
+    replay = (result.metadata or {})[ACTIVITY_CODE_MODE_TOOL]
+    assert [row["edits"] for row in replay] == [[], *(e["edits"] for e in edits)]
+
+
+def test_code_mode_annotations_omit_hidden_failed_and_unrelated_arguments() -> None:
+    pair = {"old_text": "before", "new_text": "after"}
+    args = {"path": "a", **pair, "expected_hash": "omit"}
+    call = {"tool_name": "edit_file", "tool_kind": "file_system.edit_file", "args": args}
+    assert edit_pairs(None) == []
+    assert edit_pairs({"replacements": [args, 1, {}, {"old_text": "a"}]}) == [pair]
+    assert _file_activities({}) == []
+    assert (
+        _file_activities(
+            {
+                "tool_calls": {
+                    "fail": call,
+                    "private": {**call, "ui_visibility": "hidden"},
+                    "lost": call,
+                },
+                "tool_returns": {"fail": {"outcome": "failed"}, "private": {"outcome": "success"}},
+            }
+        )
+        == []
+    )

@@ -39,7 +39,7 @@ from pydantic_ai_harness.compaction import ContextUsageMeasuredEvent
 lazy from pydantic_ai_harness.ask_user import AskUserRequest, AskUserRequestedEvent
 
 from py_agent.core.agent import CodeModeToolActivityEvent
-from py_agent.core.agent.activity import REPLAY_SUMMARIES
+from py_agent.core.agent.activity import REPLAY_SUMMARIES, edit_pairs, summarize_tool_call
 from py_agent.core.session.questions import InteractiveTurn
 from py_agent.plugins.session import PanelChangeEvent
 from py_agent.plugins.workspace_files import expand_at_file_references
@@ -84,16 +84,49 @@ def _source_groups(history: list[ModelMessage]) -> dict[str, deque[list[WebSourc
     return groups
 
 
+def _file_activities(metadata: dict[str, object]) -> list[dict[str, object]]:
+    """Rebuild public filesystem activity from completed Code Mode checkpoints."""
+    calls, returns = metadata.get("tool_calls"), metadata.get("tool_returns")
+    if not isinstance(calls, dict) or not isinstance(returns, dict):
+        return []
+    rows: list[dict[str, object]] = []
+    for key, call in calls.items():
+        result = returns.get(key)
+        if not isinstance(call, dict) or not isinstance(result, dict):
+            continue
+        name, args = call.get("tool_name"), call.get("args")
+        if (
+            name not in ("read_file", "edit_file", "write_file")
+            or call.get("tool_kind") != f"file_system.{name}"
+            or call.get("ui_visibility") not in (None, "public")
+            or result.get("ui_visibility") not in (None, "public")
+            or result.get("outcome") != "success"
+            or not isinstance(args, dict)
+            or not isinstance(args.get("path"), str)
+        ):
+            continue
+        rows.append(
+            {
+                "summary": summarize_tool_call(name, {"path": args["path"]}),
+                "toolCallId": key,
+                "edits": edit_pairs(args) if name == "edit_file" else [],
+            }
+        )
+    return rows
+
+
 def _tool_annotations(part: ToolReturnPart) -> dict[str, object]:
     annotations: dict[str, object] = {}
     if not isinstance(part.metadata, dict) or part.ui_visibility not in (None, "public"):
         return annotations
     if (change := part.metadata.get(ACTIVITY_PANEL_CHANGE)) is not None:
         annotations[ACTIVITY_PANEL_CHANGE] = change
-    if part.tool_name == "run_code" and isinstance(
-        summaries := part.metadata.get(REPLAY_SUMMARIES), list
-    ):
-        annotations[ACTIVITY_CODE_MODE_TOOL] = summaries
+    if part.tool_name == "run_code":
+        summaries = part.metadata.get(REPLAY_SUMMARIES)
+        rows = list(summaries) if isinstance(summaries, list) else []
+        rows.extend(_file_activities(part.metadata))
+        if rows:
+            annotations[ACTIVITY_CODE_MODE_TOOL] = rows
     return annotations
 
 
@@ -213,6 +246,7 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
                     "toolCallId": event.nested_tool_call_id,
                     "status": event.status,
                     "summary": event.summary,
+                    **({"edits": event.edits} if event.edits else {}),
                     **({"path": event.path} if event.path is not None else {}),
                 },
             )

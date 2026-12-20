@@ -67,7 +67,7 @@ class TranscriptStreamController:
         self._active_reasoning: ThinkingBlock | None = None
         self._tool_cards: dict[str, ToolCallCard] = {}
         self._active_code_mode_call_id: str | None = None
-        self._pending_nested_activities: list[tuple[str, str]] = []
+        self._pending_nested_activities: list[tuple[str, str, Mapping[str, object]]] = []
         self.on_activity: Callable[[str], Awaitable[None]] | None = None
         self._on_phase_change: Callable[[str], None] | None = None
 
@@ -237,17 +237,17 @@ class TranscriptStreamController:
         if event.activity_type == ACTIVITY_CODE_MODE_TOOL:
             summary, status = event.content.get("summary"), event.content.get("status")
             if isinstance(summary, str) and isinstance(status, str):
-                self._record_nested_activity(summary, status)
+                self._record_nested_activity((summary, status, event.content))
                 return True
         return False
 
-    def _record_nested_activity(self, summary: str, status: str) -> None:
+    def _record_nested_activity(self, activity: tuple[str, str, Mapping[str, object]]) -> None:
         if self._active_code_mode_call_id is not None:
             card = self._tool_cards.get(self._active_code_mode_call_id)
             if card is not None:
-                card.record_nested_activity(summary, status)
+                card.record_nested_activity(*activity)
                 return
-        self._pending_nested_activities.append((summary, status))
+        self._pending_nested_activities.append(activity)
 
     async def _handle_reasoning_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         match event:
@@ -311,8 +311,8 @@ class TranscriptStreamController:
         self._tool_cards[call_id] = card
         if name == "run_code":
             self._active_code_mode_call_id = call_id
-            for summary, status in self._pending_nested_activities:
-                card.record_nested_activity(summary, status)
+            for activity in self._pending_nested_activities:
+                card.record_nested_activity(*activity)
             self._pending_nested_activities.clear()
         await transcript.mount(card)
 

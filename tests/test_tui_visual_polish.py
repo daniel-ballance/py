@@ -30,6 +30,7 @@ from py_agent.interfaces.tui.tool_display import (
     humanize_run_error,
     strip_framework_text,
 )
+from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL
 
 
 class _IndicatorHarnessApp(App[None]):
@@ -456,3 +457,38 @@ def test_welcome_resource_lists_wrap_with_a_hanging_indent() -> None:
     body = rows.split("[Plugins]\n", 1)[1].splitlines()
     assert len(body) > 1
     assert all(line.startswith("  ") and len(line) <= 40 for line in body)
+
+
+def test_nested_edits_match_by_id_and_expand_without_repeating_the_status() -> None:
+    label = "edit_file(a.py)"
+    card = ToolCallCard("run_code", "outer", collapsed=True)
+    for key in ("a", "b"):
+        card.record_nested_activity(label, "started", {"toolCallId": key})
+    pairs = [{"old_text": str(i), "new_text": str(i + 10)} for i in range(4)]
+    card.record_nested_activity(label, "finished", {"toolCallId": "a", "edits": pairs})
+    card.record_nested_activity(label, "finished", {"toolCallId": "b", "edits": pairs[:1]})
+    card.set_result("Edited a.py.")
+    assert card._result_view.display is False
+    body = str(card._activity_view.render())
+    assert body.count("edit a.py") == 2
+    assert body.index("ctrl+o") < body.rindex("edit a.py")
+    card.set_expanded(expanded=True)
+    assert "+13" in str(card._activity_view.render())
+    assert card._result_view.display is True
+    card.set_expanded(expanded=False)
+    assert card._result_view.display is False
+
+    replay = ToolCallCard("run_code", "other", collapsed=True)
+    replay.set_result(
+        "extra output",
+        replayed=True,
+        metadata={
+            ACTIVITY_CODE_MODE_TOOL: [
+                "read_file(a.py)",
+                {"summary": label, "edits": [None, {}, *pairs[:1]]},
+            ]
+        },
+    )
+    assert "read a.py" in str(replay._activity_view.render())
+    assert "-0\n+10" in str(replay._activity_view.render())
+    assert replay._result_view.display is True

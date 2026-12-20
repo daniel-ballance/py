@@ -33,6 +33,8 @@ from py_agent.interfaces.tui.tool_display import (
 from py_agent.interfaces.tui.tool_format import (
     build_header_content,
     format_tool_result_content,
+    nested_edit_body,
+    nested_edit_lines,
     render_edit_or_write,
     render_result_body,
     str_arg,
@@ -47,6 +49,8 @@ MAX_ACTIVITY_LINES, MAX_COLLAPSED_ACTIVITIES, ELAPSED_TICK_SECONDS = 8, 4, 1.0
 class _NestedActivity:
     summary: str
     status: str
+    call_id: object
+    diff: list[str]
 
 
 class ToolCallCard(Vertical):
@@ -149,17 +153,20 @@ class ToolCallCard(Vertical):
         if self.tool_name in {"edit_file", "write_file"}:
             self._render_body()
 
-    def record_nested_activity(self, summary: str, status: str) -> None:
-        """Append or update a nested CodeMode tool activity line in place."""
-        if status == "finished":
-            for entry in reversed(self._activities):
-                if entry.summary == summary and entry.status == "started":
-                    entry.status = "finished"
-                    break
-            else:
-                self._activities.append(_NestedActivity(summary, "finished"))
+    def record_nested_activity(
+        self, summary: str, status: str, payload: Mapping[str, object] | None = None
+    ) -> None:
+        """Match repeated calls by ID, with summary fallback for older streams."""
+        data = payload or {}
+        call_id = data.get("toolCallId")
+        diff = nested_edit_lines(data.get("edits")) if status == "finished" else []
+        for entry in reversed(self._activities):
+            matches = entry.call_id == call_id if call_id is not None else entry.summary == summary
+            if matches and status == "finished" and entry.status == "started":
+                entry.status, entry.diff = status, diff
+                break
         else:
-            self._activities.append(_NestedActivity(summary, "started"))
+            self._activities.append(_NestedActivity(summary, status, call_id, diff))
         if len(self._activities) == 1 and self._raw_args:
             self._render_header()
         self._activity_lines = [
@@ -186,6 +193,15 @@ class ToolCallCard(Vertical):
             else:
                 lead, colour = styled("▸ ", "#e0af68"), "#c0caf5"
             rows.append(Content.assemble(lead, styled(label, colour)))
+            if item.diff:
+                rows.append(nested_edit_body(item.diff, expanded=self._expanded))
+        last = shown[-1]
+        if (
+            last.diff
+            and self._full_result
+            == f"Edited {humanize_activity(last.summary).removeprefix('edit ')}."
+        ):
+            self._result_view.display = self._expanded
         self._activity_view.display = True
         self._activity_view.update(Content("\n").join(rows))
 
@@ -256,6 +272,8 @@ class ToolCallCard(Vertical):
             for summary in summaries:
                 if isinstance(summary, str):
                     self.record_nested_activity(summary, "finished")
+                elif isinstance(summary, dict) and isinstance(summary.get("summary"), str):
+                    self.record_nested_activity(summary["summary"], "finished", summary)
         self.set_panel_change(metadata.get(ACTIVITY_PANEL_CHANGE))
 
     def set_panel_change(self, payload: object) -> None:
@@ -299,8 +317,8 @@ class ToolCallCard(Vertical):
         if self._expanded != expanded:
             self._expanded = expanded
             self._render_header()
-            self._render_activities()
             self._render_body()
+            self._render_activities()
             self._render_change()
 
     def _render_body(self) -> None:

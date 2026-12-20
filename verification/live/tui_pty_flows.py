@@ -144,6 +144,10 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             send_tmux_line(session, "Follow up question")
             pane_turn2 = wait_for_pane_text(session, "ECHO_OK:")
             captures.append("=== TURN 2 (FOLLOW UP) ===\n" + pane_turn2)
+            send_tmux_line(session, "EDIT_CHECK")
+            edited = wait_for_pane_text(session, "+print(43)")
+            assert "-print(42)" in edited, edited
+            captures.append("=== NESTED EDIT ===\n" + edited)
             send_tmux_line(session, "/quit")
             wait_for_tmux_exit(session)
         srv_ws, srv_db = srv.workspace, srv.db_path

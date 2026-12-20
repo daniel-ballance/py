@@ -1,5 +1,6 @@
 """Pure Pi-style header, diff, and tight collapsed preview formatters for ToolCallCard."""
 
+import difflib
 import json
 from collections.abc import Sequence
 
@@ -10,6 +11,7 @@ from py_agent.interfaces.tui.indicators import (
     MAX_RESULT_PREVIEW_CHARS,
     clip_preview_lines,
     highlight_code_by_path,
+    highlight_diff,
     highlight_python_code,
     parse_json_mapping,
     render_unified_diff,
@@ -133,6 +135,37 @@ def build_header_content(
     joined = " ".join(items)
     clipped = joined if len(joined) <= MAX_INLINE_ARGS_CHARS else f"{joined[:99]}…"
     return Content.assemble(styled(tool_name, "bold #c0caf5"), styled(f" {clipped}", "#a9b1d6"))
+
+
+def nested_edit_lines(edits: object) -> list[str]:
+    """Render each exact replacement separately, without invented file line numbers."""
+    if not isinstance(edits, list):
+        return []
+    lines: list[str] = []
+    for edit in edits:
+        if not isinstance(edit, dict):
+            continue
+        old, new = edit.get("old_text"), edit.get("new_text")
+        if not isinstance(old, str) or not isinstance(new, str):
+            continue
+        diff = difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="")
+        for line in list(diff)[2:]:
+            if line.startswith("@@"):
+                if lines:
+                    lines.append("...")
+            else:
+                lines.append(line)
+    return lines
+
+
+def nested_edit_body(lines: list[str], *, expanded: bool) -> Content:
+    """Keep collapsed edits short while preserving colour and the expansion key."""
+    if expanded or len(lines) <= DIFF_COLLAPSED_LINES:
+        return highlight_diff(lines)
+    return with_hint(
+        highlight_diff(lines[:DIFF_COLLAPSED_LINES]),
+        f"\n(+{len(lines) - DIFF_COLLAPSED_LINES} more lines · ctrl+o to expand)",
+    )
 
 
 def render_edit_or_write(

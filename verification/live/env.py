@@ -73,6 +73,13 @@ async def main() -> None:
             else:
                 yield f"TOOL_MISSING_OUTPUT: {last_text}"
             return
+        if "EDIT_CHECK" in last_text and messages[-1].parts[0].part_kind == "user-prompt":
+            edit = (
+                "await read_file(path='hello.py')\\n"
+                "await edit_file(path='hello.py', old_text='print(42)', new_text='print(43)')"
+            )
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": edit}))}
+            return
         if "ATTACH_CHECK" in last_text:
             if "MARKER_ALPHA_99" in last_text:
                 yield "SEEN_ATTACHMENT: alpha.txt verified."

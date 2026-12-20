@@ -33,6 +33,21 @@ class CodeModeToolActivityEvent(CapabilityEvent, namespace="py_code_mode"):
     status: Literal["started", "finished"]
     summary: str
     path: str | None = None
+    edits: list[dict[str, str]] = field(default_factory=list)
+
+
+def edit_pairs(args: object) -> list[dict[str, str]]:
+    """Expose only replacement text from public filesystem edits."""
+    if not isinstance(args, dict):
+        return []
+    edits = args.get("replacements")
+    return [
+        {"old_text": part["old_text"], "new_text": part["new_text"]}
+        for part in (edits if isinstance(edits, list) else [args])
+        if isinstance(part, dict)
+        and isinstance(part.get("old_text"), str)
+        and isinstance(part.get("new_text"), str)
+    ]
 
 
 def summarize_tool_call(tool_name: str, args: Mapping[str, object]) -> str:
@@ -138,6 +153,10 @@ class CodeModeActivityCapability(AbstractCapability[None]):
                     nested_tool_name=call.tool_name,
                     nested_tool_call_id=call.tool_call_id,
                     status="finished",
+                    edits=edit_pairs(call.args)
+                    if call.tool_kind == "file_system.edit_file"
+                    and call.ui_visibility in (None, "public")
+                    else [],
                     summary=self._summary(call.tool_name, args),
                 )
             )

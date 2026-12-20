@@ -407,6 +407,7 @@ needs = ["transport", "sessions"]
 tests = ["test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context"]
 checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery"]
 scenarios = [
+    "Edit a file inside run_code, check that the card shows coloured removed and added lines, and verify that the diff survives /resume.",
     "Inspect artifacts/live SVGs and tmux captures at 120x40 and 60x18 to verify streamed markdown, tool cards, status bar, and composer fit without clipping or overlap.",
     "Launch py in a terminal narrower than 50 columns and confirm the startup emblem stays whole while the hints reflow beside or below it.",
 ]
