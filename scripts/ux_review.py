@@ -161,7 +161,11 @@ def cmd_launch(args: argparse.Namespace) -> None:
     if client(title) is None:
         scratch = review_dir() / ("scratch" if args.app == "py" else "scratch-pi")
         if args.app == "py":
-            inner = ["uv", "run", "--locked", "--project", str(repo_root()), "py", *args.extra]
+            entry = ["py"]
+            if args.timings:
+                clock = Path(__file__).resolve().with_name("ux_timing.py")
+                entry = ["python", str(clock), str(review_dir() / "timings.jsonl")]
+            inner = ["uv", "run", "--locked", "--project", str(repo_root()), *entry, *args.extra]
         else:
             inner = ["pi", *args.extra]
         script = review_dir() / f"run-{args.app}.sh"
@@ -313,28 +317,22 @@ def main() -> None:
     launch.add_argument(
         "--env", action="append", default=[], metavar="KEY=VALUE", help="e.g. PY_HOME=/tmp/home"
     )
+    launch.add_argument("--timings", action="store_true", help="log Py turn timing")
     launch.set_defaults(fn=cmd_launch)
     size = sub.add_parser("size", help="resize a review window")
     size.add_argument("title", choices=sorted(OUTPUTS))
     size.add_argument("size", choices=sorted(SIZES))
     size.set_defaults(fn=cmd_size)
-    do = sub.add_parser(
-        "do", help="run steps: shot NAME | type TEXT | key K | hotkey K.. | sleep S"
-    )
+    do = sub.add_parser("do", help="run steps: shot, type, key, hotkey, sleep")
     do.add_argument("-t", "--title", default="py-ux", choices=sorted(OUTPUTS))
     do.add_argument("steps", nargs=argparse.REMAINDER)
     do.set_defaults(fn=cmd_do)
-    tour = sub.add_parser(
-        "tour",
-        help="codemode, split and steer send requests. sweep captures three sizes",
-    )
+    tour = sub.add_parser("tour", help="sweep is offline. steer, codemode and split send turns")
     tour.add_argument("-t", "--title", default="py-ux", choices=sorted(OUTPUTS))
     tour.add_argument("--suite", choices=sorted([*TOURS, "sweep"]), default="smoke")
     tour.add_argument("--prefix", default="tour-", help="screenshot filename prefix")
     tour.set_defaults(fn=cmd_tour)
-    sub.add_parser("teardown", help="close review windows and headless outputs").set_defaults(
-        fn=cmd_teardown
-    )
+    sub.add_parser("teardown", help="remove review outputs").set_defaults(fn=cmd_teardown)
     argv = sys.argv[1:]
     extra: list[str] = []
     if argv[:1] == ["launch"] and "--" in argv:

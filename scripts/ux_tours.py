@@ -80,14 +80,25 @@ SPLIT = [
 
 STEER = [
     (
-        "type Run sleep 10 in the foreground with shell in code mode. Reply TOOL_DONE only. "
-        ";; key return ;; sleep 4 ;; type Reply just TOOL_FOLLOW. ;; key return "
-        ";; sleep .6 ;; shot tool-queued ;; sleep 14 ;; shot tool-drained"
+        "type Run sleep 12 then echo READY with shell in one run_code. "
+        "When it finishes reply only with the codename I send while it runs. "
+        ";; key return ;; sleep 4 ;; type The codename is KESTREL. ;; key return "
+        ";; type Reply FOLLOW only. ;; hotkey alt return ;; sleep .4 ;; shot pending "
+        ";; sleep 5 ;; "
+        + " ;; ".join(f"shot delivery-{n}" for n in range(16))
+        + " ;; sleep 6 ;; shot response"
+    ),
+    (
+        "type Run sleep 20 using shell in code mode and wait. ;; key return ;; sleep 4 "
+        ";; type Change the plan. ;; key return ;; type Check tests later. ;; hotkey alt return "
+        ";; sleep .5 ;; shot escape-pending ;; key escape ;; sleep 2 ;; shot escape "
+        ";; hotkey ctrl c ;; sleep 1.5"
     ),
     (
         "type Respond with a Markdown table of integers 1 through 45, their squares, cubes and "
-        "fourth powers. No code or tools. ;; key return ;; sleep 3 ;; type Reply just TEXT_FOLLOW. "
-        ";; key return ;; sleep .6 ;; shot text-queued ;; sleep 32 ;; shot text-drained"
+        "fourth powers. No code or tools. ;; key return ;; sleep 3 ;; type My first word is BLUE. "
+        ";; key return ;; type Second word BIRD. Reply with both words. ;; key return "
+        ";; sleep .4 ;; shot text-pending ;; sleep 32 ;; shot text-done"
     ),
 ]
 

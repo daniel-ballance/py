@@ -55,7 +55,7 @@ python3 $U tour                      # scripted slash-command smoke tour, tour-*
 python3 $U tour --suite layout --prefix p2-before-  # palette, pickers, multiline, scroll
 python3 $U tour --suite sweep --prefix p3-after-   # layout and smoke at each size, no model
 python3 $U tour --suite split --prefix p3-after-   # five live Py turns in scratch
-python3 $U tour --suite steer --prefix p3-after-   # two live turns plus two follow-ups
+python3 $U tour --suite steer --prefix p4-after-   # tool, follow-up, Esc, text and two steers
 python3 $U teardown                  # close windows, remove headless outputs
 ```
 
@@ -118,15 +118,68 @@ Exercise each, screenshot before and after any fix:
 - A missing file is a successful harness lookup with a missing-path result. Check the
   marker live and on replay. Run `/compact` after several tools and inspect the notice
   even when context changes without a change in message count.
-- Esc mid-stream, mid-tool and while tool arguments are still streaming; queued follow-ups (Enter while
-  running) and their restore into the editor after Esc (cursor must land at the end).
-- In the steer tour confirm the follow-up appears once in the queue during the sleeping shell
-  and during the streaming table, then once in the transcript after each turn. Adjust sleeps
-  with `do` if the model starts slowly. Check repeated /resume titles at 60×18 afterwards.
+- In a new session run the steer tour. Pi uses Enter to steer, Alt+Enter for a separate
+  follow-up and Esc to restore pending input. A steer is visible once above the composer,
+  then once as a user message after the current tool batch or running script. Pick a
+  delivery frame before KESTREL appears in the answer. FOLLOW must start a new turn.
+  Check two instructions in order during the table, Alt+Up withdrawal, cursor at the end
+  on Esc, and a last-instant steer that should become the next turn. Check /hotkeys too.
+  Repeat via HTTP. Verify ordered user parts after tool returns in the model input,
+  including when the tool result and prompts share a single request.
+- After restart compare the original conversation, /fork and /tree. Check keys and latest
+  prompts at 60x18. Cold-test legacy previews twice in **different processes** and count
+  snapshot loads. An old edit without an applied patch must show an unnumbered excerpt.
+  Verify dim timings on slow calls and individual fast durations with Ctrl+O.
 - Model modal (filter, Tab scoped/all, effort, ctrl+f Fast), scoped models, session resume/fork/tree.
 - After `/fork example`, verify `/tree` starts on the child. Up and Enter must switch
   to the parent. At 60x18 check actual options in every picker, not just the heading.
 - Scrolling a long transcript (PgUp, Jump to latest), resize while streaming, bad model, clean quit.
+
+## Background compaction
+
+Use a fresh home and the disposable scratch repo. Keep the plugin opt-in. The example
+below is the live review configuration. An ordinary 272k window takes too long to fill.
+Run these once, after quitting the previous Py window.
+
+```bash
+U=scripts/ux_review.py
+home="$PWD/.ux-review/compact-home"
+PY_HOME="$home" uv run --locked py plugins enable background_compaction --global
+PY_HOME="$home" uv run --locked py plugins enable plan --global
+cat >> "$home/config.toml" <<'TOML'
+[model_overrides."openai-codex:gpt-6-luna"]
+context_window = 11000
+
+[plugins.background_compaction]
+clear_at = 75
+prepare_at = 80
+compact_at = 90
+TOML
+python3 "$U" launch py --timings --size normal --env PY_HOME="$home" -- -m openai-codex:gpt-6-luna
+```
+
+- Start with “The project codename is BLUEBIRD. Remember it.” Ask for a three-step
+  plan with the first step active, edit a scratch file, steer during a shell call, then
+  read successive blocks of 15–20 lines of a realistic fixture. Keep the fact out of
+  the plan and files. Check /session after each turn near 80%. At 5k the portable
+  summarizer often has fewer than 16 messages to work with. At 9k the retained tail
+  can immediately cross 90% again. Use the smaller windows to exercise fallback.
+- Once ready, cross 90% on a **new** turn by attaching a 1–2k-token file with @.
+  Ask for the original codename without giving it away. Compare a plain text control
+  and a plain text adoption. The optional review launcher writes timing, compaction mode,
+  thread and usage only to .ux-review/timings.jsonl. Times are seconds from entry
+  into the runtime. A first tool argument can precede cutover, so distinguish first
+  token from first assistant text. Record slow inline fallbacks separately.
+- Observe the context drop, a single muted notice, plan continuity, original split
+  cards and diffs after restart (Ctrl+Home). Adjacent requests may merge during
+  compaction. Check every user message at the join. Test stale model, blocked and
+  failed preparation, /compact during preparation, Escape and steering at cutover
+  with the deterministic tests. The installed-wheel SVG flow holds the worker
+  blocked while another turn finishes, then requires recall from an adopted summary.
+- For Pi, save and restore the scratch project's .pi/settings.json. In the 272k
+  model profile set compaction.enabled true, reserveTokens 266000 and keepRecentTokens
+  1000. Read a 1k-token file to trigger automatic compaction. Capture the wait
+  indicator and the final expandable card. No global Pi changes are needed.
 
 ## Rubric (judge every screen against Pi)
 
@@ -135,7 +188,7 @@ Exercise each, screenshot before and after any fix:
 | Hierarchy | Is the one thing that matters brightest? Labels muted, values plain, chrome quiet. |
 | Spacing | One blank row between blocks, no double gaps, no cramped stacks, aligned columns. |
 | Colour restraint | Colour carries state (ok/error/running/neutral) only. No full-width red blocks. |
-| Glyphs | Width-neutral glyphs only (check `unicodedata.east_asian_width`; `◐ ○ ● • → …` are ambiguous and render wide in Ghostty). |
+| Glyphs | Use N or Na markers. Check the primary font with fc-match and fc-query. Compare ▸ ∘ ✓ ⊘ in a scratch file via !cat at normal and 60×18. Check /session hanging indents, running footer, model picker and child tasks. The banner uses terminal block art. |
 | Jank | No flicker, frozen spinners, ticking clocks after a turn ends, stale frames after resize. |
 | Focus | Composer focused after every modal; Esc always backs out; modals size to content. |
 | Discoverability | Hints accurate and short; errors say what to do next. |
@@ -184,6 +237,10 @@ Exercise each, screenshot before and after any fix:
   the first indent. Test a bare return and a print followed by a returned value.
 - A broken PTY flow may not be your fault: check out the base commit in a throwaway worktree and run
   the same flow before you debug your own diff.
+
+- Keep the checkout fixed throughout tier 2. Read every FAIL line and the exit status.
+  Inspect the LCOV DA records for changed **statements**. A change inside a multiline
+  expression may be charged to the opening assignment several lines above the diff.
 
 ## Reporting
 
