@@ -15,6 +15,8 @@ from textual.message import Message
 from textual.timer import Timer
 from textual.widgets import Static
 
+from py_agent.interfaces.tui.hotkeys import shortcut
+
 SPINNER_FRAMES: tuple[str, ...] = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 SECONDS_PER_MINUTE, SPINNER_INTERVAL_SECONDS = 60.0, 0.08
 MAX_QUEUE_PREVIEW_ITEMS, MAX_QUEUE_PREVIEW_CHARS, MAX_RESULT_PREVIEW_CHARS = 2, 72, 2400
@@ -197,7 +199,11 @@ def render_unified_diff(
         ["@@ line numbers unavailable @@" if line.startswith("@@") else line for line in shown]
     )
     if max_lines is not None and total > max_lines:
-        hint = styled(f"\n… (+{total - max_lines} more lines · ctrl+o to expand)", "#565f89")
+        hint = styled(
+            f"\n… (+{total - max_lines} more lines · "
+            f"{shortcut('app.tools.expand').lower()} to expand)",
+            "#565f89",
+        )
         return Content.assemble(body, hint), total
     return body, total
 
@@ -323,15 +329,15 @@ class JumpToEndBar(Static):
         """Posted when the user clicks the Jump to latest pill."""
 
     def __init__(self) -> None:
-        super().__init__(
-            Content.assemble(
-                styled("↓ Jump to latest ", "bold #7aa2f7"),
-                styled("(ctrl+end)", "#565f89"),
-            ),
-            id="jump-to-end",
-            markup=False,
-        )
+        super().__init__(id="jump-to-end", markup=False)
         self.display = False
+
+    def render(self) -> Content:
+        key = shortcut("tui.altScreen.bottom").lower()
+        return Content.assemble(
+            styled("↓ Jump to latest ", "bold #7aa2f7"),
+            styled(f"({key})", "#565f89"),
+        )
 
     def on_click(self) -> None:
         """Request scrolling the transcript back to the bottom."""

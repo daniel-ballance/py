@@ -4,6 +4,7 @@ import ast
 import json
 import re
 
+from py_agent.interfaces.tui.hotkeys import shortcut
 from py_agent.interfaces.tui.indicators import parse_json_mapping, unwrap_code_mode_output
 
 TOOL_OUTCOME_KEY = "py.tool_outcome"
@@ -70,7 +71,11 @@ def humanize_run_error(message: str) -> str:
         return message
     code = error.get("code") if isinstance(error, dict) else None
     detail = f"{match['status']} {code}" if isinstance(code, str) else match["status"]
-    hint = " · ctrl+l to pick another model" if code in _MODEL_CODES else ""
+    hint = (
+        f" · {shortcut('app.model.select').lower()} to pick another model"
+        if code in _MODEL_CODES
+        else ""
+    )
     return f"{text.strip()} ({detail}){hint}"
 
 

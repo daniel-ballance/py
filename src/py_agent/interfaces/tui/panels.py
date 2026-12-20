@@ -11,6 +11,7 @@ from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
+from py_agent.interfaces.tui.hotkeys import picker_hint, shortcut
 from py_agent.interfaces.tui.indicators import highlight_diff, styled
 from py_agent.interfaces.tui.widgets import SystemNoticeCard
 from py_agent.plugins import SlashCommand, TuiExtension
@@ -53,7 +54,10 @@ class DiffNotice(SystemNoticeCard):
         marker, action = ("▾", "collapse") if expanded else ("▸", "expand")
         body = Content.assemble(
             styled(f"{marker} {title}", "bold #7aa2f7"),
-            styled(f"  ·  Click to {action}  ·  Ctrl+O toggles all", _STYLES["muted"]),
+            styled(
+                f"  ·  Click to {action}  ·  {shortcut('app.tools.expand')} toggles all",
+                _STYLES["muted"],
+            ),
             Content(f"\n{stats}"),
         )
         if expanded:
@@ -71,7 +75,7 @@ class PanelDetail(ModalScreen[None]):
 
     def __init__(self, command: str, text: str) -> None:
         super().__init__()
-        self._heading = f"{command.capitalize()}  ·  Esc to close"
+        self._heading = f"{command.capitalize()}  ·  " + picker_hint("Esc to close")
         self._text = text
 
     def compose(self) -> ComposeResult:

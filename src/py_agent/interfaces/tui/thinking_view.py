@@ -8,6 +8,7 @@ from textual.content import Content
 from textual.widgets import Static
 
 from py_agent.config import PySettings, resolve_config_target, update_hide_thinking
+from py_agent.interfaces.tui.hotkeys import shortcut
 from py_agent.interfaces.tui.indicators import styled
 
 _HEADING = re.compile(r"^\*\*([^*\n]+)\*\*$", re.MULTILINE)
@@ -72,7 +73,7 @@ class ThinkingBlock(Static):
             self.update(
                 Content.assemble(
                     styled(label, "italic #6e779c"),
-                    styled(" (ctrl+t to show)", "#565f89"),
+                    styled(f" ({shortcut('app.thinking.toggle').lower()} to show)", "#565f89"),
                 )
             )
             return

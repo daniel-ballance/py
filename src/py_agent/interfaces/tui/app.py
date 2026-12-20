@@ -25,7 +25,9 @@ from py_agent.interfaces.tui.commands import SlashCommandRouter
 from py_agent.interfaces.tui.composer import Composer
 from py_agent.interfaces.tui.extensions import TuiExtensions
 from py_agent.interfaces.tui.file_index import TurnPrompt, attach_paths
+from py_agent.interfaces.tui.hotkeys import shortcut
 from py_agent.interfaces.tui.indicators import JumpToEndBar, PendingQueueStrip, WorkingIndicator
+from py_agent.interfaces.tui.key_dispatch import KeyRouter
 from py_agent.interfaces.tui.lifecycle import (
     create_session_state,
     refresh_tui_chrome,
@@ -78,8 +80,8 @@ class PyApp(App[str | None], inherit_bindings=False):
         self._startup_prompt: str | None = None
         self._active_task: asyncio.Task[None] | None = None
         self._last_ctrl_c_at: float | None = None
-        self._stream = TranscriptStreamController()
-        self._commands = SlashCommandRouter()
+        self._stream, self._commands = TranscriptStreamController(), SlashCommandRouter()
+        self._key_router = KeyRouter(self, self.action_ctrl_c, self.run_palette_command)
         self._slash_menu = SlashCommandMenu()
         self._extensions = TuiExtensions(
             runtime, self._state, self._stream, self._commands, self._refresh_status
@@ -130,7 +132,6 @@ class PyApp(App[str | None], inherit_bindings=False):
         self._startup_prompt = prompt
 
     def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
-        """Keep Textual utilities searchable while reserving discovery for Py."""
         for command in super().get_system_commands(screen):
             yield command._replace(discover=False)
 
@@ -140,11 +141,8 @@ class PyApp(App[str | None], inherit_bindings=False):
     def compose(self) -> ComposeResult:
         with TranscriptScroll():
             yield WelcomeBanner("")
-        yield self._jump_to_end
-        yield self._working_indicator
-        yield self._pending_queue
-        yield self._extensions.panels
-        yield self._slash_menu
+        yield from (self._jump_to_end, self._working_indicator, self._pending_queue)
+        yield from (self._extensions.panels, self._slash_menu)
         yield Composer(slash_menu=self._slash_menu)
         yield self._status_bar
 
@@ -179,11 +177,14 @@ class PyApp(App[str | None], inherit_bindings=False):
             prompt, self._startup_prompt = self._startup_prompt, None
             self.call_later(self._start_prompt_turn, prompt, display_text=prompt)
 
+    async def on_event(self, event: events.Event) -> None:
+        if not self._key_router.route(event, self._settings.keybindings):
+            await super().on_event(event)
+
     def on_mouse_up(self, event: events.MouseUp) -> None:
         handle_mouse_release(self, event.widget)
 
     async def on_unmount(self) -> None:
-        """Cancel any active turn and cleanly release the runtime."""
         self._bang.clear_context()
         await self._bang.wait_all()
         self._state.queued_prompts.clear()
@@ -204,7 +205,8 @@ class PyApp(App[str | None], inherit_bindings=False):
             return
         self._last_ctrl_c_at = now
         self.query_one("#composer", Composer).clear_input()
-        self.notify("Press Ctrl+C again to quit", timeout=CTRL_C_EXIT_WINDOW_SECONDS)
+        key = shortcut("app.clear")
+        self.notify(f"Press {key} again to quit", timeout=CTRL_C_EXIT_WINDOW_SECONDS)
 
     def action_cancel_run(self) -> None:
         if self._state.turn_state.phase != TurnPhase.RUNNING:

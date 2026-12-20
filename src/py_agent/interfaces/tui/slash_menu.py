@@ -68,7 +68,7 @@ BUILTIN_SLASH_SPECS: tuple[SlashCommandSpec, ...] = (
     SlashCommandSpec(
         "/model", "Open model picker or switch model", takes_arg=True, usage="/model [spec]"
     ),
-    SlashCommandSpec("/scoped-models", "Configure models for Ctrl+P cycling"),
+    SlashCommandSpec("/scoped-models", "Configure models to cycle through"),
     SlashCommandSpec(
         "/thinking",
         "Open thinking level picker or set effort",

@@ -206,6 +206,18 @@ def test_program_output_omits_whole_echoes_and_preserves_distinct_values() -> No
     assert script_output('{"result":{"a":"b"}}', rows) == '{\n  "a": "b"\n}'
 
 
+def test_keyed_tool_echoes_keep_script_fields_and_errors():
+    rows = [_read(1), _read(2)]
+    mapped = {"a.py": "read 1", "b.py": "read 2"}
+    assert not script_output(json.dumps(mapped), rows)
+    assert script_output(json.dumps({"output": "header\n", "result": mapped}), rows) == "header"
+    mixed = {**mapped, "bytes": 8, "derived": "read 1 plus a note", "notes": ["read 2"]}
+    result = script_output(json.dumps({"result": mixed}), rows)
+    assert json.loads(result) == {"bytes": 8, "derived": "read 1 plus a note", "notes": ["read 2"]}
+    assert script_output(json.dumps({"result": mapped, "error": "read 1"}), rows) == "Error: read 1"
+    assert json.loads(script_output(json.dumps(["read 1", 42]), rows)) == [42]
+
+
 def test_numbered_hunks_use_the_file_position_and_cap_collapsed_diffs() -> None:
     patch = (
         "--- a/x\n+++ b/x\n@@ -6,2 +6,3 @@\n context\n-old\n+new\n+extra\n"

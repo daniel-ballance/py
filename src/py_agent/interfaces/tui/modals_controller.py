@@ -17,6 +17,7 @@ from py_agent.config.trust import project_resources
 from py_agent.interfaces.tui.actions import CommandCallbacks
 from py_agent.interfaces.tui.chrome import cycle_reasoning_label
 from py_agent.interfaces.tui.file_index import runtime_paths
+from py_agent.interfaces.tui.hotkeys import shortcut
 from py_agent.interfaces.tui.lifecycle import (
     TranscriptScroll,
     TuiSessionState,
@@ -189,7 +190,9 @@ class TuiModalController:
         target = resolve_config_target(self._host.settings.resolved_workspace, global_scope=True)
         self._host.state.scoped_models = update_scoped_models(target, selected)
         count = len(self._host.state.scoped_models)
-        self._host.append_notice(f"Saved {count} scoped model(s) for Ctrl+P cycling in {target}.")
+        self._host.append_notice(
+            f"Saved {count} scoped model(s) in {target} ({shortcut('app.model.cycleForward')})."
+        )
 
     def open_thinking_picker(self) -> None:
         """Open the `/thinking` effort picker for the active model."""

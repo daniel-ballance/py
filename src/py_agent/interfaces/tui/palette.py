@@ -31,8 +31,8 @@ class PaletteHost(Protocol):
 
 
 _BUILTIN_PALETTE_SPECS: tuple[tuple[str, str, str], ...] = (
-    ("Switch model", "Open the fuzzy model picker (/model, Ctrl+L)", "/model"),
-    ("Scoped models", "Configure models for Ctrl+P cycling (/scoped-models)", "/scoped-models"),
+    ("Switch model", "Open the fuzzy model picker (/model)", "/model"),
+    ("Scoped models", "Choose models to cycle through (/scoped-models)", "/scoped-models"),
     ("Thinking level", "Choose reasoning effort (/thinking)", "/thinking"),
     ("Resume session picker", "Search or manage sessions (/resume)", "/resume"),
     ("Plugins", "Inspect active plugins, sources and diagnostics (/plugins)", "/plugins"),
@@ -121,7 +121,7 @@ class PyCommandProvider(Provider):
 
 PY_APP_BINDINGS: list[BindingType] = [
     Binding("ctrl+c", "ctrl_c", "Quit (2x)"),
-    Binding("escape", "shortcut('cancel')", "Cancel", id="app.interrupt"),
+    Binding("escape", "shortcut('cancel')", "Cancel"),
     Binding("shift+tab", "shortcut('reasoning')", "Cycle Reasoning", priority=True),
     Binding("ctrl+l", "shortcut('model')", "Models", priority=True),
     Binding("ctrl+p", "shortcut('cycle_model_next')", "Next Model", priority=True),

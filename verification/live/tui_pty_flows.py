@@ -158,6 +158,8 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             assert "✓ read hello.py" in edited, edited
             assert "✓ edit hello.py" in edited, edited
             assert "Script output" in edited, edited
+            assert "file_echo" not in edited, edited
+            assert "edit_echo" not in edited, edited
             assert "1 +print(43)" in edited, edited
             assert "-print(42)" in edited, edited
             captures.append("=== NESTED EDIT ===\n" + edited)
@@ -187,6 +189,8 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             "next_row",
         ):
             assert fragment in saved, saved
+        assert "file_echo" not in saved, saved
+        assert "edit_echo" not in saved, saved
         captures.append("=== SPLIT CARDS AFTER RESTART ===\n" + saved)
         delivery = check_queue(session, reopened, captures)
         send_tmux_line(session, "/quit")
@@ -208,7 +212,7 @@ def run_tmux_composer_slash_and_at_files(env: BuiltWheelEnv, artifact_dir: Path)
         tmux_py_session(
             env,
             "composer",
-            ["--connect", srv.url, "-w", str(client_ws)],
+            ["--connect", srv.url, "-w", str(client_ws), "-s", "attached"],
         ) as session,
     ):
         wait_for_pane_text(session, "esc interrupt")
@@ -231,10 +235,33 @@ def run_tmux_composer_slash_and_at_files(env: BuiltWheelEnv, artifact_dir: Path)
         subprocess.run(["tmux", "send-keys", "-t", session, "Tab"], check=True)
         time.sleep(0.2)
         subprocess.run(["tmux", "send-keys", "-t", session, "Enter"], check=True)
-        captures.append("=== @FILE ATTACH ===\n" + wait_for_pane_text(session, "SEEN_ATTACHMENT:"))
+        live = wait_for_pane_text(session, "SEEN_ATTACHMENT: alpha.txt verified.")
+        prompt = "ATTACH_CHECK @alpha.txt"
+        assert prompt in live, live
+        assert "referenced_file" not in live, live
+        assert "MARKER_ALPHA_99" not in live, live
+        captures.append("=== @FILE ATTACH ===\n" + live)
         send_tmux_line(session, "/quit")
         wait_for_tmux_exit(session)
-    return _save_capture(artifact_dir, "tmux_composer_slash.txt", captures)
+    with (
+        loopback_server(env, "composer") as restarted,
+        tmux_py_session(
+            env,
+            "attachment-replay",
+            ["--connect", restarted.url, "-w", str(client_ws), "--resume", "attached"],
+        ) as session,
+    ):
+        replay = wait_for_pane_text(session, "SEEN_ATTACHMENT: alpha.txt verified.")
+        assert replay.count(prompt) == 1, replay
+        for hidden in ("MARKER_ALPHA_99", "referenced_file", "TUI client"):
+            assert hidden not in replay, replay
+        captures.append("=== ATTACHMENT AFTER RESTART ===\n" + replay)
+        send_tmux_line(session, "/quit")
+        wait_for_tmux_exit(session)
+    return {
+        **_save_capture(artifact_dir, "tmux_composer_slash.txt", captures),
+        "replayed_prompt": prompt,
+    }
 
 
 def _check_latest_prompt(session: str, captures: list[str]) -> None:

@@ -10,6 +10,7 @@ from textual.content import Content
 from textual.events import Click
 
 from py_agent.interfaces.tui.code_output import numbered_diff, script_output
+from py_agent.interfaces.tui.hotkeys import shortcut
 from py_agent.interfaces.tui.indicators import format_elapsed, highlight_python_code, styled
 from py_agent.interfaces.tui.tool_card import ToolCallCard
 from py_agent.interfaces.tui.tool_format import (
@@ -188,7 +189,12 @@ class CodeModeCard(ToolCallCard):
             hidden = ordered[len(shown) :]
             failed = sum(row.status == "failed" or row.missing for row in hidden)
             note = f" · {failed} failed" if failed else ""
-            self._activity_view.update(styled(f"… +{extra} more calls{note} · ctrl+o", "#7a83a9"))
+            self._activity_view.update(
+                styled(
+                    f"… +{extra} more calls{note} · {shortcut('app.tools.expand').lower()}",
+                    "#7a83a9",
+                )
+            )
 
     def _render_header(self) -> None:
         if not self._rows:
@@ -203,7 +209,8 @@ class CodeModeCard(ToolCallCard):
             self._elapsed if self._elapsed is not None else time.monotonic() - self._started_at
         )
         action = "collapse" if self._expanded else "for code"
-        heading = f"codemode · {count} {noun} · {format_elapsed(elapsed)} · ctrl+o {action}"
+        key = shortcut("app.tools.expand").lower()
+        heading = f"codemode · {count} {noun} · {format_elapsed(elapsed)} · {key} {action}"
         content = styled(heading, "#7a83a9")
         code = self._parsed_args.get("code")
         if self._expanded and isinstance(code, str):

@@ -147,7 +147,7 @@ Press **Alt+Enter** or **Ctrl+Q** to queue a follow-up after the turn. **Shift+E
 
 By default Py delivers one steer per model request and one follow-up per new turn. Set either mode to `"all"` to send pending steers together or combine pending follow-ups into one prompt separated by blank lines. With `--connect`, set `steering_mode` on the server and `follow_up_mode` and keys on the client.
 
-These are the defaults in `config.toml`. Put the two modes above any table headers. Under `[keybindings]`, quote the action names and include only the actions you want to change.
+These are the default delivery modes and seven core shortcuts in `config.toml`. Put the two modes above any table headers. Under `[keybindings]`, quote the action names and include only the actions you want to change.
 
 ```toml
 steering_mode = "one-at-a-time"
@@ -163,9 +163,9 @@ follow_up_mode = "one-at-a-time"
 "app.editor.external" = "ctrl+g"
 ```
 
-Each entry replaces its defaults with a key or list of keys. Use `[]` to disable an optional action. Submit and interrupt always need a key. Py rejects unknown actions, invalid keys and conflicting assignments. See `/hotkeys` for your active shortcuts.
+Each entry replaces its defaults with a key or list of keys. Use `[]` to disable an optional action. Submit, interrupt, confirm and cancel each need a key. Py checks for conflicts within each context, so the same key can open the model picker and save a model there. See [all supported actions](src/py_agent/plugins/bundled_skills/py/references/configuration.md#composer-shortcuts) or use `/hotkeys` for your active shortcuts.
 
-Py accepts CSI-u and the older Esc followed by carriage return for **Alt+Enter**. If a terminal strips Alt, use **Ctrl+Q**. For tmux 3.2 or later, enable `set -g extended-keys on` in `~/.tmux.conf`. On tmux 3.5 or later also add `set -g extended-keys-format csi-u`.
+Py accepts CSI-u and the older Esc followed by carriage return for **Alt+Enter**. If a terminal strips Alt, use **Ctrl+Q**. A very fast Esc then Enter can send the same bytes as legacy Alt+Enter, even across separate terminal reads. Wait for the interrupt to register before pressing Enter. To queue unambiguously, use Ctrl+Q. For tmux 3.2 or later, enable `set -g extended-keys on` in `~/.tmux.conf`. On tmux 3.5 or later also add `set -g extended-keys-format csi-u`.
 
 ### Steering and resuming Claude and Gemini sessions
 

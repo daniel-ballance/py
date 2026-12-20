@@ -12,6 +12,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Static, Tree
 from textual.widgets.tree import TreeNode
 
+from py_agent.interfaces.tui.hotkeys import picker_hint
 from py_agent.interfaces.tui.session_modal import session_title
 from py_agent.protocol import SessionSummary
 
@@ -59,7 +60,7 @@ class SessionTreeModal(ModalScreen[str | None]):
         """Render the centered session tree modal."""
         with Vertical(id="tree-dialog"):
             yield Static(
-                "Session Tree · Enter switch · Esc close",
+                picker_hint("Session Tree · Enter switch · Esc close"),
                 classes="tree-title",
                 markup=False,
             )
