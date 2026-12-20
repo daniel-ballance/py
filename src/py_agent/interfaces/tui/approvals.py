@@ -11,6 +11,7 @@ from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 
+from py_agent.interfaces.tui.hotkeys import picker_hint
 from py_agent.interfaces.tui.indicators import styled
 from py_agent.interfaces.tui.tool_format import render_edit_or_write
 from py_agent.protocol import ApprovalReply, ApprovalRequest
@@ -68,7 +69,9 @@ class ApprovalDialog(ModalScreen[ApprovalReply]):
             yield OptionList(*choices)
             yield Input(placeholder="Deny with feedback", max_length=4096)
             yield Static(
-                "Enter choose · Tab feedback · Esc deny", classes="modal-hint", markup=False
+                picker_hint("Enter choose · Tab feedback · Esc deny"),
+                classes="modal-hint",
+                markup=False,
             )
 
     def on_mount(self) -> None:

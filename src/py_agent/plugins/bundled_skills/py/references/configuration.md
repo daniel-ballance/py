@@ -61,7 +61,27 @@ In `config.toml` put the mode settings above any tables. Add a client-side `[key
 "app.message.dequeue" = "f4"
 ```
 
-Quote the dotted action name. Each value replaces the action’s default keys. A trusted project can override individual actions. Use a single key, a list or `[]` to disable an optional action. `tui.input.submit` and `app.interrupt` require a key. The other actions are `app.message.followUp`, `app.message.dequeue`, `tui.input.newLine`, `tui.input.tab` and `app.editor.external`. Py rejects unknown names, invalid keys and conflicting assignments. Check `/hotkeys` after a change.
+Quote the dotted action name. Each value replaces the action’s default keys. A trusted project can override individual actions. Use a single key, a list or `[]` to disable an optional action. Keep at least one key each for `tui.input.submit`, `app.interrupt`, `tui.select.confirm` and `tui.select.cancel`. Py rejects unknown names, invalid keys and conflicting assignments. Reuse a key in separate contexts, for example F6 to open a model picker and F6 to save a model there. Check `/hotkeys` after `/reload`.
+
+Py uses the following Pi action names. The editor, transcript and app shortcuts apply when composing. Selection keys work in menus and pickers. The session list, scoped models and thinking pickers have their own shortcuts.
+
+| Group | Configurable actions |
+| --- | --- |
+| `app` | `app.interrupt`, `app.clear`, `app.exit` |
+| `app.clipboard` | `app.clipboard.pasteImage` |
+| `app.editor` | `app.editor.external` |
+| `app.message` | `app.message.followUp`, `app.message.dequeue`, `app.message.copy` |
+| `app.model` | `app.model.select`, `app.model.cycleForward`, `app.model.cycleBackward` |
+| `app.models` | `app.models.save`, `app.models.enableAll`, `app.models.clearAll`, `app.models.toggleProvider`, `app.models.reorderUp`, `app.models.reorderDown` |
+| `app.session` | `app.session.new`, `app.session.tree`, `app.session.fork`, `app.session.resume`, `app.session.toggleSort`, `app.session.toggleNamedFilter`, `app.session.rename`, `app.session.delete` |
+| `app.thinking` | `app.thinking.cycle`, `app.thinking.toggle`, `app.thinking.save` |
+| `app.tools` | `app.tools.expand` |
+| `tui.altScreen` | `tui.altScreen.pageUp`, `tui.altScreen.pageDown`, `tui.altScreen.top`, `tui.altScreen.bottom`, `tui.altScreen.lineUp`, `tui.altScreen.lineDown` |
+| `tui.editor` | `tui.editor.cursorUp`, `tui.editor.cursorDown`, `tui.editor.historyPrevious`, `tui.editor.historyNext`, `tui.editor.cursorLeft`, `tui.editor.cursorRight`, `tui.editor.cursorWordLeft`, `tui.editor.cursorWordRight`, `tui.editor.cursorLineStart`, `tui.editor.cursorLineEnd`, `tui.editor.pageUp`, `tui.editor.pageDown`, `tui.editor.deleteCharBackward`, `tui.editor.deleteCharForward`, `tui.editor.deleteWordBackward`, `tui.editor.deleteWordForward`, `tui.editor.deleteToLineStart`, `tui.editor.deleteToLineEnd`, `tui.editor.undo` |
+| `tui.input` | `tui.input.submit`, `tui.input.newLine`, `tui.input.tab`, `tui.input.copy` |
+| `tui.select` | `tui.select.up`, `tui.select.down`, `tui.select.pageUp`, `tui.select.pageDown`, `tui.select.confirm`, `tui.select.cancel` |
+
+The history, editor paging, transcript line scrolling and direct tree, fork and resume actions start unbound. Up and Down still browse history at the draft boundaries. Ctrl+C copies a selection or clears the editor. Ctrl+D deletes forward or quits from an empty editor. Py supports the text part of `app.clipboard.pasteImage`. Ctrl+X cuts selected text and otherwise copies the last reply by default.
 
 ## Opt-in built-ins
 

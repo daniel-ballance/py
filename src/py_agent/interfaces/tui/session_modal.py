@@ -14,12 +14,13 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
+from py_agent.interfaces.tui.hotkeys import picker_hint
 from py_agent.protocol import ConcurrentRunError, SessionSummary
 
 _SHORT_TIME_WIDTH, _TWO_PROMPT_WIDTH = 56, 30
 _SORT_MODES: tuple[str, ...] = ("recent", "runs", "name")
 _SEARCH_PLACEHOLDER = "Search prompts, names or IDs"
-_RENAME_PLACEHOLDER = "Enter new session name (Enter to save, Esc to cancel)..."
+_RENAME_PLACEHOLDER = "New session name (Enter to save, Esc to cancel)..."
 
 type RenameCallback = Callable[[str, str], Awaitable[SessionSummary]]
 type DeleteCallback = Callable[[str], Awaitable[bool]]
@@ -155,8 +156,11 @@ class SessionPickerModal(ModalScreen[str | None]):
             yield Static("", id="session-status", classes="modal-status", markup=False)
             yield OptionList(id="session-list")
             yield Static(
-                "Enter resume · Ctrl+R rename · Ctrl+D delete · Ctrl+S sort"
-                " · Ctrl+N named · Esc close",
+                picker_hint(
+                    "Enter resume · Ctrl+R rename · Ctrl+D delete · Ctrl+S sort"
+                    " · Ctrl+N named · Esc close",
+                    "session",
+                ),
                 classes="modal-hint",
                 markup=False,
             )
@@ -235,7 +239,7 @@ class SessionPickerModal(ModalScreen[str | None]):
             thread_id = self._renaming_thread_id
             if self._on_rename is not None:
                 if not event.value.strip():
-                    self._set_status("Enter a name or press Esc to cancel.")
+                    self._set_status("Enter a name or press " + picker_hint("Esc to cancel."))
                     return
                 updated = await self._on_rename(thread_id, event.value.strip())
                 self._sessions = [
@@ -287,10 +291,12 @@ class SessionPickerModal(ModalScreen[str | None]):
         search = self.query_one("#session-search", Input)
         self._saved_query = search.value
         self._renaming_thread_id = session.thread_id
-        search.placeholder = _RENAME_PLACEHOLDER
+        search.placeholder = picker_hint(_RENAME_PLACEHOLDER)
         with search.prevent(Input.Changed):
             search.value = session.label or ""
-        self._set_status(f"Renaming {session.thread_id} - Enter save · Esc cancel")
+        self._set_status(
+            f"Renaming {session.thread_id} - " + picker_hint("Enter save · Esc cancel")
+        )
         search.focus()
 
     async def action_delete_session(self) -> None:

@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 from textual.content import Content
 
+from py_agent.interfaces.tui.hotkeys import shortcut
 from py_agent.interfaces.tui.indicators import styled, truncate_preview
 from py_agent.interfaces.tui.tool_display import code_mode_text, strip_framework_text
 from py_agent.interfaces.tui.tool_format import DIFF_COLLAPSED_LINES, with_hint
@@ -40,7 +41,7 @@ def numbered_diff(diff: str, *, expanded: bool) -> Content:
         noun = "line" if omitted == 1 else "lines"
         return with_hint(
             Content("\n").join(rows[:DIFF_COLLAPSED_LINES]),
-            f"\n… {omitted} more {noun} · ctrl+o",
+            f"\n… {omitted} more {noun} · {shortcut('app.tools.expand').lower()}",
         )
     return Content("\n").join(rows)
 

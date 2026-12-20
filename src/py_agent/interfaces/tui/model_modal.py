@@ -15,6 +15,7 @@ from textual.widgets.option_list import Option
 
 from py_agent.config.providers import canonical_model_spec, provider_label
 from py_agent.interfaces.tui.chrome import format_token_count, model_display_name
+from py_agent.interfaces.tui.hotkeys import picker_hint
 from py_agent.interfaces.tui.model_choices import (
     cycle_scoped_model,
     fuzzy_match_score,
@@ -55,8 +56,6 @@ class _ScopeSearchInput(Input):
 
 
 class _PickerBase[T](ModalScreen[T | None]):
-    """Shared layout, OptionList navigation, and event plumbing for picker modals."""
-
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "dismiss_modal", "Close", priority=True),
         Binding("up", "navigate('up')", "Up", show=False, priority=True),
@@ -82,7 +81,7 @@ class _PickerBase[T](ModalScreen[T | None]):
             yield OptionList(id=f"{p}-list")
             if p == "model":
                 yield Static("", id="model-details", markup=False)
-            yield Static(self._hint, classes="modal-hint", markup=False)
+            yield Static(picker_hint(self._hint, p), classes="modal-hint", markup=False)
 
     def on_mount(self) -> None:
         self._refresh(self._initial_query, initial=True)
@@ -102,7 +101,9 @@ class _PickerBase[T](ModalScreen[T | None]):
         if rows:
             opt_list.highlighted = hi
         else:
-            opt_list.add_option(Option(Content("No matches · keep typing or Esc"), disabled=True))
+            opt_list.add_option(
+                Option(Content(picker_hint("No matches · keep typing or Esc")), disabled=True)
+            )
 
     def _refresh(self, query: str, *, initial: bool = False) -> None:
         _ = (query, initial)
@@ -244,14 +245,12 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
 
 
 class ScopedModelsModal(_PickerBase[list[str]]):
-    """Interactive modal for toggling and ordering Ctrl+P scoped cycle models."""
-
     _prefix: ClassVar[str] = "scoped"
     _placeholder: ClassVar[str] = "Filter models..."
     _search_cls: ClassVar[type[Input]] = _ScopeSearchInput
     _hint: str = (
         "Enter toggle · Ctrl+S save · Esc close\n"
-        "Ctrl+A all · Ctrl+X clear · Ctrl+P provider\nAlt+Up/Down move"
+        "Ctrl+A all · Ctrl+X clear · Ctrl+P provider\nAlt+Up/Alt+Down move"
     )
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+s", "activate('save')", "Save", priority=True),

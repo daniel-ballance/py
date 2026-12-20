@@ -17,7 +17,7 @@ from py_agent.interfaces.tui.file_index import (
     location_to_offset,
     offset_to_location,
 )
-from py_agent.interfaces.tui.hotkeys import composer_hint, editor_key
+from py_agent.interfaces.tui.hotkeys import composer_hint
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
 from py_agent.protocol import RuntimeCatalog
 
@@ -25,7 +25,6 @@ PASTE_COLLAPSE_MIN_LINES = 3
 PASTE_COLLAPSE_MIN_CHARS = 500
 DOUBLE_TAP_WINDOW_SECONDS = 1.0
 CLIPBOARD_TIMEOUT_SECONDS = 1.0
-_UNDO_KEYS = frozenset(("ctrl+minus", "ctrl+underscore", "ctrl+_", "ctrl+-"))
 _ClipboardCmds = tuple[tuple[str, tuple[str, ...]], ...]
 _CLIPBOARD_READ: _ClipboardCmds = (
     ("wl-paste", ("--no-newline",)),
@@ -83,8 +82,6 @@ class Composer(TextArea):
     """Multi-line composer with Readline shortcuts, path/slash/@ completions, and pastes."""
 
     class Submitted(Message):
-        """Posted when the user submits a non-empty prompt."""
-
         def __init__(
             self, value: str, display: str | None = None, *, followup: bool = False
         ) -> None:
@@ -92,21 +89,15 @@ class Composer(TextArea):
             self.value, self.followup = value, followup
             self.display = display if display is not None else value
 
-    class ExitRequested(Message):
-        """Posted when Ctrl+D is pressed on an empty composer."""
+    class ExitRequested(Message): ...
 
-    class DequeueRequested(Message):
-        """Return pending messages to the editor."""
+    class DequeueRequested(Message): ...
 
-    class ExternalEditorRequested(Message):
-        """Edit the draft in $EDITOR."""
+    class ExternalEditorRequested(Message): ...
 
-    class CopyLastRequested(Message):
-        """Posted when Ctrl+X is pressed with no active text selection."""
+    class CopyLastRequested(Message): ...
 
     class ScrollRequested(Message):
-        """Posted when PageUp/PageDown/Ctrl+Home/Ctrl+End scroll the transcript."""
-
         def __init__(self, direction: str) -> None:
             super().__init__()
             self.direction = direction
@@ -268,9 +259,13 @@ class Composer(TextArea):
             self._history.append(entry)
         self._history_index, self._draft_text = None, ""
 
-    def _navigate_history(self, direction: int) -> bool:
+    @property
+    def menu_open(self) -> bool:
+        return self._slash_menu is not None and self._slash_menu.is_open
+
+    def browse_history(self, direction: int, *, at_boundary: bool = False) -> bool:
         if direction < 0:
-            if self.cursor_location[0] != 0 or len(self._history) == 0:
+            if (at_boundary and self.cursor_location[0] != 0) or not self._history:
                 return False
             if self._history_index is None:
                 self._draft_text, self._history_index = self.text, len(self._history) - 1
@@ -280,7 +275,7 @@ class Composer(TextArea):
             cursor = (0, len(text.split("\n", maxsplit=1)[0]))
         else:
             at_end = self.cursor_location[0] == self.document.line_count - 1
-            if self._history_index is None or not at_end:
+            if self._history_index is None or (at_boundary and not at_end):
                 return False
             if self._history_index < len(self._history) - 1:
                 self._history_index += 1
@@ -308,10 +303,12 @@ class Composer(TextArea):
 
     def _dispatch_editor_key(self, key: str) -> bool:
         aliases = {"alt+left": "alt+b", "alt+right": "alt+f"}
-        norm = "undo" if key in _UNDO_KEYS else aliases.get(key, key)
+        norm = aliases.get(key, key)
+        if key in {"ctrl+minus", "ctrl+underscore", "ctrl+_", "ctrl+-"}:
+            self.action_undo()
+            return True
         post, has_sel = self.post_message, len(self.selected_text) > 0
         actions: dict[str, Callable[[], object]] = {
-            "undo": self.action_undo,
             "pageup": lambda: post(self.ScrollRequested("page_up")),
             "pagedown": lambda: post(self.ScrollRequested("page_down")),
             "ctrl+home": lambda: post(self.ScrollRequested("scroll_home")),
@@ -336,12 +333,14 @@ class Composer(TextArea):
         return handler is not None
 
     async def _on_key(self, event: events.Key) -> None:
-        key = editor_key(self.keybindings, event.key)
+        key = event.key
         if (
-            not key
-            or self._handle_slash_menu_key(key)
+            self._handle_slash_menu_key(key)
             or (key == "escape" and await self.app.run_action("shortcut('cancel')"))
-            or (key in {"up", "down"} and self._navigate_history(-1 if key == "up" else 1))
+            or (
+                key in {"up", "down"}
+                and self.browse_history(-1 if key == "up" else 1, at_boundary=True)
+            )
             or self._dispatch_editor_key(key)
         ):
             event.prevent_default()

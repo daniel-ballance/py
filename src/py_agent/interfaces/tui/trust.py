@@ -14,6 +14,7 @@ from textual.widgets.option_list import Option
 
 from py_agent.config import PySettings
 from py_agent.config.trust import TrustChoice, apply_trust_choice, saved_trust
+from py_agent.interfaces.tui.hotkeys import picker_hint
 
 
 def _status(*, trusted: bool) -> str:
@@ -64,7 +65,9 @@ class TrustModal(ModalScreen[TrustChoice | None]):
             )
             cancel = "skip this session" if self._startup else "cancel"
             yield Static(
-                f"↑ ↓ choose · Enter confirm · Esc {cancel}", classes="trust-hint", markup=False
+                picker_hint(f"↑ ↓ choose · Enter confirm · Esc {cancel}"),
+                classes="trust-hint",
+                markup=False,
             )
 
     def on_mount(self) -> None:

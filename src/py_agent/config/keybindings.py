@@ -1,4 +1,4 @@
-"""Validated composer bindings shared by local and connected clients."""
+"""Validated terminal bindings shared by local and connected clients."""
 
 import re
 from collections.abc import Mapping
@@ -14,7 +14,7 @@ DEQUEUE = "app.message.dequeue"
 EDITOR = "app.editor.external"
 INTERRUPT = "app.interrupt"
 
-DEFAULTS = {
+EDITOR_KEYS: dict[str, tuple[str, ...]] = {
     SUBMIT: ("enter",),
     NEWLINE: ("shift+enter", "ctrl+j"),
     COMPLETE: ("tab",),
@@ -22,28 +22,77 @@ DEFAULTS = {
     DEQUEUE: ("alt+up",),
     EDITOR: ("ctrl+g",),
     INTERRUPT: ("escape",),
+    "tui.input.copy": ("ctrl+c",),
+    "tui.editor.cursorUp": ("up",),
+    "tui.editor.cursorDown": ("down",),
+    "tui.editor.historyPrevious": (),
+    "tui.editor.historyNext": (),
+    "tui.editor.cursorLeft": ("left", "ctrl+b"),
+    "tui.editor.cursorRight": ("right", "ctrl+f"),
+    "tui.editor.cursorWordLeft": ("alt+left", "ctrl+left", "alt+b"),
+    "tui.editor.cursorWordRight": ("alt+right", "ctrl+right", "alt+f"),
+    "tui.editor.cursorLineStart": ("home", "ctrl+a"),
+    "tui.editor.cursorLineEnd": ("end", "ctrl+e"),
+    "tui.editor.pageUp": (),
+    "tui.editor.pageDown": (),
+    "tui.editor.deleteCharBackward": ("backspace",),
+    "tui.editor.deleteCharForward": ("delete", "ctrl+d"),
+    "tui.editor.deleteWordBackward": ("ctrl+w", "ctrl+backspace", "alt+backspace"),
+    "tui.editor.deleteWordForward": ("alt+d", "alt+delete"),
+    "tui.editor.deleteToLineStart": ("ctrl+u",),
+    "tui.editor.deleteToLineEnd": ("ctrl+k",),
+    "tui.editor.undo": ("ctrl+z", "ctrl+minus", "ctrl+underscore"),
+    "tui.altScreen.pageUp": ("pageup",),
+    "tui.altScreen.pageDown": ("pagedown",),
+    "tui.altScreen.top": ("ctrl+home",),
+    "tui.altScreen.bottom": ("ctrl+end",),
+    "tui.altScreen.lineUp": (),
+    "tui.altScreen.lineDown": (),
+    "app.clear": ("ctrl+c",),
+    "app.exit": ("ctrl+d",),
+    "app.clipboard.pasteImage": ("ctrl+v",),
+    "app.session.new": ("ctrl+n",),
+    "app.session.tree": (),
+    "app.session.fork": (),
+    "app.session.resume": (),
+    "app.model.select": ("ctrl+l",),
+    "app.model.cycleForward": ("ctrl+p",),
+    "app.model.cycleBackward": ("alt+p",),
+    "app.thinking.cycle": ("shift+tab",),
+    "app.thinking.toggle": ("ctrl+t",),
+    "app.tools.expand": ("ctrl+o",),
+    "app.message.copy": ("ctrl+x",),
 }
-_RESERVED = {
-    "ctrl+c",
-    "ctrl+d",
-    "ctrl+l",
-    "ctrl+n",
-    "ctrl+o",
-    "ctrl+p",
-    "alt+p",
-    "ctrl+t",
-    "shift+tab",
-    "ctrl+v",
-    "ctrl+x",
-    "f1",
-    "ctrl+z",
-    "ctrl+home",
-    "ctrl+end",
+SELECTION_KEYS: dict[str, tuple[str, ...]] = {
+    "tui.select.up": ("up",),
+    "tui.select.down": ("down",),
+    "tui.select.pageUp": ("pageup",),
+    "tui.select.pageDown": ("pagedown",),
+    "tui.select.confirm": ("enter",),
+    "tui.select.cancel": ("escape",),
 }
+SESSION_KEYS: dict[str, tuple[str, ...]] = {
+    "app.session.toggleSort": ("ctrl+s",),
+    "app.session.toggleNamedFilter": ("ctrl+n",),
+    "app.session.rename": ("ctrl+r",),
+    "app.session.delete": ("ctrl+d",),
+}
+MODEL_KEYS: dict[str, tuple[str, ...]] = {
+    "app.models.save": ("ctrl+s",),
+    "app.models.enableAll": ("ctrl+a",),
+    "app.models.clearAll": ("ctrl+x",),
+    "app.models.toggleProvider": ("ctrl+p",),
+    "app.models.reorderUp": ("alt+up",),
+    "app.models.reorderDown": ("alt+down",),
+}
+THINKING_KEYS: dict[str, tuple[str, ...]] = {"app.thinking.save": ("ctrl+s",)}
+DEFAULTS = EDITOR_KEYS | SELECTION_KEYS | SESSION_KEYS | MODEL_KEYS | THINKING_KEYS
+_SHARED = ({"app.clear", "tui.input.copy"}, {"app.exit", "tui.editor.deleteCharForward"})
 _NAMED = re.compile(
-    r"enter|escape|tab|up|down|left|right|home|end|pageup|pagedown|f(?:[1-9]|1\d|2[0-4])"
+    r"enter|escape|tab|backspace|delete|minus|underscore|up|down|left|right|"
+    r"home|end|pageup|pagedown|f(?:[1-9]|1\d|2[0-4])"
 )
-_ALIASES = {"esc": "escape", "return": "enter"}
+_ALIASES = {"esc": "escape", "return": "enter", "-": "minus", "_": "underscore"}
 _MODIFIERS = {"ctrl", "alt", "shift"}
 
 
@@ -60,7 +109,7 @@ def _chord(raw: str) -> str:
     ):
         msg = f"Unknown key {raw!r}. Try alt+enter, ctrl+q or f2."
         raise ValueError(msg)
-    if chord in _RESERVED:
+    if chord in {"f1", "ctrl+y", "ctrl+shift+k"}:
         msg = f"Key {chord!r} is already assigned to a Py shortcut."
         raise ValueError(msg)
     return chord
@@ -72,7 +121,7 @@ def _bindings(value: object) -> object:
     result = DEFAULTS.copy()
     for action, keys in value.items():
         if action not in DEFAULTS:
-            msg = f"Unknown keybinding action {action!r}. Choose from {', '.join(DEFAULTS)}."
+            msg = f"Unknown keybinding action {action!r}. Quote each action name."
             raise ValueError(msg)
         entries = [keys] if isinstance(keys, str) else keys
         if not isinstance(entries, (list, tuple)) or not all(isinstance(k, str) for k in entries):
@@ -82,14 +131,32 @@ def _bindings(value: object) -> object:
     if not result[SUBMIT] or not result[INTERRUPT]:
         msg = "Submit and interrupt each need at least one key."
         raise ValueError(msg)
+    if not result["tui.select.cancel"] or not result["tui.select.confirm"]:
+        msg = "Selection confirm and cancel each need at least one key."
+        raise ValueError(msg)
+    for group in (
+        EDITOR_KEYS,
+        *[SELECTION_KEYS | scope for scope in (SESSION_KEYS, MODEL_KEYS, THINKING_KEYS)],
+    ):
+        _check_conflicts({action: result[action] for action in group})
+    for action in (*SELECTION_KEYS, "app.models.save"):
+        if set(result[action]).intersection({"tab", "ctrl+f"}):
+            msg = f"Tab and Ctrl+F are already assigned in the model picker ({action})."
+            raise ValueError(msg)
+    return result
+
+
+def _check_conflicts(bindings: dict[str, tuple[str, ...]]) -> None:
     assigned: dict[str, str] = {}
-    for action, keys in result.items():
+    for action, keys in bindings.items():
         for key in keys:
-            if key in assigned:
-                msg = f"Key {key!r} is bound to both {assigned[key]} and {action}."
+            if key in assigned and {action, assigned[key]} not in _SHARED:
+                msg = (
+                    f"Key {key!r} already assigned. "
+                    f"It is bound to both {assigned[key]} and {action}."
+                )
                 raise ValueError(msg)
             assigned[key] = action
-    return result
 
 
 type Keybindings = Annotated[dict[str, tuple[str, ...]], BeforeValidator(_bindings)]

@@ -81,11 +81,22 @@ def pack_hints(width: int, *, compact: bool = False, keys: Keybindings = DEFAULT
     current: Content | None = None
     for default, label in BANNER_HINTS[:5] if compact else BANNER_HINTS:
         key = default
-        action = {"esc": INTERRUPT, "ctrl+g": EDITOR}.get(key)
+        action = {
+            "esc": INTERRUPT,
+            "ctrl+g": EDITOR,
+            "ctrl+c twice": "app.clear",
+            "ctrl+l": "app.model.select",
+            "shift+tab": "app.thinking.cycle",
+            "ctrl+p": "app.model.cycleForward",
+            "ctrl+o": "app.tools.expand",
+            "ctrl+t": "app.thinking.toggle",
+        }.get(key)
         if action is not None:
             if not keys[action]:
                 continue
             key = key_label(keys, action, first=True).lower()
+            if action == "app.clear":
+                key += " twice"
         item = _hint(key, label)
         if current is None:
             current = item

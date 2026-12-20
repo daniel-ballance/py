@@ -15,6 +15,7 @@ from textual.widgets import Input, OptionList, Static
 lazy from pydantic_ai_harness.ask_user import AskUserRequest, Question
 
 from py_agent.interfaces.tui.approvals import ApprovalDialog
+from py_agent.interfaces.tui.hotkeys import picker_hint
 from py_agent.protocol import (
     EVENT_APPROVAL,
     EVENT_QUESTION,
@@ -83,7 +84,7 @@ class QuestionDialog(ModalScreen[QuestionReply]):
         options.highlighted = 0
         self.query_one(Input).value = ""
         toggle = "Space toggle · " if question.multi_select else ""
-        hint = f"{toggle}Enter submit · Tab type · Esc decline"
+        hint = picker_hint(f"{toggle}Enter submit · Tab type · Esc decline")
         self.query_one(".modal-hint", Static).update(hint)
         options.focus()
 

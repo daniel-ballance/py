@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from ag_ui.core import ContentPart, TextPart
 from textual.content import Content
 
+from py_agent.interfaces.tui.hotkeys import shortcut
 from py_agent.interfaces.tui.indicators import (
     MAX_RESULT_PREVIEW_CHARS,
     clip_preview_lines,
@@ -82,6 +83,7 @@ def _fs_header(tool_name: str, parsed: dict[str, object]) -> Content | None:
 
 def with_hint(body: Content, hint: str) -> Content:
     """Append a muted hint suffix to a Content block."""
+    hint = hint.replace("ctrl+o", shortcut("app.tools.expand").lower())
     return Content.assemble(body, styled(hint, "#565f89"))
 
 
@@ -223,7 +225,10 @@ def _render_shell_result(lines: list[str], preview: str, *, expanded: bool) -> C
         lines, SHELL_TAIL_LINES, max_chars=MAX_COLLAPSED_LINE_CHARS, tail=True
     )
     if omitted > 0:
-        head = styled(f"… {omitted} earlier lines · ctrl+o to expand\n", "#565f89")
+        head = styled(
+            f"… {omitted} earlier lines · {shortcut('app.tools.expand').lower()} to expand\n",
+            "#565f89",
+        )
         return Content.assemble(head, Content(clipped))
     return with_hint(Content(clipped), "\n… (ctrl+o to expand)") if wide else Content(clipped)
 

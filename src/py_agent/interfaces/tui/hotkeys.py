@@ -1,5 +1,9 @@
 """The `/hotkeys` reference, kept in step with the bindings in palette.py and composer.py."""
 
+import re
+
+from textual import active_app
+
 from py_agent.config.keybindings import (
     COMPLETE,
     DEFAULTS,
@@ -32,30 +36,57 @@ def composer_hint(bindings: Keybindings, *, running: bool) -> str:
     return hint + "  / commands  @ files"
 
 
-def editor_key(bindings: Keybindings, key: str) -> str:
-    """Map configured keys to composer commands before TextArea handles editor shortcuts."""
-    for action, keys in bindings.items():
-        if key in keys:
-            return DEFAULTS[action][0]
-    return "" if any(key in keys for keys in DEFAULTS.values()) else key
+def shortcut(action: str) -> str:
+    """Resolve hints while composing a view, including after a config reload."""
+    settings = getattr(active_app.get(None), "_settings", None)
+    return label(getattr(settings, "keybindings", DEFAULTS), action, first=True)
 
 
-_HOTKEY_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+_PICKER_HINTS = {
+    "Enter": "tui.select.confirm",
+    "Esc": "tui.select.cancel",
+    "Ctrl+R": "app.session.rename",
+    "Ctrl+D": "app.session.delete",
+    "Ctrl+N": "app.session.toggleNamedFilter",
+    "Ctrl+A": "app.models.enableAll",
+    "Ctrl+X": "app.models.clearAll",
+    "Ctrl+P": "app.models.toggleProvider",
+    "Alt+Up": "app.models.reorderUp",
+    "Alt+Down": "app.models.reorderDown",
+}
+_PICKER_KEYS = re.compile(r"\b(?:Enter|Esc|Ctrl\+[RDSNAXP]|Alt\+Up|Alt\+Down)\b")
+_SAVE = {"session": "app.session.toggleSort", "thinking": "app.thinking.save"}
+
+
+def picker_hint(template: str, scope: str = "") -> str:
+    """Substitute only keys in a Py-owned picker label, once even when keys swap."""
+    keys = {**_PICKER_HINTS, "Ctrl+S": _SAVE.get(scope, "app.models.save")}
+    return _PICKER_KEYS.sub(lambda match: shortcut(keys[match[0]]), template)
+
+
+_HOTKEY_SECTIONS = (
     (
         "App",
         (
             (INTERRUPT, "Interrupt the running turn"),
-            ("Ctrl+C", "Clear the editor (twice quickly: quit)"),
-            ("Ctrl+D", "Quit when the editor is empty"),
-            ("Shift+Tab", "Cycle thinking level"),
+            ("app.clear", "Clear the editor (twice quickly to quit)"),
+            ("app.exit", "Quit when the editor is empty"),
+            ("app.thinking.cycle", "Cycle thinking level"),
             ("F1", "Open command palette"),
-            ("Ctrl+L", "Open model picker"),
-            ("Ctrl+P / Alt+P", "Cycle scoped models forward / backward"),
-            ("Ctrl+O", "Expand or collapse tool output"),
-            ("Ctrl+T", "Show or hide thinking blocks"),
-            ("Ctrl+N", "Start a new session"),
-            ("PgUp / PgDn", "Scroll the transcript"),
-            ("Ctrl+Home / Ctrl+End", "Jump to top / latest"),
+            ("app.model.select", "Open model picker"),
+            (
+                "app.model.cycleForward app.model.cycleBackward",
+                "Cycle scoped models forward / backward",
+            ),
+            ("app.tools.expand", "Expand or collapse tool output"),
+            ("app.thinking.toggle", "Show or hide thinking blocks"),
+            ("app.session.new", "Start a new session"),
+            ("app.session.tree", "Open session tree"),
+            ("app.session.fork", "Fork the session"),
+            ("app.session.resume", "Resume a session"),
+            ("tui.altScreen.pageUp tui.altScreen.pageDown", "Scroll the transcript"),
+            ("tui.altScreen.lineUp tui.altScreen.lineDown", "Scroll by one line"),
+            ("tui.altScreen.top tui.altScreen.bottom", "Jump to top / latest"),
         ),
     ),
     (
@@ -65,14 +96,29 @@ _HOTKEY_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             (DEQUEUE, "Edit queued messages"),
             (FOLLOW, "Queue a follow-up after the turn"),
             (NEWLINE, "Insert newline"),
-            ("Ctrl+A / Ctrl+E", "Move to start / end of line"),
-            ("Ctrl+W", "Delete previous word"),
-            ("Ctrl+U / Ctrl+K", "Delete to line start / end"),
-            ("Up / Down", "Prompt history"),
+            (
+                "tui.editor.cursorUp tui.editor.cursorDown",
+                "Move vertically or browse history at a boundary",
+            ),
+            ("tui.editor.historyPrevious tui.editor.historyNext", "Previous / next prompt"),
+            ("tui.editor.cursorLeft tui.editor.cursorRight", "Move left / right"),
+            ("tui.editor.cursorWordLeft", "Previous word"),
+            ("tui.editor.cursorWordRight", "Next word"),
+            ("tui.editor.cursorLineStart tui.editor.cursorLineEnd", "Go to line start / end"),
+            ("tui.editor.pageUp tui.editor.pageDown", "Page through the draft"),
+            ("tui.editor.deleteCharBackward tui.editor.deleteCharForward", "Delete left / right"),
+            ("tui.editor.deleteWordBackward", "Delete previous word"),
+            ("tui.editor.deleteWordForward", "Delete next word"),
+            (
+                "tui.editor.deleteToLineStart tui.editor.deleteToLineEnd",
+                "Delete to line start / end",
+            ),
+            ("tui.editor.undo", "Undo an edit"),
             (COMPLETE, "Complete slash command or @file"),
-            ("Ctrl+V twice", "Expand a collapsed paste"),
+            ("tui.input.copy", "Copy selection"),
+            ("app.clipboard.pasteImage", "Paste text (twice to expand a collapsed paste)"),
             (EDITOR, "Edit the draft in $EDITOR"),
-            ("Ctrl+X", "Copy the last reply (no selection)"),
+            ("app.message.copy", "Copy the last reply (no selection)"),
             ("!command", "Run a shell command yourself"),
             ("@path", "Attach a file"),
         ),
@@ -80,49 +126,46 @@ _HOTKEY_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
         "Model & Thinking Modals",
         (
-            ("Up / Down / PgUp / PgDn", "Navigate list while searching"),
-            ("Enter", "Select highlighted model or thinking level"),
-            ("Ctrl+S", "Select and save as default"),
+            ("tui.select.up tui.select.down", "Navigate choices"),
+            ("tui.select.pageUp tui.select.pageDown", "Page through choices"),
+            ("tui.select.confirm", "Confirm selection"),
+            ("tui.select.cancel", "Close modal"),
+            ("app.models.save", "Save default model or scoped cycle"),
+            ("app.thinking.save", "Save default thinking level"),
             ("Tab", "Toggle Scoped-only vs All models"),
-            ("Esc", "Close modal"),
         ),
     ),
     (
         "Scoped Models Modal",
         (
-            ("Enter / Space", "Toggle highlighted model in cycle"),
-            ("Ctrl+A / Ctrl+X", "Enable all / clear all visible models"),
-            ("Ctrl+P", "Toggle all models for highlighted provider"),
-            ("Alt+Up / Alt+Down", "Reorder enabled model in cycle"),
-            ("Ctrl+S", "Save scoped cycle order"),
-            ("Esc", "Cancel without saving"),
+            ("app.models.enableAll app.models.clearAll", "Enable all / clear all visible models"),
+            ("app.models.toggleProvider", "Toggle all models for highlighted provider"),
+            ("app.models.reorderUp app.models.reorderDown", "Reorder enabled model in cycle"),
         ),
     ),
     (
         "Session Picker",
         (
-            ("Up / Down / PgUp / PgDn", "Navigate sessions while searching"),
-            ("Enter", "Resume highlighted session"),
-            ("Ctrl+R", "Inline rename highlighted session"),
-            ("Ctrl+D", "Delete highlighted session (inactive only)"),
-            ("Ctrl+S", "Cycle sort order (recent / runs / name)"),
-            ("Ctrl+N", "Toggle named-only filter"),
-            ("Esc", "Cancel rename or close modal"),
+            ("app.session.rename", "Inline rename highlighted session"),
+            ("app.session.delete", "Delete highlighted session (inactive only)"),
+            ("app.session.toggleSort", "Cycle sort order (recent / runs / name)"),
+            ("app.session.toggleNamedFilter", "Toggle named-only filter"),
         ),
     ),
 )
 
 
 def format_hotkeys_reference(keys: Keybindings = DEFAULTS) -> str:
-    """Return a clean categorized `/hotkeys` reference table for Py's TUI."""
-    lines: list[str] = ["Py Keyboard Shortcuts"]
+    """Show all active shortcuts and any disabled defaults."""
+    lines = ["Py Keyboard Shortcuts"]
     for title, bindings in _HOTKEY_SECTIONS:
-        lines.append("")
-        lines.append(title)
-        for key, desc in bindings:
-            shortcut = label(keys, key) if key in keys else key
-            lines.append(f"  {shortcut:<24} {desc}")
+        lines.extend(("", title))
+        for actions, desc in bindings:
+            names = actions.split()
+            if all(name in DEFAULTS and not DEFAULTS[name] and not keys[name] for name in names):
+                continue
+            shortcut_text = " / ".join(
+                label(keys, name) if name in keys else name for name in names
+            )
+            lines.append(f"  {shortcut_text:<24} {desc}")
     return "\n".join(lines)
-
-
-__all__ = ["format_hotkeys_reference"]
