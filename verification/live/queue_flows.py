@@ -101,6 +101,7 @@ def check_shortcuts(session, captures):
     tools = wait_for_pane_text(session, "f10 collapse")
     captures.append("=== REMAPPED TOOLS ===\n" + tools)
     send(session, "TAIL", "F5")
+    wait_for_pane_text(session, "\nTAIL\n")
     subprocess.run(["tmux", "send-keys", "-t", session, "-l", "HEAD"], check=True)
     captures.append("=== REMAPPED EDITOR ===\n" + wait_for_pane_text(session, "HEADTAIL"))
     press(session, "C-c")
@@ -136,6 +137,8 @@ def check_remapped_queue(env, workspace, captures):
         '"app.message.followUp" = "f3"\n'
         '"app.message.dequeue" = "f4"\n'
         '"tui.editor.cursorLineStart" = "f5"\n'
+        '"tui.altScreen.previousPrompt" = "f9"\n'
+        '"tui.altScreen.halfPageDown" = "f13"\n'
         '"app.model.select" = "f6"\n'
         '"app.session.resume" = "f7"\n'
         '"app.session.toggleSort" = "f8"\n'
@@ -164,6 +167,8 @@ def check_remapped_queue(env, workspace, captures):
             ("F3", "Queue a follow-up"),
             ("F4", "Edit queued"),
             ("F6", "Open model picker"),
+            ("F9", "Jump to previous / next user message"),
+            ("F13", "Scroll by half a page"),
             ("F10", "Expand or collapse tool output"),
             ("F12", "Close modal"),
         ):

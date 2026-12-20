@@ -94,6 +94,11 @@ _HOTKEY_SECTIONS = (
             ("app.session.resume", "Resume a session"),
             ("tui.altScreen.pageUp tui.altScreen.pageDown", "Scroll the transcript"),
             ("tui.altScreen.lineUp tui.altScreen.lineDown", "Scroll by one line"),
+            ("tui.altScreen.halfPageUp tui.altScreen.halfPageDown", "Scroll by half a page"),
+            (
+                "tui.altScreen.previousPrompt tui.altScreen.nextPrompt",
+                "Jump to previous / next user message",
+            ),
             ("tui.altScreen.top tui.altScreen.bottom", "Jump to top / latest"),
         ),
     ),

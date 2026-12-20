@@ -23,6 +23,7 @@ from py_agent.interfaces.tui.model_modal import (
     ThinkingPickerModal,
 )
 from py_agent.interfaces.tui.session_modal import SessionPickerModal
+from py_agent.interfaces.tui.transcript_navigation import PROMPT_KEYS, navigate_transcript
 
 
 def _scope(screen: Screen) -> dict[str, tuple[str, ...]]:
@@ -97,9 +98,7 @@ class KeyRouter:
             else:
                 composer.action_cursor_page_down()
         else:
-            self.app.query_one("#transcript").scroll_relative(
-                y=-1 if action.endswith("Up") else 1, animate=False
-            )
+            navigate_transcript(self.app.query_one("#transcript"), action)
 
     def route(self, event: events.Event, keys: Keybindings) -> bool:
         """Return whether this key was consumed before normal Textual delivery."""
@@ -108,8 +107,8 @@ class KeyRouter:
         key = {"ctrl+-": "ctrl+minus", "ctrl+_": "ctrl+underscore"}.get(event.key, event.key)
         if isinstance(self.app.focused, Composer):
             mapped = _editor_key(self.app.focused, keys, key)
-            if mapped is not None and mapped in DEFAULTS:
-                self._editor_action(self.app.focused, mapped)
+            if mapped is not None and (mapped in DEFAULTS or mapped in PROMPT_KEYS):
+                self._editor_action(self.app.focused, PROMPT_KEYS.get(mapped, mapped))
                 return True
         else:
             mapped = _translate(keys, _scope(self.app.screen), key)

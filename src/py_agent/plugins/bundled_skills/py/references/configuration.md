@@ -77,6 +77,7 @@ Py uses the following Pi action names. The editor, transcript and app shortcuts 
 | `app.thinking` | `app.thinking.cycle`, `app.thinking.toggle`, `app.thinking.save` |
 | `app.tools` | `app.tools.expand` |
 | `tui.altScreen` | `tui.altScreen.pageUp`, `tui.altScreen.pageDown`, `tui.altScreen.top`, `tui.altScreen.bottom`, `tui.altScreen.lineUp`, `tui.altScreen.lineDown` |
+| `tui.altScreen` navigation | `tui.altScreen.halfPageUp`, `tui.altScreen.halfPageDown` (unbound), `tui.altScreen.previousPrompt` (Ctrl+Shift+Up), `tui.altScreen.nextPrompt` (Ctrl+Shift+Down) |
 | `tui.editor` | `tui.editor.cursorUp`, `tui.editor.cursorDown`, `tui.editor.historyPrevious`, `tui.editor.historyNext`, `tui.editor.cursorLeft`, `tui.editor.cursorRight`, `tui.editor.cursorWordLeft`, `tui.editor.cursorWordRight`, `tui.editor.cursorLineStart`, `tui.editor.cursorLineEnd`, `tui.editor.pageUp`, `tui.editor.pageDown`, `tui.editor.deleteCharBackward`, `tui.editor.deleteCharForward`, `tui.editor.deleteWordBackward`, `tui.editor.deleteWordForward`, `tui.editor.deleteToLineStart`, `tui.editor.deleteToLineEnd`, `tui.editor.undo` |
 | `tui.input` | `tui.input.submit`, `tui.input.newLine`, `tui.input.tab`, `tui.input.copy` |
 | `tui.select` | `tui.select.up`, `tui.select.down`, `tui.select.pageUp`, `tui.select.pageDown`, `tui.select.confirm`, `tui.select.cancel` |
