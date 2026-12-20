@@ -17,7 +17,7 @@ from py_agent.interfaces.tui.session_modal import RenameCallback, format_local_t
 from py_agent.protocol import SessionSummary
 
 _MIN_PAIR_WIDTH = 20
-_FILTERS = ("default", "noTools", "userOnly", "labeledOnly", "all")
+_FILTERS = ("default", "userOnly", "labeledOnly")
 
 
 def _segment(node: TreeNode[str], *, down: bool) -> TreeNode[str]:
@@ -143,9 +143,21 @@ class SessionTreeModal(ModalScreen[str | None]):
         node = self.query_one(Tree).cursor_node
         if mode.startswith("cycle"):
             step = 1 if mode == "cycleForward" else -1
-            mode = _FILTERS[(_FILTERS.index(self._mode) + step) % len(_FILTERS)]
+            mode = self._cycle(step)
         self._mode = "default" if mode == self._mode else mode
         self._populate(node.data if node else None)
+
+    def _cycle(self, step: int) -> str:
+        """Keep the first mode for each distinct set of visible sessions."""
+        views: dict[tuple[str, ...], str] = {}
+        current = self._mode if self._mode in _FILTERS else "default"
+        for mode in _FILTERS:
+            rows = tuple(s.thread_id for s in self._sessions if _visible(s, mode))
+            representative = views.setdefault(rows, mode)
+            if mode == current:
+                current = representative
+        modes = list(views.values())
+        return modes[(modes.index(current) + step) % len(modes)]
 
     def on_mount(self) -> None:
         """Populate the hierarchical tree from SessionSummary parent links."""
@@ -158,8 +170,9 @@ class SessionTreeModal(ModalScreen[str | None]):
         tree.root.expand()
         self._branches.clear()
         self._prefixes = Counter(session_title(s)[:18].casefold() for s in self._sessions)
+        note = " · same as default in Py" if self._mode in {"noTools", "all"} else ""
         self.query_one("#tree-filter", Static).update(
-            f"Filter: {self._mode} · {shortcut('app.tree.filter.cycleForward')} next · "
+            f"Filter: {self._mode}{note} · {shortcut('app.tree.filter.cycleForward')} next · "
             f"{shortcut('app.tree.editLabel')} rename"
         )
         by_id = {item.thread_id: item for item in self._sessions}

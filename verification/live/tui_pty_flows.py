@@ -293,9 +293,14 @@ def _check_tree(session: str, captures: list[str]) -> None:
     assert "Seed session for modals" in tree, tree
     captures.append("=== /tree ===\n" + tree)
     subprocess.run(["tmux", "send-keys", "-t", session, "C-u"], check=True)
-    filtered = wait_for_pane_text(session, "Filter: userOnly")
+    filtered = wait_for_pane_text(session, "Filter: userOnly", "Seed session for modals")
     assert "Seed session for modals" in filtered, filtered
     captures.append("=== userOnly ===\n" + filtered)
+    subprocess.run(["tmux", "send-keys", "-t", session, "C-a"], check=True)
+    same = wait_for_pane_text(
+        session, "Filter: all · same as default in Py", "Seed session for modals"
+    )
+    captures.append("=== all ===\n" + same)
     subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
     time.sleep(0.2)
 
