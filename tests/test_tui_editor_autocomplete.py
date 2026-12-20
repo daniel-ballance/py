@@ -445,3 +445,19 @@ async def test_enter_uses_current_command_before_changed_message(prefix, command
         await composer._on_key(events.Key("enter", None))
         await pilot.pause()
         assert [message.value for message in app.submitted] == [command]
+
+
+@pytest.mark.tui
+async def test_replace_text_parks_cursor_at_end_so_typing_appends() -> None:
+    """Restored queue items and $EDITOR drafts must keep typing at the end, not the start."""
+    app = _HarnessApp()
+    async with app.run_test() as pilot:
+        composer = app.query_one(Composer)
+        composer.focus()
+        composer.replace_text("first queued\n\nsecond queued")
+        await pilot.pause()
+        assert composer.cursor_location == composer.document.end
+        await pilot.press("ctrl+u")
+        await pilot.press("x")
+        await pilot.pause()
+        assert composer.text == "first queued\n\nx"

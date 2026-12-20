@@ -217,7 +217,8 @@ class PyApp(App[str | None]):
             self._state.turn_state = request_cancel(self._state.turn_state)
             self._working_indicator.set_phase("Cancelling")
             if restored > 0:
-                self._append_notice(f"Restored {restored} queued prompt(s) to the editor")
+                noun = "prompt" if restored == 1 else "prompts"
+                self._append_notice(f"Restored {restored} queued {noun} to the editor")
             self._refresh_status()
 
     async def action_shortcut(self, name: str) -> None:
@@ -269,7 +270,7 @@ class PyApp(App[str | None]):
         composer = self.query_one("#composer", Composer)
         updated = await edit_text_in_external_editor(self, composer.text)
         if updated is not None:
-            composer.load_text(updated.rstrip("\n"))
+            composer.replace_text(updated.rstrip("\n"))
 
     @on(Composer.CopyLastRequested)
     def _on_composer_copy_last(self) -> None:

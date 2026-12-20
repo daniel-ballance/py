@@ -292,7 +292,7 @@ def restore_queue_to_composer(app: App[str | None], state: TuiSessionState) -> i
     state.queued_prompts.clear()
     composer = app.query_one("#composer", Composer)
     existing = composer.text.strip()
-    composer.load_text("\n\n".join([*items, existing] if len(existing) > 0 else items))
+    composer.replace_text("\n\n".join([*items, existing] if len(existing) > 0 else items))
     return len(items)
 
 
