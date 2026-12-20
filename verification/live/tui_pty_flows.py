@@ -286,6 +286,20 @@ def _check_latest_prompt(session: str, captures: list[str]) -> None:
     time.sleep(0.3)
 
 
+def _check_tree(session: str, captures: list[str]) -> None:
+    send_tmux_line(session, "/tree")
+    tree = wait_for_pane_text(session, "· Resol")
+    assert "Session Tree" in tree, tree
+    assert "Seed session for modals" in tree, tree
+    captures.append("=== /tree ===\n" + tree)
+    subprocess.run(["tmux", "send-keys", "-t", session, "C-u"], check=True)
+    filtered = wait_for_pane_text(session, "Filter: userOnly")
+    assert "Seed session for modals" in filtered, filtered
+    captures.append("=== userOnly ===\n" + filtered)
+    subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
+    time.sleep(0.2)
+
+
 def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
     client_ws = env.tmp_dir / "tmux-modals-ws"
     client_ws.mkdir(parents=True, exist_ok=True)
@@ -335,17 +349,7 @@ def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -
         captures.append("=== Scoped 60x18 ===\n" + wait_for_pane_text(session, "[ ]"))
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
         time.sleep(0.2)
-        send_tmux_line(session, "/tree")
-        tree = wait_for_pane_text(session, "· Resol")
-        assert "Session Tree" in tree, tree
-        assert "Seed session for modals" in tree, tree
-        captures.append("=== /tree ===\n" + tree)
-        subprocess.run(["tmux", "send-keys", "-t", session, "C-u"], check=True)
-        filtered = wait_for_pane_text(session, "Filter: userOnly")
-        assert "Seed session for modals" in filtered, filtered
-        captures.append("=== userOnly ===\n" + filtered)
-        subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
-        time.sleep(0.2)
+        _check_tree(session, captures)
 
         send_tmux_line(session, "/quit")
         wait_for_pane_text(session, "job-shell")

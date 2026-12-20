@@ -130,32 +130,41 @@ class KeyRouter:
         key = key.replace("ctrl+alt+right_square_bracket", "alt+ctrl+]").replace(
             "ctrl+alt+]", "alt+ctrl+]"
         )
-        if isinstance(self.app.focused, SearchInput):
-            return self.app.focused.route_search(keys, key)
-        if isinstance(self.app.focused, Composer):
-            if key in keys[SEARCH]:
-                self.app.screen.mount(SearchInput(), before=self.app.focused)
-                return True
-            mapped = _editor_key(self.app.focused, keys, key)
-            if (
-                mapped is not None
-                and (mapped in DEFAULTS or mapped in PROMPT_KEYS)
-                and mapped != "tui.editor.yank"
-            ):
-                self._editor_action(self.app.focused, PROMPT_KEYS.get(mapped, mapped))
-                return True
+        focused = self.app.focused
+        if isinstance(focused, SearchInput):
+            return focused.route_search(keys, key)
+        if isinstance(focused, Composer):
+            consumed, mapped = self._composer_key(focused, keys, key)
         else:
-            screen = self.app.screen
-            scope = _scope(screen)
-            if isinstance(screen, SessionTreeModal) and not screen.editing:
-                key = f"shift+{key.lower()}" if len(key) == 1 and key.isupper() else key
-                for action in TREE_KEYS:
-                    if key in keys[action]:
-                        screen.tree_action(action)
-                        return True
-            mapped = _translate(keys, scope, key)
-        if mapped is None:
+            consumed, mapped = self._screen_key(keys, key)
+        if consumed or mapped is None:
             return True
         if mapped != event.key:
             event.key, event.character = mapped, None
         return False
+
+    def _composer_key(
+        self, composer: Composer, keys: Keybindings, key: str
+    ) -> tuple[bool, str | None]:
+        if key in keys[SEARCH]:
+            self.app.screen.mount(SearchInput(), before=composer)
+            return True, None
+        mapped = _editor_key(composer, keys, key)
+        if (
+            mapped is not None
+            and (mapped in DEFAULTS or mapped in PROMPT_KEYS)
+            and mapped != "tui.editor.yank"
+        ):
+            self._editor_action(composer, PROMPT_KEYS.get(mapped, mapped))
+            return True, mapped
+        return False, mapped
+
+    def _screen_key(self, keys: Keybindings, key: str) -> tuple[bool, str | None]:
+        screen = self.app.screen
+        if isinstance(screen, SessionTreeModal) and not screen.editing:
+            key = f"shift+{key.lower()}" if len(key) == 1 and key.isupper() else key
+            for action in TREE_KEYS:
+                if key in keys[action]:
+                    screen.tree_action(action)
+                    return True, None
+        return False, _translate(keys, _scope(screen), key)
