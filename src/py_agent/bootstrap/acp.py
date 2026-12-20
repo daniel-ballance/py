@@ -11,6 +11,7 @@ from pathlib import Path
 lazy from acp import RequestError
 lazy from pydantic_ai.exceptions import UserError
 
+from py_agent.bootstrap.gc_policy import finish_startup
 from py_agent.config import McpServerConfig, PySettings
 from py_agent.config.providers import canonical_provider, model_provider, provider_label
 from py_agent.plugins import PluginRegistry, register_builtin_plugins
@@ -74,7 +75,7 @@ class AcpHost:
             plugins.settings = settings
         configure_telemetry(settings)
         try:
-            return LocalRuntime(settings, plugins=plugins, allow_self_reload=False)
+            runtime = LocalRuntime(settings, plugins=plugins, allow_self_reload=False)
         except UserError as exc:
             detail = str(exc).lower()
             if "codex login" in detail:
@@ -90,6 +91,8 @@ class AcpHost:
             raise RequestError(
                 -32602, "Check the Py model configuration and installed providers."
             ) from exc
+        finish_startup()
+        return runtime
 
 
 def run_acp_command(

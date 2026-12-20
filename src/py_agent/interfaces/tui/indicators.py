@@ -279,7 +279,7 @@ class WorkingIndicator(Static):
         frame = SPINNER_FRAMES[self._frame_idx]
         s_frame = styled(f"{frame} ", "bold #7aa2f7")
         s_tail = styled(f" · {elapsed} ({self.interrupt_key} to cancel)", "#565f89")
-        self.update(Content.assemble(s_frame, styled(self._phase, "#c0caf5"), s_tail))
+        self.update(Content.assemble(s_frame, styled(self._phase, "#c0caf5"), s_tail), layout=False)
 
 
 class PendingQueueStrip(Static):

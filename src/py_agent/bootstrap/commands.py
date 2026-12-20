@@ -6,6 +6,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from py_agent.bootstrap.gc_policy import finish_startup
 from py_agent.bootstrap.packages import PACKAGE_COMMANDS, run_package_command
 from py_agent.bootstrap.plugin_commands import run_plugins_subcommand
 from py_agent.bootstrap.trust import run_trust_subcommand
@@ -256,6 +257,7 @@ def run_interactive_tui(
     )
     if args.startup_prompt is not None:
         app.queue_startup_prompt(args.startup_prompt)
+    finish_startup()
     with terminal_keys():
         resumed_id = app.run()
     restart = decode_restart_handoff(resumed_id)

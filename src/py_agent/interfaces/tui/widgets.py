@@ -6,6 +6,7 @@ from collections.abc import Callable
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.content import Content
+from textual.timer import Timer
 from textual.widgets import Collapsible, Markdown, Static
 from textual.widgets.markdown import MarkdownStream
 
@@ -52,6 +53,8 @@ __all__ = [
 ]
 
 from dataclasses import dataclass
+
+STREAM_FRAME_SECONDS = 0.05
 
 
 @dataclass(slots=True, frozen=True)
@@ -154,7 +157,12 @@ class SessionStatsCard(SystemNoticeCard):
 
 
 class AssistantMessageView(Vertical):
-    """Streams assistant Markdown tokens smoothly with OSC 8 link upgrades."""
+    """Streams assistant Markdown tokens smoothly with OSC 8 link upgrades.
+
+    Deltas reach the Markdown widget at most once per `STREAM_FRAME_SECONDS`. Textual re-parses
+    the last block on every append and rebuilds a list or quote block whole, so per-token appends
+    cost time quadratic in the length of a streaming list.
+    """
 
     can_focus = False
 
@@ -163,22 +171,34 @@ class AssistantMessageView(Vertical):
         self._markdown = PyMarkdown(initial_text)
         self._stream: MarkdownStream | None = None
         self._buffer: list[str] = [initial_text] if len(initial_text) > 0 else []
+        self._unsent: list[str] = []
+        self._flush_timer: Timer | None = None
 
     def compose(self) -> ComposeResult:
         """Yield the inner PyMarkdown widget."""
         yield self._markdown
 
     async def append_delta(self, delta: str) -> None:
-        """Append a streamed text chunk to the Markdown view."""
+        """Queue a streamed text chunk for the next frame of the Markdown view."""
         self._buffer.append(delta)
         if not self._markdown.is_mounted:
             return
+        self._unsent.append(delta)
+        if self._flush_timer is None:
+            self._flush_timer = self.set_timer(STREAM_FRAME_SECONDS, self._flush)
+
+    async def _flush(self) -> None:
+        self._flush_timer = None
+        text, self._unsent = "".join(self._unsent), []
         if self._stream is None:
             self._stream = Markdown.get_stream(self._markdown)
-        await self._stream.write(delta)
+        await self._stream.write(text)
 
     async def finish(self) -> None:
-        """Finalize the MarkdownStream and ensure all rendered links carry OSC 8 spans."""
+        """Write any queued text, finalize the stream, and give rendered links OSC 8 spans."""
+        if self._flush_timer is not None:
+            self._flush_timer.stop()
+            await self._flush()
         if self._stream is not None:
             if self._markdown.is_mounted:
                 await self._stream.stop()

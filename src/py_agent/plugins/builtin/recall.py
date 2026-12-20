@@ -72,9 +72,30 @@ class RecallInstructions(AbstractCapability[None]):
         )
 
 
+SEARCH_DESCRIPTION = (
+    "Search the persisted history of this conversation, including earlier messages that "
+    "compaction dropped from the live context. Results are ordered by relevance. A result "
+    "may name the run it came from: pass `run_id` to search only that run, such as the full "
+    "transcript a compaction receipt references."
+)
+
+
+def _brief(ctx: RunContext[None], definitions: list[ToolDefinition]) -> list[ToolDefinition]:
+    _ = ctx
+    return [replace(tool, description=SEARCH_DESCRIPTION) for tool in definitions]
+
+
 def _public(ctx: RunContext[None], definitions: list[ToolDefinition]) -> list[ToolDefinition]:
     _ = ctx
     return [replace(tool, ui_visibility="public") for tool in definitions]
+
+
+class BriefConversationSearch(ConversationSearch[None]):
+    """Conversation search with a short catalog entry: `RecallInstructions` says when to search."""
+
+    def get_toolset(self) -> AgentToolset[None] | None:
+        tools = super().get_toolset()
+        return tools.prepared(_brief) if isinstance(tools, AbstractToolset) else tools
 
 
 class PublicWorkLog(WorkLog[None]):
@@ -141,7 +162,7 @@ class RecallPlugin(PyPlugin):
             else PublicSnapshots(store)
         )
         return [
-            ConversationSearch(
+            BriefConversationSearch(
                 source, scope="conversation", max_matches=5, context_lines=0, add_instructions=False
             ),
             PublicWorkLog(log, record_text=False),

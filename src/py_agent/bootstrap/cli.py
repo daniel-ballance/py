@@ -24,6 +24,7 @@ lazy from py_agent.bootstrap.commands import (
     try_local_readonly_command,
     validate_args,
 )
+lazy from py_agent.bootstrap.gc_policy import begin_startup, finish_startup
 lazy from py_agent.bootstrap.plugins import load_all_plugins
 lazy from py_agent.bootstrap.trust import add_trust_options, ask_local_trust, interactive_startup
 lazy from py_agent.config import PySettings, load_settings
@@ -243,6 +244,7 @@ def _dispatch_runtime_command(
         return asyncio.run(print_skills(runtime))
     target_thread, open_picker = asyncio.run(resolve_session_target(args, runtime, settings))
     if args.prompt is not None:
+        finish_startup()
         return asyncio.run(
             run_headless_command(
                 runtime,
@@ -274,6 +276,7 @@ def _execute_cli(args: argparse.Namespace) -> int:
     if args.serve:
         local_runtime = LocalRuntime(settings, plugins=plugins)
         http_app = create_http_app(local_runtime)
+        finish_startup()
         uvicorn.run(http_app, host=args.host, port=args.port)
         return 0
 
@@ -293,8 +296,10 @@ def _execute_cli(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Entry point for the `py` command."""
+    """Entry point for the `py` command; without `argv` it owns the process and its GC policy."""
     raw_argv = list(argv) if argv is not None else sys.argv[1:]
+    if argv is None:
+        begin_startup()
     try:
         if raw_argv[:1] == ["acp"]:
             raw_argv[0] = "--acp"
@@ -331,6 +336,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
         print(f"Error: {message}", file=sys.stderr)
         return 1
+    finally:
+        finish_startup()
 
 
 if __name__ == "__main__":
