@@ -1,4 +1,4 @@
-"""Review sequences shared by real Ghostty windows. Only codemode submits model turns."""
+"""Review sequences shared by real Ghostty windows. Code mode, split and steer submit turns."""
 
 SMOKE = [
     "type /help ;; key return ;; sleep 0.8 ;; shot help",
@@ -46,4 +46,49 @@ CODEMODE = [
     "key escape ;; sleep 2 ;; shot cancelled",
 ]
 
-TOURS = {"smoke": SMOKE, "layout": LAYOUT, "codemode": CODEMODE}
+_PAIR = (
+    "In one run_code call use read_file on README.md then src/calc.py and return both texts. "
+    "Reply with just the three function names."
+)
+_PARALLEL = (
+    "In one run_code call use asyncio.gather with shell(command='sleep 4 && echo ONE') "
+    "then shell(command='echo TWO') and print both results, then return 42. Reply DONE only."
+)
+_CAUGHT = (
+    "In a single run_code call try edit_file on absent.txt changing x to y. "
+    "Catch the exception, print CAUGHT and return 17. Never create it or retry. Reply DONE only."
+)
+_MANY = (
+    "In one run_code use a for loop to call read_file on README.md exactly 40 times. "
+    "Return just the count. Reply DONE only."
+)
+_INTERRUPT = (
+    "Use a single run_code to read README.md then run shell sleep 15 in foreground "
+    "and wait for it. Return just its output. Reply DONE only."
+)
+
+SPLIT = [
+    f"type {_PAIR} ;; key return ;; sleep 9 ;; shot compact",
+    "hotkey ctrl o ;; sleep 0.6 ;; shot full ;; hotkey ctrl o",
+    f"type {_PARALLEL} ;; key return ;; sleep 4 ;; shot parallel ;; sleep 8 ;; shot both",
+    f"type {_CAUGHT} ;; key return ;; sleep 10 ;; shot caught",
+    f"type {_MANY} ;; key return ;; sleep 16 ;; shot many",
+    "hotkey ctrl o ;; sleep 1 ;; shot many-open ;; hotkey ctrl o ;; sleep 0.5",
+    f"type {_INTERRUPT} ;; key return ;; sleep 5 ;; shot cancelling",
+    "key escape ;; sleep 2 ;; shot cancelled",
+]
+
+STEER = [
+    (
+        "type Run sleep 10 in the foreground with shell in code mode. Reply TOOL_DONE only. "
+        ";; key return ;; sleep 4 ;; type Reply just TOOL_FOLLOW. ;; key return "
+        ";; sleep .6 ;; shot tool-queued ;; sleep 14 ;; shot tool-drained"
+    ),
+    (
+        "type Respond with a Markdown table of integers 1 through 45, their squares, cubes and "
+        "fourth powers. No code or tools. ;; key return ;; sleep 3 ;; type Reply just TEXT_FOLLOW. "
+        ";; key return ;; sleep .6 ;; shot text-queued ;; sleep 32 ;; shot text-drained"
+    ),
+]
+
+TOURS = {"smoke": SMOKE, "layout": LAYOUT, "codemode": CODEMODE, "split": SPLIT, "steer": STEER}

@@ -53,6 +53,9 @@ python3 $U do type "Read src/calc.py and fix divide by zero" ";;" key return ";;
 python3 $U do key escape ";;" sleep 1 ";;" shot interrupted
 python3 $U tour                      # scripted slash-command smoke tour, tour-*.png
 python3 $U tour --suite layout --prefix p2-before-  # palette, pickers, multiline, scroll
+python3 $U tour --suite sweep --prefix p3-after-   # layout and smoke at each size, no model
+python3 $U tour --suite split --prefix p3-after-   # five live Py turns in scratch
+python3 $U tour --suite steer --prefix p3-after-   # two live turns plus two follow-ups
 python3 $U teardown                  # close windows, remove headless outputs
 ```
 
@@ -100,8 +103,16 @@ Exercise each, screenshot before and after any fix:
   Include a match older than the ten most recent sessions. Close the palette before /quit.
 - For a repeatable paste, ask for a five-line code block, run `/copy`, then send
   `hotkey ctrl v ;; shot collapsed ;; hotkey ctrl v ;; shot expanded` within one second.
-  This replaces the desktop clipboard. Use only review text.
+  This replaces the desktop clipboard. Preserve and restore it locally without logging contents.
+  Skip /copy when the original clipboard cannot be restored safely.
 - Tool cards: read, edit (diff), write, shell, grep, long output (ctrl+o), failing tools.
+- Start the split tour in a fresh session. Compare the same two reads compact and expanded.
+  Check the heading precedes both, the second parallel call finishes first without moving,
+  a caught error stays red and a 40-call loop has 36 more calls reachable with Ctrl+O.
+  Keep the last line of `seq 1 1000` visible on expansion. Test a plugin plan summary too.
+- Use a known line in src/calc.py for a nested edit. Compare its number, failure markers,
+  group time and unique print/return text live, via /resume and after restarting the process
+  with `-s SESSION`. Repeat for cancellation. Restart the server too when testing HTTP replay.
 - Approvals (read-only permissions) and agent questions (answer and Esc decline).
   Inspect the collapsed denial reason, Ctrl+O traceback and duplicate status text.
 - A missing file is a successful harness lookup with a missing-path result. Check the
@@ -109,6 +120,9 @@ Exercise each, screenshot before and after any fix:
   even when context changes without a change in message count.
 - Esc mid-stream, mid-tool and while tool arguments are still streaming; queued follow-ups (Enter while
   running) and their restore into the editor after Esc (cursor must land at the end).
+- In the steer tour confirm the follow-up appears once in the queue during the sleeping shell
+  and during the streaming table, then once in the transcript after each turn. Adjust sleeps
+  with `do` if the model starts slowly. Check repeated /resume titles at 60×18 afterwards.
 - Model modal (filter, Tab scoped/all, effort, ctrl+f Fast), scoped models, session resume/fork/tree.
 - After `/fork example`, verify `/tree` starts on the child. Up and Enter must switch
   to the parent. At 60x18 check actual options in every picker, not just the heading.
@@ -144,6 +158,10 @@ Exercise each, screenshot before and after any fix:
   then restores the previous focus. Keystrokes the user types in that window of time go to Py.
 - Run only one input sequence at a time. The driver checks focus before input. A second
   `launch` with the same title only resizes the existing process, even after switching branches.
+- Window-scoped clicks can fail with `background_unavailable` or `screenshot_context_missing`.
+  Use Ctrl+O for group expansion and test individual card clicks with Textual's Pilot.
+- Speculative reads can have a temporary ID. Match the claimed ID before judging duplicate
+  cards. Check applied edit events for line numbers and checkpoint metadata for replay.
 - Capture right after a resize can show the old frame; `ux_review.py` waits a second after placing.
 - `python3 $U launch py -- ARGS`: everything after `--` goes to `py`.
 - Textual CSS is read at startup; restart Py to see TCSS changes.

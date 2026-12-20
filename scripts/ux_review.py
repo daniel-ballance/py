@@ -1,15 +1,7 @@
 #!/usr/bin/env python3
 """Drive Py and Pi in real Ghostty windows under Hyprland through Cua (cua-driver).
 
-Stdlib only. Run from the Py checkout:
-
-    uv run --locked python scripts/ux_review.py setup
-    uv run --locked python scripts/ux_review.py seed
-    uv run --locked python scripts/ux_review.py launch py --size wide -- -m MODEL
-    uv run --locked python scripts/ux_review.py launch pi --size wide
-    uv run --locked python scripts/ux_review.py do type /help ";;" key return ";;" shot help
-    uv run --locked python scripts/ux_review.py tour
-    uv run --locked python scripts/ux_review.py teardown
+See .agents/skills/tui-live-ux-review/SKILL.md for setup and live tours.
 
 Each window lives on its own invisible Hyprland headless output, so it is rendered (and can be
 captured) without covering the operator's screen. Wayland has one keyboard focus per seat, so
@@ -283,8 +275,14 @@ def cmd_do(args: argparse.Namespace) -> None:
 
 
 def cmd_tour(args: argparse.Namespace) -> None:
-    for line in TOURS[args.suite]:
-        do_steps(args.title, line.replace("shot ", f"shot {args.prefix}").split())
+    sizes = list(SIZES) if args.suite == "sweep" else [""]
+    for size in sizes:
+        if size:
+            place(args.title, size)
+        for suite in ("layout", "smoke") if size else (args.suite,):
+            prefix = f"{args.prefix}{size}-{suite}-" if size else args.prefix
+            for line in TOURS[suite]:
+                do_steps(args.title, line.replace("shot ", f"shot {prefix}").split())
 
 
 def cmd_teardown(_args: argparse.Namespace) -> None:
@@ -327,10 +325,11 @@ def main() -> None:
     do.add_argument("steps", nargs=argparse.REMAINDER)
     do.set_defaults(fn=cmd_do)
     tour = sub.add_parser(
-        "tour", help="capture a tour (codemode makes live requests and edits scratch README)"
+        "tour",
+        help="codemode, split and steer send requests. sweep captures three sizes",
     )
     tour.add_argument("-t", "--title", default="py-ux", choices=sorted(OUTPUTS))
-    tour.add_argument("--suite", choices=sorted(TOURS), default="smoke")
+    tour.add_argument("--suite", choices=sorted([*TOURS, "sweep"]), default="smoke")
     tour.add_argument("--prefix", default="tour-", help="screenshot filename prefix")
     tour.set_defaults(fn=cmd_tour)
     sub.add_parser("teardown", help="close review windows and headless outputs").set_defaults(
