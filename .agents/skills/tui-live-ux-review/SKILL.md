@@ -102,6 +102,10 @@ Exercise each, screenshot before and after any fix:
   This replaces the desktop clipboard. Use only review text.
 - Tool cards: read, edit (diff), write, shell, grep, long output (ctrl+o), failing tools.
 - Approvals (read-only permissions) and agent questions (answer and Esc decline).
+  Inspect the collapsed denial reason, Ctrl+O traceback and duplicate status text.
+- A missing file is a successful harness lookup with a missing-path result. Check the
+  marker live and on replay. Run `/compact` after several tools and inspect the notice
+  even when context changes without a change in message count.
 - Esc mid-stream, mid-tool and while tool arguments are still streaming; queued follow-ups (Enter while
   running) and their restore into the editor after Esc (cursor must land at the end).
 - Model modal (filter, Tab scoped/all, effort, ctrl+f Fast), scoped models, session resume/fork/tree.
