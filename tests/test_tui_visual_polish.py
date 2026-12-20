@@ -314,6 +314,17 @@ def test_code_mode_list_results_render_as_labelled_text_blocks_not_json() -> Non
     assert _shown_code_mode_result("not json") == "not json"
 
 
+def test_code_mode_keeps_indentation_for_printed_and_returned_shell_output() -> None:
+    block = "    first\n    second"
+    printed = {"output": f"\n{block}\n"}
+    assert _shown_code_mode_result(json.dumps(printed)) == block
+    assert _shown_code_mode_result(json.dumps({"result": block})) == block
+    assert _shown_code_mode_result(json.dumps([block, "end"])) == f"{block}\n\nend"
+    assert _shown_code_mode_result(json.dumps({**printed, "result": "end"})) == f"{block}\nend"
+    mixed = json.dumps({**printed, "result": [block, "end"], "error": "late"})
+    assert _shown_code_mode_result(mixed) == f"{block}\n{block}\n\nend\nError: late"
+
+
 @pytest.mark.tui
 async def test_interrupted_code_mode_card_is_neutral_and_marks_unfinished_calls() -> None:
     card = ToolCallCard("run_code", "tc-int-1", collapsed=True)

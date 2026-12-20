@@ -151,7 +151,7 @@ def code_mode_text(raw: str) -> str:
         if value is not None
     }
     parts = [around.get("output", ""), joined, around.get("error", "")]
-    return "\n".join(part.strip() for part in parts if part.strip())
+    return "\n".join(part.rstrip().lstrip("\n") for part in parts if part.strip())
 
 
 def clean_tool_result(tool_name: str, text: str) -> str:

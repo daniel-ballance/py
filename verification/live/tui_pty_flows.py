@@ -147,7 +147,11 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             pane_turn2 = wait_for_pane_text(session, "ECHO_OK:")
             captures.append("=== TURN 2 (FOLLOW UP) ===\n" + pane_turn2)
             send_tmux_line(session, "EDIT_CHECK")
-            edited = wait_for_pane_text(session, "+print(43)")
+            edited = wait_for_pane_text(session, "    next_row\n")
+            first = next(line for line in edited.splitlines() if line.strip() == "top_row")
+            second = next(line for line in edited.splitlines() if line.strip() == "next_row")
+            assert first.index("top_row") == second.index("next_row") >= 4, edited
+            assert "+print(43)" in edited, edited
             assert "-print(42)" in edited, edited
             captures.append("=== NESTED EDIT ===\n" + edited)
             send_tmux_line(session, "MISSING_CHECK")

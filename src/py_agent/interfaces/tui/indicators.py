@@ -97,7 +97,7 @@ def unwrap_code_mode_output(raw: str) -> str:
         if val is None:
             continue
         text = val if isinstance(val, str) else json.dumps(val, ensure_ascii=False, indent=2)
-        cleaned = text.strip()
+        cleaned = text.rstrip().lstrip("\n")
         if len(cleaned) > 0:
             if key == "error" and not cleaned.lower().startswith("error"):
                 cleaned = f"Error: {cleaned}"

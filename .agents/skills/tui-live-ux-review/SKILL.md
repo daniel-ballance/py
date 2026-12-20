@@ -161,7 +161,8 @@ Exercise each, screenshot before and after any fix:
   helpers against every payload shape (CodeMode returns a bare list, `{"result": ...}`, or
   `{"output", "result", "error"}`), not only the one the live turn happened to produce.
 - Check both `!printf` and tool shell output with two equally indented lines. The
-  client collector and the tool-result cleaner can each strip the first indent.
+  client collector, tool-result cleaner and Code Mode envelope parser can each strip
+  the first indent. Test a bare return and a print followed by a returned value.
 - A broken PTY flow may not be your fault: check out the base commit in a throwaway worktree and run
   the same flow before you debug your own diff.
 

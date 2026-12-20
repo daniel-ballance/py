@@ -80,6 +80,7 @@ async def main() -> None:
         if "EDIT_CHECK" in last_text and messages[-1].parts[0].part_kind == "user-prompt":
             edit = (
                 "await read_file(path='hello.py')\\n"
+                "print('    top_row')\\nprint('    next_row')\\n"
                 "await edit_file(path='hello.py', old_text='print(42)', new_text='print(43)')"
             )
             yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": edit}))}

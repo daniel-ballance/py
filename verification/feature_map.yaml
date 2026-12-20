@@ -28,7 +28,7 @@ flows:
   - id: tui_pty_turn_stream_and_tools
     kind: tmux
     entrypoint: "py --connect <loopback> inside real tmux PTY driving tool call + follow-up turn"
-    description: "Submit a tool-calling prompt and follow-up turn through the real built-wheel TUI binary over loopback HTTP/SSE, verify streamed tool result render, clean /quit, and server SQLite persistence after restart. Verify both deleted and added lines of a nested edit_file call and the missing-path marker on a read."
+    description: "Submit a tool-calling prompt and follow-up turn through the real built-wheel TUI binary over loopback HTTP/SSE, verify streamed tool result render, clean /quit, and server SQLite persistence after restart. Verify printed indentation alongside a returned result, both deleted and added lines of a nested edit_file call and the missing-path marker on a read."
     proof: "tmux_turn_tools.txt pane capture and reopened SQLite snapshot assertion"
 
   - id: tui_pty_composer_slash_and_at_files
