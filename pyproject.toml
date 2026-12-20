@@ -313,7 +313,8 @@ paths = ["src/py_agent/plugins/builtin/background_compaction.py", "src/py_agent/
     "tests/test_recall.py", "tests/test_recall_view.py", "verification/live/compaction_driver.py", "verification/live/recall_driver.py"]
 tests = ["test_switching_models_invalidates_ready_candidate", "test_active_cutover_keeps_code_mode_pair", "test_two_portable_summaries_restore_the_original_messages", "test_prepare_again_after_a_dense_portable_summary", "test_steering_survives_successive_summaries_without_tool_output", "test_escape_during_adoption_preserves_prior_history",
     "test_recall_survives_compaction_restart_and_branch_boundaries", "test_recall_remote_and_acp_replay", "test_recall_ctrl_o_and_replay",
-    "test_private_tools_cannot_be_recovered", "test_cannot_delete_while_a_turn_is_recording"]
+    "test_private_tools_cannot_be_recovered[redacted]", "test_private_tools_cannot_be_recovered[private]",
+    "test_cannot_delete_while_a_turn_is_recording"]
 checks = ["tui_svg_state_gallery", "session_recall"]
 scenarios = [
     "Keep private and redacted tool output out of recall. Refuse deletion during a turn.",
