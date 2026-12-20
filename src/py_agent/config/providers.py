@@ -33,6 +33,12 @@ def canonical_provider(prefix: str) -> str:
     return "openai-codex" if prefix == "chatgpt" else prefix
 
 
+def model_provider(spec: str) -> str:
+    """Return the canonical provider of `PROVIDER[@PROFILE]:MODEL`, or an empty string."""
+    head, sep, _ = spec.partition(":")
+    return canonical_provider(head.partition("@")[0].strip().lower()) if sep else ""
+
+
 def canonical_model_spec(spec: str) -> str:
     prefix, sep, name = spec.partition(":")
     if sep and prefix.lower() == "chatgpt":

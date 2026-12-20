@@ -13,7 +13,7 @@ lazy import uvicorn
 lazy from pydantic import ValidationError
 lazy from pydantic_ai.exceptions import UserError
 
-lazy from py_agent.bootstrap.acp import run_acp_command
+lazy from py_agent.bootstrap.acp import run_acp_command, scope_to_provider
 lazy from py_agent.bootstrap.commands import (
     dispatch_subcommand,
     print_sessions,
@@ -37,6 +37,8 @@ lazy from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 lazy from py_agent.plugins import PluginRegistry
 lazy from py_agent.protocol import AgentRuntime
 lazy from py_agent.telemetry import configure_telemetry
+
+ACP_PROVIDERS = ("chatgpt", "claude", "google-ai", "x")
 
 PY_VERSION = "0.1.0"
 DEFAULT_SERVE_HOST = "127.0.0.1"
@@ -114,6 +116,12 @@ def _add_session_options(parser: argparse.ArgumentParser) -> None:
 def _add_network_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--acp", action="store_true", help="Run as an Agent Client Protocol agent over stdio."
+    )
+    parser.add_argument(
+        "--provider",
+        choices=ACP_PROVIDERS,
+        default=None,
+        help="With acp, offer only this subscription provider's models.",
     )
     parser.add_argument(
         "--serve",
@@ -204,6 +212,9 @@ def build_settings_from_args(
         trust_prompt=ask_local_trust if current is None and interactive_startup(args) else None,
         cli_overrides=updates,
     )
+    provider = getattr(args, "provider", None)
+    if isinstance(provider, str):
+        settings = scope_to_provider(settings, provider)
     if args.prompt is not None:
         disabled = (*settings.disabled_plugins, "ask_user")
         settings = settings.model_copy(update={"disabled_plugins": disabled})

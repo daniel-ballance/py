@@ -6,17 +6,13 @@ from dataclasses import dataclass
 from acp import RequestError
 from acp.experimental.v2 import schema as acp
 
-from py_agent.config.providers import provider_label
+from py_agent.config.providers import canonical_provider, model_provider
+from py_agent.interfaces.acp.names import model_name
 from py_agent.protocol import AgentRuntime, ModelCatalogEntry, SessionInfo, parse_reasoning_level
 
 type Option = acp.SelectSessionConfigOption | acp.BooleanSessionConfigOption
 DISCOVERY_SECONDS = 5
 T3_FAST_MODE_ID = "fastMode"
-
-
-def _model_name(spec: str) -> str:
-    provider, sep, model = spec.partition(":")
-    return f"{provider_label(provider)}:{model}" if sep else spec
 
 
 @dataclass
@@ -26,16 +22,25 @@ class Controls:
     model: str
     effort: str
     fast: bool | None = None
+    scoped: bool = False
 
     @classmethod
-    async def discover(cls, runtime: AgentRuntime, thread: str) -> Controls:
+    async def discover(
+        cls, runtime: AgentRuntime, thread: str, provider: str | None = None
+    ) -> Controls:
+        """Offer available catalog models, only from `provider` when the agent is scoped."""
         info = runtime.session_info(thread)
         try:
             async with asyncio.timeout(DISCOVERY_SECONDS):
                 rows = await runtime.catalog.list_models()
         except TimeoutError, OSError, RuntimeError:
             rows = []
-        models = {row.spec: row for row in rows if row.available}
+        scope = canonical_provider(provider) if provider is not None else None
+        models = {
+            row.spec: row
+            for row in rows
+            if row.available and (scope is None or model_provider(row.spec) == scope)
+        }
         models.setdefault(
             info.model,
             ModelCatalogEntry(
@@ -45,7 +50,7 @@ class Controls:
                 reasoning_levels=info.reasoning_levels,
             ),
         )
-        result = cls(info, models, info.model, info.reasoning_effort)
+        result = cls(info, models, info.model, info.reasoning_effort, scoped=scope is not None)
         result._select(info.model)
         return result
 
@@ -91,7 +96,9 @@ class Controls:
                 name="Model",
                 current_value=self.model,
                 options=[
-                    acp.SessionConfigSelectOption(value=row.spec, name=_model_name(row.spec))
+                    acp.SessionConfigSelectOption(
+                        value=row.spec, name=model_name(row.spec, scoped=self.scoped)
+                    )
                     for row in self.models.values()
                 ],
             )

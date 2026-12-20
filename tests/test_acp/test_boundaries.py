@@ -12,6 +12,7 @@ from py_agent.bootstrap import acp as bootstrap
 from py_agent.bootstrap.cli import build_parser, build_settings_from_args, main
 from py_agent.interfaces import acp
 from py_agent.interfaces.acp.config import Controls
+from py_agent.protocol import ModelCatalogEntry
 
 
 def test_missing_acp_extra(monkeypatch, capsys):
@@ -131,6 +132,56 @@ async def test_model_discovery_failure_keeps_configured_model(tmp_path):
             controls = await Controls.discover(runtime, "id")
         assert controls.options()[0].current_value == "test"
         assert list(controls.models) == ["test"]
+
+
+def test_provider_flag_requires_acp_and_a_matching_model(capsys):
+    assert main(["--provider", "claude"]) == 2
+    assert main(["acp", "--provider", "claude", "--model", "x:grok-4.6"]) == 2
+    errors = capsys.readouterr().err
+    assert "--provider requires acp." in errors
+    assert "--model must belong to --provider." in errors
+
+
+def test_provider_scope_picks_default_model_and_disables_other_providers(monkeypatch):
+    monkeypatch.setenv(
+        "PY_SCOPED_MODELS", '["openai-codex:gpt-6.3-astra", "claude:claude-fable-5-2"]'
+    )
+    settings = build_settings_from_args(build_parser().parse_args(["--acp"]))
+    claude = bootstrap.scope_to_provider(settings, "claude")
+    assert claude.model == "claude:claude-fable-5-2"
+    assert {"chatgpt", "google-ai", "x"} <= set(claude.disabled_plugins)
+    assert "claude" not in claude.disabled_plugins
+    assert bootstrap.scope_to_provider(settings, "chatgpt").model == settings.model
+    assert bootstrap.scope_to_provider(settings, "x").model.startswith("x:")
+
+
+async def test_provider_flag_offers_only_that_providers_models(tmp_path):
+    rows = [
+        ModelCatalogEntry(
+            spec=spec, provider=spec.partition(":")[0], model_id=spec.partition(":")[2]
+        )
+        for spec in (
+            "openai-codex:gpt-6.3-astra",
+            "claude:claude-opus-5-5",
+            "google-ai:claude-opus-5-5",
+            "sample:a",
+        )
+    ]
+
+    async def catalog():
+        return rows
+
+    args = build_parser().parse_args(["--acp", "--provider", "claude"])
+    host = bootstrap.AcpHost(args, build_settings_from_args)
+    async with host.runtime(tmp_path, {}) as runtime:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(runtime.catalog, "list_models", catalog)
+            controls = await Controls.discover(runtime, "id", "claude")
+        model = controls.options()[0]
+        assert controls.model.startswith("claude:")
+        names = {option.value: option.name for option in model.options}
+        assert names["claude:claude-opus-5-5"] == "Claude Opus 5.5"
+        assert all(spec.startswith("claude:") for spec in names)
 
 
 @pytest.mark.integration

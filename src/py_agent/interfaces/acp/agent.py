@@ -20,6 +20,11 @@ from py_agent.protocol import AgentRuntime, SessionSummary
 
 
 class Host(Protocol):
+    @property
+    def provider(self) -> str | None:
+        """Subscription provider whose models this agent offers, or None for all."""
+        ...
+
     def runtime(self, cwd: Path, servers: dict[str, McpServerConfig]) -> AgentRuntime: ...
 
     async def list_sessions(self, cwd: Path) -> list[SessionSummary]: ...
@@ -66,7 +71,7 @@ class Sessions:
                 raise RequestError(-32600, "Session already open.")
             session = Session(
                 runtime,
-                await Controls.discover(runtime, thread),
+                await Controls.discover(runtime, thread, self.host.provider),
                 client,
                 forms,
                 await commands(runtime),

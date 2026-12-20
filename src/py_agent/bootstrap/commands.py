@@ -10,6 +10,7 @@ from py_agent.bootstrap.packages import PACKAGE_COMMANDS, run_package_command
 from py_agent.bootstrap.plugin_commands import run_plugins_subcommand
 from py_agent.bootstrap.trust import run_trust_subcommand
 from py_agent.config import PySettings, load_settings
+from py_agent.config.providers import canonical_provider, model_provider
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import AgentRuntime, RunRequest, SessionSummary
 lazy from py_agent.bootstrap.provider_commands import print_provider_statuses, run_login_subcommand
@@ -293,6 +294,13 @@ def validate_args(args: argparse.Namespace) -> str | None:
                 or args.startup_prompt
             ),
             "ACP owns the transport, prompts and session selection.",
+        ),
+        (args.provider is not None and not args.acp, "--provider requires acp."),
+        (
+            args.provider is not None
+            and args.model is not None
+            and model_provider(args.model) != canonical_provider(args.provider),
+            "--model must belong to --provider.",
         ),
         (args.serve and args.connect_url is not None, "Cannot combine --serve and --connect."),
         (

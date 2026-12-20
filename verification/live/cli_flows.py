@@ -18,9 +18,9 @@ MIN_FLAMEGRAPH_BYTES = 100
 def _check_acp_entrypoints(env: BuiltWheelEnv) -> dict[str, int]:
     """Check that the base wheel keeps ACP stdout clean without the extra."""
     exits = {}
-    for command in ("acp", "--acp"):
+    for command in ("acp", "--acp", "acp --provider claude"):
         result = subprocess.run(
-            [str(env.py_bin), command],
+            [str(env.py_bin), *command.split()],
             cwd=env.tmp_dir,
             env=clean_env(),
             input="",
@@ -39,6 +39,28 @@ def _check_acp_entrypoints(env: BuiltWheelEnv) -> dict[str, int]:
             raise AssertionError(msg)
         exits[command] = result.returncode
     return exits
+
+
+def _check_provider_requires_acp(env: BuiltWheelEnv) -> int:
+    """Check that --provider outside ACP fails as a CLI error, not a traceback."""
+    result = subprocess.run(
+        [str(env.py_bin), "--provider", "claude"],
+        cwd=env.tmp_dir,
+        env=clean_env(),
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if (
+        result.returncode != 2
+        or result.stdout
+        or "--provider requires acp." not in result.stderr
+        or "Traceback" in result.stderr
+    ):
+        msg = f"Expected a --provider validation error on stderr only: {result!r}"
+        raise AssertionError(msg)
+    return result.returncode
 
 
 def run_cli_smoke(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:
@@ -116,6 +138,7 @@ def run_cli_smoke(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:
         "bad_flag_exit_code": bad.returncode,
         "conflict_flag_exit_code": conflict.returncode,
         "acp_missing_extra_exit_codes": _check_acp_entrypoints(env),
+        "provider_without_acp_exit_code": _check_provider_requires_acp(env),
     }
 
 

@@ -12,17 +12,45 @@ lazy from acp import RequestError
 lazy from pydantic_ai.exceptions import UserError
 
 from py_agent.config import McpServerConfig, PySettings
+from py_agent.config.providers import canonical_provider, model_provider, provider_label
 from py_agent.plugins import PluginRegistry, register_builtin_plugins
 from py_agent.protocol import AgentRuntime, SessionSummary
 lazy from py_agent.core.session import LocalRuntime, list_persisted_sessions_readonly
 lazy from py_agent.interfaces.acp import serve
+lazy from py_agent.providers.catalog import SUBSCRIPTION_MODELS
+lazy from py_agent.providers.metadata import model_id
 lazy from py_agent.telemetry import configure_telemetry
+
+
+def scope_to_provider(settings: PySettings, provider: str) -> PySettings:
+    """Run one subscription provider: pick its default model and skip the others' discovery.
+
+    The configured model wins when it belongs to the provider, then the first matching
+    `scoped_models` entry, then the provider's first built-in model.
+    """
+    prefix = canonical_provider(provider)
+    model = next(
+        (
+            spec
+            for spec in (settings.model, *settings.scoped_models)
+            if model_provider(spec) == prefix
+        ),
+        f"{prefix}:{model_id(SUBSCRIPTION_MODELS[prefix][0])}",
+    )
+    others = (provider_label(name) for name in SUBSCRIPTION_MODELS if name != prefix)
+    disabled = tuple(dict.fromkeys((*settings.disabled_plugins, *others)))
+    return settings.model_copy(update={"model": model, "disabled_plugins": disabled})
 
 
 @dataclass
 class AcpHost:
     args: argparse.Namespace
     build_settings: Callable[..., PySettings]
+
+    @property
+    def provider(self) -> str | None:
+        provider = getattr(self.args, "provider", None)
+        return provider if isinstance(provider, str) else None
 
     def _settings(self, cwd: Path, plugins: PluginRegistry | None = None) -> PySettings:
         local = argparse.Namespace(**vars(self.args))
