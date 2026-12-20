@@ -5,7 +5,10 @@ import asyncio
 from pydantic_ai.messages import ModelMessage, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai_harness.sub_agents import DelegationTask, DelegationTasks, ParentMessagePart
 
+from py_agent.plugins.pricing import messages_cost
 from py_agent.protocol import PanelView
+
+type CostCache = dict[str, tuple[tuple[int, float | None], float]]
 
 
 def _transcript(messages: list[ModelMessage]) -> str:
@@ -51,7 +54,34 @@ def _heading(owner: DelegationTasks, task: DelegationTask) -> str:
     return "\n".join(lines)
 
 
-async def task_panel(owner: DelegationTasks, thread: str, argument: str) -> PanelView:
+async def _task_cost(owner: DelegationTasks, task: DelegationTask, cache: CostCache) -> float:
+    """Price a running task each time; cache a settled one by generation and finish time."""
+    if task.status == "running":
+        return messages_cost(owner.history(task.id))
+    version = (task.generation, task.finished_at)
+    cached = cache.get(task.id)
+    if cached is not None and cached[0] == version:
+        return cached[1]
+    cost = messages_cost(await asyncio.to_thread(owner.history, task.id))
+    cache[task.id] = (version, cost)
+    return cost
+
+
+def _footer(owner: DelegationTasks, tasks: list[DelegationTask], cost: float) -> str:
+    """Count tasks as ▸ running, ? waiting on the parent, ✓ ok and ✗ otherwise settled."""
+    counts = dict.fromkeys(("▸", "?", "✓", "✗"), 0)
+    for task in tasks:
+        if task.status == "running":
+            counts["?" if owner.snapshot(task.id).pending_question is not None else "▸"] += 1
+        else:
+            counts["✓" if task.outcome == "ok" else "✗"] += 1
+    parts = [f"{mark} {count}" for mark, count in counts.items() if count]
+    return " · ".join(["subagents " + parts[0], *parts[1:], f"${cost:.3f}"])
+
+
+async def task_panel(
+    owner: DelegationTasks, thread: str, argument: str, costs: CostCache | None = None
+) -> PanelView:
     """Display only this parent's tasks, with unique task prefixes for inspection and stop."""
     tasks = sorted(
         (t for t in owner.records.values() if t.conversation_id == thread),
@@ -85,10 +115,13 @@ async def task_panel(owner: DelegationTasks, thread: str, argument: str) -> Pane
     else:
         notice = "\n".join(f"{t.outcome or t.status}  {_summary(t)}" for t in tasks)
     view = PanelView(detail=detail, notice=notice or "No subagents in this session.")
+    if tasks:
+        cache = costs if costs is not None else {}
+        view.cost_usd = sum([await _task_cost(owner, task, cache) for task in tasks])
+        view.footer = _footer(owner, tasks, view.cost_usd)
     running = [t for t in tasks if t.status == "running"]
     if running:
         view.refresh = True
-        view.badge = f"subagents:{len(running)}"
         rows = [f"Subagents   {len(running)} running · {len(tasks) - len(running)} finished"]
         view.row_styles.append("heading")
         for task in running[:4]:

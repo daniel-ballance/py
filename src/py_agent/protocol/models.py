@@ -214,6 +214,10 @@ class PanelView(BaseModel):
     expanded: bool = False
     refresh: bool = False
     badge: str = ""
+    footer: str = Field(default="", description="Footer status text, shown before the run state.")
+    cost_usd: float = Field(
+        default=0.0, description="API-rate spend outside the parent's responses, in the total."
+    )
     notice: str = ""
     row_styles: list[Literal["heading", "active", "normal", "done", "cancelled", "muted"]] = Field(
         default_factory=list
@@ -267,6 +271,9 @@ class SessionInfo(BaseModel):
     tool_model: str | None = None
     tool_notes: list[str] = Field(default_factory=list)
     background_compaction: BackgroundCompactionStats | None = None
+    session_cost_usd: float | None = Field(
+        default=None, description="API-rate spend of the parent's responses over the thread's life."
+    )
 
 
 class ModelCatalogEntry(BaseModel):

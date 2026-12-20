@@ -118,7 +118,7 @@ class SubagentsPlugin(PyPlugin):
     async def session_panel(self, ctx: PluginContext, thread_id: str, argument: str) -> PanelView:
         if not isinstance(ctx.session, DelegationSession):
             return PanelView(notice="Subagents disabled.")
-        return await task_panel(await ctx.session.tasks(), thread_id, argument)
+        return await task_panel(await ctx.session.tasks(), thread_id, argument, ctx.session.costs)
 
     def tui_extension(self, ctx: PluginContext) -> TuiExtension:
         _ = ctx

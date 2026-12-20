@@ -24,6 +24,7 @@ from py_agent.core.session.agui import (
     build_run_input,
     dump_snapshot,
 )
+from py_agent.core.session.costs import SessionCosts
 from py_agent.core.session.interrupted import PartialTurn
 from py_agent.core.session.previews import index_steer
 from py_agent.core.session.reload import (
@@ -86,6 +87,7 @@ class LocalRuntime(LocalTurnControl):
         self._override_models = TurnModels(self._bindings, explicit=model is not None)
         self._thread_labels: dict[str, str] = {}
         self._previews: dict[str, str] = {}
+        self._costs = SessionCosts()
         self._catalog = LocalRuntimeCatalog(
             is_busy=lambda thread: thread in self._turns or thread in self._compacting,
             get_bindings=lambda: self._bindings,
@@ -159,6 +161,7 @@ class LocalRuntime(LocalTurnControl):
             agent_name=self._settings.active_agent or "py",
             available_agents=[spec.name for spec in specs],
             session_label=self._thread_labels.get(thread_id),
+            session_cost_usd=self._costs.get(thread_id),
             panels=panel_specs(self._plugins),
         )
 
@@ -215,6 +218,7 @@ class LocalRuntime(LocalTurnControl):
         finally:
             if steering.token.cancelled:
                 await partial.save(self._step_store, request.thread_id, request.prompt)
+            await self._costs.refresh(self._step_store, request.thread_id)
             if not finished:
                 self._bindings.discard_compaction(request.thread_id)
             self._catalog.end_interaction(request.thread_id)
@@ -235,6 +239,7 @@ class LocalRuntime(LocalTurnControl):
         if thread_id not in self._thread_labels:
             await self.list_sessions()
         history = await load_thread_history(self._step_store, thread_id)
+        await self._costs.refresh(self._step_store, thread_id)
         return dump_snapshot(await restore_transcript(self._step_store, history or []))
 
     async def compact_session(
@@ -306,6 +311,7 @@ class LocalRuntime(LocalTurnControl):
     async def _delete_session_impl(self, thread_id: str) -> bool:
         self._bindings.discard_compaction(thread_id)
         self._thread_labels.pop(thread_id, None)
+        self._costs.forget(thread_id)
         self._override_models.observed.pop(thread_id, None)
         self._bindings.tools.by_thread.pop(thread_id, None)
         deleted = await delete_thread(self._step_store, thread_id)

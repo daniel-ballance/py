@@ -114,6 +114,12 @@ class PluginPanels(Static):
     def badges(self) -> str:
         return "  ".join(view.badge for view in self._views.values() if view.badge)
 
+    def footer(self) -> str:
+        return "  ".join(view.footer for view in self._views.values() if view.footer)
+
+    def cost(self) -> float:
+        return sum(view.cost_usd for view in self._views.values())
+
     def configure(self, specs: dict[str, PanelSpec]) -> None:
         self._specs = specs
         self.reset()

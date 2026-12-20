@@ -71,6 +71,7 @@ class StatusSnapshot:
     queued_count: int = 0
     workspace: str = ""
     reasoning: str = ""
+    session_cost_usd: float | None = None
 
 
 def format_tool_args_markdown(tool_name: str, raw_args: str) -> str:
@@ -225,9 +226,17 @@ class StatusBar(Static):
 
     can_focus = False
 
-    def __init__(self, plugin_items: tuple[Callable[[], str], ...] = ()) -> None:
+    def __init__(
+        self,
+        plugin_items: tuple[Callable[[], str], ...] = (),
+        *,
+        plugin_status: Callable[[], str] = str,
+        plugin_cost: Callable[[], float] = float,
+    ) -> None:
         super().__init__("", id="status-bar", markup=False)
         self._plugin_items = plugin_items
+        self._plugin_status = plugin_status
+        self._plugin_cost = plugin_cost
         self._last_snapshot: StatusSnapshot | None = None
 
     def on_resize(self) -> None:
@@ -264,6 +273,8 @@ class StatusBar(Static):
                 context_window_tokens=snapshot.context_window_tokens,
                 queued_count=snapshot.queued_count,
                 plugin_badges=badges,
+                status=self._plugin_status(),
+                cost_usd=(snapshot.session_cost_usd or 0.0) + self._plugin_cost(),
             ),
             width=width,
         )

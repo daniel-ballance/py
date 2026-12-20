@@ -271,9 +271,11 @@ tests = ["test_baseline_and_opt_ins", "test_code_mode_limits_only_the_outer_resu
 
 [[tool.slop-guard-verification.areas]]
 id = "sessions"
-paths = ["src/py_agent/core/session", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/test_session_titles.py", "tests/properties"]
+paths = ["src/py_agent/core/session", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/test_session_titles.py", "tests/test_session_costs.py", "tests/properties"]
 tests = [
     "test_persisted_session_titles_survive_restart",
+    "test_lifetime_cost_survives_compaction_without_double_counting",
+    "test_runtime_reports_parent_cost_after_turns_and_on_resume",
     "test_same_session_preserves_usage", "test_concurrent_pairs_get_independent_histories_and_resume",
     "test_per_turn_request_limit[uncapped]", "test_per_turn_request_limit[configured]",
 ]
@@ -288,7 +290,7 @@ tests = ["test_global_policy_survives_trusted_configuration_and_reload", "test_w
 [[tool.slop-guard-verification.areas]]
 id = "plugins"
 paths = ["src/py_agent/plugins", "examples/py-project-info", "tests/test_plugin_packages.py"]
-tests = ["test_install_manage_and_remove_in_an_isolated_py_environment", "test_notes_and_reload_use_only_the_server"]
+tests = ["test_install_manage_and_remove_in_an_isolated_py_environment", "test_notes_and_reload_use_only_the_server", "test_subscription_responses_price_at_public_api_rates", "test_background_task_http_progress_report_and_thread_isolation"]
 
 [[tool.slop-guard-verification.areas]]
 id = "providers"

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from textual.content import Content, Span
 
-from py_agent.config.providers import provider_label
+from py_agent.config.providers import is_subscription_model, provider_label
 from py_agent.interfaces.tui.banner import (
     PY_BANNER_VERSION,
     WelcomeBanner,
@@ -59,6 +59,8 @@ class FooterRenderData:
     queued_count: int
     plugin_badges: tuple[str, ...] = ()
     session_label: str | None = None
+    status: str = ""
+    cost_usd: float = 0.0
 
 
 def format_token_count(count: int) -> str:
@@ -184,11 +186,27 @@ def _build_top_left(ws: str, label: str, extras: Sequence[str]) -> Content:
     return primary if primary is not None else Content("")
 
 
+_STATUS_MARKS: dict[str, str] = {"▸": "#e0af68", "?": "#bb9af7", "✓": "#9ece6a", "✗": "#f7768e"}
+
+
+def _format_status(text: str) -> Content:
+    """Dim plugin status text, keeping state marks coloured so counts read at a glance."""
+    marks = [Span(i, i + 1, _STATUS_MARKS[c]) for i, c in enumerate(text) if c in _STATUS_MARKS]
+    return Content(text, [Span(0, len(text), "#565f89"), *marks])
+
+
+def _format_cost(data: FooterRenderData) -> Content:
+    """Pi's spend figure: API-rate estimate, marked `(sub)` when a subscription serves it."""
+    text = f"${data.cost_usd:.3f}" + (" (sub)" if is_subscription_model(data.model) else "")
+    return Content(text, [Span(0, len(text), "#565f89")])
+
+
 def _format_footer_top_row(data: FooterRenderData, *, width: int) -> Content:
     state_text = "▸ running…" if data.running else "idle"
-    right_parts = [
+    right_parts = [_format_status(status)] if (status := data.status.strip()) else []
+    right_parts.append(
         Content(state_text, [Span(0, len(state_text), "#e0af68" if data.running else "#565f89")])
-    ]
+    )
     if data.queued_count > 0:
         q_text = f"queued:{data.queued_count}"
         right_parts.append(Content(q_text, [Span(0, len(q_text), "#bb9af7")]))
@@ -217,6 +235,8 @@ def build_footer_content(data: FooterRenderData, *, width: int) -> Content:
     if data.cached_input_tokens > 0:
         read_str = f"R{format_token_count(data.cached_input_tokens)}"
         bot_left_parts.append(Content(read_str, [Span(0, len(read_str), "#565f89")]))
+    if data.cost_usd > 0:
+        bot_left_parts.append(_format_cost(data))
     if data.context_fraction is not None:
         bot_left_parts.append(
             _format_context_usage(data.context_fraction, data.context_window_tokens)

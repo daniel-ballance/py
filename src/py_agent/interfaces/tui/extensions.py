@@ -11,6 +11,7 @@ from py_agent.interfaces.tui.slash_menu import (
     collect_status_items,
     collect_tool_renderers,
 )
+from py_agent.interfaces.tui.widgets import StatusBar
 from py_agent.plugins import PluginRegistry, SlashCommand, TuiExtension
 from py_agent.plugins.builtin import resolve_registry
 from py_agent.plugins.inventory import PluginInventory
@@ -89,6 +90,11 @@ class TuiExtensions:
         self._stream.default_thinking_collapsed = settings.hide_thinking
         self._stream.set_tool_renderers(collect_tool_renderers(exts))
         self._state.prompt_hooks = collect_prompt_hooks(exts)
+
+    def status_bar(self) -> StatusBar:
+        """Footer fed by plugin badges, plugin footer status and plugin-run spend."""
+        panels = self.panels
+        return StatusBar((self.badges,), plugin_status=panels.footer, plugin_cost=panels.cost)
 
     def badges(self) -> str:
         items = (*collect_status_items(self.contributions), self.panels.badges)
