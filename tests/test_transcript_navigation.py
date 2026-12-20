@@ -107,5 +107,5 @@ async def test_terminal_fallbacks(tmp_path: Path):
         await pilot.pause()
         await pilot.press("alt+i")
         status = str(modal.query_one("#tree-filter", Static).content)
-        assert "Filter: all" in status
+        assert "Filter: userOnly" in status  # backward cycling skips views identical to default
         assert "Alt+I prev" in status
