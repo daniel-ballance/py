@@ -7,7 +7,13 @@ from pathlib import Path
 import pytest
 from ag_ui.core import ActivitySnapshotEvent, EventType
 from pydantic_ai import ModelMessage, ModelResponse
-from pydantic_ai.messages import CompactionPart, ModelRequest, TextPart, UserPromptPart
+from pydantic_ai.messages import (
+    CompactionPart,
+    ModelRequest,
+    TextPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.profiles import ModelProfile
@@ -65,7 +71,7 @@ async def test_code_mode_limits_only_the_outer_result(
     tmp_path: Path, plugins: tuple[str, ...]
 ) -> None:
     (tmp_path / "large.txt").write_text(("x" * 100 + "\n") * 320)
-    results = []
+    results: list[str] = []
 
     async def stream(
         messages: list[ModelMessage], info: AgentInfo
@@ -74,11 +80,20 @@ async def test_code_mode_limits_only_the_outer_result(
         if len(messages) == 1:
             code = "print((await read_file(path='large.txt')).count('x' * 100) * 100)"
         else:
-            results.append(str(messages[-1].parts[0]))
-            if len(results) == 2:
+            part = messages[-1].parts[0]
+            assert isinstance(part, ToolReturnPart)
+            results.append(part.model_response_str())
+            if len(results) == 1:
+                code = "'q' * 63_999"
+            elif len(results) == 2:
+                code = "'q' * 64_000"
+            elif len(results) == 3:
+                assert isinstance(part.metadata, dict)
+                handle = part.metadata["overflow_handle"]
+                code = f"await read_tool_result(handle={handle!r}, unit='bytes', limit=50_000)"
+            else:
                 yield "ok"
                 return
-            code = "print('q' * 60000)"
         yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": code}))}
 
     settings = PySettings(workspace=tmp_path, enabled_plugins=plugins)
@@ -95,8 +110,10 @@ async def test_code_mode_limits_only_the_outer_result(
         "grep_tool_result",
     }
     assert "32000" in results[0]
-    assert "read_tool_result" in results[1]
-    assert len(results[1]) < 60000
+    assert results[1] == "q" * 63_999
+    assert "read_tool_result" in results[2]
+    assert len(results[2]) < 64_000
+    assert results[3].endswith("q" * 50_000)
 
 
 async def test_repair_run_code_envelope(tmp_path: Path) -> None:
