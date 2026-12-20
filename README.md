@@ -69,8 +69,11 @@ Py negotiates ACP v2 or v1. It accepts text, images, workspace file links and em
 On each launch, `py-t3-main`:
 
 1. Resolves `refs/heads/main` in the Py repository without fetching, switching branches or including uncommitted edits.
-2. Creates or reuses a `git archive` snapshot in `~/.cache/py-t3-main/<commit>/` and runs `uv sync --locked --no-dev --extra acp --extra subscriptions` in that snapshot’s own environment.
-3. Starts the snapshot’s `.venv/bin/py acp` in T3’s original working directory. Running processes keep their snapshots until they exit.
+2. Creates or reuses a `git archive` snapshot in `~/.cache/py-t3-main/<commit>/` and runs `uv sync --locked --no-dev --extra acp --extra subscriptions --extra web` in that snapshot’s own environment.
+3. For `acp` or `--acp` only, adds `self_reload` and `subagents` to the existing exclusions in `PY_DISABLED_PLUGINS`. T3 handles delegation, and Py’s interactive restart flow is TUI-only. This leaves both plugins available in the TUI when enabled globally.
+4. Starts the snapshot’s `.venv/bin/py acp` in T3’s original working directory. Running processes keep their snapshots until they exit.
+
+To use structured questions and checklists in both interfaces, run `py-t3-main plugins enable ask_user --global` and `py-t3-main plugins enable plan --global`. For a persistent checklist in T3 desktop or web, turn on **Settings → Appearance → Thread details → Agent tasks**.
 
 After merging into local `main`, start a fresh ACP process to pick up the change. T3 can resume a saved conversation in that new process, so the same thread can span Py versions. A new message alone does not guarantee a new process. Refreshing the provider catalog can update picker labels without changing the running agent. Neither `/reload` nor the `self_reload` plugin is involved.
 
