@@ -18,9 +18,11 @@ wheels/
 .mypy_cache/
 artifacts/
 mutants/
+.ux-review/
 
-# Local agent skills symlinks and harness runtime files
-.agents/skills/
+# Local agent skills symlinks and harness runtime files (repo-owned skills are listed below)
+.agents/skills/*
+!.agents/skills/tui-live-ux-review/
 .claude/skills/
 .pydantic-ai-harness/
 .py/
