@@ -109,6 +109,8 @@ Inside Code Mode, `await mcp_servers(query="docs")` searches configured names an
 
 Use `/mcp` for connection state, `/mcp <server>` for tools and schemas and `/mcp refresh [server]` to reconnect. Py shares tool lists in memory until a server invalidates its list, a refresh, reload or shutdown.
 
+Live ACP clients, such as T3 Code, see each nested call as `server.tool` with its input and output. A call to a server's generic `tool_call` dispatcher appears as `server.<name>` with the dispatched arguments. Py does not save that input or output, so a reopened session omits it.
+
 ## Managing Plugins from the CLI
 
 ```bash

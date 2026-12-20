@@ -64,6 +64,10 @@ Each session uses the client's working directory and its Py history. Py honors s
 
 Py negotiates ACP v2 or v1. It accepts text, images, workspace file links and embedded text. One workspace per session is supported. Model controls reflect the runtime catalog. Use `/compact` to summarize history or `/skill:<name>` to run a skill. T3 can cancel a turn, reopen saved sessions and, on v2, fork a session or remove it from Py’s session list. Deletion keeps the underlying SQLite records. Audio and additional working directories are unsupported.
 
+Py makes most tool calls from a `run_code` script. T3 shows the script, with the output the model saw, and each call inside it as its own row. A live row carries the call's input and output, structured JSON as JSON, failures with their error and images up to 1 MB, four per call. Input and output over 12,000 characters are cut and marked. An MCP row is named after the tool that ran, such as `t3-code.html_render`. A server's generic `tool_call` dispatcher appears as the tool it names, with that tool's arguments. That lets T3 show `html_render` pages inline. Py sends no input or output for any call in a script that can reach a private or redacted tool.
+
+Py does not save this live input and output. When T3 reopens a session, Py replays the script, its output and recall lookups, but not the other nested rows. `py -p --json` streams the same data as `py.code_mode_tool_io` activities.
+
 ### Following local `main` in T3 Code
 
 **This is version selection at launch, not hot reload.** The direct `.venv/bin/py` setup above uses your checkout. To run only committed versions while developing Py, point T3’s Local ACP command at the absolute path of a separate launcher such as `~/.local/bin/py-t3-main`, with `acp` as its argument. This launcher is local to the machine, not installed by Py.

@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import defaultdict, deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
@@ -50,6 +50,7 @@ from py_agent.plugins.tool_activity import CODE_GROUP
 from py_agent.plugins.workspace_files import expand_at_file_references
 from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL,
+    ACTIVITY_CODE_MODE_TOOL_IO,
     ACTIVITY_CONTEXT_USAGE,
     ACTIVITY_PANEL_CHANGE,
     EVENT_QUESTION,
@@ -229,6 +230,36 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
                     item.metadata = {**(item.metadata or {}), CODE_GROUP: group}
             yield item
 
+    def _code_mode_activities(
+        self, event: CodeModeToolActivityEvent
+    ) -> Iterator[ActivitySnapshotEvent]:
+        """Emit live-only input or output first, on its own type, then the narrow saved row.
+
+        PartialTurn and history read only the row type, so the live step can never be saved.
+        """
+        row = event.row
+        if event.io is not None:
+            yield ActivitySnapshotEvent(
+                message_id=self.new_message_id(),
+                activity_type=ACTIVITY_CODE_MODE_TOOL_IO,
+                content={
+                    "toolCallId": row.tool_call_id,
+                    "status": row.status,
+                    **event.io.model_dump(mode="json", exclude_defaults=True),
+                },
+            )
+        path = row.card_args.get("path")
+        yield ActivitySnapshotEvent(
+            message_id=self.new_message_id(),
+            activity_type=ACTIVITY_CODE_MODE_TOOL,
+            content={
+                **row.model_dump(exclude_defaults=True),
+                "status": row.status,
+                "parentCallId": row.parent,
+                **({"path": path} if path is not None else {}),
+            },
+        )
+
     async def handle_capability_event(
         self,
         event: CapabilityEvent,
@@ -252,20 +283,8 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
             )
             return
         if isinstance(event, CodeModeToolActivityEvent):
-            yield ActivitySnapshotEvent(
-                message_id=self.new_message_id(),
-                activity_type=ACTIVITY_CODE_MODE_TOOL,
-                content={
-                    **event.row.model_dump(exclude_defaults=True),
-                    "status": event.row.status,
-                    "parentCallId": event.row.parent,
-                    **(
-                        {"path": path}
-                        if (path := event.row.card_args.get("path")) is not None
-                        else {}
-                    ),
-                },
-            )
+            for item in self._code_mode_activities(event):
+                yield item
             return
         if isinstance(event, PanelChangeEvent):
             yield ActivitySnapshotEvent(

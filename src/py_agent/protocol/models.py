@@ -33,6 +33,7 @@ def parse_reasoning_level(raw: object) -> ReasoningLevel | None:
 
 ACTIVITY_CONTEXT_USAGE = "py.context_usage"
 ACTIVITY_CODE_MODE_TOOL = "py.code_mode_tool"
+ACTIVITY_CODE_MODE_TOOL_IO = "py.code_mode_tool_io"
 ACTIVITY_PANEL_CHANGE = "py.panel_change"
 EVENT_APPROVAL = "py.approval"
 EVENT_STEERED = "py.steered"

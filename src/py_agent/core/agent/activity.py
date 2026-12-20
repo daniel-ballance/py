@@ -23,9 +23,14 @@ from py_agent.core.agent.code_group import Script, public_args
 from py_agent.plugins import ToolHeaderRenderer
 from py_agent.plugins.recall_view import RECALL_TOOLS, recall_title
 from py_agent.plugins.tool_activity import CodeCall
+from py_agent.plugins.tool_io import LiveCall, failed, finished, started
 
 MAX_SUMMARY_ARG_CHARS = 60
 REPLAY_SUMMARIES = "py.tool_summaries"
+
+
+def _public(call: ToolCallPart, tool_def: ToolDefinition) -> bool:
+    return call.ui_visibility in (None, "public") and tool_def.ui_visibility in (None, "public")
 
 
 def _is_nested_code_mode_tool(ctx: RunContext[None], call: ToolCallPart) -> bool:
@@ -38,9 +43,13 @@ def _is_nested_code_mode_tool(ctx: RunContext[None], call: ToolCallPart) -> bool
 
 @dataclass(kw_only=True)
 class CodeModeToolActivityEvent(CapabilityEvent, namespace="py_code_mode"):
-    """Internal capability event announcing nested CodeMode tool lifecycle steps."""
+    """Internal capability event announcing nested CodeMode tool lifecycle steps.
+
+    `row` is the narrow card that may be saved. `io` is live-only full input or output.
+    """
 
     row: CodeCall
+    io: LiveCall | None = None
 
 
 def summarize_tool_call(tool_name: str, args: Mapping[str, object]) -> str:
@@ -116,6 +125,10 @@ class CodeModeActivityCapability(AbstractCapability[None]):
     _scripts: dict[str, Script] = field(default_factory=dict)
     _diffs: dict[str, str] = field(default_factory=dict)
     _speculative: dict[str, CodeCall] = field(default_factory=dict)
+    _speculative_io: dict[str, tuple[LiveCall | None, LiveCall | None]] = field(
+        default_factory=dict
+    )
+    _hidden: set[str] = field(default_factory=set)
 
     @on_event(FileEditedEvent)
     async def edited(self, ctx: RunContext[None], event: FileEditedEvent) -> None:
@@ -132,17 +145,20 @@ class CodeModeActivityCapability(AbstractCapability[None]):
     async def claimed(self, ctx: RunContext[None], event: SpeculativeCallClaimedEvent) -> None:
         """Publish speculative reads only once the interpreter actually uses them."""
         row = self._speculative.pop(event.launch_id, None)
+        begin, end = self._speculative_io.pop(event.launch_id, (None, None))
         if row is not None:
             row.tool_call_id = event.nested_tool_call_id
+            if row.parent in self._hidden:
+                begin = end = None
             self._scripts.setdefault(row.parent, Script()).calls[row.tool_call_id] = row
-            started = CodeCall(
+            first = CodeCall(
                 tool_call_id=row.tool_call_id,
                 tool_name=row.tool_name,
                 card_args=row.card_args,
                 summary=row.summary,
             )
-            await ctx.emit(CodeModeToolActivityEvent(row=started))
-            await ctx.emit(CodeModeToolActivityEvent(row=row))
+            await ctx.emit(CodeModeToolActivityEvent(row=first, io=begin))
+            await ctx.emit(CodeModeToolActivityEvent(row=row, io=end))
 
     @on_event(FunctionToolResultEvent)
     async def settled(self, ctx: RunContext[None], event: FunctionToolResultEvent) -> None:
@@ -160,10 +176,15 @@ class CodeModeActivityCapability(AbstractCapability[None]):
         args: dict[str, object],
         handler: WrapToolExecuteHandler,
     ) -> object:
-        """Record only public dispatches, preserving the original result and error semantics."""
-        _ = tool_def
+        """Record only public dispatches, preserving the original result and error semantics.
+
+        Live input and output need a public tool and a public script, because a script that
+        can call a non-public tool may pass that tool's data to public ones.
+        """
         if call.tool_name == "run_code":
             self._scripts.setdefault(call.tool_call_id, Script())
+            if not _public(call, tool_def):
+                self._hidden.add(call.tool_call_id)
         if call.ui_visibility not in (None, "public") or not _is_nested_code_mode_tool(ctx, call):
             return await handler(args)
         key = call.tool_call_id
@@ -174,22 +195,30 @@ class CodeModeActivityCapability(AbstractCapability[None]):
             summary=self._summary(call.tool_name, args),
         )
         script = self._scripts.setdefault(row.parent, Script())
+        visible = _public(call, tool_def) and row.parent not in self._hidden
+        begin = started(call.tool_name, args) if visible else None
+        end = None
         speculative = "__spec_" in key
         if speculative:
             self._speculative[key] = row
         else:
             script.calls[key] = row
-            await ctx.emit(CodeModeToolActivityEvent(row=row.model_copy(deep=True)))
-        started = monotonic()
+            await ctx.emit(CodeModeToolActivityEvent(row=row.model_copy(deep=True), io=begin))
+        clock = monotonic()
         try:
             result = await handler(args)
         except (ModelRetry, ToolFailed, ToolRetryError, ToolFailedError) as exc:
             script.fail(row, exc)
+            end = failed(begin.name, exc) if begin is not None else None
             raise
         else:
             script.finish(row, call, result, self._diffs.pop(key, ""))
+            if begin is not None:
+                end = finished(begin.name, result, tail=call.tool_name == "shell")
             return result
         finally:
-            row.elapsed = round(monotonic() - started, 3)
-            if not speculative and row.status != "started":
-                await ctx.emit(CodeModeToolActivityEvent(row=row))
+            row.elapsed = round(monotonic() - clock, 3)
+            if speculative:
+                self._speculative_io[key] = (begin, end)
+            elif row.status != "started":
+                await ctx.emit(CodeModeToolActivityEvent(row=row, io=end))

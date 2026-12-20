@@ -327,10 +327,14 @@ scenarios = [
 [[tool.slop-guard-verification.areas]]
 id = "transport"
 paths = ["src/py_agent/interfaces/acp", "tests/test_acp", "src/py_agent/interfaces/http", "src/py_agent/protocol", "src/py_agent/plugins/workspace_files.py", "tests/test_http.py", "tests/test_workspace_boundary.py"]
-tests = ["test_t3_setup_prompt_controls_restart_and_replay", "test_busy_cancel_errors_and_unknown_sessions", "test_questions_denial_and_plans", "test_provider_flag_offers_only_that_providers_models", "test_model_names_read_like_native_providers", "test_connected_prompt_and_client_shell_have_independent_workspaces", "test_http_server_and_remote_runtime_over_real_tcp", "test_recall_remote_and_acp_replay"]
+tests = ["test_t3_setup_prompt_controls_restart_and_replay", "test_busy_cancel_errors_and_unknown_sessions", "test_questions_denial_and_plans", "test_provider_flag_offers_only_that_providers_models", "test_model_names_read_like_native_providers", "test_connected_prompt_and_client_shell_have_independent_workspaces", "test_http_server_and_remote_runtime_over_real_tcp", "test_recall_remote_and_acp_replay",
+    "test_mcp_html_render_reaches_acp_but_not_saved_history", "test_scripts_that_reach_non_public_tools_send_no_live_io", "test_live_rows_carry_structured_input_output_and_failures",
+    "test_replay_uses_only_narrow_rows_and_partial_turns_ignore_live_steps", "test_mcp_calls_are_named_by_the_tool_that_ran", "test_live_values_are_bounded_and_marked",
+    "test_images_pass_through_with_caps"]
 checks = ["connected_workspaces", "session_recall"]
 scenarios = [
     "Replay HTTP recall results through ACP and verify live ACP conversation search, work log search and read updates include the matching snippets.",
+    "Restart the Py ACP agent in T3 Code, call html_render from Code Mode and verify T3 shows the page inline under a t3-code.html_render row with its input and output. Reopen the thread and check the replay omits that input and output.",
     "Verify py --connect against a separate server workspace keeps ! shell output local, excludes !! output, attaches server @files, and persists only on the server.",
 ]
 

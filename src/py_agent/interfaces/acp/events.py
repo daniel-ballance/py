@@ -30,10 +30,14 @@ from ag_ui.core import (
 )
 from pydantic import ValidationError
 
-from py_agent.plugins.recall_view import HISTORY, READ, RECALL_TOOLS, SEARCH, without_recall_echoes
+from py_agent.interfaces.acp import nested
+from py_agent.interfaces.acp.nested import KINDS, result
+from py_agent.plugins.recall_view import RECALL_TOOLS, without_recall_echoes
 from py_agent.plugins.tool_activity import CODE_GROUP, CodeCall, CodeGroup
+from py_agent.plugins.tool_io import LiveCall
 from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL,
+    ACTIVITY_CODE_MODE_TOOL_IO,
     ACTIVITY_CONTEXT_USAGE,
     ACTIVITY_PANEL_CHANGE,
     PanelChange,
@@ -59,21 +63,6 @@ type Update = (
     | acp.ConfigOptionUpdate
 )
 
-_KINDS = {
-    "read_file": "read",
-    "write_file": "edit",
-    "edit_file": "edit",
-    HISTORY: "search",
-    SEARCH: "search",
-    READ: "read",
-    "grep": "search",
-    "list_files": "search",
-    "shell": "execute",
-    "run_code": "execute",
-    "web_search": "search",
-    "web_fetch": "fetch",
-}
-
 
 def tool(name: str, call_id: str, args: object, root: Path) -> acp.ToolCallUpdate:
     title = name
@@ -91,7 +80,7 @@ def tool(name: str, call_id: str, args: object, root: Path) -> acp.ToolCallUpdat
         tool_call_id=call_id,
         name=name,
         title=title,
-        kind=_KINDS.get(name, "other"),
+        kind=KINDS.get(name, "other"),
         raw_input=args,
         locations=locations,
     )
@@ -102,20 +91,6 @@ def _arguments(raw: str) -> object:
         return json.loads(raw or "{}")
     except ValueError, RecursionError:
         return raw
-
-
-def _result(
-    call_id: str, content: object, error: str | None = None, *, failed: bool = False
-) -> acp.SessionToolCallUpdate:
-    text = content if isinstance(content, str) else ""
-    if isinstance(content, list):
-        text = "\n".join(item.text for item in content if isinstance(item, TextPart))
-    return acp.SessionToolCallUpdate(
-        tool_call_id=call_id,
-        status="failed" if error is not None or failed else "completed",
-        raw_output=error or text,
-        content=[acp.ContentToolCallContent(content=acp.TextContentBlock(text=error or text))],
-    )
 
 
 def _recalls(group: object) -> list[CodeCall]:
@@ -170,6 +145,7 @@ class Projection:
     root: Path
     pending: dict[str, str] = field(default_factory=dict)
     arguments: dict[str, list[str]] = field(default_factory=dict)
+    live: dict[str, LiveCall] = field(default_factory=dict)
     compaction_id: str | None = None
 
     def event(self, event: BaseEvent) -> Iterator[Update]:
@@ -200,7 +176,7 @@ class Projection:
                     tool_call_id=key,
                     name=name,
                     title=name,
-                    kind=_KINDS.get(name, "other"),
+                    kind=KINDS.get(name, "other"),
                     status="pending",
                 )
             case ToolCallArgsEvent(tool_call_id=key, delta=delta) if key in self.arguments:
@@ -225,6 +201,10 @@ class Projection:
                     yield acp.UsageUpdate(used=used, size=size)
             case value if value == ACTIVITY_PANEL_CHANGE:
                 yield from _plan(data.get("change"))
+            case value if value == ACTIVITY_CODE_MODE_TOOL_IO:
+                key, live = data.get("toolCallId"), nested.live_call(data)
+                if isinstance(key, str) and live is not None:
+                    self.live[key] = live
             case value if value == ACTIVITY_CODE_MODE_TOOL:
                 yield from self._nested(data)
             case "py.compaction":
@@ -240,30 +220,17 @@ class Projection:
                     self.compaction_id = None
 
     def _nested(self, data: dict[str, object]) -> Iterator[Update]:
+        """Fill a child row with the live-only step that immediately preceded it, if any."""
         key, name, title = data.get("toolCallId"), data.get("toolName"), data.get("summary")
         if not isinstance(key, str) or not isinstance(name, str) or not isinstance(title, str):
             return
+        live = self.live.pop(key, None)
         if data.get("status") == "started":
             self.pending[key] = name
-            path = data.get("path")
-            locations = (
-                [acp.ToolCallLocation(path=str(self.root / path))] if isinstance(path, str) else []
-            )
-            yield acp.SessionToolCallUpdate(
-                locations=locations,
-                tool_call_id=key,
-                name=name,
-                title=title,
-                kind=_KINDS.get(name, "other"),
-                status="in_progress",
-            )
-        elif data.get("status") == "finished":
+            yield nested.started(data, name, title, self.root, live)
+        elif data.get("status") in ("finished", "failed"):
             self.pending.pop(key, None)
-            if name in RECALL_TOOLS:
-                update = _result(key, data.get("cardOutput"))
-                yield update.model_copy(update={"title": title, "name": name, "kind": _KINDS[name]})
-            else:
-                yield acp.SessionToolCallUpdate(tool_call_id=key, status="completed")
+            yield nested.finished(data, name, title, live)
 
     def _completed(self, event: ToolMessage | ToolCallResultEvent) -> Iterator[Update]:
         meta, content = event.metadata or {}, event.content
@@ -274,9 +241,10 @@ class Projection:
         if isinstance(content, str):
             content = without_recall_echoes(content, calls)
         error = event.error if isinstance(event, ToolMessage) else None
-        yield _result(event.tool_call_id, content, error, failed="py.tool_outcome" in meta)
+        yield result(event.tool_call_id, content, error, failed="py.tool_outcome" in meta)
 
     def finish(self, status: str) -> Iterator[Update]:
+        self.live.clear()
         for key in self.pending:
             yield acp.SessionToolCallUpdate(tool_call_id=key, status=status)
         if self.compaction_id is not None:

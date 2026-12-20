@@ -3,6 +3,8 @@
 import asyncio
 import json
 import sqlite3
+import sys
+import tempfile
 from contextlib import closing
 from pathlib import Path
 
@@ -25,8 +27,22 @@ _SCRIPTS = {
     "Results": 'await search_work_log(query="invoice")',
     "Open": "await read_work_log(seq=1)",
     "Courier": 'await search_conversation_history(query="parcelref")',
+    "Render": (
+        'page = await mcp_call(server="t3-code", tool="tool_call", arguments={"name": '
+        '"html_render", "arguments": {"title": "Py report", "html": "-".join(["LIVE", "ONLY"])}})\n'
+        '"rendered"'
+    ),
 }
 _HEADER = 'recall "codename" · 1 match'
+_T3_SERVER = """from fastmcp import FastMCP
+app = FastMCP("t3-code")
+@app.tool
+def tool_call(name: str, arguments: dict[str, str]) -> dict[str, object]:
+    assert name == "html_render"
+    render = {"attachmentId": "att-live", "title": arguments["title"], "height": 320}
+    return {"htmlRender": {**render, "heights": [320]}, "message": "Rendered inline."}
+app.run(transport="stdio", show_banner=False)
+"""
 
 
 async def respond(messages, info):
@@ -44,8 +60,11 @@ class Host:
 
     def runtime(self, cwd, servers):
         assert cwd == Path.cwd()
-        assert not servers
-        return LocalRuntime(PySettings(workspace=cwd), model=FunctionModel(stream_function=respond))
+        settings = PySettings(workspace=cwd)
+        if servers:
+            plugins = (*settings.enabled_plugins, "mcp")
+            settings = PySettings(workspace=cwd, enabled_plugins=plugins, mcp_servers=servers)
+        return LocalRuntime(settings, model=FunctionModel(stream_function=respond))
 
     async def list_sessions(self, cwd):
         async with self.runtime(cwd, {}) as runtime:
@@ -149,6 +168,17 @@ class Client:
         return call.title
 
 
+class Recorder(Client):
+    def __init__(self):
+        super().__init__(None)
+        self.updates = []
+
+    async def session_update(self, session_id, update):
+        _ = session_id
+        if isinstance(update, acp.SessionToolCallUpdate):
+            self.updates.append(update)
+
+
 def counts(thread):
     database = PySettings(workspace=Path.cwd()).resolved_session_db
     with closing(sqlite3.connect(database)) as db:
@@ -194,6 +224,49 @@ async def check_acp(host, child, proof):
         await sessions.shutdown()
 
 
+async def check_mcp(host, proof):
+    """Name a dispatched MCP call by the tool that ran, and keep its live data out of replay."""
+    folder = Path(tempfile.mkdtemp())
+    script = folder / "t3_server.py"
+    await asyncio.to_thread(script.write_text, _T3_SERVER)
+    server = acp.StdioMcpServer(name="t3-code", command=sys.executable, args=["-I", str(script)])
+    sessions = Sessions(host, Path.cwd())
+    client = Recorder()
+    agent = AcpAgent(client, sessions, "test")
+    try:
+        thread = (await agent.new_session(cwd=str(Path.cwd()), mcpServers=[server])).session_id
+        await agent.prompt(thread, [acp.TextContentBlock(text="Render")])
+        task = sessions.get(thread).task
+        assert task is not None
+        assert (await task).stop_reason == "end_turn"
+        start, done = [u for u in client.updates if "__" in u.tool_call_id]
+        assert (start.name, start.title, start.status) == ("t3-code.html_render",) * 2 + (
+            "in_progress",
+        )
+        assert start.raw_input == {"title": "Py report", "html": "LIVE-ONLY"}, start
+        assert done.status == "completed", done
+        assert done.raw_output["htmlRender"]["attachmentId"] == "att-live", done
+        assert "htmlRender" in str(done.content)
+        await agent.close_session(thread)
+        client.updates.clear()
+        await agent.resume_session(
+            cwd=str(Path.cwd()), sessionId=thread, mcpServers=[], replayFrom={"type": "start"}
+        )
+        replayed = str(client.updates)
+        leaked = [text for text in ("LIVE-ONLY", "htmlRender", "att-live") if text in replayed]
+        assert client.updates
+        assert not leaked, replayed
+        proof["acp_mcp"] = {
+            "name": start.name,
+            "input": start.raw_input,
+            "output": done.raw_output,
+            "replay_rows": len(client.updates),
+            "replay_live_data": leaked,
+        }
+    finally:
+        await sessions.shutdown()
+
+
 async def run():
     host = Host()
     async with host.runtime(Path.cwd(), {}) as local:
@@ -201,6 +274,7 @@ async def run():
         async with RemoteHttpRuntime("http://testserver", transport=transport) as remote:
             child, proof = await check_http(remote)
     await check_acp(host, child, proof)
+    await check_mcp(host, proof)
     return {"passed": True, **proof}
 
 

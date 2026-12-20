@@ -157,7 +157,7 @@ class NotesCapability(AbstractCapability[None]):
         return tools
 ```
 
-Because Py runs `CodeMode(dynamic_catalog=True)`, tools registered in `FunctionToolset` automatically become async Python functions (`await add_note(text="...")`) inside `run_code` once loaded.
+Because Py runs `CodeMode(dynamic_catalog=True)`, tools registered in `FunctionToolset` automatically become async Python functions (`await add_note(text="...")`) inside `run_code` once loaded. Live clients receive the input and output of each public nested call. A tool with `ui_visibility="private"` or `"redacted"` also makes `run_code` non-public, and Py then sends no nested input or output for that script.
 
 ## Drop-In Loading vs. Packaged Entry Points
 

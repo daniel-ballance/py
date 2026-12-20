@@ -17,6 +17,7 @@ from py_agent.protocol.lifecycle import (
 )
 from py_agent.protocol.models import (
     ACTIVITY_CODE_MODE_TOOL,
+    ACTIVITY_CODE_MODE_TOOL_IO,
     ACTIVITY_CONTEXT_USAGE,
     ACTIVITY_PANEL_CHANGE,
     EVENT_APPROVAL,
@@ -58,6 +59,7 @@ from py_agent.protocol.runtime import (
 
 __all__ = [
     "ACTIVITY_CODE_MODE_TOOL",
+    "ACTIVITY_CODE_MODE_TOOL_IO",
     "ACTIVITY_CONTEXT_USAGE",
     "ACTIVITY_PANEL_CHANGE",
     "EVENT_APPROVAL",
