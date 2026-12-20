@@ -137,7 +137,7 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             "turn",
             ["--connect", srv.url, "-w", str(client_ws), "-s", "live-turn-1"],
         ) as session:
-            wait_for_pane_text(session, "workspace:")
+            wait_for_pane_text(session, "esc interrupt")
             send_tmux_line(session, "TOOL_CHECK")
             pane_turn1 = wait_for_pane_text(session, "TOOL_RESULT: hello.py prints 42.")
             captures.append("=== TURN 1 (TOOL + STREAM) ===\n" + pane_turn1)
@@ -163,7 +163,7 @@ def run_tmux_composer_slash_and_at_files(env: BuiltWheelEnv, artifact_dir: Path)
             ["--connect", srv.url, "-w", str(client_ws)],
         ) as session,
     ):
-        wait_for_pane_text(session, "workspace:")
+        wait_for_pane_text(session, "esc interrupt")
         send_tmux_line(session, "!printf SHELL_INCLUDED_1")
         captures.append("=== ! SHELL ===\n" + wait_for_pane_text(session, "SHELL_INCLUDED_1"))
         send_tmux_line(session, "!!printf SHELL_EXCLUDED_2")
@@ -194,7 +194,7 @@ def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -
             ["--connect", srv.url, "-w", str(client_ws), "-s", "modal-seed-1"],
         ) as session,
     ):
-        wait_for_pane_text(session, "workspace:")
+        wait_for_pane_text(session, "esc interrupt")
         send_tmux_line(session, "Seed session for modals")
         wait_for_pane_text(session, "ECHO_OK:")
 

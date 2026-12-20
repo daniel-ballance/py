@@ -247,7 +247,7 @@ def run_tui_svg_state_gallery(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
         raise RuntimeError(msg)
     mapping: dict[str, str] = json.loads(result.stdout)
     expected_markers = {
-        "idle_compact": "workspace",
+        "idle_compact": "interrupt",
         "stream_tools_wide": "codemode",
         "modal_model": "Select",
         "compact_60x18": "idle",
