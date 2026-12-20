@@ -228,7 +228,8 @@ async def test_background_task_http_progress_report_and_thread_isolation(
             assert live.refresh
             assert "1 running" in live.text
             assert child[:8] in live.text
-            assert live.badge == "subagents:1"
+            assert live.badge == ""
+            assert live.footer == "subagents ▸ 1 · $0.000"
             assert not (await remote.catalog.session_panel("subagents", "elsewhere")).text
             with pytest.raises(ValueError, match="unique task"):
                 await remote.catalog.session_panel("subagents", "elsewhere", f"cancel {child}")
@@ -236,6 +237,7 @@ async def test_background_task_http_progress_report_and_thread_isolation(
             await asyncio.wait_for(owner.wait_children(None), timeout=3)
             view = await remote.catalog.session_panel("subagents", "main", child[:8])
             assert not view.refresh
+            assert view.footer == "subagents ✓ 1 · $0.000"
             assert "verdict from active" in view.notice
             assert f"private-{child}" in view.detail
         assert not owner.records[child].delivered

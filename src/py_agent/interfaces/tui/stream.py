@@ -110,6 +110,7 @@ class TranscriptStreamController:
             queued_count=queued_count,
             workspace=info.workspace,
             reasoning=reasoning,
+            session_cost_usd=info.session_cost_usd,
         )
 
     def reset(self) -> None:

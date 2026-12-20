@@ -38,7 +38,6 @@ from py_agent.interfaces.tui.shell_exec import BangShellBuffer
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.widgets import (
-    StatusBar,
     SystemNoticeCard,
     UserMessageCard,
     WelcomeBanner,
@@ -88,7 +87,7 @@ class PyApp(App[str | None]):
         self._contributions = self._extensions.contributions
         self._jump_to_end, self._working_indicator = JumpToEndBar(), WorkingIndicator()
         self._pending_queue = PendingQueueStrip()
-        self._status_bar = StatusBar((self._extensions.badges,))
+        self._status_bar = self._extensions.status_bar()
         self._modals = self._build_modals()
 
     def _build_modals(self) -> TuiModalController:

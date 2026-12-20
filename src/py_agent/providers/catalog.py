@@ -6,7 +6,7 @@ from fnmatch import fnmatchcase
 
 from py_agent._shims.pydantic_ai_private import lookup_context_window
 from py_agent.config import PySettings, configured_api_providers
-from py_agent.config.providers import canonical_model_spec
+from py_agent.config.providers import canonical_model_spec, price_provider
 from py_agent.providers.discovery import (
     discover_subscription_models_async,
     load_cached_provider_models,
@@ -70,13 +70,6 @@ API_PROVIDER_MODELS: dict[str, tuple[str, ...]] = {
     "xai": X_DEFAULT_MODELS,
 }
 
-_CANONICAL_PRICE_PROVIDER: dict[str, str] = {
-    "openai-codex": "openai",
-    "claude": "anthropic",
-    "google-ai": "google",
-    "x": "xai",
-}
-
 
 @dataclass(frozen=True, slots=True)
 class CatalogModel:
@@ -93,8 +86,7 @@ class CatalogModel:
 
 
 def _context_window_for(provider: str, model_id: str) -> int | None:
-    canonical = _CANONICAL_PRICE_PROVIDER.get(provider, provider)
-    return lookup_context_window(canonical, model_id)
+    return lookup_context_window(price_provider(provider), model_id)
 
 
 def _make_entry(

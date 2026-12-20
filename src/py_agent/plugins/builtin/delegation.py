@@ -13,6 +13,7 @@ from pydantic_ai.models import Model, ModelRequestContext
 from pydantic_ai.models.instrumented import InstrumentedModel
 from pydantic_ai_harness.sub_agents import DelegationReports, DelegationTasks
 
+from py_agent.plugins.builtin.subagent_view import CostCache
 from py_agent.plugins.contracts import IndependentSessions
 from py_agent.plugins.session import SessionExtension
 from py_agent.plugins.specs import DEFAULT_SUBAGENT_MAX_DEPTH
@@ -28,6 +29,7 @@ class DelegationSession(SessionExtension):
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _stack: AsyncExitStack = field(default_factory=AsyncExitStack)
     _owner: DelegationTasks | None = None
+    costs: CostCache = field(default_factory=dict)
 
     async def tasks(self) -> DelegationTasks:
         async with self._lock:

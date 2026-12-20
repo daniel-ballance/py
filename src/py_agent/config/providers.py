@@ -33,6 +33,24 @@ def canonical_provider(prefix: str) -> str:
     return "openai-codex" if prefix == "chatgpt" else prefix
 
 
+_PRICE_PROVIDERS: dict[str, str] = {
+    "openai-codex": "openai",
+    "claude": "anthropic",
+    "google-ai": "google",
+    "x": "xai",
+}
+
+
+def price_provider(prefix: str) -> str:
+    """Name the genai-prices provider whose public API rates apply to a subscription prefix."""
+    return _PRICE_PROVIDERS.get(canonical_provider(prefix), prefix)
+
+
+def is_subscription_model(spec: str) -> bool:
+    """Whether a subscription, not per-token API billing, serves `PROVIDER[@PROFILE]:MODEL`."""
+    return model_provider(spec) in _PRICE_PROVIDERS
+
+
 def model_provider(spec: str) -> str:
     """Return the canonical provider of `PROVIDER[@PROFILE]:MODEL`, or an empty string."""
     head, sep, _ = spec.partition(":")
