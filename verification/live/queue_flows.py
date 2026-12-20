@@ -232,7 +232,14 @@ def check_remapped_queue(env, workspace, captures):
             ("NEXT_TWO", "F3"),
         ):
             send(session, text, key)
-        wait_for_pane_text(session, "FOLLOW_UP_RECEIVED")
+        press(session, "M-s")
+        wait_for_pane_text(session, "Search 0/0")
+        subprocess.run(["tmux", "send-keys", "-t", session, "-l", "follow_up_received"], check=True)
+        waiting = wait_for_pane_text(session, "follow_up_received")
+        assert "Search 0/0" in waiting, waiting
+        captures.append(wait_for_pane_text(session, "Search 1/1"))
+        press(session, "Escape")
+        wait_for_pane_text(session, "FOLLOW_UP_RECEIVED", absent=("Search 1/1",))
         done = wait_for_pane_text(session, "idle ·")
         assert "BOTH_STEERS_RECEIVED" in done, done
         captures.append("=== BATCHED MESSAGES ===\n" + done)
