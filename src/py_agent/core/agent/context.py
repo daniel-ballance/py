@@ -134,7 +134,10 @@ class ContextThresholds(AbstractCapability[None]):
             or ctx.conversation_id is None
             or not isinstance(ctx.model, Model)
             or result.output is None
-            or any(c.handler != self.clear.strategy_id for c in result.compactions)
+            or any(
+                c.handler not in (self.clear.strategy_id, SummarizingCompaction.strategy_id)
+                for c in result.compactions
+            )
         ):
             return result
         if bg.stats(ctx.conversation_id).state != "idle":

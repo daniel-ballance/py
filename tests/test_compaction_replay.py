@@ -11,6 +11,7 @@ from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
     TextPart,
+    ToolReturnPart,
     UserPromptPart,
 )
 from pydantic_ai.models.function import FunctionModel
@@ -87,3 +88,31 @@ async def test_compaction_notice_once_after_success(tmp_path: Path) -> None:
             await app._stream.handle_event(transcript, event)
             notes = [str(w.render()) for w in app.query(SystemNoticeCard)]
             assert notes.count("Context compacted") == count
+
+
+async def test_steering_survives_successive_summaries_without_tool_output() -> None:
+    store = InMemoryStepStore()
+    original: list[ModelMessage] = [
+        ModelRequest(parts=[UserPromptPart("BLUEBIRD")], run_id="first"),
+        ModelRequest(parts=[UserPromptPart("discarded")], run_id="first"),
+        ModelRequest(parts=[UserPromptPart("recheck")], run_id="first"),
+        ModelRequest(parts=[ToolReturnPart("run_code", "tool data"), UserPromptPart("CANARY")]),
+        ModelRequest(
+            parts=[UserPromptPart("go\n\n<referenced_file path=rules>large file")], run_id="first"
+        ),
+    ]
+    history = original
+    for _ in range(2):
+        part = CompactionPart(content="short summary")
+        compacted: list[ModelMessage] = [ModelRequest(parts=[part])]
+        result = CompactionResult(messages=compacted, part=part, handler="summarizing", kept_from=1)
+        await archive_prefix(store, history, result)
+        history = compacted
+        assert part.metadata is not None
+        assert isinstance(part.content, str)
+        assert part.metadata["py_steers"] == ["recheck", "CANARY", "go"]
+        assert "BLUEBIRD" in part.content
+        assert "CANARY" in part.content
+        assert "tool data" not in part.content
+        assert "large file" not in part.content
+        assert await restore_transcript(store, history) == original

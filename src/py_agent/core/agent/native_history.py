@@ -4,11 +4,17 @@ from dataclasses import replace
 from uuid import uuid4
 
 from pydantic_ai.capabilities import CompactionResult
-from pydantic_ai.messages import CompactionPart, ModelMessage, ModelResponse
+from pydantic_ai.messages import (
+    CompactionPart,
+    ModelMessage,
+    ModelResponse,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_ai.models import Model
 from pydantic_ai_harness.step_persistence import ContinuableSnapshot, RunRecord, StepStore
 
-from py_agent.core.agent.preview import first_prompt
+from py_agent.core.agent.preview import first_prompt, prompt_preview
 
 _ARCHIVE_KEY = "py_compaction_source"
 
@@ -30,24 +36,41 @@ async def archive_prefix(
         "py_replaced_parts": sum(len(m.parts) for m in result.messages[: result.kept_from]),
     }
     if result.handler == "summarizing" and isinstance(result.part.content, str):
-        opening = next(
-            (
-                p.metadata["py_opening"]
-                for m in original
-                for p in m.parts
-                if isinstance(p, CompactionPart)
-                and p.metadata is not None
-                and "py_opening" in p.metadata
-            ),
-            None,
-        ) or first_prompt(original)
-        if isinstance(opening, str) and opening:
-            result.part.metadata["py_opening"] = opening
-            if opening not in result.part.content:
-                result.part.content += (
-                    f"\n\nThe original request began with “{opening}”. "
-                    "Later instructions take precedence."
-                )
+        _retain_excerpts(result.part, original)
+
+
+def _retain_excerpts(part: CompactionPart, original: list[ModelMessage]) -> None:
+    """Keep bounded user corrections that summaries of tool batches can overlook."""
+    previous = (
+        next((p.metadata for m in original for p in m.parts if isinstance(p, CompactionPart)), None)
+        or {}
+    )
+    opening = previous.get("py_opening") or first_prompt(original)
+    steers = list(previous.get("py_steers", []))
+    seen: set[str] = set()
+    for message in original:
+        during_tool = any(isinstance(p, ToolReturnPart) for p in message.parts)
+        for prompt in message.parts:
+            if not isinstance(prompt, UserPromptPart):
+                continue
+            if (during_tool or message.run_id in seen) and (
+                text := prompt_preview(prompt.content)
+            ) is not None:
+                steers.append(text)
+            if message.run_id is not None:
+                seen.add(message.run_id)
+    part.metadata = {**(part.metadata or {}), "py_opening": opening, "py_steers": steers[-3:]}
+    excerpts = [
+        text
+        for text in (opening, *steers[-3:])
+        if isinstance(text, str) and text not in str(part.content)
+    ]
+    if excerpts:
+        quoted = " ".join(f"“{text}”" for text in excerpts)
+        part.content = (
+            f"{part.content}\n\nEarlier user messages included {quoted}. "
+            "Later requests take precedence."
+        )
 
 
 def _tail(messages: list[ModelMessage], count: int) -> list[ModelMessage]:

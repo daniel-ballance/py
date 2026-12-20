@@ -166,7 +166,10 @@ python3 "$U" launch py --timings --size normal --env PY_HOME="$home" -- -m opena
   can immediately cross 90% again. Use the smaller windows to exercise fallback.
 - Once ready, cross 90% on a **new** turn by attaching a 1–2k-token file with @.
   Ask for the original codename without giving it away. Compare a plain text control
-  and a plain text adoption. The optional review launcher writes timing, compaction mode,
+  and a plain text adoption. Ask separately for a second fact given only as a steer.
+  Check another turn after adoption. The provider's measured usage can put a retained
+  tail above 80% even if the immediate post-compaction estimate looked lower.
+  The optional review launcher writes timing, compaction mode,
   thread and usage only to .ux-review/timings.jsonl. Times are seconds from entry
   into the runtime. A first tool argument can precede cutover, so distinguish first
   token from first assistant text. Record slow inline fallbacks separately.

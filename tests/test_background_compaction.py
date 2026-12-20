@@ -532,3 +532,28 @@ async def test_escape_during_adoption_preserves_prior_history(
             assert runtime.cancel("chat")
             await task
             assert "early fact" in str(await runtime.load_messages_snapshot("chat"))
+
+
+async def test_prepare_again_after_a_dense_portable_summary(
+    settings: PySettings, estimate: _Estimate
+) -> None:
+    def summarize(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        return ModelResponse(parts=[TextPart("short summary")])
+
+    model = FunctionModel(
+        summarize, stream_function=_answer, profile=ModelProfile(context_window=1000)
+    )
+    async with LocalRuntime(settings, model=model) as runtime:
+        for n in range(11):
+            await _turn(runtime, f"item {n} " + "detail " * 50)
+        estimate.request = 850
+        await _turn(runtime, "prepare")
+        await _wait(runtime, "ready")
+        estimate.request = 920
+        estimate.idle = 850
+        result = await _turn(runtime, "adopt")
+        assert result[-1] == {"status": "finished", "handler": "summarizing", "background": True}
+        assert (await _wait(runtime, "ready")).applied == 1
+        result = await _turn(runtime, "adopt again")
+        assert result[-1] == {"status": "finished", "handler": "summarizing", "background": True}
+        assert _stats(runtime).applied == 2
