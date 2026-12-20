@@ -146,7 +146,8 @@ def test_parent_and_specialists_share_the_host_file_tools(tmp_path: Path) -> Non
         (build_capabilities(settings), set(settings.filesystem_tools)),
         (specialist, {"read_file", "list_files", "grep"}),
     ]:
-        (system,) = (cap for cap in caps if isinstance(cap, FileSystem))
+        unwrapped = [getattr(cap, "wrapped", cap) for cap in caps]
+        (system,) = (cap for cap in unwrapped if isinstance(cap, FileSystem))
         assert system.root_dir == "/"
         assert "**/.env" in system.read_only_patterns
         assert set(system.tools or ()) == tools
