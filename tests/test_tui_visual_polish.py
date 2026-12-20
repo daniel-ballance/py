@@ -7,6 +7,7 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.content import Content
 
+from py_agent.interfaces.tui.approvals import approval_body
 from py_agent.interfaces.tui.chrome import (
     FooterRenderData,
     build_footer_content,
@@ -287,6 +288,8 @@ def test_nested_activity_labels_read_like_direct_tool_headers() -> None:
 def test_content_hashes_stay_out_of_displayed_tool_results() -> None:
     raw = "[src/calc.py | 10 lines | hash:d6c2bfecd6ab]\n1  x = 1\nEdited src/calc.py. [hash:31466]"
     assert strip_framework_text(raw) == "1  x = 1\nEdited src/calc.py."
+    gutter = "[a.py | 2 lines | hash:abc]\n     1\tx = 1\n     2\ty = 2"
+    assert strip_framework_text(gutter).splitlines()[0] == "     1\tx = 1"
 
 
 def test_code_mode_list_results_render_as_text_blocks_not_json() -> None:
@@ -386,3 +389,15 @@ def test_welcome_content_includes_updated_pi_keybinding_hints() -> None:
     assert "ctrl+l model" in plain
     assert "audit" in plain
     assert "git" in plain
+
+
+def test_approval_body_shows_diffs_and_commands_instead_of_json() -> None:
+    edit = approval_body(
+        "edit_file",
+        {"path": "a.py", "replacements": [{"old_text": "x = 1", "new_text": "x = 2"}]},
+    ).plain
+    assert "-x = 1" in edit
+    assert "+x = 2" in edit
+    assert '"replacements"' not in edit
+    assert approval_body("shell", {"command": "git push"}).plain == "$ git push"
+    assert '"q": 1' in approval_body("mcp_call", {"q": 1}).plain

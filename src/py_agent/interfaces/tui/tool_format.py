@@ -141,6 +141,15 @@ def render_edit_or_write(
     """Render colored unified diffs for `edit_file` or syntax previews for `write_file`."""
     path, result = str_arg(parsed, "path", "file_path"), None
     if tool_name == "edit_file":
+        replacements = parsed.get("replacements")
+        if isinstance(replacements, list) and replacements:
+            # Batched edits: show each replacement as its own hunk under one diff.
+            old_parts, new_parts = [], []
+            for item in replacements:
+                if isinstance(item, dict):
+                    old_parts.append(str(item.get("old_text", item.get("old_string", ""))))
+                    new_parts.append(str(item.get("new_text", item.get("new_string", ""))))
+            parsed = {**parsed, "old_text": "\n".join(old_parts), "new_text": "\n".join(new_parts)}
         pairs = (("old_string", "new_string"), ("target", "replacement"), ("old_text", "new_text"))
         for old_k, new_k in pairs:
             old_v, new_v = parsed.get(old_k), parsed.get(new_k)

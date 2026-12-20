@@ -62,7 +62,8 @@ def strip_framework_text(text: str) -> str:
         for line in without_tags.splitlines()
         if not _is_supervisor_line(line.strip()) and _READ_BANNER.match(line.strip()) is None
     ]
-    return _EXCESS_BLANKS.sub("\n\n", "\n".join(kept)).strip()
+    # Strip blank lines only, so a read result's first line keeps its gutter indent.
+    return _EXCESS_BLANKS.sub("\n\n", "\n".join(kept)).rstrip().lstrip("\n")
 
 
 def _answer_text(value: object) -> str:

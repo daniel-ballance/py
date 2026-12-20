@@ -385,8 +385,18 @@ ApprovalDialog, QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal,
 }
 
 #approval-dialog {
-    height: 85%;
+    height: auto;
+    max-height: 85%;
     padding: 0 2;
+}
+
+#approval-dialog VerticalScroll {
+    height: auto;
+    max-height: 60vh;
+}
+
+#approval-args {
+    margin: 1 0;
 }
 
 #approval-dialog OptionList {
