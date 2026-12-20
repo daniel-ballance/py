@@ -25,6 +25,7 @@ from py_agent.interfaces.tui.lifecycle import settle_unfinished_tool_cards
 from py_agent.interfaces.tui.tool_card import ToolCallCard
 from py_agent.interfaces.tui.tool_display import (
     clean_tool_result,
+    code_mode_text,
     humanize_activity,
     humanize_run_error,
     strip_framework_text,
@@ -294,12 +295,22 @@ def test_content_hashes_stay_out_of_displayed_tool_results() -> None:
     assert strip_framework_text(gutter).splitlines()[0] == "     1\tx = 1"
 
 
-def test_code_mode_list_results_render_as_text_blocks_not_json() -> None:
-    raw = json.dumps(
-        ["[a.py | 1 line | hash:abc123]\n1\tx = 1", "[b.py | 1 line | hash:def456]\n1\ty"]
-    )
-    assert clean_tool_result("run_code", raw) == "1\tx = 1\n\n1\ty"
-    assert clean_tool_result("run_code", "[1, 2]") == "[1, 2]"
+def _shown_code_mode_result(raw: str) -> str:
+    return clean_tool_result("run_code", code_mode_text(raw))
+
+
+def test_code_mode_list_results_render_as_labelled_text_blocks_not_json() -> None:
+    reads = ["[a.py | 1 line | hash:abc123]\n1\tx = 1", "[b.py | 1 line | hash:def456]\n1\ty"]
+    labelled = "a.py\n1\tx = 1\n\nb.py\n1\ty"
+    assert _shown_code_mode_result(json.dumps(reads)) == labelled
+    assert _shown_code_mode_result(json.dumps({"result": reads})) == labelled
+    printed = json.dumps({"output": "checked\n", "result": reads, "error": "late"})
+    assert _shown_code_mode_result(printed) == f"checked\n{labelled}\nError: late"
+    assert _shown_code_mode_result(json.dumps({"output": None, "result": reads})) == labelled
+    assert _shown_code_mode_result(json.dumps(["plain", "text"])) == "plain\n\ntext"
+    assert _shown_code_mode_result("[1, 2]") == "[1, 2]"
+    assert _shown_code_mode_result(json.dumps({"output": "hi", "result": 3})) == "hi\n3"
+    assert _shown_code_mode_result("not json") == "not json"
 
 
 @pytest.mark.tui

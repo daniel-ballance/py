@@ -21,12 +21,12 @@ from py_agent.interfaces.tui.indicators import (
     parse_json_mapping,
     styled,
     truncate_preview,
-    unwrap_code_mode_output,
 )
 from py_agent.interfaces.tui.tool_display import (
     ERROR_OUTCOMES,
     QUESTION_TOOLS,
     clean_tool_result,
+    code_mode_text,
     humanize_activity,
     is_declined_answer,
 )
@@ -204,7 +204,7 @@ class ToolCallCard(Vertical):
         if self.tool_name == "shell":
             rendered, exit_code = clean_shell_output(rendered)
         elif self.tool_name == "run_code":
-            rendered = unwrap_code_mode_output(rendered)
+            rendered = code_mode_text(rendered)
         raw = rendered.rstrip().lstrip("\n")
         self._full_result, self._done = clean_tool_result(self.tool_name, raw), True
         shell_err = exit_code is not None and exit_code != 0

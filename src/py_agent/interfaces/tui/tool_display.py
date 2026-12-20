@@ -4,7 +4,7 @@ import ast
 import json
 import re
 
-from py_agent.interfaces.tui.indicators import parse_json_mapping
+from py_agent.interfaces.tui.indicators import parse_json_mapping, unwrap_code_mode_output
 
 TOOL_OUTCOME_KEY = "py.tool_outcome"
 ERROR_OUTCOMES = frozenset({"failed", "retried"})
@@ -119,25 +119,45 @@ def format_question_answers(text: str) -> str:
     return "\n".join(f"{header} → {_answer_text(value)}" for header, value in parsed.items())
 
 
-def _join_text_list(text: str) -> str:
-    """Code that returns several tool results yields a JSON list; show them as text blocks."""
-    if not text.startswith("["):
-        return text
+def _label_read_banner(text: str) -> str:
+    """Keep a read result's path as its first line, so joined files stay told apart."""
+    first, _, rest = text.strip("\n").partition("\n")
+    match = _READ_BANNER.match(first.strip())
+    return f"{match['path']}\n{rest}" if match is not None else text
+
+
+def _text_list(value: object) -> str | None:
+    if isinstance(value, list) and value and all(isinstance(item, str) for item in value):
+        return "\n\n".join(_label_read_banner(item).rstrip() for item in value)
+    return None
+
+
+def code_mode_text(raw: str) -> str:
+    """Show CodeMode results as text, with a returned list of tool results as labelled blocks."""
     try:
-        parsed = json.loads(text)
+        parsed = json.loads(raw)
     except json.JSONDecodeError:
-        return text
-    if isinstance(parsed, list) and parsed and all(isinstance(item, str) for item in parsed):
-        return "\n\n".join(item.strip() for item in parsed)
-    return text
+        return unwrap_code_mode_output(raw)
+    joined = _text_list(parsed)
+    if joined is not None:
+        return joined
+    envelope = isinstance(parsed, dict) and parsed and set(parsed) <= {"output", "result", "error"}
+    joined = _text_list(parsed.get("result")) if envelope else None
+    if joined is None:
+        return unwrap_code_mode_output(raw)
+    around = {
+        key: unwrap_code_mode_output(json.dumps({key: value}))
+        for key, value in parsed.items()
+        if value is not None
+    }
+    parts = [around.get("output", ""), joined, around.get("error", "")]
+    return "\n".join(part.strip() for part in parts if part.strip())
 
 
 def clean_tool_result(tool_name: str, text: str) -> str:
     """Return the result text a person should see for `tool_name`."""
     if tool_name in QUESTION_TOOLS:
         return format_question_answers(text)
-    if tool_name == "run_code":
-        text = _join_text_list(text)
     return strip_framework_text(text)
 
 
@@ -146,6 +166,7 @@ __all__ = [
     "QUESTION_TOOLS",
     "TOOL_OUTCOME_KEY",
     "clean_tool_result",
+    "code_mode_text",
     "format_question_answers",
     "humanize_activity",
     "humanize_run_error",

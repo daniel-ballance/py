@@ -116,6 +116,9 @@ Exercise each, screenshot before and after any fix:
   every new line must be executed by a test (tier 2 checks coverage of the diff). Put helpers in
   `lifecycle.py` or `tool_display.py` instead of growing `composer.py`, `stream.py` or `ToolCallCard`.
 - With no local `main`, set `SLOP_GUARD_BASE` to the commit the review started from.
+- Re-shoot every "after" screenshot from the final commit, not mid-refactor. Unit-check display
+  helpers against every payload shape (CodeMode returns a bare list, `{"result": ...}`, or
+  `{"output", "result", "error"}`), not only the one the live turn happened to produce.
 - A broken PTY flow may not be your fault: check out the base commit in a throwaway worktree and run
   the same flow before you debug your own diff.
 
