@@ -29,6 +29,7 @@ from pydantic_ai_harness import (
 from pydantic_ai_harness.permissions import Permissions
 from pydantic_ai_harness.step_persistence import StepStore
 from pydantic_ai_harness.sub_agents import DelegationTasks, SubAgents
+from pydantic_ai_harness.tool_output_limits import Band, Spill, Truncate
 
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import CodeModeActivityCapability
@@ -228,7 +229,10 @@ def build_capabilities(
         FileSystem(tools=settings.filesystem_tools),
         RepoContext(extra_sources=settings.resolved_global_context_files),
         _code_mode(settings, registry, observer, policies, host),
-        ToolOutputLimits(tools=["run_code"]),
+        ToolOutputLimits(
+            tools=["run_code"],
+            bands=[Band(over=64_000, action=Spill(then=Truncate()))],
+        ),
         DetectLoops(),
         WrapUpAtLimits(),
         ReportStaleFiles(),
