@@ -86,7 +86,20 @@ MODEL_KEYS: dict[str, tuple[str, ...]] = {
     "app.models.reorderDown": ("alt+down",),
 }
 THINKING_KEYS: dict[str, tuple[str, ...]] = {"app.thinking.save": ("ctrl+s",)}
-DEFAULTS = EDITOR_KEYS | SELECTION_KEYS | SESSION_KEYS | MODEL_KEYS | THINKING_KEYS
+TREE_KEYS: dict[str, tuple[str, ...]] = {
+    "app.tree.foldOrUp": ("ctrl+left", "alt+left"),
+    "app.tree.unfoldOrDown": ("ctrl+right", "alt+right"),
+    "app.tree.editLabel": ("shift+l",),
+    "app.tree.toggleLabelTimestamp": ("shift+t",),
+    "app.tree.filter.default": ("ctrl+d",),
+    "app.tree.filter.noTools": ("ctrl+t",),
+    "app.tree.filter.userOnly": ("ctrl+u",),
+    "app.tree.filter.labeledOnly": ("ctrl+l",),
+    "app.tree.filter.all": ("ctrl+a",),
+    "app.tree.filter.cycleForward": ("ctrl+o",),
+    "app.tree.filter.cycleBackward": ("ctrl+shift+o",),
+}
+DEFAULTS = TREE_KEYS | EDITOR_KEYS | SELECTION_KEYS | SESSION_KEYS | MODEL_KEYS | THINKING_KEYS
 _SHARED = ({"app.clear", "tui.input.copy"}, {"app.exit", "tui.editor.deleteCharForward"})
 _NAMED = re.compile(
     r"enter|escape|tab|backspace|delete|minus|underscore|up|down|left|right|"
@@ -96,16 +109,17 @@ _ALIASES = {"esc": "escape", "return": "enter", "-": "minus", "_": "underscore"}
 _MODIFIERS = {"ctrl", "alt", "shift"}
 
 
-def _chord(raw: str) -> str:
+def _chord(raw: str, *, tree: bool) -> str:
     *modifiers, key = raw.lower().strip().split("+")
     key = _ALIASES.get(key, key)
     mods = set(modifiers)
     chord = "+".join([*sorted(mods), key])
     letter = re.fullmatch("[a-z0-9]|space", key) is not None and mods.intersection({"alt", "ctrl"})
+    shifted = tree and mods == {"shift"} and re.fullmatch("[a-z]", key) is not None
     if (
         len(mods) != len(modifiers)
         or not mods <= _MODIFIERS
-        or not (_NAMED.fullmatch(key) or letter)
+        or not (_NAMED.fullmatch(key) or letter or shifted)
     ):
         msg = f"Unknown key {raw!r}. Try alt+enter, ctrl+q or f2."
         raise ValueError(msg)
@@ -127,7 +141,9 @@ def _bindings(value: object) -> object:
         if not isinstance(entries, (list, tuple)) or not all(isinstance(k, str) for k in entries):
             msg = f"Expected a key or list of keys for {action}."
             raise ValueError(msg)
-        result[action] = tuple(dict.fromkeys(_chord(key) for key in entries))
+        result[action] = tuple(
+            dict.fromkeys(_chord(key, tree=action in TREE_KEYS) for key in entries)
+        )
     if not result[SUBMIT] or not result[INTERRUPT]:
         msg = "Submit and interrupt each need at least one key."
         raise ValueError(msg)
@@ -136,7 +152,7 @@ def _bindings(value: object) -> object:
         raise ValueError(msg)
     for group in (
         EDITOR_KEYS,
-        *[SELECTION_KEYS | scope for scope in (SESSION_KEYS, MODEL_KEYS, THINKING_KEYS)],
+        *[SELECTION_KEYS | scope for scope in (TREE_KEYS, SESSION_KEYS, MODEL_KEYS, THINKING_KEYS)],
     ):
         _check_conflicts({action: result[action] for action in group})
     for action in (*SELECTION_KEYS, "app.models.save"):

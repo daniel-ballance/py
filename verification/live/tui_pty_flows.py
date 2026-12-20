@@ -330,6 +330,10 @@ def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -
         assert "Session Tree" in tree, tree
         assert "Seed session for modals" in tree, tree
         captures.append("=== /tree ===\n" + tree)
+        subprocess.run(["tmux", "send-keys", "-t", session, "C-u"], check=True)
+        filtered = wait_for_pane_text(session, "Filter: userOnly")
+        assert "Seed session for modals" in filtered, filtered
+        captures.append("=== userOnly ===\n" + filtered)
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
         time.sleep(0.2)
 

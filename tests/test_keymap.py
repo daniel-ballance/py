@@ -15,6 +15,7 @@ from py_agent.config.keybindings import (
     SELECTION_KEYS,
     SESSION_KEYS,
     THINKING_KEYS,
+    TREE_KEYS,
 )
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
@@ -50,7 +51,7 @@ def test_all_action_names_and_conflicts():
             )
             assert "F12" in format_hotkeys_reference(settings.keybindings)
     assert len(DEFAULTS) == sum(
-        map(len, (EDITOR_KEYS, SELECTION_KEYS, MODEL_KEYS, SESSION_KEYS, THINKING_KEYS))
+        map(len, (TREE_KEYS, EDITOR_KEYS, SELECTION_KEYS, MODEL_KEYS, SESSION_KEYS, THINKING_KEYS))
     )
     for keys in (
         {"tui.select.confirm": []},
