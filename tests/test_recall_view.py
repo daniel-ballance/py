@@ -75,6 +75,14 @@ def test_only_exact_recall_echoes_are_hidden() -> None:
     ):
         assert script_output(raw, rows) == ""
     assert script_output(json.dumps({"output": "original\n", "result": item}), rows) == "original"
+    rows.append(
+        CodeCall(
+            tool_call_id="other",
+            tool_name="read_file",
+            summary="read README",
+            card_output="Read me",
+        )
+    )
     combined = json.dumps({"output": f"title\n{item}\n{plain}\nend\n"})
     assert script_output(combined, rows) == "title\nend"
     assert not without_recall_echoes(json.dumps({"output": f"{item}\n{plain}\n"}), rows)

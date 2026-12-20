@@ -51,7 +51,7 @@ from py_agent.plugins.builtin.recall import (
 from py_agent.plugins.builtin.recall_store import SqliteWorkLog
 from py_agent.plugins.recall_view import RECALL_TOOLS
 from py_agent.plugins.tool_activity import CODE_GROUP, CodeGroup
-from py_agent.protocol import AgentRuntime, RunRequest
+from py_agent.protocol import AgentRuntime, ConcurrentRunError, RunRequest
 
 _HISTORY = 'await search_conversation_history(query="codename")'
 _LOG = 'await search_work_log(query="pollen")'
@@ -271,3 +271,23 @@ async def test_private_tools_cannot_be_recovered(
     assert not await PublicHistory(store).search(
         "hidden_value", conversation_id="sensitive", run_id=None, limit=5, context_lines=0
     )
+
+
+async def test_cannot_delete_while_a_turn_is_recording(tmp_path: Path) -> None:
+    async with LocalRuntime(PySettings(workspace=tmp_path), model=_Model()) as runtime:
+        await _turn(runtime, "busy", "codename PERIWINKLE")
+        events = []
+        async for event in runtime.run_stream(
+            RunRequest(thread_id="busy", prompt="run: " + _HISTORY)
+        ):
+            if not events:
+                with pytest.raises(ConcurrentRunError, match="busy"):
+                    await runtime.catalog.delete_session("busy")
+                with pytest.raises(ConcurrentRunError, match="busy"):
+                    await runtime.compact_session("busy")
+            events.append(event)
+        assert isinstance(events[-1], RunFinishedEvent)
+        assert any(
+            isinstance(e, ToolCallResultEvent) and "PERIWINKLE" in str(e.content) for e in events
+        )
+        assert await runtime.catalog.delete_session("busy")
