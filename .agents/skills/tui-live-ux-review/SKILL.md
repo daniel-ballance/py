@@ -37,7 +37,8 @@ python3 $U do -t pi-ux shot pi-00-startup
 Sizes (logical px, about 7.3 x 16 px per cell with the default Ghostty font): `wide` ~160x50,
 `normal` ~100x36, `narrow` ~60x18. Change size mid-stream with `python3 $U size py-ux narrow`.
 
-Isolated config (no changes to `~/.py`): `--env PY_HOME=$PWD/.ux-review/py-home`, then for example
+Launch defaults to `PY_HOME=.ux-review/py-home` inside the review directory. Override with
+`--env PY_HOME=/absolute/path`. For example, run
 `PY_HOME=... uv run --locked py plugins enable permissions --global` and add
 `[plugins.permissions]\nmode = "read-only"` to get approval prompts.
 
@@ -51,12 +52,36 @@ python3 $U do type "/help" ";;" key return ";;" sleep 0.8 ";;" shot help
 python3 $U do type "Read src/calc.py and fix divide by zero" ";;" key return ";;" sleep 3 ";;" shot turn-a ";;" sleep 10 ";;" shot turn-b
 python3 $U do key escape ";;" sleep 1 ";;" shot interrupted
 python3 $U tour                      # scripted slash-command smoke tour, tour-*.png
+python3 $U tour --suite layout --prefix p2-before-  # palette, pickers, multiline, scroll
 python3 $U teardown                  # close windows, remove headless outputs
 ```
 
 Keys use Cua names: `return`, `escape`, `tab`, `up`, `down`, `pageup`, `shift+tab`;
 chords with `hotkey ctrl l`, `hotkey ctrl c`. Quit Py with `hotkey ctrl c ;; hotkey ctrl c`; the
 Ghostty window closes with it, so relaunch after code changes.
+
+## Matching code mode runs
+
+Use a fresh pair of seeded scratch repos. `seed` replaces both scratch directories, including
+their sessions. Quit the previous windows first. Pi ships `builtin:codemode`. Adding the tool
+alone still permits direct calls. Set `codemode.mode` to `only` in the scratch project and
+load the built-in explicitly when extension discovery is disabled. This uses the existing login.
+
+```bash
+mkdir -p .ux-review/scratch-pi/.pi
+printf '%s\n' '{"defaultTools":["+codemode","+grep"],"codemode":{"mode":"only"}}' > .ux-review/scratch-pi/.pi/settings.json
+python3 $U launch pi --size normal -- --provider openai-codex --model gpt-6-luna \
+  --models openai-codex/gpt-6-luna --thinking low --no-mcp --no-extensions \
+  -e builtin:codemode --approve --session-dir "$PWD/.ux-review/pi-sessions"
+python3 $U tour -t pi-ux --suite codemode --prefix p2-pi-codemode-
+python3 $U tour --suite codemode --prefix p2-py-codemode-
+```
+
+Use `--approve` only for the project you just seeded. This tour makes five live requests per
+window, edits the scratch README and interrupts a sleep. Inspect each frame. Latency varies,
+and a long assistant reply can scroll a successful tool offscreen. Rerun affected steps with
+`do`. Save grouped and expanded states, verify script visibility, then compare the same
+edit after resuming. Distinguish a tool failure from an interrupted script.
 
 ## Coverage checklist
 
@@ -69,12 +94,19 @@ Exercise each, screenshot before and after any fix:
   (`/help /hotkeys /model /thinking /session /sessions /resume /fork /tree /export /copy /compact
   /queue /plugins /diff /status /plan /clear /quit` and the rest).
 - Streaming markdown: headings, lists, tables, code blocks, partial tokens mid-stream.
-- Thinking blocks (raise effort with shift+tab, toggle with ctrl+t).
+- Thinking blocks (raise effort with shift+tab, toggle with ctrl+t). Inspect bold headings
+  and toggle again after resuming. A short turn may contain no thinking summary.
+- F1 before typing, then search by prompt and check Enter dispatches and Esc restores focus.
+- For a repeatable paste, ask for a five-line code block, run `/copy`, then send
+  `hotkey ctrl v ;; shot collapsed ;; hotkey ctrl v ;; shot expanded` within one second.
+  This replaces the desktop clipboard. Use only review text.
 - Tool cards: read, edit (diff), write, shell, grep, long output (ctrl+o), failing tools.
 - Approvals (read-only permissions) and agent questions (answer and Esc decline).
 - Esc mid-stream, mid-tool and while tool arguments are still streaming; queued follow-ups (Enter while
   running) and their restore into the editor after Esc (cursor must land at the end).
 - Model modal (filter, Tab scoped/all, effort, ctrl+f Fast), scoped models, session resume/fork/tree.
+- After `/fork example`, verify `/tree` starts on the child. Up and Enter must switch
+  to the parent. At 60x18 check actual options in every picker, not just the heading.
 - Scrolling a long transcript (PgUp, Jump to latest), resize while streaming, bad model, clean quit.
 
 ## Rubric (judge every screen against Pi)
@@ -105,12 +137,17 @@ Exercise each, screenshot before and after any fix:
 - Wayland has one keyboard focus: background and foreground delivery modes are refused (no libei
   portal, plugin mutation disabled). `ux_review.py` focuses the target, sends input with `scope: "desktop"`,
   then restores the previous focus. Keystrokes the user types in that window of time go to Py.
+- Run only one input sequence at a time. The driver checks focus before input. A second
+  `launch` with the same title only resizes the existing process, even after switching branches.
 - Capture right after a resize can show the old frame; `ux_review.py` waits a second after placing.
 - `python3 $U launch py -- ARGS`: everything after `--` goes to `py`.
 - Textual CSS is read at startup; restart Py to see TCSS changes.
 - Protected paths per `AGENTS.md`. `src/py_agent/interfaces/tui/indicators.py` and `widgets.py` are
   covered by `verification/manifest.json`; editing them needs `--formal` (TLA+, Java) and
   `verification/check_sync.py --update`.
+- For a missing JDK, `mise install java@21` followed by
+  `mise exec java@21 -- uv run --locked --group formal python scripts/check.py --formal`
+  works without activating Java globally.
 - Slop-guard runs in tier 1. Budget for it while fixing rather than after: no `#` comments in
   source, at most 350 lines per file, at most 12 public methods per class, zero `noqa` anywhere, and
   every new line must be executed by a test (tier 2 checks coverage of the diff). Put helpers in
@@ -119,6 +156,8 @@ Exercise each, screenshot before and after any fix:
 - Re-shoot every "after" screenshot from the final commit, not mid-refactor. Unit-check display
   helpers against every payload shape (CodeMode returns a bare list, `{"result": ...}`, or
   `{"output", "result", "error"}`), not only the one the live turn happened to produce.
+- Check both `!printf` and tool shell output with two equally indented lines. The
+  client collector and the tool-result cleaner can each strip the first indent.
 - A broken PTY flow may not be your fault: check out the base commit in a throwaway worktree and run
   the same flow before you debug your own diff.
 
@@ -133,4 +172,6 @@ conventional-commit message, add or extend a flow in `verification/feature_map.y
 uv run --locked python scripts/check.py --tier 1
 uv run --locked python scripts/check.py --tier 2
 uv run --locked python scripts/verify_live.py --flow tui_pty_turn_stream_and_tools
+uv run --locked python scripts/guard.py check
+python3 scripts/ux_review.py teardown
 ```

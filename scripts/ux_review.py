@@ -27,6 +27,8 @@ import time
 from pathlib import Path
 from typing import Any, cast
 
+from ux_tours import TOURS
+
 OUTPUTS = {"py-ux": "PYUX", "pi-ux": "PIUX"}
 SIZES = {"wide": (1180, 840), "normal": (740, 600), "narrow": (450, 300)}
 INPUT_STEPS = frozenset({"type", "key", "hotkey", "click", "scroll"})
@@ -143,7 +145,7 @@ def place(title: str, size: str) -> None:
         sys.exit(f"no window titled {title}")
     mon = monitors().get(OUTPUTS[title])
     if mon is None:
-        sys.exit("run `ux.py setup` first")
+        sys.exit("run `ux_review.py setup` first")
     width, height = SIZES[size]
     scale = float(mon["scale"])
     logical_w = int(int(mon["width"]) / scale)
@@ -171,6 +173,8 @@ def cmd_launch(args: argparse.Namespace) -> None:
         else:
             inner = ["pi", *args.extra]
         script = review_dir() / f"run-{args.app}.sh"
+        if args.app == "py" and not any(pair.startswith("PY_HOME=") for pair in args.env):
+            args.env.append(f"PY_HOME={review_dir() / 'py-home'}")
         exports = "".join(f"export {shlex.quote(pair)}\n" for pair in args.env)
         script.write_text(
             f"#!/bin/bash\ncd {shlex.quote(str(scratch))}\n{exports}exec {shlex.join(inner)}\n",
@@ -179,7 +183,7 @@ def cmd_launch(args: argparse.Namespace) -> None:
         script.chmod(0o755)
         mon = monitors().get(OUTPUTS[title])
         if mon is None:
-            sys.exit("run `ux.py setup` first")
+            sys.exit("run `ux_review.py setup` first")
         ws = mon["activeWorkspace"]["id"]
         # hyprctl prints a spurious "expected a dispatcher" error here; the exec still happens.
         dispatch(
@@ -263,6 +267,8 @@ def do_steps(title: str, tokens: list[str]) -> None:
                 if active_address() != mine:
                     focus(mine)
                     time.sleep(FOCUS_SETTLE_SECONDS)
+                if active_address() != mine:
+                    sys.exit(f"could not focus {title}, refusing desktop input")
             elif previous and previous != mine and active_address() == mine:
                 focus(previous)  # hand focus back while waiting or capturing
             step(target, name, rest)
@@ -276,24 +282,9 @@ def cmd_do(args: argparse.Namespace) -> None:
     do_steps(args.title, args.steps)
 
 
-TOUR = [
-    "type /help ;; key return ;; sleep 0.8 ;; shot tour-help",
-    "type /hotkeys ;; key return ;; sleep 0.8 ;; shot tour-hotkeys",
-    "type / ;; sleep 0.6 ;; shot tour-slash-menu ;; key escape ;; hotkey ctrl u",
-    "hotkey ctrl l ;; sleep 1 ;; shot tour-model-modal ;; key escape",
-    "type /session ;; key return ;; sleep 0.8 ;; shot tour-session",
-    "type /tree ;; key return ;; sleep 1 ;; shot tour-tree ;; key escape",
-    "type /resume ;; key return ;; sleep 1 ;; shot tour-resume ;; key escape",
-    "type /thinking ;; key return ;; sleep 0.8 ;; shot tour-thinking ;; key escape",
-    "type /plugins ;; key return ;; sleep 0.8 ;; shot tour-plugins",
-    "type !git status --short ;; key return ;; sleep 1.5 ;; shot tour-bang",
-    "type /nope ;; key return ;; sleep 0.5 ;; shot tour-unknown",
-]
-
-
 def cmd_tour(args: argparse.Namespace) -> None:
-    for line in TOUR:
-        do_steps(args.title, line.split())
+    for line in TOURS[args.suite]:
+        do_steps(args.title, line.replace("shot ", f"shot {args.prefix}").split())
 
 
 def cmd_teardown(_args: argparse.Namespace) -> None:
@@ -335,8 +326,12 @@ def main() -> None:
     do.add_argument("-t", "--title", default="py-ux", choices=sorted(OUTPUTS))
     do.add_argument("steps", nargs=argparse.REMAINDER)
     do.set_defaults(fn=cmd_do)
-    tour = sub.add_parser("tour", help="screenshot a scripted tour of slash commands")
+    tour = sub.add_parser(
+        "tour", help="capture a tour (codemode makes live requests and edits scratch README)"
+    )
     tour.add_argument("-t", "--title", default="py-ux", choices=sorted(OUTPUTS))
+    tour.add_argument("--suite", choices=sorted(TOURS), default="smoke")
+    tour.add_argument("--prefix", default="tour-", help="screenshot filename prefix")
     tour.set_defaults(fn=cmd_tour)
     sub.add_parser("teardown", help="close review windows and headless outputs").set_defaults(
         fn=cmd_teardown
