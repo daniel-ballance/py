@@ -111,6 +111,13 @@ Exercise each, screenshot before and after any fix:
 - Protected paths per `AGENTS.md`. `src/py_agent/interfaces/tui/indicators.py` and `widgets.py` are
   covered by `verification/manifest.json`; editing them needs `--formal` (TLA+, Java) and
   `verification/check_sync.py --update`.
+- Slop-guard runs in tier 1. Budget for it while fixing rather than after: no `#` comments in
+  source, at most 350 lines per file, at most 12 public methods per class, zero `noqa` anywhere, and
+  every new line must be executed by a test (tier 2 checks coverage of the diff). Put helpers in
+  `lifecycle.py` or `tool_display.py` instead of growing `composer.py`, `stream.py` or `ToolCallCard`.
+- With no local `main`, set `SLOP_GUARD_BASE` to the commit the review started from.
+- A broken PTY flow may not be your fault: check out the base commit in a throwaway worktree and run
+  the same flow before you debug your own diff.
 
 ## Reporting
 
