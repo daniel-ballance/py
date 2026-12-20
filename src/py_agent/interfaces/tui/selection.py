@@ -33,6 +33,8 @@ class TuiSessionState:
     models_cache: list[ModelCatalogEntry] = field(default_factory=list)
     workspace_files: list[str] = field(default_factory=list)
     queued_prompts: deque[tuple[TurnPrompt, str]] = field(default_factory=deque)
+    steering: dict[str, tuple[TurnPrompt, str]] = field(default_factory=dict)
+    active_run_id: str | None = None
     prompt_hooks: tuple[PromptHook, ...] = ()
     on_levels_changed: Callable[[tuple[str, ...]], None] | None = None
 

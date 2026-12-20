@@ -130,6 +130,30 @@ def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
     return _save_capture(artifact_dir, "tmux_boot_resize.txt", captures)
 
 
+def _steer_and_restore(session: str, captures: list[str]) -> None:
+    send_tmux_line(session, "STEER_TOOL")
+    wait_for_pane_text(session, "$ sleep 3")
+    send_tmux_line(session, "USE_NEW_PLAN")
+    pending = wait_for_pane_text(session, "Steering · USE_NEW_PLAN")
+    assert "Alt+Enter follow-up" in pending, pending
+    captures.append("=== PENDING STEER ===\n" + pending)
+    delivered = wait_for_pane_text(session, "STEER_RECEIVED_BEFORE_FINISH")
+    assert delivered.count("USE_NEW_PLAN") == 1, delivered
+    assert "Steering ·" not in delivered, delivered
+    assert delivered.index("$ sleep 3") < delivered.index("USE_NEW_PLAN"), delivered
+    captures.append("=== STEER DELIVERED ===\n" + delivered)
+    send_tmux_line(session, "RESTORE_TOOL")
+    wait_for_pane_text(session, "$ sleep 12")
+    send_tmux_line(session, "RESTORE_MY_DRAFT")
+    wait_for_pane_text(session, "Steering · RESTORE_MY_DRAFT")
+    subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
+    restored = wait_for_pane_text(session, "Restored 1 queued prompt")
+    assert "Steering ·" not in restored, restored
+    assert restored.count("RESTORE_MY_DRAFT") == 1, restored
+    captures.append("=== ESC RESTORED THE DRAFT ===\n" + restored)
+    subprocess.run(["tmux", "send-keys", "-t", session, "C-u"], check=True)
+
+
 def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
     client_ws = env.tmp_dir / "tmux-turn-ws"
     client_ws.mkdir(parents=True, exist_ok=True)
@@ -186,6 +210,7 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
         ):
             assert fragment in saved, saved
         captures.append("=== SPLIT CARDS AFTER RESTART ===\n" + saved)
+        _steer_and_restore(session, captures)
         send_tmux_line(session, "/quit")
         wait_for_tmux_exit(session)
     return _save_capture(artifact_dir, "tmux_turn_tools.txt", captures)

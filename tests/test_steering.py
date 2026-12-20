@@ -12,6 +12,8 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
+from py_agent.interfaces.tui import PyApp
+from py_agent.interfaces.tui.widgets import Composer, SystemNoticeCard, UserMessageCard
 from py_agent.protocol import EVENT_STEERED, RunRequest, SteerRequest
 
 
@@ -75,7 +77,9 @@ async def test_steering_at_request_boundary(tmp_path: Path, *, tool: bool) -> No
         assert inputs[1][:2] == ["initial", "change"]
         assert "right workspace" in inputs[1][-1]
         assert [
-            e.value["id"] for e in events if isinstance(e, CustomEvent) and e.name == EVENT_STEERED
+            SteerRequest.model_validate(e.value).id
+            for e in events
+            if isinstance(e, CustomEvent) and e.name == EVENT_STEERED
         ] == ["a", "c"], events
         assert sum(isinstance(e, RunFinishedEvent) for e in events) == 1
         assert not await runtime.steer("t", change)
@@ -123,3 +127,59 @@ async def test_late_steering_declined_after_final_response(tmp_path: Path) -> No
         async for ev in runtime.run_stream(RunRequest(thread_id="t", prompt="go")):
             if isinstance(ev, RunFinishedEvent):
                 assert not await runtime.steer("t", SteerRequest(id="late", prompt="next"))
+
+
+@pytest.mark.tui
+@pytest.mark.parametrize("outcome", ["accept", "late", "disconnect"])
+async def test_edit_and_recover_live_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+    received = []
+
+    async def stream(messages, info) -> AsyncIterator[str]:
+        received.append(messages[-1].parts[-1].content)
+        started.set()
+        await release.wait()
+        yield "answer"
+
+    async def unavailable(thread_id, request):
+        if outcome == "disconnect":
+            raise OSError
+        return False
+
+    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    runtime = LocalRuntime(settings, model=FunctionModel(stream_function=stream))
+    app = PyApp(runtime, settings)
+    async with app.run_test() as pilot:
+        composer = app.query_one(Composer)
+
+        async def send(text: str) -> None:
+            composer.load_text(text)
+            await pilot.press("enter")
+
+        await send("start")
+        await asyncio.wait_for(started.wait(), 3)
+        await send("draft")
+        await send("/queue")
+        assert "Steering · draft" in str(app.query(SystemNoticeCard).last().render())
+        await pilot.press("alt+up")
+        assert composer.text == "draft"
+        await send("remove")
+        await send("/queue clear")
+        assert app._turn_state.pending_steers == 0
+        if outcome != "accept":
+            monkeypatch.setattr(runtime, "steer", unavailable)
+        await send("redirect")
+        if outcome == "disconnect":
+            await pilot.press("alt+up")
+            assert app._turn_state.pending_steers == 1
+        release.set()
+        for _ in range(2):
+            if app._active_task:
+                await app._active_task
+            await pilot.pause()
+        assert received == ["start", "redirect"]
+        assert len(app.query(UserMessageCard)) == 2
+        assert app._turn_state.pending_steers == 0
+        assert not app._queued_prompts

@@ -65,7 +65,7 @@ class Steering(AbstractCapability[None]):
         if isinstance(event, ActivitySnapshotEvent):
             item = self.pending.pop(event.message_id, None)
             if item is not None:
-                return CustomEvent(name=EVENT_STEERED, value=item.model_dump(mode="json"))
+                return CustomEvent(name=EVENT_STEERED, value={"id": item.id, "prompt": item.prompt})
         return event
 
 

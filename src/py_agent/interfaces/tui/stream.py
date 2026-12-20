@@ -1,6 +1,6 @@
 """AG-UI 1.0 event stream projection and MessagesSnapshot hydration for Textual."""
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 
 from ag_ui.core import (
     ActivitySnapshotEvent,
@@ -24,7 +24,6 @@ from ag_ui.core import (
 from pydantic import ValidationError
 from textual.containers import VerticalScroll
 
-from py_agent.interfaces.tui.questions import interactive_events
 from py_agent.interfaces.tui.session_ops import extract_context_usage, hydrate_snapshot_messages
 from py_agent.interfaces.tui.sources import mount_sources
 from py_agent.interfaces.tui.split_cards import tool_card
@@ -42,10 +41,11 @@ from py_agent.protocol import (
     ACTIVITY_CONTEXT_USAGE,
     ACTIVITY_PANEL_CHANGE,
     EVENT_RELOAD_REQUESTED,
+    EVENT_STEERED,
     AgentRuntime,
     ReloadRequest,
-    RunRequest,
     SessionInfo,
+    SteerRequest,
     TurnState,
 )
 
@@ -121,18 +121,21 @@ class TranscriptStreamController:
 
     async def consume_turn(
         self,
-        runtime: AgentRuntime,
-        request: RunRequest,
+        events: AsyncIterator[BaseEvent],
         transcript: VerticalScroll,
         *,
         on_context_change: Callable[[], None],
+        on_steer: Callable[[SteerRequest], Awaitable[None]],
         on_phase_change: Callable[[str], None] | None = None,
     ) -> None:
         """Stream live events, routing questions to the connected interface."""
         self._on_phase_change = on_phase_change
         try:
-            events = interactive_events(runtime, request, transcript, self._notify_phase)
             async for event in events:
+                if isinstance(event, CustomEvent) and event.name == EVENT_STEERED:
+                    await self.finalize()
+                    await on_steer(SteerRequest.model_validate(event.value))
+                    continue
                 previous_ctx = self.context_percent
                 await self.handle_event(transcript, event)
                 if self.context_percent != previous_ctx:
@@ -195,21 +198,23 @@ class TranscriptStreamController:
         match event:
             case RunStartedEvent():
                 self._notify_phase("Working")
-                return True
             case CustomEvent(name=name, value=value) if name == EVENT_RELOAD_REQUESTED:
                 try:
                     self.pending_reload = ReloadRequest.model_validate(value)
                 except ValidationError:
                     self.pending_reload = None
-                return True
             case RunFinishedEvent():
-                self._record_usage(event)
-                return True
+                for entry in event.usage or ():
+                    self.input_tokens += max(0, entry.input_tokens or 0)
+                    self.output_tokens += max(0, entry.output_tokens or 0)
+                    cached = max(0, entry.cached_input_tokens or 0)
+                    self.cached_input_tokens += cached
+                    self.session_cached_input_tokens += cached
             case RunErrorEvent(message=message):
                 await transcript.mount(SystemNoticeCard(run_error_text(message), is_error=True))
-                return True
             case _:
                 return False
+        return True
 
     async def _handle_activity_event(self, event: BaseEvent) -> bool:
         if not isinstance(event, ActivitySnapshotEvent) or not isinstance(event.content, dict):
@@ -338,13 +343,3 @@ class TranscriptStreamController:
                 return True
             case _:
                 return False
-
-    def _record_usage(self, event: RunFinishedEvent) -> None:
-        if event.usage is None:
-            return
-        for entry in event.usage:
-            self.input_tokens += max(0, entry.input_tokens or 0)
-            self.output_tokens += max(0, entry.output_tokens or 0)
-            cached = max(0, entry.cached_input_tokens or 0)
-            self.cached_input_tokens += cached
-            self.session_cached_input_tokens += cached

@@ -11,6 +11,7 @@ from textual.binding import BindingType
 from textual.screen import Screen
 
 from py_agent.config import PySettings
+from py_agent.interfaces.tui import steering
 from py_agent.interfaces.tui.actions import (
     MountContext,
     TranscriptScroll,
@@ -28,8 +29,6 @@ from py_agent.interfaces.tui.indicators import JumpToEndBar, PendingQueueStrip, 
 from py_agent.interfaces.tui.lifecycle import (
     create_session_state,
     refresh_tui_chrome,
-    replace_composer_text,
-    restore_queue_to_composer,
     scroll_transcript,
 )
 from py_agent.interfaces.tui.modals_controller import ModalHost, TuiModalController
@@ -129,7 +128,6 @@ class PyApp(App[str | None]):
         return self._runtime
 
     def queue_startup_prompt(self, prompt: str) -> None:
-        """Schedule a continuation prompt to run immediately once the TUI finishes mounting."""
         self._startup_prompt = prompt
 
     def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
@@ -138,11 +136,9 @@ class PyApp(App[str | None]):
             yield command._replace(discover=False)
 
     def run_palette_command(self, raw_command: str) -> None:
-        """Dispatch a slash command chosen from the Command Palette."""
         self.call_later(self._handle_slash_command, raw_command)
 
     def compose(self) -> ComposeResult:
-        """Build the Pi-inspired TUI layout."""
         with TranscriptScroll():
             yield WelcomeBanner("")
         yield self._jump_to_end
@@ -154,7 +150,6 @@ class PyApp(App[str | None]):
         yield self._status_bar
 
     async def on_mount(self) -> None:
-        """Acquire runtime resources, hydrate session, and focus the composer."""
         await self._runtime.__aenter__()
         self._runtime_entered = True
         self._extensions.configure(self._plugins, self._settings)
@@ -186,7 +181,6 @@ class PyApp(App[str | None]):
             self.call_later(self._start_prompt_turn, prompt, display_text=prompt)
 
     def on_mouse_up(self, event: events.MouseUp) -> None:
-        """Auto-copy highlighted text and keep the composer focused on terminal clicks."""
         handle_mouse_release(self, event.widget)
 
     async def on_unmount(self) -> None:
@@ -205,7 +199,6 @@ class PyApp(App[str | None]):
             self._runtime_entered = False
 
     def action_ctrl_c(self) -> None:
-        """Clear the composer on first Ctrl+C; exit on a quick second Ctrl+C."""
         now, prev = time.monotonic(), self._last_ctrl_c_at
         if prev is not None and (now - prev) <= CTRL_C_EXIT_WINDOW_SECONDS:
             self.exit(self._state.turn_state.session_id or None)
@@ -215,12 +208,12 @@ class PyApp(App[str | None]):
         self.notify("Press Ctrl+C again to quit", timeout=CTRL_C_EXIT_WINDOW_SECONDS)
 
     def action_cancel_run(self) -> None:
-        """Cancel the currently running agent turn and restore queued prompts to the editor."""
         if self._state.turn_state.phase != TurnPhase.RUNNING:
             self._bang.cancel()
             return
         if self._runtime.cancel(self._state.turn_state.session_id):
-            restored = restore_queue_to_composer(self, self._state)
+            steering.handoff_steers(self._state)
+            restored = steering.restore_queue_to_composer(self, self._state)
             self._state.turn_state = request_cancel(self._state.turn_state)
             self._working_indicator.set_phase("Cancelling")
             if restored > 0:
@@ -229,7 +222,6 @@ class PyApp(App[str | None]):
             self._refresh_status()
 
     async def action_shortcut(self, name: str) -> None:
-        """Dispatch top-level TUI shortcuts cleanly."""
         await self._modals.dispatch_shortcut(name, on_cancel=self.action_cancel_run)
 
     def _reset_session_buffers(self) -> None:
@@ -261,15 +253,19 @@ class PyApp(App[str | None]):
             await self._handle_slash_command(prompt)
             return
         submitted = attach_paths(prompt, self._bang.prepend_to_prompt(prompt))
-        await self._start_prompt_turn(submitted, display_text=message.display)
+        await self._start_prompt_turn(
+            submitted, display_text=message.display, followup=message.followup
+        )
 
     @on(Composer.ExitRequested)
     def _on_composer_exit(self) -> None:
         self.exit(self._state.turn_state.session_id or None)
 
     @on(Composer.DequeueRequested)
-    def _on_composer_dequeue(self) -> None:
-        if restore_queue_to_composer(self, self._state) > 0:
+    async def _on_composer_dequeue(self) -> None:
+        items = await steering.withdraw(self._runtime, self._state)
+        self._queued_prompts.extendleft(reversed(items))
+        if steering.restore_queue_to_composer(self, self._state) > 0:
             self._refresh_status()
 
     @on(Composer.ExternalEditorRequested)
@@ -277,7 +273,7 @@ class PyApp(App[str | None]):
         composer = self.query_one("#composer", Composer)
         updated = await edit_text_in_external_editor(self, composer.text)
         if updated is not None:
-            replace_composer_text(composer, updated.rstrip("\n"))
+            steering.replace_composer_text(composer, updated.rstrip("\n"))
 
     @on(Composer.CopyLastRequested)
     def _on_composer_copy_last(self) -> None:
@@ -296,9 +292,12 @@ class PyApp(App[str | None]):
         self.query_one("#transcript", TranscriptScroll).snap_to_bottom()
         self.query_one("#composer", Composer).focus()
 
-    async def _start_prompt_turn(self, prompt: TurnPrompt, *, display_text: str) -> None:
+    async def _start_prompt_turn(
+        self, prompt: TurnPrompt, *, display_text: str, followup: bool = False
+    ) -> None:
         if self._state.turn_state.is_active:
-            self._state.queued_prompts.append((prompt, display_text))
+            item = (prompt, display_text)
+            await steering.submit_pending(self._runtime, self._state, item, followup=followup)
             self._refresh_status()
             return
         transcript = self.query_one("#transcript", TranscriptScroll)

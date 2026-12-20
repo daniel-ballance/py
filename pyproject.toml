@@ -342,6 +342,8 @@ scenarios = [
 id = "tui_composer"
 paths = [
     "src/py_agent/interfaces/tui/composer.py",
+    "src/py_agent/interfaces/tui/steering.py",
+    "tests/test_steering.py",
     "src/py_agent/interfaces/tui/slash_menu.py",
     "src/py_agent/interfaces/tui/slash_render.py",
     "src/py_agent/interfaces/tui/hotkeys.py",
@@ -358,6 +360,7 @@ needs = ["transport"]
 tests = ["test_late_bang_output_stays_with_originating_session"]
 checks = ["tui_pty_composer_slash_and_at_files"]
 scenarios = [
+    "Enter steers the next model request during a tool or text. Alt+Enter queues a separate turn. Esc restores both pending drafts.",
     "Check that a two-line indented !printf result preserves the first line indentation alongside the second.",
     "Drive / slash autocomplete, @file fuzzy attachment, !cmd, and !!cmd interactively in py and confirm clean transcript rendering and focus.",
 ]
@@ -416,6 +419,7 @@ checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_
 scenarios = [
     "Expand a 1,000-line shell result, verify its last line stays visible, and check interrupted calls are explicitly labelled.",
     "Verify a plan plugin can keep its compact expandable summary on a child card under the code heading.",
+    "Steer mid-tool over HTTP, see the pending strip, verify delivery before the next response and restore an undelivered steer with Esc.",
     "In tmux, restart both Py and its server and verify the split cards, numbered diff, missing path and script output survive.",
     "After restart, compare each public child ID, call order, status, command output and edit hunk to its live group.",
     "Read a missing file inside run_code and verify the failed lookup has a cross both live and on replay.",

@@ -31,7 +31,7 @@ from py_agent.interfaces.tui.session_ops import (
     build_reload_failure_prompt,
     encode_restart_handoff,
 )
-from py_agent.interfaces.tui.slash_menu import apply_queue_command
+from py_agent.interfaces.tui.steering import queue_notice
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.tree_modal import SessionTreeModal
 from py_agent.protocol import AgentRuntime, LifecycleError, ReloadSummary, switch_session
@@ -205,7 +205,7 @@ async def _apply_immediate(cb: CommandCallbacks, action: CommandAction) -> bool:
         else:
             cb.open_tree(SessionTreeModal(sessions, st.turn_state.session_id))
     elif action.show_queue:
-        cb.append_notice(apply_queue_command(st.queued_prompts, clear=action.clear_queue))
+        cb.append_notice(await queue_notice(cb.runtime, st, clear=action.clear_queue))
         cb.refresh_status()
     elif action.new_reasoning is not None:
         _handle_reasoning_action(cb, action.new_reasoning)

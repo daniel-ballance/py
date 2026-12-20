@@ -14,7 +14,7 @@ A Textual TUI-based, AG-UI 1.0-powered Pydantic AI coding agent system inspired 
 - [`src/py_agent/interfaces/acp`](src/py_agent/interfaces/acp) — Agent Client Protocol (ACP) over stdio, translating prompts, AG-UI events and persisted conversations for T3 Code and other ACP clients.
 - [`src/py_agent/interfaces/cli`](src/py_agent/interfaces/cli) — Headless print (`-p`) and AG-UI JSONL (`--json`) runner.
 - [`src/py_agent/interfaces/http`](src/py_agent/interfaces/http) — Starlette AG-UI 1.0 HTTP/SSE server (`--serve`) and `RemoteHttpRuntime` over `httpx2` (`--connect`).
-- [`src/py_agent/interfaces/tui`](src/py_agent/interfaces/tui) — Textual 8 TUI (`PyApp`) with `MarkdownStream`, collapsible reasoning/tool cards, nested `CodeMode` activity, live context gauge, `/resume` hydration, `/fork`, interactive `/tree` branch modal, mid-run follow-up queuing (`/queue`), `/compact`, `/skill:<name>`, Command Palette (`F1`), and plugin hooks.
+- [`src/py_agent/interfaces/tui`](src/py_agent/interfaces/tui) — Textual 8 TUI (`PyApp`) with `MarkdownStream`, collapsible reasoning/tool cards, nested `CodeMode` activity, live context gauge, `/resume` hydration, `/fork`, interactive `/tree` branch modal, mid-run steering and follow-ups (`/queue`), `/compact`, `/skill:<name>`, Command Palette (`F1`), and plugin hooks.
 - [`src/py_agent/bootstrap`](src/py_agent/bootstrap) — Composition root (`py` entrypoint) and `py.plugins` entry-point discovery.
 
 ## Usage
@@ -134,6 +134,12 @@ Open `/model` and highlight a model to see its supported effort levels, context 
 The footer marks a premium request with `Fast*`. The provider ultimately decides whether to serve it at that speed. Use `/session` to check the selection. Switching models immediately updates the context budget and clears the old usage estimate. Native tools and Code Mode routing reflect actual requests and appear after the selected model runs.
 
 ChatGPT discovery distinguishes a model's default window from its maximum. Py uses the default unless you configure a budget. The picker offers reasoning levels Py can send. Catalog snapshots can be up to an hour old. Use `/reload` after changing accounts to refresh the server's catalog.
+
+### Steering a running turn
+
+Press **Enter** during a turn to guide the next model request. The current response and tool calls finish first, including an entire Code Mode script. Py shows the instruction above the editor until delivery, then places it in the transcript. Multiple instructions keep their order. A message that misses the end of a turn runs next.
+
+Press **Alt+Enter** to queue a separate follow-up after the task. **Shift+Enter** inserts a newline. **Alt+Up** returns pending messages to the editor. **Esc** stops the turn and restores pending messages. Use `/queue` to inspect them or `/queue clear` to withdraw them. These controls also work with `--connect`.
 
 ### Steering and resuming Claude and Gemini sessions
 

@@ -55,6 +55,21 @@ async def main() -> None:
         _ = info
         last_text = str(messages[-1])
         first_user = str(messages[0])
+        if "STEER_TOOL" in last_text or "RESTORE_TOOL" in last_text:
+            seconds = 3 if "STEER_TOOL" in last_text else 12
+            args = json.dumps({"code": f"await shell(command='sleep {seconds}')"})
+            yield {0: DeltaToolCall(name="run_code", json_args=args)}
+            return
+        if "USE_NEW_PLAN" in last_text:
+            parts = [p for m in messages for p in m.parts if p.part_kind in
+                     ("tool-return", "user-prompt", "text", "tool-call")]
+            kinds = [p.part_kind for p in parts[-3:]]
+            expected = ["tool-call", "tool-return", "user-prompt"]
+            if kinds == expected and parts[-2].tool_name == "run_code":
+                yield "STEER_RECEIVED_BEFORE_FINISH"
+            else:
+                yield f"UNEXPECTED_SECOND_TURN: {kinds}"
+            return
         if "LONG_TURN_CHECK" in first_user:
             rounds = len(messages) // 2
             if rounds >= 51:

@@ -280,8 +280,11 @@ class PendingQueueStrip(Static):
         super().__init__("", id="pending-queue-strip", markup=False)
         self.display = False
 
-    def update_queue(self, items: Sequence[tuple[object, str]]) -> None:
+    def update_queue(
+        self, queued: Sequence[tuple[object, str]], steering: Sequence[tuple[object, str]] = ()
+    ) -> None:
         """Hide when empty or display up to two clipped queued prompt previews."""
+        items = [*steering, *queued]
         if len(items) == 0:
             self.display = False
             self.update("")
@@ -290,8 +293,9 @@ class PendingQueueStrip(Static):
         for idx, (raw, display) in enumerate(items[:MAX_QUEUE_PREVIEW_ITEMS], start=1):
             chosen = " ".join((display if display.strip() else str(raw)).split())
             clipped = chosen if len(chosen) <= MAX_QUEUE_PREVIEW_CHARS else f"{chosen[:71]}…"
-            lbl, val = styled(f"Queued #{idx}: ", "bold #bb9af7"), styled(clipped, "#a9b1d6")
-            rows.append(Content.assemble(lbl, val))
+            label = "Steering · " if idx <= len(steering) else f"Queued #{idx - len(steering)}: "
+            row = Content.assemble(styled(label, "bold #bb9af7"), styled(clipped, "#a9b1d6"))
+            rows.append(row.truncate(self.content_size.width or 90, ellipsis=True))
         extra = len(items) - MAX_QUEUE_PREVIEW_ITEMS
         hint = f"(+{extra} more) · ↳ alt+up to edit" if extra > 0 else "↳ alt+up to edit"
         rows.append(styled(hint, "#565f89"))

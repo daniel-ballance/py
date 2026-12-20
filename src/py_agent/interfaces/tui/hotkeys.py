@@ -21,9 +21,10 @@ _HOTKEY_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
         "Editor",
         (
-            ("Enter", "Send (queues a follow-up while a turn runs)"),
+            ("Enter", "Send or steer the running turn"),
             ("Alt+Up", "Edit queued messages"),
-            ("Shift+Enter / Alt+Enter", "Insert newline"),
+            ("Alt+Enter", "Queue a follow-up after the turn"),
+            ("Shift+Enter", "Insert newline"),
             ("Ctrl+A / Ctrl+E", "Move to start / end of line"),
             ("Ctrl+W", "Delete previous word"),
             ("Ctrl+U / Ctrl+K", "Delete to line start / end"),

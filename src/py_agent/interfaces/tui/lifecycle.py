@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
+from uuid import uuid4
 
 from textual.app import App
 from textual.containers import VerticalScroll
@@ -17,6 +18,7 @@ from py_agent.interfaces.tui.composer import Composer, write_system_clipboard
 from py_agent.interfaces.tui.file_index import TurnPrompt, runtime_paths
 from py_agent.interfaces.tui.indicators import PendingQueueStrip, WorkingIndicator
 from py_agent.interfaces.tui.panels import DiffNotice
+from py_agent.interfaces.tui.questions import interactive_events
 from py_agent.interfaces.tui.selection import (
     TuiSessionState,
     build_run_request,
@@ -29,6 +31,7 @@ from py_agent.interfaces.tui.session_ops import (
 )
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, build_slash_command_specs
 from py_agent.interfaces.tui.sources import SourceList
+from py_agent.interfaces.tui.steering import display_steer, handoff_steers, replace_composer_text
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.tool_card import ToolCallCard
 from py_agent.interfaces.tui.widgets import StatusBar, WelcomeBanner
@@ -41,7 +44,7 @@ from py_agent.protocol import (
     switch_session,
 )
 
-__all__ = ["TuiSessionState", "build_run_request", "create_session_state"]
+__all__ = ["TuiSessionState", "build_run_request", "create_session_state", "replace_composer_text"]
 
 INTERRUPTED_NOTICE = "Interrupted"
 
@@ -130,6 +133,7 @@ async def execute_turn(runner: TurnRunner, transcript: VerticalScroll, prompt: T
     runner.stream.reset()
     runner.indicator.start("Working")
     request = build_run_request(runner.state, prompt)
+    request.run_id = runner.state.active_run_id = uuid4().hex
     submitted = runner.state.model
 
     def refresh_usage() -> None:
@@ -143,10 +147,12 @@ async def execute_turn(runner: TurnRunner, transcript: VerticalScroll, prompt: T
     was_cancelled, failed = False, False
     try:
         await runner.stream.consume_turn(
-            runner.runtime,
-            request,
+            interactive_events(runner.runtime, request, transcript, runner.indicator.set_phase),
             transcript,
             on_context_change=refresh_usage,
+            on_steer=lambda receipt: display_steer(
+                runner.state, transcript, receipt, runner.refresh_status
+            ),
             on_phase_change=runner.indicator.set_phase,
         )
     except asyncio.CancelledError:
@@ -162,6 +168,7 @@ async def execute_turn(runner: TurnRunner, transcript: VerticalScroll, prompt: T
         cancelled = was_cancelled or st.turn_state.phase == TurnPhase.CANCELLING
         if cancelled:
             runner.append_notice(INTERRUPTED_NOTICE)
+        handoff_steers(st)
         if st.turn_state.is_active:
             st.turn_state = finish_turn(
                 st.turn_state,
@@ -285,30 +292,12 @@ def toggle_all_tools(
         card.set_expanded(expanded=state.tools_expanded)
 
 
-def replace_composer_text(composer: Composer, text: str) -> None:
-    """Replace the draft and park the cursor at its end, ready to keep typing."""
-    composer.load_text(text)
-    composer.move_cursor(composer.document.end)
-
-
 def settle_unfinished_tool_cards(transcript: Widget) -> None:
     """Stop the clock on calls a cancelled or failed turn never got a result for."""
     for card in transcript.query(ToolCallCard):
         settled = not card.classes.isdisjoint({"tool-done", "tool-error", "tool-neutral"})
         if not settled and not card.tool_call_id.startswith("bang-"):
             card.set_result("", outcome="interrupted")
-
-
-def restore_queue_to_composer(app: App[str | None], state: TuiSessionState) -> int:
-    """Move queued follow-up prompts back into the composer text area."""
-    if len(state.queued_prompts) == 0:
-        return 0
-    items = [display for _prompt, display in state.queued_prompts]
-    state.queued_prompts.clear()
-    composer = app.query_one("#composer", Composer)
-    existing = composer.text.strip()
-    replace_composer_text(composer, "\n\n".join([*items, existing] if existing else items))
-    return len(items)
 
 
 def refresh_tui_chrome(
@@ -324,11 +313,16 @@ def refresh_tui_chrome(
         info = info.model_copy(update={"session_label": state.session_label})
     composer = app.query_one("#composer", Composer)
     composer.set_class(state.turn_state.is_active, "running")
+    composer.placeholder = (
+        "Enter steer · Alt+Enter follow-up · Esc stop"
+        if state.turn_state.is_active
+        else "Ask Py  ·  Shift+Enter newline  / commands  @ files"
+    )
     active_cls = f"thinking-{state.reasoning_label}"
     for cls in _THINKING_BORDER_CLASSES:
         composer.set_class(cls == active_cls, cls)
     app.query_one("#pending-queue-strip", PendingQueueStrip).update_queue(
-        list(state.queued_prompts)
+        list(state.queued_prompts), list(state.steering.values())
     )
     app.query_one("#status-bar", StatusBar).refresh_status(
         stream.snapshot_status(

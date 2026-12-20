@@ -173,7 +173,7 @@ async def test_tui_queues_mid_run_follow_up_and_drains_automatically(tmp_path: P
             await turn_started.wait()
 
         composer.load_text("Queued follow-up")
-        await pilot.press("enter")
+        await pilot.press("alt+enter")
         await pilot.pause()
         assert len(app._queued_prompts) == 1
         assert "queued:1" in str(app.query_one("#status-bar", StatusBar).render())
