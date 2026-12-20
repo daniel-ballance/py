@@ -13,7 +13,7 @@ from py_agent.interfaces.tui.chrome import _truncate_content
 from py_agent.interfaces.tui.indicators import render_unified_diff
 from py_agent.interfaces.tui.panels import PanelDetail
 from py_agent.interfaces.tui.plugin_view import reload_notice
-from py_agent.interfaces.tui.widgets import SessionStatsCard
+from py_agent.interfaces.tui.widgets import ReasoningCard, SessionStatsCard
 from py_agent.plugins.builtin.plan_view import _MARKS
 from py_agent.protocol import ApprovalRequest, PluginInfo, ReloadSummary
 
@@ -77,3 +77,13 @@ async def test_child_approval_and_detail_markers() -> None:
         app.push_screen(PanelDetail("plan", "details"))
         await pilot.pause()
         assert "Plan  ∙  Esc" in str(app.screen.query_one(".modal-title", Static).render())
+
+
+@pytest.mark.tui
+async def test_reasoning_card_uses_neutral_ellipsis() -> None:
+    app = App()
+    async with app.run_test():
+        card = ReasoningCard()
+        await app.mount(card)
+        assert card.title == "Reasoning (streaming⋯)"
+        assert ReasoningCard("ready").title == "Reasoning (5 chars)"
