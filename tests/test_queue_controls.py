@@ -52,6 +52,20 @@ def test_legacy_and_extended_alt_enter():
     assert decode("\x1b\r", "")[0].key == original
 
 
+def test_escape_after_textual_timeout_is_separate(monkeypatch):
+    now = 0.0
+    monkeypatch.setattr("textual._parser.get_time", lambda: now)
+    with terminal_keys():
+        parser = XTermParser()
+        assert not list(parser.feed("\x1b"))
+        now += 600
+        escape, enter = [*parser.tick(), *parser.feed("\r")]
+        assert isinstance(escape, events.Key)
+        assert escape.key == "escape"
+        assert isinstance(enter, events.Key)
+        assert enter.key == "enter"
+
+
 def test_interactive_terminal_key_lifetime(tmp_path: Path, monkeypatch, capsys):
     monkeypatch.setenv("PY_HOME", str(tmp_path))
     config = tmp_path / "config.toml"

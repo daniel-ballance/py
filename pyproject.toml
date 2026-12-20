@@ -388,7 +388,7 @@ tests = ["test_late_bang_output_stays_with_originating_session",
     "test_steering_at_request_boundary[all-True]", "test_steering_at_request_boundary[all-False]",
     "test_followup_boundaries[one-at-a-time]", "test_followup_boundaries[all]",
     "test_queue_configuration_layers", "test_invalid_queue_bindings_are_rejected",
-    "test_legacy_and_extended_alt_enter", "test_remapped_queue_and_interrupt_restore_draft",
+    "test_escape_after_textual_timeout_is_separate", "test_legacy_and_extended_alt_enter", "test_remapped_queue_and_interrupt_restore_draft",
     "test_late_steers_precede_file_followups", "test_withdraw_head_promotes_next_held_steer",
     "test_interactive_terminal_key_lifetime", "test_attachment_server_restart_and_acp_replay",
     "test_replay_preserves_literal_markup_and_multimodal_parts"]

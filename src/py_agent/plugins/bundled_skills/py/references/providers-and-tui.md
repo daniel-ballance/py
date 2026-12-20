@@ -62,7 +62,7 @@ Only ChatGPT accepts `service_tier = "fast"` or `"default"`. Only Claude accepts
 
 These are the defaults. Use `/hotkeys` to see the current keys and [configuration.md](configuration.md#composer-shortcuts) to remap them. By default, each model request receives one steer and each follow-up starts a new turn. To batch messages, set `steering_mode = "all"` on the runtime or `follow_up_mode = "all"` on the client.
 
-Py handles both CSI-u and Esc + carriage return for Alt+Enter. Use Ctrl+Q if your terminal drops Alt. In tmux 3.2+ enable `set -g extended-keys on` in `~/.tmux.conf`. On 3.5+ also use `set -g extended-keys-format csi-u`.
+Py handles both CSI-u and Esc + carriage return for Alt+Enter. Use Ctrl+Q if your terminal drops Alt. A very fast Esc then Enter can send the same bytes as legacy Alt+Enter, even across separate terminal reads. Wait for the interrupt to register before pressing Enter. To queue unambiguously, use Ctrl+Q. In tmux 3.2+ enable `set -g extended-keys on` in `~/.tmux.conf`. On 3.5+ also use `set -g extended-keys-format csi-u`.
 
 ## Headless & Remote AG-UI HTTP Mode
 

@@ -161,7 +161,7 @@ follow_up_mode = "one-at-a-time"
 
 Each entry replaces its defaults with a key or list of keys. Use `[]` to disable an optional action. Submit and interrupt always need a key. Py rejects unknown actions, invalid keys and conflicting assignments. See `/hotkeys` for your active shortcuts.
 
-Py accepts CSI-u and the older Esc followed by carriage return for **Alt+Enter**. If a terminal strips Alt, use **Ctrl+Q**. For tmux 3.2 or later, enable `set -g extended-keys on` in `~/.tmux.conf`. On tmux 3.5 or later also add `set -g extended-keys-format csi-u`.
+Py accepts CSI-u and the older Esc followed by carriage return for **Alt+Enter**. If a terminal strips Alt, use **Ctrl+Q**. A very fast Esc then Enter can send the same bytes as legacy Alt+Enter, even across separate terminal reads. Wait for the interrupt to register before pressing Enter. To queue unambiguously, use Ctrl+Q. For tmux 3.2 or later, enable `set -g extended-keys on` in `~/.tmux.conf`. On tmux 3.5 or later also add `set -g extended-keys-format csi-u`.
 
 ### Steering and resuming Claude and Gemini sessions
 
