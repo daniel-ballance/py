@@ -274,10 +274,17 @@ async def test_pending_work_is_cancelled(
     assert model.cancelled.is_set()
 
 
-@pytest.mark.parametrize("steer", [True, False])
 async def test_active_cutover_keeps_code_mode_pair(
-    settings: PySettings, estimate: _Estimate, *, steer: bool
+    settings: PySettings, estimate: _Estimate
 ) -> None:
+    await _active_cutover(settings, estimate, steer=False)
+
+
+async def test_active_cutover_keeps_steering(settings: PySettings, estimate: _Estimate) -> None:
+    await _active_cutover(settings, estimate, steer=True)
+
+
+async def _active_cutover(settings: PySettings, estimate: _Estimate, *, steer: bool) -> None:
     model = _Native()
     seen = []
 

@@ -337,7 +337,7 @@ async def test_late_context_event_cannot_overwrite_next_model(
     app = PyApp(LocalRuntime(settings, model="test"), settings)
     async with app.run_test(size=(90, 30)) as pilot:
 
-        async def consume(runtime, request, transcript, *, on_context_change, on_phase_change):
+        async def consume(events, transcript, *, on_context_change, on_phase_change, on_steer):
             await app._handle_slash_command("/model claude:claude-one")
             app._stream.context_fraction = 0.9
             app._stream.context_window_tokens = 80000

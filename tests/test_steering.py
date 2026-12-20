@@ -5,6 +5,7 @@ import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 
+import httpx2
 import pytest
 from ag_ui.core import ActivitySnapshotEvent, CustomEvent, RunFinishedEvent, UserMessage
 from pydantic_ai.messages import ModelMessage, UserPromptPart
@@ -12,6 +13,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
+from py_agent.interfaces.http import RemoteHttpRuntime
 from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.widgets import Composer, SystemNoticeCard, UserMessageCard
 from py_agent.protocol import EVENT_STEERED, RunRequest, SteerRequest
@@ -184,3 +186,27 @@ async def test_edit_and_recover_live_input(
         assert len(app.query(UserMessageCard)) == 2
         assert app._turn_state.pending_steers == 0
         assert not app._queued_prompts
+
+
+async def test_remote_cancel_only_targets_the_active_turn() -> None:
+    calls = []
+
+    async def unreachable(request: httpx2.Request):
+        calls.append(request.url.path)
+        msg = "disconnect"
+        raise httpx2.ConnectError(msg)
+
+    remote = RemoteHttpRuntime("http://test")
+    assert not remote.cancel("idle")
+    with pytest.raises(RuntimeError, match="async with"):
+        await remote.steer("idle", SteerRequest(id="id", prompt="change"))
+    await remote._post_cancel("idle")
+    async with httpx2.AsyncClient(
+        base_url="http://test", transport=httpx2.MockTransport(unreachable)
+    ) as client:
+        remote._client = client
+        flag = remote._cancel_flags["active"] = asyncio.Event()
+        assert remote.cancel("active")
+        assert flag.is_set()
+        await asyncio.gather(*remote._background_tasks)
+    assert calls == ["/sessions/active/cancel"]
