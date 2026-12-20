@@ -63,6 +63,39 @@ def _check_provider_requires_acp(env: BuiltWheelEnv) -> int:
     return result.returncode
 
 
+def _check_legacy_sessions_adopted(env: BuiltWheelEnv) -> str:
+    """Check that a project's old .py/sessions.db is copied once to PY_HOME and left unchanged."""
+    legacy_ws = env.tmp_dir / "legacy-sessions-ws"
+    (legacy_ws / ".py").mkdir(parents=True, exist_ok=True)
+    legacy = legacy_ws / ".py" / "sessions.db"
+    legacy.touch()
+    before = sha256_file(legacy)
+    home = env.tmp_dir / "legacy-sessions-home"
+    runs = [
+        subprocess.run(
+            [str(env.py_bin), "--sessions", "-w", str(legacy_ws)],
+            cwd=env.tmp_dir,
+            env=clean_env({"PY_HOME": str(home)}),
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        for _ in range(2)
+    ]
+    copies = list((home / "sessions").glob("*/sessions.db"))
+    notice = f"Py now keeps sessions.db in {home / 'sessions'}"
+    if (
+        notice not in runs[0].stderr
+        or "Py now keeps" in runs[1].stderr
+        or len(copies) != 1
+        or sha256_file(legacy) != before
+    ):
+        msg = f"Expected one adoption notice, one copy and an unchanged legacy file: {runs!r}"
+        raise AssertionError(msg)
+    return copies[0].parent.name
+
+
 def run_cli_smoke(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:
     clean = clean_env()
     t0 = time.perf_counter()
@@ -139,6 +172,7 @@ def run_cli_smoke(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:
         "conflict_flag_exit_code": conflict.returncode,
         "acp_missing_extra_exit_codes": _check_acp_entrypoints(env),
         "provider_without_acp_exit_code": _check_provider_requires_acp(env),
+        "legacy_sessions_adopted_into": _check_legacy_sessions_adopted(env),
     }
 
 

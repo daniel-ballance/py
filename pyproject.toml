@@ -267,21 +267,25 @@ runner = [
 
 [[tool.slop-guard-verification.areas]]
 id = "agent"
-paths = ["src/py_agent/core/agent", "tests/test_agent_baseline.py"]
+paths = ["src/py_agent/core/agent", "tests/test_agent_baseline.py", "src/py_agent/plugins/workspace.py", "tests/test_host_file_tools.py"]
 needs = ["permissions", "providers"]
-tests = ["test_baseline_and_opt_ins", "test_code_mode_limits_only_the_outer_result[plugins0]", "test_code_mode_limits_only_the_outer_result[plugins1]"]
+tests = ["test_baseline_and_opt_ins", "test_code_mode_limits_only_the_outer_result[plugins0]", "test_code_mode_limits_only_the_outer_result[plugins1]",
+    "test_file_tools_reach_outside_paths_and_resolve_relative_ones_in_the_workspace", "test_permissions_govern_outside_writes_as_they_govern_workspace_writes[protected]",
+    "test_permissions_govern_outside_writes_as_they_govern_workspace_writes[read-only]", "test_parent_and_specialists_share_the_host_file_tools"]
 
 [[tool.slop-guard-verification.areas]]
 id = "sessions"
-paths = ["src/py_agent/core/session", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/test_session_titles.py", "tests/test_session_costs.py", "tests/properties"]
+paths = ["src/py_agent/core/session", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/test_session_titles.py", "tests/test_session_costs.py", "tests/properties", "src/py_agent/config/state.py", "tests/test_session_location.py"]
 tests = [
     "test_persisted_session_titles_survive_restart",
     "test_lifetime_cost_survives_compaction_without_double_counting",
     "test_runtime_reports_parent_cost_after_turns_and_on_resume",
     "test_same_session_preserves_usage", "test_concurrent_pairs_get_independent_histories_and_resume",
     "test_per_turn_request_limit[uncapped]", "test_per_turn_request_limit[configured]",
+    "test_sessions_stay_out_of_the_project_and_resume_lists_only_this_workspace", "test_legacy_databases_are_copied_once_and_left_unchanged",
+    "test_wal_database_still_open_in_an_older_py_is_copied_whole", "test_explicit_database_paths_skip_adoption",
 ]
-checks = ["headless_cli_print_and_json"]
+checks = ["headless_cli_print_and_json", "built_wheel_cli_smoke"]
 gates = ["conformance"]
 
 [[tool.slop-guard-verification.areas]]
@@ -296,11 +300,12 @@ tests = ["test_install_manage_and_remove_in_an_isolated_py_environment", "test_n
 
 [[tool.slop-guard-verification.areas]]
 id = "providers"
-paths = ["src/py_agent/providers", "src/py_agent/_shims", "src/py_agent/core/agent/providers.py", "tests/test_provider_discovery.py", "tests/test_provider_bridge_continuity.py"]
+paths = ["src/py_agent/providers", "src/py_agent/_shims", "src/py_agent/core/agent/providers.py", "tests/test_provider_discovery.py", "tests/test_provider_bridge_continuity.py", "tests/test_codex_backend.py"]
 tests = [
     "test_provider_switch_replays_history_in_runtime", "test_native_compaction_focus_and_fork_across_providers",
     "test_steer_interrupts_in_place_and_keeps_the_claude_session", "test_a_new_process_resumes_the_saved_session_instead_of_replaying",
     "test_a_cancelled_acp_prompt_keeps_the_antigravity_session", "test_history_replay_is_bounded_and_keeps_the_summary_and_latest_prompt",
+    "test_sign_in_follows_codex_home", "test_a_configured_backend_carries_every_codex_model", "test_loopback_gateway_gets_signed_requests_over_plain_http", "test_only_the_gateway_origin_skips_tls",
 ]
 scenarios = [
     "When real subscription credentials are signed in, run scripts/guard.py verify --profile providers to exercise live model discovery, Code Mode, compaction, delegation, cancel that keeps the backend session, restart that resumes the saved Claude Code session, and web fetch.",
@@ -526,6 +531,7 @@ scenarios = [
     "Run built-wheel py --version, py -p, and py -p --json outside the checkout and confirm fast cold start and zero unexpected .py/ side effects.",
     "Run py acp and py --acp without the ACP extra and verify the install hint goes to stderr while protocol stdout stays empty.",
     "Run py acp --provider claude in T3 Code and verify the picker offers only Claude models with readable names, while py --provider claude without acp fails with a clean error.",
+    "Run py --sessions in a project with a legacy .py/sessions.db and verify it is copied once under PY_HOME/sessions/ with one notice, leaving the legacy file unchanged.",
 ]
 
 [[tool.slop-guard-verification.areas]]

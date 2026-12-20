@@ -124,7 +124,7 @@ async def test_discover_subscription_models_async_respects_offline_cache_and_ref
         calls.append("claude")
         return fable
 
-    async def _fake_codex() -> list[str]:
+    async def _fake_codex(_base_url: str | None) -> list[str]:
         calls.append("openai-codex")
         err = "transient backend failure"
         raise RuntimeError(err)

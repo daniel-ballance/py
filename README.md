@@ -107,11 +107,13 @@ Client shell commands time out after 60 seconds. Press Escape while the agent is
 
 Run `uv run py --no-plugins` to skip built-ins, installed entry points and drop-ins for the process, including reloads. By default the model calls `run_code` to use the filesystem and shell. The shell runs with the user's permissions. Use trusted workspaces and plugins.
 
+- The file tools accept any path on the host, as the shell already can. Relative paths resolve from the workspace. Tool permissions, rules and `protected_paths` govern writes outside the workspace as they do inside it, and those files carry no instruction authority. Py marks no file read-only, including `.env`, `.git` and keys; list such paths in `protected_paths` to require approval.
 - Code Mode can start `read_file`, `list_files` and `grep` while arguments stream. The optional `eager` plugin can also execute writes and shell commands before generation finishes. Those effects can survive cancellation.
 - When the final `run_code` result reaches 64,000 characters, Harness saves it in the workspace and returns a preview. The agent can use `read_tool_result` or `grep_tool_result` to inspect the saved output. Filesystem limits still apply.
 - By default, Py does not cap model requests per turn. To set a ceiling, use a positive integer such as `request_limit = 100` at the top level of `config.toml` or set `PY_REQUEST_LIMIT=100` on the runtime host. A request can call several tools; the final answer also counts as a request.
 - The baseline includes loop detection, stale-file reporting, cross-model history labels and a wrap-up reminder for usage limits. `/session` separates model tools, Code Mode tools, native tools and deferred capabilities.
 - By default, above 70% estimated context use, Py tries clearing older tool results. Above 85%, Py tries provider-native compaction, a portable summary and a sliding window in order. `/compact [focus]` runs that strategy on the idle conversation with the selected model. Compaction runs inline. Py retains the source of native summaries in the session database so a different provider can resume a fork.
+- Sessions and plans live outside the project, one folder per workspace, in `~/.py/sessions/<path>-<hash>/`. It holds `sessions.db`, `plans.db` and subagent transcripts, so `/resume` still lists only that workspace's sessions. `PY_HOME` moves the folder. `session_db` and `plan_db` in `config.toml`, or `PY_SESSION_DB` and `PY_PLAN_DB`, choose exact paths. The runtime host resolves them, so with `--connect` they stay on the server. If an older Py left `.py/sessions.db` or `.py/plans.db` in the workspace, Py copies each once with SQLite's backup, which is safe while an older Py still has it open. Py logs the new location and leaves the old file for you to delete.
 
 ## Model overrides
 
@@ -128,6 +130,8 @@ fast_mode = false
 ```
 
 `context_window` is a positive token budget for the picker, context meter and compaction thresholds. It applies to the selected model, including model switches and subagents. Set it within the provider's supported window. Increasing the number cannot unlock a larger window. Keep using `model` and `scoped_models` to choose models.
+
+Py reads the ChatGPT sign-in from `$CODEX_HOME/auth.json`, by default `~/.codex/auth.json`, like Codex. To send ChatGPT requests through a proxy or gateway, set `openai_codex_base_url` in `config.toml` or `PY_OPENAI_CODEX_BASE_URL` to its Codex backend URL, such as `https://gateway.example/backend-api/codex`. Use `https://`, or `http://` only for a loopback host such as `127.0.0.1`. Py then sends turns and model discovery there with your sign-in. Without a sign-in, choosing a ChatGPT model fails instead of bypassing the gateway. For a private certificate authority, point `SSL_CERT_FILE` at its bundle.
 
 Speed settings are optional and independent of reasoning effort. [ChatGPT Fast](https://developers.openai.com/codex/speed) requests the Codex priority tier. [Claude Fast Mode](https://code.claude.com/docs/en/fast-mode) uses the Agent SDK's per-session settings. Availability and additional usage depend on the provider, account and model. Py leaves both unset by default. Unknown settings and options belonging to another provider fail validation.
 
@@ -315,7 +319,7 @@ Print mode (`-p`, including `--json`) and other headless runs omit the tool and 
 
 Run `uv run py plugins enable subagents` and restart Py or use `/reload`. No YAML profiles are required. Py loads Harness delegation and task controls on demand outside Code Mode. The parent can run up to four children concurrently, steer them, answer questions and resume a finished task by ID. Children share the workspace and usage budget. Only the parent can delegate.
 
-Each child starts with a self-contained task and gets its own history. A `self` child uses Py's bound tools and Code Mode. A YAML specialist uses its own tools and can specify a model and effort. The parent receives results and questions. Child transcripts stay in separate Harness task files alongside the session database, by default under `.py/sessions.db.subagents/`.
+Each child starts with a self-contained task and gets its own history. A `self` child uses Py's bound tools and Code Mode. A YAML specialist uses its own tools and can specify a model and effort. The parent receives results and questions. Child transcripts stay in separate Harness task files alongside the session database, by default under `sessions.db.subagents/` in the workspace's session folder.
 
 - `/subagents` lists tasks for this conversation. Active tasks also appear above the composer.
 - `/subagents <id>` opens that child's history in a separate view. Press Esc to return.

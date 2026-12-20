@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 lazy from pydantic_ai_harness import Planning
 lazy from pydantic_ai_harness.planning import SqlitePlanStore
 
+from py_agent.config.state import plan_database
 from py_agent.plugins.builtin.plan_view import render_tasks
 from py_agent.plugins.contracts import CoreCapability, PluginContext, PyPlugin
 from py_agent.protocol import PanelSpec, PanelView
@@ -22,7 +23,7 @@ class PlanPlugin(PyPlugin):
     )
 
     def agent_capability(self, ctx: PluginContext) -> CoreCapability:
-        db_path = ctx.settings.resolved_plan_db
+        db_path = plan_database(ctx.settings)
 
         def _resolve_store(run_ctx: RunContext[None]) -> SqlitePlanStore:
             return open_plan_store(db_path, run_ctx.conversation_id or "default")
@@ -30,10 +31,10 @@ class PlanPlugin(PyPlugin):
         return Planning(store_resolver=_resolve_store)
 
     def session_extension(self, ctx: PluginContext) -> PlanSession:
-        return PlanSession(database=ctx.settings.resolved_plan_db)
+        return PlanSession(database=plan_database(ctx.settings))
 
     async def session_panel(self, ctx: PluginContext, thread_id: str, argument: str) -> PanelView:
-        path = ctx.settings.resolved_plan_db
+        path = plan_database(ctx.settings)
         if argument and argument.lower() != "clear":
             msg = "Usage: /plan [clear]"
             raise ValueError(msg)

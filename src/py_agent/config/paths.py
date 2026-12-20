@@ -1,9 +1,12 @@
 """Canonical global `~/.py/` and bundled asset path resolution for Py."""
 
+import hashlib
 import os
+import re
 from pathlib import Path
 
 DEFAULT_GLOBAL_CONFIG_PATH = Path.home() / ".py" / "config.toml"
+_SLUG_CHARS = 48
 
 
 def resolve_py_home() -> Path:
@@ -12,6 +15,25 @@ def resolve_py_home() -> Path:
     if len(override) > 0:
         return Path(override).expanduser().resolve()
     return (Path.home() / ".py").resolve()
+
+
+def resolve_codex_home() -> Path:
+    """Return `$CODEX_HOME`, else `~/.codex`, where Codex and Pydantic AI read `auth.json`."""
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def workspace_state_dir(workspace: Path) -> Path:
+    """Return `$PY_HOME/sessions/<slug>-<hash>/`, which holds one workspace's sessions and plans.
+
+    The slug keeps the end of the resolved path readable and the hash keeps paths that share
+    a slug apart, like Pi's `~/.pi/agent/sessions/<encoded cwd>/`.
+    """
+    resolved = workspace.expanduser().resolve()
+    digest = hashlib.sha256(os.fsencode(resolved)).hexdigest()[:12]
+    slug = re.sub(r"[^A-Za-z0-9._]+", "-", resolved.as_posix()).strip("-.")
+    if len(slug) > _SLUG_CHARS:
+        slug = slug[-_SLUG_CHARS:].partition("-")[2] or slug[-_SLUG_CHARS:]
+    return resolve_py_home() / "sessions" / f"{slug.strip('-.') or 'root'}-{digest}"
 
 
 def resolve_legacy_xdg_config_dir(app_name: str = "py") -> Path:

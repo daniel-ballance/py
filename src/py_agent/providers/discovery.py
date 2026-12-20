@@ -12,7 +12,6 @@ lazy import acp
 lazy import claude_agent_sdk
 lazy import openai
 lazy from acp import schema
-lazy from pydantic_ai.providers.openai_codex import OpenAICodexProvider
 
 from py_agent._shims.bridge_runtime import spawn_acp_agent_process
 from py_agent._shims.claude_sdk import build_claude_discovery_options
@@ -25,6 +24,7 @@ from py_agent.providers.metadata import (
     reported_efforts,
 )
 lazy from py_agent.providers.claude.provider import ClaudeProvider
+lazy from py_agent.providers.codex import codex_provider
 lazy from py_agent.providers.google_ai.acp_config import (
     ACPConnection,
     acp_command_args,
@@ -143,10 +143,10 @@ def save_cached_provider_models(updates: Mapping[str, Sequence[ModelListing]]) -
         return
 
 
-async def discover_openai_codex_models() -> list[DiscoveredModel]:
-    """Query ChatGPT/Codex backend `/models` using the signed-in OpenAICodexProvider."""
+async def discover_openai_codex_models(base_url: str | None = None) -> list[DiscoveredModel]:
+    """Query the ChatGPT/Codex backend's `/models`, or a configured gateway's, when signed in."""
     try:
-        async with OpenAICodexProvider() as prov:
+        async with codex_provider(base_url) as prov:
             raw = await prov.client.with_options(max_retries=0, timeout=_HTTP_TIMEOUT_SECONDS).get(
                 "/models",
                 cast_to=bytes,
@@ -280,7 +280,7 @@ async def discover_subscription_models_async(
     if is_offline_models_mode():
         return cached
     probes: dict[str, Callable[[], Awaitable[Sequence[ModelListing]]]] = {
-        "openai-codex": discover_openai_codex_models,
+        "openai-codex": lambda: discover_openai_codex_models(settings.openai_codex_base_url),
         "x": lambda: discover_x_models(settings),
         "claude": lambda: discover_claude_models(settings),
         "google-ai": lambda: discover_google_ai_models(settings),

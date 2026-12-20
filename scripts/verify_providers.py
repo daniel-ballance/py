@@ -94,6 +94,8 @@ def probe_settings(workspace: Path, provider: str, model: str) -> ProbeSettings:
     choice = {"model": spec, "reasoning_effort": level}
     return ProbeSettings(
         workspace=workspace,
+        session_db=workspace / ".py" / "sessions.db",
+        plan_db=workspace / ".py" / "plans.db",
         model=spec,
         reasoning_effort=label_to_reasoning_level(level) or False,
         shell_tools=(),
