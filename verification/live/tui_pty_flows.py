@@ -221,6 +221,9 @@ def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -
 
         subprocess.run(["tmux", "send-keys", "-t", session, "F1"], check=True)
         captures.append("=== F1 ===\n" + wait_for_pane_text(session, "Switch model"))
+        subprocess.run(["tmux", "send-keys", "-t", session, "-l", "modals"], check=True)
+        match = wait_for_pane_text(session, "Resume session: Seed session for modals")
+        captures.append("=== F1 PROMPT SEARCH ===\n" + match)
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
         time.sleep(0.2)
         send_tmux_line(session, "/model")

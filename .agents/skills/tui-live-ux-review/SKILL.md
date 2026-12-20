@@ -97,6 +97,7 @@ Exercise each, screenshot before and after any fix:
 - Thinking blocks (raise effort with shift+tab, toggle with ctrl+t). Inspect bold headings
   and toggle again after resuming. A short turn may contain no thinking summary.
 - F1 before typing, then search by prompt and check Enter dispatches and Esc restores focus.
+  Include a match older than the ten most recent sessions. Close the palette before /quit.
 - For a repeatable paste, ask for a five-line code block, run `/copy`, then send
   `hotkey ctrl v ;; shot collapsed ;; hotkey ctrl v ;; shot expanded` within one second.
   This replaces the desktop clipboard. Use only review text.

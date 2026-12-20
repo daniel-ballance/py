@@ -502,3 +502,23 @@ async def test_same_length_compaction_confirms_context_changed(
         await pilot.pause()
         notices = [str(card.render()) for card in app.query(SystemNoticeCard)]
         assert "Context compacted. Kept 16 messages." in notices
+
+
+@pytest.mark.tui
+async def test_palette_matches_older_threads_before_limiting_results(tmp_path: Path) -> None:
+    class History(_ScriptedRuntime):
+        async def list_sessions(self) -> list[SessionSummary]:
+            recent = [SessionSummary(thread_id=f"thread-{i}", run_count=1) for i in range(12)]
+            older = SessionSummary(
+                thread_id="thread-older", preview="Division by zero", run_count=2
+            )
+            return [*recent, older]
+
+    app = PyApp(History([]), PySettings(workspace=tmp_path))
+    async with app.run_test():
+        provider = PyCommandProvider(app.screen)
+        for query in ("division by zero", "thread-older"):
+            hits = [hit.text async for hit in provider.search(query)]
+            assert any("Division by zero" in str(hit) for hit in hits)
+        common = [hit.text async for hit in provider.search("thread-")]
+        assert len(common) == 10

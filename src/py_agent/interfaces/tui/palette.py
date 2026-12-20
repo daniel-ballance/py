@@ -2,6 +2,8 @@
 
 from collections.abc import Callable
 from functools import partial
+from heapq import nlargest
+from operator import itemgetter
 from typing import Protocol, runtime_checkable
 
 from textual.binding import Binding, BindingType
@@ -87,17 +89,23 @@ class PyCommandProvider(Provider):
             score = matcher.match(label)
             if score > 0:
                 yield Hit(score, matcher.highlight(label), callback, help=help_text)
-        for session in (await host.runtime.list_sessions())[:10]:
+        ranked = (
+            (
+                max(
+                    matcher.match(f"Resume session: {session_title(session)}"),
+                    matcher.match(session.thread_id),
+                    matcher.match(session.preview or ""),
+                ),
+                session,
+            )
+            for session in await host.runtime.list_sessions()
+        )
+        for score, session in nlargest(10, ranked, key=itemgetter(0)):
             label = f"Resume session: {session_title(session)}"
             help_text = f"{session.thread_id} · {session.run_count} " + (
                 "run" if session.run_count == 1 else "runs"
             )
             callback = partial(host.run_palette_command, f"/resume {session.thread_id}")
-            score = max(
-                matcher.match(label),
-                matcher.match(session.thread_id),
-                matcher.match(session.preview or ""),
-            )
             if score > 0:
                 width = max(20, min(82, self.screen.size.width - 12))
                 shown = Content(label).truncate(width, ellipsis=True).plain
