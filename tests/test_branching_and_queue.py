@@ -191,3 +191,65 @@ async def test_tui_queues_mid_run_follow_up_and_drains_automatically(tmp_path: P
         assert len(app._queued_prompts) == 0
         outputs = [view.full_text for view in app.query(AssistantMessageView)]
         assert outputs == ["First finished.", "Second finished."]
+
+
+@pytest.mark.tui
+async def test_escape_restores_queued_prompt_with_cursor_at_the_end(tmp_path: Path) -> None:
+    turn_started = asyncio.Event()
+
+    async def stream_fn(
+        messages: list[ModelMessage],
+        info: AgentInfo,
+    ) -> AsyncIterator[str]:
+        turn_started.set()
+        await asyncio.sleep(30)
+        yield "never"
+
+    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "restore.db")
+    runtime = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
+    app = PyApp(runtime, settings)
+
+    async with app.run_test(size=(110, 34)) as pilot:
+        composer = app.query_one("#composer", Composer)
+        composer.load_text("First task")
+        await pilot.press("enter")
+        async with asyncio.timeout(5.0):
+            await turn_started.wait()
+        composer.load_text("Queued follow-up")
+        await pilot.press("enter")
+        await pilot.pause()
+        await pilot.press("escape")
+        if app._active_task is not None:
+            await asyncio.wait_for(app._active_task, timeout=5)
+        await pilot.pause()
+
+        notices = [str(card.render()) for card in app.query(SystemNoticeCard)]
+        assert "Restored 1 queued prompt to the editor" in notices
+        assert composer.text == "Queued follow-up"
+        assert composer.cursor_location == composer.document.end
+
+
+@pytest.mark.tui
+async def test_external_editor_draft_lands_with_cursor_at_the_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_editor(_app: object, text: str) -> str:
+        return f"{text} edited\n"
+
+    monkeypatch.setattr("py_agent.interfaces.tui.app.edit_text_in_external_editor", fake_editor)
+    settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "editor.db")
+    runtime = LocalRuntime(settings, model=FunctionModel(stream_function=_unused_stream))
+    app = PyApp(runtime, settings)
+    async with app.run_test(size=(110, 34)) as pilot:
+        composer = app.query_one("#composer", Composer)
+        composer.load_text("draft")
+        composer.move_cursor((0, 0))
+        await pilot.press("ctrl+g")
+        await pilot.pause()
+        await pilot.pause()
+        assert composer.text == "draft edited"
+        assert composer.cursor_location == composer.document.end
+
+
+async def _unused_stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+    yield "unused"

@@ -402,6 +402,9 @@ def test_approval_body_shows_diffs_and_commands_instead_of_json() -> None:
     assert "+x = 2" in edit
     assert '"replacements"' not in edit
     assert approval_body("shell", {"command": "git push"}).plain == "$ git push"
+    with_cwd = approval_body("shell", {"command": "make", "cwd": "src"}).plain
+    assert with_cwd.startswith("$ make\n")
+    assert '"cwd": "src"' in with_cwd
     assert '"q": 1' in approval_body("mcp_call", {"q": 1}).plain
 
 
@@ -430,6 +433,10 @@ def test_provider_http_errors_lead_with_their_message() -> None:
         " · ctrl+l to pick another model"
     )
     assert humanize_run_error("Synthetic failure [code]") == "Synthetic failure [code]"
+    malformed = "status_code: 500, model_name: m, body: {'message': oops}"
+    assert humanize_run_error(malformed) == malformed
+    silent = "status_code: 500, model_name: m, body: {'code': 'x'}"
+    assert humanize_run_error(silent) == silent
 
 
 def test_welcome_resource_lists_wrap_with_a_hanging_indent() -> None:
