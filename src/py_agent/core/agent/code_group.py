@@ -12,6 +12,7 @@ from py_agent.plugins.tool_activity import (
     MAX_GROUP_OUTPUT,
     CodeCall,
     CodeGroup,
+    output_digest,
 )
 
 _ALLOWED = {
@@ -34,6 +35,8 @@ def public_args(call: ToolCallPart) -> dict[str, str | int]:
     kind = None if name == "shell" else f"file_system.{name}"
     if call.tool_kind != kind or not isinstance(args, dict):
         return {}
+    if name in {"list_files", "list_directory"} and not args:
+        return {"path": "."}
     return {
         key: value[:_MAX_ARG] if isinstance(value, str) else value
         for key in _ALLOWED.get(name, ())
@@ -97,6 +100,8 @@ class Script:
             ):
                 row.status = "failed"
             row.card_output = self._take(value, tail=row.tool_name == "shell")
+            if row.card_output != value:
+                row.clipped_digest = output_digest(value)
         row.missing = missing_path(call.tool_kind, row.card_args.get("path"), value)
         if call.tool_kind == "file_system.edit_file":
             row.diff = self._take(diff)

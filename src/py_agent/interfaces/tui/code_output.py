@@ -9,7 +9,7 @@ from textual.content import Content
 from py_agent.interfaces.tui.indicators import styled, truncate_preview
 from py_agent.interfaces.tui.tool_display import code_mode_text, strip_framework_text
 from py_agent.interfaces.tui.tool_format import DIFF_COLLAPSED_LINES, with_hint
-from py_agent.plugins.tool_activity import MAX_CALL_OUTPUT, CodeCall
+from py_agent.plugins.tool_activity import MAX_CALL_OUTPUT, CodeCall, output_digest
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _COLOURS = {"+": "#9ece6a", "-": "#f7768e"}
@@ -57,6 +57,9 @@ def _unique_print(text: str, results: list[str]) -> str:
 
 def script_output(raw: str, calls: Sequence[CodeCall]) -> str:
     """Deduplicate individual printed and returned values, including joined reads."""
+    clipped = {row.clipped_digest for row in calls if row.clipped_digest}
+    if clipped and output_digest(raw) in clipped:
+        return ""
     results = [row.card_output for row in calls if row.card_output]
     echoes = {strip_framework_text(item) for item in results}
     echoes.update(
@@ -77,13 +80,26 @@ def script_output(raw: str, calls: Sequence[CodeCall]) -> str:
         if key == "output" and isinstance(value, str):
             value = _unique_print(value, results)
         if key == "result" and isinstance(value, list) and all(isinstance(i, str) for i in value):
-            value = [item for item in value if strip_framework_text(item) not in echoes]
+            value = [
+                item
+                for item in value
+                if strip_framework_text(item) not in echoes
+                and (not clipped or output_digest(item) not in clipped)
+            ]
             if not value and original:
                 continue
         if (
             key != "error"
             and isinstance(value, str)
-            and (not value or strip_framework_text(value) in echoes)
+            and (
+                not value
+                or strip_framework_text(value) in echoes
+                or (
+                    clipped
+                    and output_digest(value.removesuffix("\n") if key == "output" else value)
+                    in clipped
+                )
+            )
         ):
             continue
         kept[key] = value

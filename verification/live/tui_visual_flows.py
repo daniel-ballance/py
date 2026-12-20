@@ -124,6 +124,17 @@ async def run() -> None:
         child.on_click()
         assert "Check the arithmetic" in str(child._result_view.render())
         assert child._result_view.display
+        shell = CodeModeCard("run", expanded=True, renderers={})
+        await app.query_one("#transcript").mount(shell)
+        rows = [{"toolName":"shell", "toolCallId":"run__1", "summary":"shell(seq 1 1000)",
+                 "status":"finished", "cardOutput":"\\n".join(map(str, range(1,1001)))},
+                {"toolName":"shell", "toolCallId":"run__2", "summary":"shell(sleep 5)",
+                 "status":"interrupted"}]
+        snapshot = {"py.code_group":{"calls":rows,"elapsed":1}}
+        shell.set_result("", outcome="interrupted", metadata=snapshot)
+        done, stopped = shell.query(NestedCard)
+        assert str(done._result_view.render()).endswith("999\\n1000")
+        assert "interrupted" in str(stopped._header_view.render())
         composer.load_text("Start slow stream")
         await pilot.press("enter")
         await asyncio.wait_for(started.wait(), timeout=5)

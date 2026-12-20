@@ -8,7 +8,7 @@ from textual.app import App
 from py_agent.interfaces.tui.code_output import numbered_diff, script_output
 from py_agent.interfaces.tui.split_cards import CodeModeCard, NestedCard, tool_card
 from py_agent.plugins import ToolRenderer
-from py_agent.plugins.tool_activity import CODE_GROUP, CodeCall, CodeGroup
+from py_agent.plugins.tool_activity import CODE_GROUP, CodeCall, CodeGroup, output_digest
 from py_agent.protocol import ACTIVITY_PANEL_CHANGE
 
 
@@ -119,6 +119,8 @@ async def test_script_cancellation_preserves_completed_children_and_plugin_label
         assert finished.has_class("tool-done")
         assert "interrupted" in str(stopped._footer_view.render())
         assert stopped.has_class("tool-neutral")
+        assert "interrupted" in str(stopped._header_view.render())
+        assert not group._result_view.display
         assert stopped._elapsed_timer is None
         assert group._elapsed_timer is None
 
@@ -209,3 +211,40 @@ def test_numbered_hunks_use_the_file_position_and_cap_collapsed_diffs() -> None:
     assert "50 -z" in full
     assert "53 +c" in full
     assert "1 more line" in numbered_diff(patch, expanded=False).plain
+
+
+def test_clipped_echo_requires_matching_entire_source() -> None:
+    row = _read(1)
+    row.clipped_digest = output_digest("123456end")
+    row.card_output = "… earlier output omitted\nend"
+    assert script_output("123456end", [row]) == ""
+    assert script_output("prefix123456end", [row]) == "prefix123456end"
+    assert script_output("abcdefend", [row]) == "abcdefend"
+    row.card_output = "123456\n… later output omitted"
+    assert script_output('{"result":"123456end"}', [row]) == ""
+
+
+@pytest.mark.tui
+async def test_expanded_shell_keeps_final_line_and_pure_code_keeps_timing() -> None:
+    app = App()
+    async with app.run_test():
+        pure = CodeModeCard("p", expanded=False, renderers={})
+        group = CodeModeCard("code", expanded=False, renderers={})
+        await app.mount(pure, group)
+        pure.set_result("5050", metadata={CODE_GROUP: {"calls": [], "elapsed": 0.4}}, replayed=True)
+        assert "0.4s" in str(pure._footer_view.render())
+        output = "\n".join(str(i) for i in range(1, 1001))
+        _arrive(
+            group,
+            CodeCall(
+                tool_call_id="code__1",
+                tool_name="shell",
+                summary="shell(seq 1 1000)",
+                card_args={"command": "seq 1 1000"},
+                status="finished",
+                card_output=output,
+            ),
+        )
+        group.set_result(output)
+        group.set_expanded(expanded=True)
+        assert str(group.query_one(NestedCard)._result_view.render()) == output

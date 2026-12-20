@@ -75,6 +75,8 @@ def test_public_output_budget_preserves_outcomes_and_shell_tail() -> None:
     script = Script()
     unknown = ToolCallPart(tool_name="custom", args={"secret": "hidden"})
     assert public_args(unknown) == {}
+    listing = ToolCallPart(tool_name="list_files", tool_kind="file_system.list_files", args={})
+    assert public_args(listing) == {"path": "."}
     for i in range(40):
         name = "read_file" if i else "shell"
         key = f"part__{i + 1}"

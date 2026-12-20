@@ -1,5 +1,6 @@
 """Public, bounded Code Mode card annotations shared by activity events and history."""
 
+from hashlib import sha256
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -9,6 +10,11 @@ CODE_GROUP = "py.code_group"
 _MAX_ORDER_DIGITS = 9
 MAX_CALL_OUTPUT = 12_000
 MAX_GROUP_OUTPUT = 36_000
+
+
+def output_digest(value: str) -> str:
+    """Compare an echoed value to an omitted output without keeping another full copy."""
+    return sha256(value.encode("utf-8", errors="replace")).hexdigest()
 
 
 class CodeCall(BaseModel):
@@ -24,6 +30,7 @@ class CodeCall(BaseModel):
     status: Literal["started", "finished", "failed", "interrupted"] = "started"
     card_args: dict[str, str | int] = Field(default_factory=dict)
     card_output: str = ""
+    clipped_digest: str = ""
     missing: bool = False
     diff: str = ""
     edits: list[dict[str, str]] = Field(default_factory=list)

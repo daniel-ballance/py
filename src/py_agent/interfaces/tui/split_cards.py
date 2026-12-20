@@ -18,7 +18,7 @@ from py_agent.interfaces.tui.tool_format import (
     nested_edit_lines,
 )
 from py_agent.plugins import ToolHeaderRenderer, ToolRenderer
-from py_agent.plugins.tool_activity import CODE_GROUP, CodeCall, CodeGroup
+from py_agent.plugins.tool_activity import CODE_GROUP, MAX_CALL_OUTPUT, CodeCall, CodeGroup
 from py_agent.protocol import ACTIVITY_PANEL_CHANGE
 
 _VISIBLE_CALLS = 4
@@ -66,6 +66,10 @@ class NestedCard(ToolCallCard):
             marker = styled("▸ ", "#e0af68")
         elif self.row.status == "interrupted":
             marker = styled("✗ ", "#7a83a9")
+            first, separator, remainder = str(title).partition("\n")
+            title = Content.assemble(
+                first, styled(" · interrupted", "#a9b1d6"), separator + remainder
+            )
         elif self._has_error:
             marker = styled("✗ ", "#f7768e")
         else:
@@ -76,6 +80,10 @@ class NestedCard(ToolCallCard):
 
     def _render_body(self) -> None:
         if self.row.status == "interrupted":
+            return
+        if self.tool_name == "shell" and self._expanded and self._full_result:
+            self._result_view.display = True
+            self._result_view.update(Content(self._full_result[-MAX_CALL_OUTPUT:]))
             return
         if self.tool_name == "edit_file" and not self._has_error:
             body = numbered_diff(self.row.diff, expanded=self._expanded)
@@ -200,6 +208,11 @@ class CodeModeCard(ToolCallCard):
             self._change = self._change.model_copy(update={"compact": False})
         super()._render_change()
 
+    def _footer_text(self, exit_code: int | None, *, replayed: bool) -> Content:
+        if not self._rows and self._elapsed is not None and not self._has_error:
+            return styled(f"codemode · {format_elapsed(self._elapsed)}", "#565f89")
+        return super()._footer_text(exit_code, replayed=replayed)
+
     def _tick_elapsed(self) -> None:
         if self._rows:
             self._render_header()
@@ -239,7 +252,9 @@ class CodeModeCard(ToolCallCard):
             metadata = {ACTIVITY_PANEL_CHANGE: data.get(ACTIVITY_PANEL_CHANGE)}
             if self._elapsed is None:
                 self._elapsed = time.monotonic() - self._started_at
-            if outcome != "interrupted":
+            if outcome == "interrupted":
+                content = ""
+            else:
                 content = script_output(
                     format_tool_result_content(content),
                     sorted(self._rows.values(), key=lambda item: item.order),
@@ -254,7 +269,7 @@ class CodeModeCard(ToolCallCard):
         super()._render_body()
         if self._rows and self._full_result:
             title = "Script error" if self._has_error else "Script output"
-            body = self._result_view.content
+            body = Content(self._full_result) if self._expanded else self._result_view.content
             self._result_view.update(
                 Content.assemble(
                     styled(title + "\n", "#7a83a9"),
