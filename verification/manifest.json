@@ -12,27 +12,28 @@
       ],
       "covered_sha256": {
         "src/py_agent/interfaces/tui/widgets.py": "a2bf8132fd9e70493ea5014948394bacb4753e1314cba93b138d2ee65e7a5c10",
-        "src/py_agent/protocol/lifecycle.py": "22bbcedd23159948a41d5e79a63a6943f99d52b93a02a7d10e7c8a686c6c307f",
+        "src/py_agent/protocol/lifecycle.py": "756be83d94e2deb5007569ec834ad52e412af298bc05ee4d4ae59e2de39e031f",
         "src/py_agent/interfaces/tui/indicators.py": "06ac5e1d4ed9d97dc415d938964c5a01764126a01c462327f7dea9293c1d7c24",
         "scripts/check.py": "a206e4fa440617e8b2f33da7f31a6cd99366497f8089edc3eb8d903c7a547dbf",
         "scripts/guard.py": "f6bba5c433067554fe14b252821204afa4c63ce2dcba63680724fcd1e85eed34",
         "verification/run_tla.py": "259ee1b561dbeed0d1eaa0d2e78c04665581c9811eeda3749b125ae4b56bf9fa",
         "verification/check_sync.py": "a1d7847dcb38fcf3a108b8eb45b47ce9341e803d6c81ef227d9620683ef1ac95",
-        "verification/proofs/test_z3_lifecycle_proofs.py": "3b0b62c3f798d49d25aaa5f3d3eae929a80bf5c07bf32a95e4411ec56791a2b0",
-        "verification/conformance.py": "4ab05b5c0fec21088e389808193e4e8d312ca53c8887283f5a0aaca73dc3ee69",
-        "verification/turns.json": "7e5f2bbf89262f11f91e7e2fd129ac07800d192b3665cba92dcc6ed18299a99c",
-        "verification/tla/turn_lifecycle/TurnLifecycle.tla": "597a00979ffeb3c5e35a93c1e88f04b8f03dc50584bb7aa7ef3f2872b1d65c9c",
-        "verification/tla/turn_lifecycle/TurnLifecycle.cfg": "1193d8e530a367e231fb764ef3abf957711106a9e9db4a76e33714a74be6b813",
+        "verification/proofs/test_z3_lifecycle_proofs.py": "7615ef588d51b90b849ee6e368a6f0f769bb8180b76459b2e82273ebbd5532ae",
+        "verification/conformance.py": "131cff43ed2cd6d4f8aa8c6eba620e7df17c4bc2bc37ec8acc91a63e3df3bf94",
+        "verification/turns.json": "df684477b3b8c8dbf5de8b0c5bd3d90aa6b11fd60c0e4233200bf401dc0b0791",
+        "verification/tla/turn_lifecycle/TurnLifecycle.tla": "f9d4390a02f59e6ef7ca71d78305b5172f750a36034c3d96c29d486ff0992b3d",
+        "verification/tla/turn_lifecycle/TurnLifecycle.cfg": "0035b3cb0af7089e0b39885403fffcc1dc9b9be614f9be8dabca95b26ff9e91f",
         "tests/properties/test_lifecycle_properties.py": "c25b95556b7e56109a563df85f1cc3ee68f5c243dc470288dfcdbf0b0da416ee",
         "tests/test_session_resume.py": "2688d63995248432c2cf39ed95ce855f6ca7015ff05d74ed4db222da00744660"
       },
       "conformance": {
-        "transitions_sha256": "c8e08b15dfae299710b987985beb11ef404b12ee346eea6cbdf4aaf1eee33fd4",
-        "min_sequences": 1296,
+        "transitions_sha256": "a277a63b9f62e63f12a42e96594d29b6c53893ac0da03295559418589392ff94",
+        "min_sequences": 4096,
         "negative_fixtures": [
           "reset",
           "drop_usage",
-          "cancel_early"
+          "cancel_early",
+          "drop_steer"
         ]
       }
     }

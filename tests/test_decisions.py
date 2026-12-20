@@ -18,7 +18,9 @@ from py_agent.protocol import (
     TurnState,
     accumulate_usage,
     finish_turn,
+    release_steer,
     request_cancel,
+    request_steer,
     start_turn,
     switch_session,
 )
@@ -56,6 +58,25 @@ def test_turn_decisions():
         finish_turn(idle)
     with pytest.raises(LifecycleError, match="Session identifier must be non-empty"):
         switch_session(idle, "  ")
+
+
+def test_steering_decisions():
+    idle = TurnState("a", completed_turns=2, tokens=TokenTotals(3, 7))
+    running = start_turn(idle)
+    first = request_steer(running)
+    assert first == TurnState("a", TurnPhase.RUNNING, 2, idle.tokens, 1)
+    assert request_steer(first).pending_steers == 2
+    assert release_steer(request_steer(first)) == first
+    assert release_steer(first) == running
+    assert request_cancel(first) == request_cancel(running)
+    assert finish_turn(first) == finish_turn(running)
+    for state in (idle, request_cancel(first)):
+        with pytest.raises(LifecycleError, match=r"Steering requires a running turn."):
+            request_steer(state)
+        with pytest.raises(LifecycleError, match=r"No pending steer in a running turn."):
+            release_steer(TurnState("a", state.phase, pending_steers=1))
+    with pytest.raises(LifecycleError, match=r"No pending steer in a running turn."):
+        release_steer(running)
 
 
 def test_token_deltas():

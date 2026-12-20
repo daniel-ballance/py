@@ -8,7 +8,9 @@ from py_agent.protocol.lifecycle import (
     TurnState,
     accumulate_usage,
     finish_turn,
+    release_steer,
     request_cancel,
+    request_steer,
     start_turn,
     switch_session,
 )
@@ -93,7 +95,9 @@ __all__ = [
     "accumulate_usage",
     "finish_turn",
     "parse_reasoning_level",
+    "release_steer",
     "request_cancel",
+    "request_steer",
     "start_turn",
     "switch_session",
 ]

@@ -1,6 +1,6 @@
 """Pure deterministic turn lifecycle state machine and monotonic token accounting."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 
@@ -46,6 +46,7 @@ class TurnState:
     phase: TurnPhase = TurnPhase.IDLE
     completed_turns: int = 0
     tokens: TokenTotals = TokenTotals()
+    pending_steers: int = 0
 
     @property
     def is_active(self) -> bool:
@@ -79,6 +80,22 @@ def start_turn(state: TurnState) -> TurnState:
         completed_turns=state.completed_turns,
         tokens=state.tokens,
     )
+
+
+def request_steer(state: TurnState) -> TurnState:
+    """Track an instruction awaiting the next request in the current turn."""
+    if state.phase != TurnPhase.RUNNING:
+        msg = "Steering requires a running turn."
+        raise LifecycleError(msg)
+    return replace(state, pending_steers=state.pending_steers + 1)
+
+
+def release_steer(state: TurnState) -> TurnState:
+    """One instruction has been delivered or withdrawn by its author."""
+    if state.phase != TurnPhase.RUNNING or state.pending_steers <= 0:
+        msg = "No pending steer in a running turn."
+        raise LifecycleError(msg)
+    return replace(state, pending_steers=state.pending_steers - 1)
 
 
 def request_cancel(state: TurnState) -> TurnState:

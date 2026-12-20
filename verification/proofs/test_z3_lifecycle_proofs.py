@@ -133,3 +133,34 @@ def test_python_truncate_preview_matches_z3_omission_formula(
         omitted = content_len - limit
         assert rendered.startswith(content[:limit])
         assert f"({omitted} chars omitted)" in rendered
+
+
+@pytest.mark.formal
+def test_z3_steers_have_one_destination_and_cannot_cross_turns() -> None:
+    accepted, delivered, withdrawn, pending = z3.Ints("accepted delivered withdrawn pending")
+    add, deliver, withdraw, finish, cancel = z3.Bools("add deliver withdraw finish cancel")
+    closed = z3.Or(finish, cancel)
+    enqueue = z3.If(add, 1, 0)
+    consumed = z3.If(deliver, 1, 0)
+    recalled = z3.If(withdraw, 1, 0)
+    restored = z3.If(cancel, pending, 0)
+    next_turn = z3.If(finish, pending, 0)
+    remaining = z3.If(closed, 0, pending + enqueue - consumed - recalled)
+    accounted = delivered + consumed + withdrawn + recalled + restored + next_turn + remaining
+    _assert_unsat(
+        [
+            z3.PbEq([(action, 1) for action in (add, deliver, withdraw, finish, cancel)], 1),
+            pending >= 0,
+            delivered >= 0,
+            withdrawn >= 0,
+            accepted == pending + delivered + withdrawn,
+            z3.Implies(z3.Or(deliver, withdraw), pending > 0),
+            z3.Or(
+                accounted != accepted + enqueue,
+                remaining < 0,
+                z3.And(closed, remaining != 0),
+                z3.And(restored > 0, next_turn > 0),
+            ),
+        ],
+        "every pending steer is consumed, recalled, restored or passed to the next turn once",
+    )

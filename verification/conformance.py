@@ -16,7 +16,9 @@ from py_agent.protocol import (
     TurnPhase,
     TurnState,
     finish_turn,
+    release_steer,
     request_cancel,
+    request_steer,
     start_turn,
     switch_session,
 )
@@ -33,7 +35,7 @@ def view(state: TurnState) -> str:
     tokens = state.tokens
     return (
         f"{state.session_id}:{state.phase}:{int(state.is_active)}:{state.completed_turns}:"
-        f"{tokens.input_tokens}:{tokens.output_tokens}"
+        f"{tokens.input_tokens}:{tokens.output_tokens}:{state.pending_steers}"
     )
 
 
@@ -43,6 +45,8 @@ def _label(action: str, source: str, target: str) -> str:
         return f"finish.{int(new[4]) - int(old[4])}.{int(new[5]) - int(old[5])}"
     return {
         "StartTurn": "start",
+        "RequestSteer": "steer",
+        "ReleaseSteer": "release",
         "RequestCancel": "cancel",
         "SwitchSession": f"switch.{target.split(':', maxsplit=1)[0]}",
         "ResumeCurrent": f"switch.{source.split(':', maxsplit=1)[0]}",
@@ -58,6 +62,7 @@ def parse_graph(dot: str) -> Graph:
         "completed_turns",
         "input_tokens",
         "output_tokens",
+        "pending_steers",
     )
     states = {}
     edges = []
@@ -106,6 +111,10 @@ def step(state: TurnState, command: str) -> TurnState:
     match command.split("."):
         case ["start"]:
             return start_turn(state)
+        case ["steer"]:
+            return request_steer(state)
+        case ["release"]:
+            return release_steer(state)
         case ["cancel"]:
             return request_cancel(state)
         case ["switch", session]:
@@ -150,7 +159,16 @@ def replay(graph: Graph, execute: Step) -> list[str]:
 
 def explore(graph: Graph) -> list[str]:
     """Generate traces independently of the graph, staying below its three-turn horizon."""
-    commands = ("start", "cancel", "finish.10.0", "finish.0.10", "switch.1", "switch.2")
+    commands = (
+        "start",
+        "steer",
+        "release",
+        "cancel",
+        "finish.10.0",
+        "finish.0.10",
+        "switch.1",
+        "switch.2",
+    )
     sequences = []
     for trace in product(commands, repeat=4):
         state = INITIAL
@@ -174,8 +192,11 @@ def detect_faults(graph: Graph) -> list[str]:
         result = step(state, command)
         return replace(result, phase=TurnPhase.IDLE) if command == "cancel" else result
 
+    def drop_steer(state: TurnState, command: str) -> TurnState:
+        return state if command == "steer" else step(state, command)
+
     detected = []
-    for fault in (reset, drop_usage, cancel_early):
+    for fault in (reset, drop_usage, cancel_early, drop_steer):
         try:
             replay(graph, fault)
         except AssertionError:
