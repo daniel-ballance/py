@@ -46,7 +46,7 @@ flows:
   - id: tui_approvals_questions_and_cancel
     kind: tui
     entrypoint: "Built-wheel PyApp in Textual Pilot driving ApprovalDialog, QuestionDialog, and live Escape cancel"
-    description: "Verify tool approval allow and deny paths, an edit approval rendered as a coloured diff rather than raw JSON arguments, ask_user QuestionDialog option selection, and clean Escape cancellation of a streaming turn without leaving composer stuck running."
+    description: "Verify tool approval allow and deny paths, an edit approval rendered as a coloured diff rather than raw JSON arguments, ask_user QuestionDialog option selection, one visible decline label, collapsed error cause and expanded traceback, and clean Escape cancellation of a streaming turn without leaving composer stuck running."
     proof: "approval_allow, approval_deny, approval_diff, question, and cancel results recorded in report.json"
 
   - id: tui_svg_state_gallery

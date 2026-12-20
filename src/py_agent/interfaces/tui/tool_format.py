@@ -248,6 +248,13 @@ def render_result_body(
     preview = truncate_preview(full_result, MAX_RESULT_PREVIEW_CHARS)
     if tool_name == "shell":
         return _render_shell_result(lines, preview, expanded=expanded)
+    if (
+        tool_name == "run_code"
+        and err
+        and not expanded
+        and "Traceback (most recent call last):" in lines
+    ):
+        return with_hint(Content(lines[-1]), "\n(ctrl+o for traceback)")
     if tool_name == "read_file" and not err:
         return _render_read_result(lines, preview, path, expanded=expanded)
     if expanded:

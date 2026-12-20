@@ -239,7 +239,7 @@ class ToolCallCard(Vertical):
             self.add_class("tool-error" if self._has_error else "tool-done")
         footer = self._footer_text(exit_code if shell_err else None, replayed=replayed)
         self._footer_view.update(footer)
-        self._footer_view.display = len(footer) > 0
+        self._footer_view.display = len(footer) > 0 and not self._declined
         if outcome == "interrupted":
             self.append_footer_note("interrupted")
         self._compact_result()

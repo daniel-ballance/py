@@ -372,6 +372,7 @@ paths = [
 needs = ["permissions"]
 checks = ["tui_approvals_questions_and_cancel"]
 scenarios = [
+    "Deny an edit and check the reason is visible before Ctrl+O, then decline a question and check the transcript shows Declined once.",
     "Trigger tool approval allow/deny, ask_user choices, workspace trust, and Escape cancellation of an active turn and verify composer unlocks cleanly.",
     "Approve an edit_file call in read-only permissions mode and confirm the dialog shows a coloured diff sized to its content, not raw JSON.",
 ]

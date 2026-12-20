@@ -342,6 +342,7 @@ async def test_declined_question_reads_as_declined_not_answered() -> None:
         await pilot.pause()
         assert str(card._result_view.render()) == "Declined"
         assert str(card._footer_view.render()) == "Declined"
+        assert not card._footer_view.display
         assert card.has_class("tool-neutral")
 
 
@@ -506,3 +507,13 @@ def test_missing_nested_lookup_is_never_a_success_checkmark() -> None:
     for card in (live, replay):
         assert str(card._activity_view.render()) == "✗ read missing.txt"
         assert card.has_class("tool-neutral")
+
+
+def test_collapsed_code_mode_errors_show_the_cause_and_expand_to_the_traceback() -> None:
+    card = ToolCallCard("run_code", "failure", collapsed=True)
+    cause = "RuntimeError: Tool 'edit_file' call denied: write refused"
+    trace = f"Runtime error:\nTraceback (most recent call last):\n  File x.py\n{cause}"
+    card.set_result(trace, outcome="failed")
+    assert str(card._result_view.render()) == cause + "\n(ctrl+o for traceback)"
+    card.set_expanded(expanded=True)
+    assert trace in str(card._result_view.render())

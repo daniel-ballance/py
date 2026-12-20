@@ -20,7 +20,7 @@ from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.approvals import ApprovalDialog
 from py_agent.interfaces.tui.questions import QuestionDialog
-from py_agent.interfaces.tui.widgets import Composer
+from py_agent.interfaces.tui.widgets import Composer, ToolCallCard
 from py_agent.protocol import ApprovalRequest
 from textual.widgets import Static
 
@@ -99,6 +99,17 @@ async def run() -> None:
         assert q_reply.answers == {"Mode": ["Fast"]}, q_reply
 
         composer = app.query_one("#composer", Composer)
+        failed = ToolCallCard("run_code", "denied", collapsed=True)
+        question = ToolCallCard("ask_user_question", "declined", collapsed=True)
+        await app.query_one("#transcript").mount(failed, question)
+        trace = "Traceback (most recent call last):\\n  File x\\nRuntimeError: denied"
+        failed.set_result(trace, outcome="failed")
+        assert str(failed._result_view.render()).startswith("RuntimeError: denied")
+        await pilot.press("ctrl+o")
+        assert trace in str(failed._result_view.render())
+        question.set_result("The user declined to answer.")
+        assert str(question._result_view.render()) == "Declined"
+        assert not question._footer_view.display
         composer.load_text("Start slow stream")
         await pilot.press("enter")
         await asyncio.wait_for(started.wait(), timeout=5)
