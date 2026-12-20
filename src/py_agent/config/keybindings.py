@@ -25,7 +25,7 @@ SEARCH_KEYS = {
 }
 
 COMPOSER_KEYS: dict[str, tuple[str, ...]] = {
-    SEARCH: ("ctrl+shift+f",),
+    SEARCH: ("alt+g", "ctrl+shift+f"),
     SUBMIT: ("enter",),
     NEWLINE: ("shift+enter", "ctrl+j"),
     COMPLETE: ("tab",),
@@ -65,8 +65,8 @@ COMPOSER_KEYS: dict[str, tuple[str, ...]] = {
     "tui.altScreen.lineDown": (),
     "tui.altScreen.halfPageUp": (),
     "tui.altScreen.halfPageDown": (),
-    "tui.altScreen.previousPrompt": ("ctrl+shift+up",),
-    "tui.altScreen.nextPrompt": ("ctrl+shift+down",),
+    "tui.altScreen.previousPrompt": ("alt+k", "ctrl+shift+up"),
+    "tui.altScreen.nextPrompt": ("alt+j", "ctrl+shift+down"),
     "app.clear": ("ctrl+c",),
     "app.suspend": (),
     "app.exit": ("ctrl+d",),
@@ -120,7 +120,7 @@ TREE_KEYS: dict[str, tuple[str, ...]] = {
     "app.tree.filter.labeledOnly": ("ctrl+l",),
     "app.tree.filter.all": ("ctrl+a",),
     "app.tree.filter.cycleForward": ("ctrl+o",),
-    "app.tree.filter.cycleBackward": ("ctrl+shift+o",),
+    "app.tree.filter.cycleBackward": ("alt+i", "ctrl+shift+o"),
 }
 DEFAULTS = TREE_KEYS | EDITOR_KEYS | SELECTION_KEYS | SESSION_KEYS | MODEL_KEYS | THINKING_KEYS
 _SHARED = ({"app.clear", "tui.input.copy"}, {"app.exit", "tui.editor.deleteCharForward"})
