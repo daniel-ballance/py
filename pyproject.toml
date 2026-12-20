@@ -370,6 +370,7 @@ paths = [
     "src/py_agent/core/session/steering.py",
     "src/py_agent/config/keybindings.py", "src/py_agent/interfaces/tui/key_dispatch.py",
     "tests/test_keymap.py",
+    "src/py_agent/interfaces/tui/transcript_navigation.py", "tests/test_transcript_navigation.py",
     "tests/test_queue_controls.py", "tests/test_prompt_replay.py",
     "src/py_agent/core/session/prompt_replay.py",
     "verification/live/queue_flows.py",
