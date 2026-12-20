@@ -14,7 +14,18 @@ DEQUEUE = "app.message.dequeue"
 EDITOR = "app.editor.external"
 INTERRUPT = "app.interrupt"
 
-EDITOR_KEYS: dict[str, tuple[str, ...]] = {
+SEARCH = "tui.altScreen.search"
+NEXT_MATCH = "tui.altScreen.searchNext"
+PREVIOUS_MATCH = "tui.altScreen.searchPrevious"
+CLOSE_SEARCH = "tui.altScreen.searchClose"
+SEARCH_KEYS = {
+    NEXT_MATCH: ("enter", "ctrl+g"),
+    PREVIOUS_MATCH: ("shift+enter", "ctrl+shift+g"),
+    CLOSE_SEARCH: ("escape",),
+}
+
+COMPOSER_KEYS: dict[str, tuple[str, ...]] = {
+    SEARCH: ("ctrl+shift+f",),
     SUBMIT: ("enter",),
     NEWLINE: ("shift+enter", "ctrl+j"),
     COMPLETE: ("tab",),
@@ -72,6 +83,7 @@ EDITOR_KEYS: dict[str, tuple[str, ...]] = {
     "app.tools.expand": ("ctrl+o",),
     "app.message.copy": ("ctrl+x",),
 }
+EDITOR_KEYS = COMPOSER_KEYS | SEARCH_KEYS
 SELECTION_KEYS: dict[str, tuple[str, ...]] = {
     "tui.select.up": ("up",),
     "tui.select.down": ("down",),
@@ -141,14 +153,23 @@ def _bindings(value: object) -> object:
             msg = f"Expected a key or list of keys for {action}."
             raise ValueError(msg)
         result[action] = tuple(dict.fromkeys(_chord(key) for key in entries))
+    _validate_bindings(result)
+    return result
+
+
+def _validate_bindings(result: dict[str, tuple[str, ...]]) -> None:
     if not result[SUBMIT] or not result[INTERRUPT]:
         msg = "Submit and interrupt each need at least one key."
         raise ValueError(msg)
     if not result["tui.select.cancel"] or not result["tui.select.confirm"]:
         msg = "Selection confirm and cancel each need at least one key."
         raise ValueError(msg)
+    if not result[CLOSE_SEARCH]:
+        msg = "Transcript search needs a close key."
+        raise ValueError(msg)
     for group in (
-        EDITOR_KEYS,
+        COMPOSER_KEYS,
+        SEARCH_KEYS,
         *[SELECTION_KEYS | scope for scope in (SESSION_KEYS, MODEL_KEYS, THINKING_KEYS)],
     ):
         _check_conflicts({action: result[action] for action in group})
@@ -156,7 +177,6 @@ def _bindings(value: object) -> object:
         if set(result[action]).intersection({"tab", "ctrl+f"}):
             msg = f"Tab and Ctrl+F are already assigned in the model picker ({action})."
             raise ValueError(msg)
-    return result
 
 
 def _check_conflicts(bindings: dict[str, tuple[str, ...]]) -> None:

@@ -9,9 +9,11 @@ from textual.app import App
 from textual.screen import ModalScreen, Screen
 
 from py_agent.config.keybindings import (
+    COMPOSER_KEYS,
     DEFAULTS,
     EDITOR_KEYS,
     MODEL_KEYS,
+    SEARCH,
     SELECTION_KEYS,
     SESSION_KEYS,
     THINKING_KEYS,
@@ -25,6 +27,7 @@ from py_agent.interfaces.tui.model_modal import (
 )
 from py_agent.interfaces.tui.session_modal import SessionPickerModal
 from py_agent.interfaces.tui.transcript_navigation import PROMPT_KEYS, navigate_transcript
+from py_agent.interfaces.tui.transcript_search import SearchInput
 
 
 def _scope(screen: Screen) -> dict[str, tuple[str, ...]]:
@@ -75,7 +78,7 @@ def _context_key(composer: Composer, keys: Keybindings, key: str) -> str | None:
         or (key in keys["app.exit"] and key not in keys["tui.editor.deleteCharForward"])
     ):
         return None
-    return _translate(keys, EDITOR_KEYS, key)
+    return _translate(keys, COMPOSER_KEYS, key)
 
 
 def _has_job_control(app: App) -> bool:
@@ -125,7 +128,12 @@ class KeyRouter:
         key = key.replace("ctrl+alt+right_square_bracket", "alt+ctrl+]").replace(
             "ctrl+alt+]", "alt+ctrl+]"
         )
+        if isinstance(self.app.focused, SearchInput):
+            return self.app.focused.route_search(keys, key)
         if isinstance(self.app.focused, Composer):
+            if key in keys[SEARCH]:
+                self.app.screen.mount(SearchInput(), before=self.app.focused)
+                return True
             mapped = _editor_key(self.app.focused, keys, key)
             if (
                 mapped is not None

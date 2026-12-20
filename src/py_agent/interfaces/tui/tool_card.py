@@ -312,14 +312,15 @@ class ToolCallCard(Vertical):
         text = f"{existing} · {note}" if len(existing) > 0 else note
         self._footer_view.update(styled(text, "#565f89"))
 
-    def set_expanded(self, *, expanded: bool) -> None:
-        """Globally or locally set expanded output mode and re-render header/activities/body."""
-        if self._expanded != expanded:
+    def set_expanded(self, *, expanded: bool) -> bool:
+        """Set output mode and return the prior state for temporary expansion."""
+        if (previous := self._expanded) != expanded:
             self._expanded = expanded
             self._render_header()
             self._render_body()
             self._render_activities()
             self._render_change()
+        return previous
 
     def _render_body(self) -> None:
         exp, err, args = self._expanded, self._has_error, self._parsed_args

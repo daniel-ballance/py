@@ -163,6 +163,8 @@ follow_up_mode = "one-at-a-time"
 "app.editor.external" = "ctrl+g"
 ```
 
+Press Ctrl+Shift+F to search the transcript, including expandable tool output. Enter and Shift+Enter cycle through matches. Esc returns to your draft.
+
 Each entry replaces its defaults with a key or list of keys. Use `[]` to disable an optional action. Submit, interrupt, confirm and cancel each need a key. Py checks for conflicts within each context, so the same key can open the model picker and save a model there. See [all supported actions](src/py_agent/plugins/bundled_skills/py/references/configuration.md#composer-shortcuts) or use `/hotkeys` for your active shortcuts.
 
 In `/resume`, **Ctrl+P** shows the runtime workspace under each session. **Ctrl+Backspace** deletes an inactive session only when search is empty. To suspend Py in a job-control shell, set `"app.suspend" = "f8"` under `[keybindings]` and resume with `fg`. Suspend starts unbound because **Ctrl+Z** already undoes edits.

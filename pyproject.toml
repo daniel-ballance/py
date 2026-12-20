@@ -380,6 +380,7 @@ paths = [
     "tests/test_keymap.py",
     "src/py_agent/interfaces/tui/transcript_navigation.py", "tests/test_transcript_navigation.py",
     "tests/test_editor_ring.py", "src/py_agent/interfaces/tui/editor_area.py",
+    "src/py_agent/interfaces/tui/transcript_search.py", "tests/test_transcript_search.py",
     "tests/test_queue_controls.py", "tests/test_prompt_replay.py",
     "src/py_agent/core/session/prompt_replay.py",
     "verification/live/queue_flows.py",
@@ -407,12 +408,14 @@ tests = ["test_late_bang_output_stays_with_originating_session",
     "test_late_steers_precede_file_followups", "test_withdraw_head_promotes_next_held_steer",
     "test_narrow_layout[False]", "test_narrow_layout[True]",
     "test_editor_character_jumps", "test_editor_yank_and_cycle",
+    "test_search_validation", "test_transcript_search[False]", "test_transcript_search[True]",
     "test_all_action_names_and_conflicts", "test_editor_remaps_and_history",
     "test_modal_and_editor_scopes", "test_remapped_tool_and_panel_hints",
     "test_interactive_terminal_key_lifetime", "test_attachment_server_restart_and_acp_replay",
     "test_replay_preserves_literal_markup_and_multimodal_parts"]
 checks = ["tui_pty_composer_slash_and_at_files", "tui_pty_turn_stream_and_tools"]
 scenarios = [
+    "Search rendered text with F9, wrap between hits and close back to the composer.",
     "Change editor, model, session, sort, select and tool bindings. Check /hotkeys, move to the line start, use picker shortcuts and expand tools with the new keys.",
     "Replay an attached @file after restarting both the connected client and server. Keep model context separate from the original user text in the TUI and ACP.",
     "Verify raw ESC+CR, CSI-u Alt+Enter, Ctrl+Q and plain Enter. Reject unknown actions, invalid chords and duplicate assignments.",
