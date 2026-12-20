@@ -291,10 +291,14 @@ tests = ["test_install_manage_and_remove_in_an_isolated_py_environment", "test_n
 
 [[tool.slop-guard-verification.areas]]
 id = "providers"
-paths = ["src/py_agent/providers", "src/py_agent/_shims", "src/py_agent/core/agent/providers.py", "tests/test_provider_discovery.py"]
-tests = ["test_provider_switch_replays_history_in_runtime", "test_native_compaction_focus_and_fork_across_providers"]
+paths = ["src/py_agent/providers", "src/py_agent/_shims", "src/py_agent/core/agent/providers.py", "tests/test_provider_discovery.py", "tests/test_provider_bridge_continuity.py"]
+tests = [
+    "test_provider_switch_replays_history_in_runtime", "test_native_compaction_focus_and_fork_across_providers",
+    "test_steer_interrupts_in_place_and_keeps_the_claude_session", "test_a_new_process_resumes_the_saved_session_instead_of_replaying",
+    "test_a_cancelled_acp_prompt_keeps_the_antigravity_session", "test_history_replay_is_bounded_and_keeps_the_summary_and_latest_prompt",
+]
 scenarios = [
-    "When real subscription credentials are signed in, run scripts/guard.py verify --profile providers to exercise live model discovery, Code Mode, compaction, delegation, cancel, and web fetch.",
+    "When real subscription credentials are signed in, run scripts/guard.py verify --profile providers to exercise live model discovery, Code Mode, compaction, delegation, cancel that keeps the backend session, restart that resumes the saved Claude Code session, and web fetch.",
 ]
 profile_checks = { providers = ["live_provider_subscriptions"] }
 

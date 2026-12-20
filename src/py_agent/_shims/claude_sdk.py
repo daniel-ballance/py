@@ -32,6 +32,10 @@ class ClaudeOptionsSpec:
     effort: str | None
     thinking: dict[str, object] | None
     fast_mode: bool | None = None
+    resume: str | None = None
+    resume_at: str | None = None
+    fork: bool = False
+    cwd: str | None = None
 
 
 def find_bundled_claude_cli() -> Path | None:
@@ -52,9 +56,17 @@ def claude_sdk_masked_env() -> dict[str, str]:
 
 
 def build_claude_agent_options(spec: ClaudeOptionsSpec) -> ClaudeAgentOptions:
-    """Construct stripped-down ClaudeAgentOptions wired exclusively to Py's FastMCP bridge."""
+    """Construct stripped-down ClaudeAgentOptions wired exclusively to Py's FastMCP bridge.
+
+    Sessions are saved so a later process can resume one instead of replaying Py's history as
+    text, which would discard the prompt cache, thinking and the native tool transcript.
+    """
     return ClaudeAgentOptions(
         model=spec.model,
+        resume=spec.resume,
+        resume_session_at=spec.resume_at,
+        fork_session=spec.fork,
+        cwd=spec.cwd,
         settings=json.dumps({"fastMode": spec.fast_mode}) if spec.fast_mode is not None else None,
         cli_path=spec.cli_path,
         tools=list(spec.native_tools),
@@ -68,7 +80,6 @@ def build_claude_agent_options(spec: ClaudeOptionsSpec) -> ClaudeAgentOptions:
         allowed_tools=[f"{spec.mcp_prefix}*", *spec.native_tools],
         mcp_servers=cast("Any", {spec.server_name: spec.mcp_http_config}),
         include_partial_messages=True,
-        extra_args={"no-session-persistence": None},
         env=claude_sdk_masked_env(),
         effort=cast("Any", spec.effort),
         thinking=cast("Any", spec.thinking),

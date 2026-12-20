@@ -10,7 +10,7 @@ import httpx2
 from pydantic import Field, TypeAdapter, ValidationError
 from pydantic_ai.exceptions import UserError
 
-from py_agent._shims.pydantic_ai_oauth import (
+from py_agent._shims.pydantic_ai_private import (
     CredentialsRefreshError,
     OAuthCredentialSource,
     jwt_claims,

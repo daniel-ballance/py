@@ -10,16 +10,12 @@ import anyio
 import httpx2
 from pydantic_ai.messages import (
     BinaryContent,
-    CompactionPart,
     InstructionPart,
     ModelMessage,
     ModelRequest,
-    ModelResponse,
     RetryFeedbackPart,
     SystemPromptPart,
     TextContent,
-    TextPart,
-    ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
 )
@@ -38,6 +34,7 @@ class ToolResultPayload:
     content: str
     is_error: bool = False
     tool_call_id: str | None = None
+    images: tuple[BinaryContent, ...] = ()
 
 
 @asynccontextmanager
@@ -57,13 +54,52 @@ async def managed_async_http_client(
         yield client
 
 
-def serialize_tool_return(part: ToolReturnPart) -> ToolResultPayload:
-    """Convert a Pydantic AI ToolReturnPart into a plain-text ToolResultPayload."""
-    content = part.content
+BRIDGED_IMAGE_MEDIA_TYPES: frozenset[str] = frozenset(
+    {"image/png", "image/jpeg", "image/webp", "image/gif"}
+)
+MAX_BRIDGED_IMAGE_BYTES = 3_750_000
+
+
+def describe_binary(item: BinaryContent) -> str:
+    """Name binary content by type and size, never by its bytes."""
+    return f"[{item.media_type} attachment, {len(item.data)} bytes]"
+
+
+def _json_safe(value: object) -> object:
+    if isinstance(value, BinaryContent):
+        return describe_binary(value)
+    if isinstance(value, (bytes, bytearray)):
+        return f"[{len(value)} bytes]"
+    return str(value)
+
+
+def _flatten_tool_content(content: object, images: list[BinaryContent]) -> str:
     if isinstance(content, str):
-        text = content
-    elif isinstance(content, (dict, list, int, float, bool)) or content is None:
-        text = json.dumps(content, ensure_ascii=False, default=str)
+        return content
+    if isinstance(content, TextContent):
+        return content.content
+    if isinstance(content, BinaryContent):
+        if (
+            content.media_type in BRIDGED_IMAGE_MEDIA_TYPES
+            and len(content.data) <= MAX_BRIDGED_IMAGE_BYTES
+        ):
+            images.append(content)
+        return describe_binary(content)
+    if isinstance(content, (list, tuple)) and any(
+        isinstance(item, (BinaryContent, TextContent)) for item in content
+    ):
+        return "\n".join(_flatten_tool_content(item, images) for item in content)
+    return json.dumps(content, ensure_ascii=False, default=_json_safe)
+
+
+def serialize_tool_return(part: ToolReturnPart) -> ToolResultPayload:
+    """Convert a ToolReturnPart into text plus any images, never a repr of binary data."""
+    content = part.content
+    images: list[BinaryContent] = []
+    if isinstance(content, (str, list, tuple, dict, int, float, bool, BinaryContent)) or (
+        content is None
+    ):
+        text = _flatten_tool_content(content, images)
     else:
         text = part.model_response_str()
     return ToolResultPayload(
@@ -71,6 +107,7 @@ def serialize_tool_return(part: ToolReturnPart) -> ToolResultPayload:
         content=text,
         is_error=part.outcome != "success",
         tool_call_id=part.tool_call_id,
+        images=tuple(images),
     )
 
 
@@ -160,44 +197,6 @@ def extract_latest_user_prompt(messages: Sequence[ModelMessage]) -> str:
         elif isinstance(part, RetryFeedbackPart):
             texts.append(part.model_response())
     return "\n\n".join(text for text in texts if len(text) > 0)
-
-
-def _format_history_message(msg: ModelMessage) -> list[str]:
-    lines = [
-        f"Conversation summary: {part.content}"
-        for part in msg.parts
-        if isinstance(part, CompactionPart) and part.content is not None
-    ]
-    if isinstance(msg, ModelRequest):
-        for part in msg.parts:
-            if isinstance(part, UserPromptPart):
-                lines.append(f"User: {format_user_part(part)}")
-            elif isinstance(part, ToolReturnPart):
-                payload = serialize_tool_return(part)
-                lines.append(f"ToolResult({payload.tool_name}): {payload.content}")
-            elif isinstance(part, RetryFeedbackPart):
-                lines.append(f"Feedback: {part.model_response()}")
-    elif isinstance(msg, ModelResponse):
-        for part in msg.parts:
-            if isinstance(part, TextPart) and len(part.content) > 0:
-                lines.append(f"Assistant: {part.content}")
-            elif isinstance(part, ToolCallPart):
-                lines.append(f"ToolCall({part.tool_name}): {part.args_as_json_str()}")
-    return lines
-
-
-def serialize_history_seed(messages: Sequence[ModelMessage]) -> str:
-    """Serialize prior turns into a compact transcript when seeding a fresh backend session."""
-    if len(messages) <= 1:
-        return extract_latest_user_prompt(messages)
-    lines: list[str] = ["<conversation_history>"]
-    for msg in messages[:-1]:
-        lines.extend(_format_history_message(msg))
-    lines.append("</conversation_history>")
-    latest = extract_latest_user_prompt(messages)
-    if len(latest) > 0:
-        lines.extend(["", latest])
-    return "\n".join(lines)
 
 
 def latest_conversation_id(messages: Sequence[ModelMessage]) -> str | None:

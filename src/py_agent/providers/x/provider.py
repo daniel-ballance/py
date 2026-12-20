@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import httpx2
 from pydantic_ai.profiles import ModelProfile
 
-from py_agent._shims.pydantic_ai_oauth import (
+from py_agent._shims.pydantic_ai_private import (
     OAuthCredentialsProvider,
     build_x_responses_profile,
     jwt_expires_at,

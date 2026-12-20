@@ -52,9 +52,9 @@ from py_agent.providers._common import (
     extract_latest_user_prompt,
     latest_conversation_id,
     managed_async_http_client,
-    serialize_history_seed,
     shielded_reset,
 )
+from py_agent.providers._history_seed import serialize_history_seed
 from py_agent.providers._mcp_bridge import FastMCPToolBridge
 from py_agent.providers._storage import JsonCredentialStore
 from py_agent.providers.registry import (
@@ -259,6 +259,7 @@ class _FakeSession:
         self.prompt_pending = False
         self.leave_pending = leave_pending
         self.reset_calls = 0
+        self.abandon_calls = 0
         self.last_settings: ModelSettings | None = None
 
     async def reset(self) -> None:
@@ -267,6 +268,9 @@ class _FakeSession:
 
     async def cancel_stream(self) -> None:
         self.prompt_pending = False
+
+    async def abandon_step(self) -> None:
+        self.abandon_calls += 1
 
     async def start_or_resume_step(
         self,
@@ -309,7 +313,7 @@ class _FakeBridgedModel(BridgedAgentModel):
 
 
 @pytest.mark.asyncio
-async def test_bridged_agent_model_lifecycle_and_abort_reset() -> None:
+async def test_bridged_agent_model_lifecycle_and_abort_keeps_session() -> None:
     session = _FakeSession()
     model = _FakeBridgedModel(session)
     req = ModelRequest(parts=[UserPromptPart(content="hi")])
@@ -330,7 +334,8 @@ async def test_bridged_agent_model_lifecycle_and_abort_reset() -> None:
     incomplete_model = _FakeBridgedModel(incomplete_session, complete=False)
     async with incomplete_model.request_stream([req], None, ModelRequestParameters()):
         pass
-    assert incomplete_session.reset_calls == 1
+    assert incomplete_session.abandon_calls == 1
+    assert incomplete_session.reset_calls == 0
 
 
 @pytest.mark.asyncio

@@ -135,6 +135,12 @@ The footer marks a premium request with `Fast*`. The provider ultimately decides
 
 ChatGPT discovery distinguishes a model's default window from its maximum. Py uses the default unless you configure a budget. The picker offers reasoning levels Py can send. Catalog snapshots can be up to an hour old. Use `/reload` after changing accounts to refresh the server's catalog.
 
+### Steering and resuming Claude and Gemini sessions
+
+The `claude` and `google-ai` providers drive the agent CLI's own session. Steering or pressing `Esc` interrupts the turn in place. The next prompt continues the same session and reuses its prompt cache. Each turn sends only the messages the CLI has not seen.
+
+Claude Code saves these sessions under `~/.claude/projects`, so they also appear in `claude --resume`. A new Py process, such as a T3 turn after the ACP agent exits, resumes the saved session at the last reply Py recorded. Py first checks that its own history still matches that reply. After an edit, rewind or missing transcript, Py replays a bounded summary of the history instead: up to about 100k tokens, with large tool results clipped and images described by type and size. Antigravity sessions do not survive a restart yet, so Gemini uses the same bounded replay there.
+
 ### Native capabilities under review
 
 - **Daybreak.** Py shows whether the signed-in ChatGPT model catalog advertised Daybreak. This is informational. Py sends no access program and caches only the availability flag. The documented [Codex app-server selection](https://help.openai.com/en/articles/20001607-using-daybreak-in-codex-cli) belongs to a different transport from Py's Pydantic AI subscription adapter. [API access](https://developers.openai.com/api/docs/guides/daybreak) requires separate approval.

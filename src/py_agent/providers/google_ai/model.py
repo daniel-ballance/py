@@ -25,7 +25,7 @@ from py_agent.providers.google_ai.events import (
     UsageEvent,
 )
 from py_agent.providers.google_ai.provider import GoogleAIProvider
-from py_agent.providers.google_ai.session import AntigravityACPSession
+from py_agent.providers.google_ai.session import ACP_SESSION_ID_KEY, AntigravityACPSession
 
 DEFAULT_MODELS: tuple[str, ...] = GOOGLE_AI_DEFAULT_MODELS
 
@@ -157,10 +157,13 @@ class GoogleAIModel(BridgedAgentModel):
         self,
         model_request_parameters: ModelRequestParameters,
     ) -> StreamedResponse:
-        return _GoogleAIStreamedResponse(
+        response = _GoogleAIStreamedResponse(
             model_request_parameters=model_request_parameters,
             _model_name=self._model_name,
             _provider_name=self._provider.name,
             _provider_url=self._provider.base_url,
             _session=self._acp_session,
         )
+        if (session_id := self._acp_session.acp_session_id) is not None:
+            response.provider_details = {ACP_SESSION_ID_KEY: session_id}
+        return response

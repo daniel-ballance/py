@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from py_agent._shims.bridge_runtime import (
+    BridgedToolOutput,
     create_bridged_fastmcp_tool,
     disable_uvicorn_signal_handlers,
 )
@@ -110,9 +111,10 @@ class FastMCPToolBridge:
         self,
         tool_name: str,
         arguments: dict[str, object],
-    ) -> tuple[str, bool]:
+    ) -> BridgedToolOutput:
         payload = await self.turns.await_tool_result(tool_name, arguments)
-        return payload.content, payload.is_error
+        images = tuple((image.media_type, image.base64) for image in payload.images)
+        return payload.content, images, payload.is_error
 
     def sync_tools(self, tool_defs: Sequence[ToolDefinition]) -> None:
         """Mirror tool_defs onto the live FastMCP server."""

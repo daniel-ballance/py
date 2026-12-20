@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Protocol
 
 from pydantic_ai.messages import BinaryContent
+from pydantic_ai.settings import ModelSettings
 lazy import acp
 lazy from acp import schema
 
@@ -143,6 +144,23 @@ async def open_acp_session(
         default_model_options if selected_model_options is None else selected_model_options
     )
     return conn, session_resp.session_id, thinking_option
+
+
+async def apply_acp_thinking(
+    conn: ACPConnection,
+    session_id: str,
+    option: ACPThinkingOption | None,
+    model_settings: ModelSettings | None,
+) -> None:
+    """Map Py's thinking setting onto the session's advertised thinking option, if any."""
+    thinking = None if model_settings is None else model_settings.get("thinking")
+    if option is None or thinking is None:
+        return
+    value = resolve_acp_thinking_value(thinking, option)
+    if value is None:
+        return
+    with contextlib.suppress(OSError, RuntimeError, ValueError):
+        await conn.set_config_option(config_id=option.config_id, session_id=session_id, value=value)
 
 
 _THINKING_OPTION_IDS: frozenset[str] = frozenset(

@@ -22,7 +22,7 @@ from pydantic_ai.providers import Provider
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext
 
-from py_agent._shims.pydantic_ai_oauth import AnyRunContext
+from py_agent._shims.pydantic_ai_private import AnyRunContext
 from py_agent.providers._common import extract_instructions
 
 
@@ -33,6 +33,7 @@ class BridgedSessionProtocol(Protocol):
     def prompt_pending(self) -> bool: ...
     async def reset(self) -> None: ...
     async def cancel_stream(self) -> None: ...
+    async def abandon_step(self) -> None: ...
     async def start_or_resume_step(
         self,
         *,
@@ -181,7 +182,7 @@ class BridgedAgentModel(Model):
         model_request_parameters: ModelRequestParameters,
         run_context: RunContext[AnyRunContext] | None = None,
     ) -> AsyncGenerator[StreamedResponse]:
-        """Run one streaming step against the bridged session, resetting on mid-step abort."""
+        """Run one streaming step, interrupting rather than discarding the backend on abort."""
         check_allow_model_requests()
         owner = asyncio.current_task()
         run_id = (
@@ -218,7 +219,7 @@ class BridgedAgentModel(Model):
                     )
                 finally:
                     if not completed:
-                        await self._session.reset()
+                        await self._session.abandon_step()
             finally:
                 pending = self._session.prompt_pending
                 self._prompt_owner = owner if pending else None

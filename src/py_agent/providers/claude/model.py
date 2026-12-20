@@ -1,11 +1,11 @@
 """Pydantic AI Model driving stripped-down Claude Code via Claude Agent SDK + FastMCP."""
 
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
-from pydantic_ai.messages import ModelResponseStreamEvent
+from pydantic_ai.messages import ModelResponse, ModelResponseStreamEvent
 from pydantic_ai.models import ModelRequestParameters, StreamedResponse
 from pydantic_ai.native_tools import AbstractNativeTool, WebFetchTool, WebSearchTool
 from pydantic_ai.profiles import ModelProfileSpec, merge_profile
@@ -17,8 +17,16 @@ lazy from claude_agent_sdk import (
     UserMessage,
 )
 
+from py_agent._shims.pydantic_ai_private import Hasher, response_digest
 from py_agent.providers._bridged_model import BridgedAgentModel, BridgedStreamedResponse
 from py_agent.providers.catalog import CLAUDE_DEFAULT_MODELS
+from py_agent.providers.claude.continuity import (
+    MESSAGE_UUID_KEY,
+    RESUMED_FROM_KEY,
+    SESSION_ID_KEY,
+    continuation_id,
+    resume_ids,
+)
 from py_agent.providers.claude.events import (
     FallbackContext,
     emit_assistant_fallback_parts,
@@ -48,12 +56,36 @@ class _StreamState:
 
 @dataclass(kw_only=True)
 class _ClaudeStreamedResponse(BridgedStreamedResponse):
-    """Streams Anthropic SSE events from ClaudeSDKClient into Pydantic AI parts."""
+    """Streams Anthropic SSE events from ClaudeSDKClient into Pydantic AI parts.
+
+    `_history` digests the messages the response is created from, so a later process can resume.
+    """
 
     _session: ClaudeSession
+    _history: Hasher | None = None
 
     async def close_stream(self) -> None:
         await self._session.cancel_stream()
+
+    def _remember_position(self, session_id: str | None, message_uuid: str | None) -> None:
+        details = dict(self.provider_details or {})
+        if session_id is not None:
+            details[SESSION_ID_KEY] = session_id
+        if message_uuid is not None:
+            details[MESSAGE_UUID_KEY] = message_uuid
+        resumed_from = self._session.resumed_from
+        if resumed_from is not None:
+            details[RESUMED_FROM_KEY] = resumed_from
+        self.provider_details = details
+
+    def get(self) -> ModelResponse:
+        """Return the response, digested when it ends a completed Claude Code step."""
+        response = super().get()
+        ids = resume_ids(response.provider_details)
+        if self._history is None or ids is None or self.cancelled or not self.step_complete:
+            return response
+        digest = response_digest(self._history, response, continuation_id(*ids))
+        return replace(response, history_digest=digest)
 
     def _finish_boundary(self, item: StepBoundary) -> None:
         if self.cancelled:
@@ -117,6 +149,8 @@ class _ClaudeStreamedResponse(BridgedStreamedResponse):
         if isinstance(item, AssistantMessage):
             if item.message_id is not None and len(item.message_id) > 0:
                 self.provider_response_id = item.message_id
+            if item.parent_tool_use_id is None:
+                self._remember_position(item.session_id, item.uuid)
             ctx = FallbackContext(
                 parts_manager=self._parts_manager,
                 strip_prefix=self._session.bridge.strip_prefix,
@@ -127,6 +161,8 @@ class _ClaudeStreamedResponse(BridgedStreamedResponse):
             )
             return list(emit_assistant_fallback_parts(ctx, item.content))
         if isinstance(item, UserMessage):
+            if item.parent_tool_use_id is None:
+                self._remember_position(None, item.uuid)
             return list(
                 emit_native_tool_returns(
                     parts_manager=self._parts_manager,
@@ -211,4 +247,5 @@ class ClaudeModel(BridgedAgentModel):
             _provider_name=self._provider.name,
             _provider_url=self._provider.base_url,
             _session=self._claude_session,
+            _history=self._claude_session.step_history,
         )

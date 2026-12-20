@@ -1,4 +1,4 @@
-"""Connection and prompt lifecycle for a queue-suspended Antigravity ACP session."""
+"""Antigravity ACP session lifecycle; a cancelled prompt keeps the session and its cache."""
 
 import asyncio
 import contextlib
@@ -14,25 +14,25 @@ from pydantic_ai.native_tools import WebSearchTool
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import ToolDefinition
 
+from py_agent.providers._bridge_interrupt import InterruptibleTurnMixin
 from py_agent.providers._common import (
     bridge_tool_definitions,
     drain_queue,
     extract_instructions,
     extract_latest_tool_returns,
     extract_latest_user_attachments,
-    extract_latest_user_prompt,
     latest_conversation_id,
-    serialize_history_seed,
     shielded_reset,
 )
+from py_agent.providers._history_seed import compose_prompt, serialize_history_seed
 from py_agent.providers.google_ai.acp_config import (
     ACPConnection,
     ACPSessionLaunch,
     ACPThinkingOption,
+    apply_acp_thinking,
     build_acp_prompt_blocks,
     format_acp_instructions,
     open_acp_session,
-    resolve_acp_thinking_value,
     wrap_turn_instructions,
 )
 from py_agent.providers.google_ai.auth import subprocess_env
@@ -48,10 +48,10 @@ from py_agent.providers.google_ai.events import (
 from py_agent.providers.google_ai.provider import GoogleAIProvider
 lazy from py_agent.providers._mcp_bridge import FastMCPToolBridge
 
-_CANCEL_TIMEOUT_SECONDS = 1.0
+ACP_SESSION_ID_KEY = "acp_session_id"
 
 
-class AntigravityACPSession:
+class AntigravityACPSession(InterruptibleTurnMixin):
     """Manages one live FastMCPToolBridge + `agy acp` subprocess connection."""
 
     def __init__(self, *, model_name: str, provider: GoogleAIProvider) -> None:
@@ -72,7 +72,7 @@ class AntigravityACPSession:
         self._seen_message_count = 0
         self._queue: asyncio.Queue[QueueItem] = asyncio.Queue()
         self._prompt_task: asyncio.Task[None] | None = None
-        self._turn_in_progress = self._needs_reconnect = False
+        self._turn_in_progress = self._needs_reconnect = self._interrupting = False
 
     def _get_bridge(self) -> FastMCPToolBridge:
         if self._bridge is None:
@@ -88,6 +88,11 @@ class AntigravityACPSession:
     def prompt_pending(self) -> bool:
         """Return True while an ACP prompt turn is actively suspended or streaming."""
         return self._turn_in_progress
+
+    @property
+    def acp_session_id(self) -> str | None:
+        """Return the live Antigravity session id, recorded on each response."""
+        return self._acp_session_id
 
     def accepts_updates(self, client: AntigravityACPClient, session_id: str) -> bool:
         """Return True if client notifications belong to the active ACP turn."""
@@ -129,7 +134,7 @@ class AntigravityACPSession:
             self._prompt_task.cancel()
             await asyncio.gather(self._prompt_task, return_exceptions=True)
         self._prompt_task = None
-        self._turn_in_progress = False
+        self._turn_in_progress = self._interrupting = False
         drain_queue(self._queue)
         if self._stack is not None:
             with contextlib.suppress(OSError, RuntimeError):
@@ -146,44 +151,30 @@ class AntigravityACPSession:
         self._seen_message_count = 0
         self._needs_reconnect = False
 
-    async def _send_acp_cancel(self) -> None:
-        conn = self._conn
-        session_id = self._acp_session_id
-        if conn is None or session_id is None:
-            return
-        with contextlib.suppress(OSError, RuntimeError, TimeoutError):
-            async with asyncio.timeout(_CANCEL_TIMEOUT_SECONDS):
-                await conn.cancel(session_id=session_id)
+    async def _interrupt_backend(self) -> None:
+        if self._conn is not None and self._acp_session_id is not None:
+            await self._conn.cancel(session_id=self._acp_session_id)
 
-    async def cancel_stream(self) -> None:
-        """Cooperatively cancel the active ACP prompt and wake waiting consumers."""
-        self._needs_reconnect = True
+    def _release_pending_calls(self, reason: str) -> None:
         if self._bridge is not None:
-            self._bridge.turns.cancel_pending("Antigravity stream cancelled.")
-        try:
-            await self._send_acp_cancel()
-        finally:
-            self._queue.put_nowait(StreamCancelled())
+            self._bridge.turns.cancel_pending(reason)
+
+    def _turn_task(self) -> asyncio.Task[None] | None:
+        return self._prompt_task
+
+    def _is_connected(self) -> bool:
+        return self._conn is not None and self._acp_session_id is not None
+
+    def _wake_consumers(self) -> None:
+        self._queue.put_nowait(StreamCancelled())
+
+    def _discard_queued(self) -> None:
+        drain_queue(self._queue)
 
     async def _apply_model_settings(self, model_settings: ModelSettings | None) -> None:
-        if (
-            model_settings is None
-            or self._conn is None
-            or self._acp_session_id is None
-            or self._thinking_option is None
-        ):
-            return
-        thinking = model_settings.get("thinking")
-        if thinking is None:
-            return
-        value = resolve_acp_thinking_value(thinking, self._thinking_option)
-        if value is None:
-            return
-        with contextlib.suppress(OSError, RuntimeError, ValueError):
-            await self._conn.set_config_option(
-                config_id=self._thinking_option.config_id,
-                session_id=self._acp_session_id,
-                value=value,
+        if self._conn is not None and self._acp_session_id is not None:
+            await apply_acp_thinking(
+                self._conn, self._acp_session_id, self._thinking_option, model_settings
             )
 
     def _set_request_tools(self, params: ModelRequestParameters) -> list[ToolDefinition]:
@@ -259,11 +250,8 @@ class AntigravityACPSession:
         return True
 
     def _compose_prompt_text(self, messages: Sequence[ModelMessage], *, newly_started: bool) -> str:
-        prompt_text = (
-            serialize_history_seed(messages)
-            if newly_started
-            else extract_latest_user_prompt(messages)
-        )
+        name = self._provider.name
+        prompt_text = compose_prompt(messages, provider_name=name, live=not newly_started)
         attachments = extract_latest_user_attachments(messages)
         if len(prompt_text.strip()) == 0 and len(attachments) == 0:
             prompt_text = serialize_history_seed(messages) or "Continue."
@@ -291,12 +279,13 @@ class AntigravityACPSession:
         tool_returns = extract_latest_tool_returns(messages)
         if (
             self._turn_in_progress
+            and not self._interrupting
             and len(tool_returns) > 0
             and not newly_started
             and bridge.turns.deliver_tool_results(tool_returns)
         ):
             return
-        if self._turn_in_progress:
+        if (self._turn_in_progress or self._interrupting) and not await self._settle_turn():
             await self.reset()
             await self._ensure_connected(
                 messages=messages,
@@ -327,17 +316,20 @@ class AntigravityACPSession:
             raw_usage = getattr(resp, "usage", None)
             if raw_usage is not None:
                 await self._queue.put(UsageEvent(usage=usage_from_acp(raw_usage)))
+            stop_reason = getattr(resp, "stop_reason", None)
             self._turn_in_progress = False
-            self._needs_reconnect = not bridge.turns.finish_turn()
-            finish_reason = map_stop_reason(getattr(resp, "stop_reason", None))
+            clean = bridge.turns.finish_turn() or self._interrupting or stop_reason == "cancelled"
+            self._needs_reconnect = self._needs_reconnect or not clean
+            self._interrupting = False
+            finish_reason = map_stop_reason(stop_reason)
             await self._queue.put(StepBoundary(turn_complete=True, finish_reason=finish_reason))
         except asyncio.CancelledError:
-            self._turn_in_progress = False
+            self._turn_in_progress = self._interrupting = False
             self._needs_reconnect = True
             bridge.turns.cancel_pending("Antigravity prompt cancelled.")
             raise
         except (OSError, RuntimeError, ValueError, LookupError) as exc:
-            self._turn_in_progress = False
+            self._turn_in_progress = self._interrupting = False
             self._needs_reconnect = True
             bridge.turns.cancel_pending("Antigravity prompt failed.")
             await self._queue.put(exc)

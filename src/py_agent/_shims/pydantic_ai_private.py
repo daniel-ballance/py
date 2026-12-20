@@ -1,16 +1,25 @@
-"""SHIM(pydantic-ai-slim): Internal OAuthCredentialsProvider, genai-prices, and xAI profile helpers.
+"""SHIM(pydantic-ai-slim): Private OAuth, continuation-digest, genai-prices, and xAI helpers.
 
 Pydantic AI keeps OAuthCredentialsProvider helpers in a private module, only auto-populates
 context_window for built-in providers, and types OpenAIResponsesModel._get_native_tools against
 OpenAI's strict ToolParam union (which omits xAI's `x_search` and bare `code_interpreter`).
 
+`pydantic_ai.models._history_digest` is how first-party models decide whether a later request may
+continue server-side state from a stored response: the response records a digest of itself and the
+history before it, and continuing is safe only while that digest still matches. Bridged backends
+need the same guarantee before resuming a saved CLI session, but the module is private.
+
 Remove when: review-by: 2027-06-01
 """
 
+import hmac
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, cast
 
 from pydantic_ai.exceptions import UserError
+from pydantic_ai.messages import ModelMessage, ModelResponse
+from pydantic_ai.models._history_digest import Hasher, continuation_digest, history_hasher
 from pydantic_ai.native_tools import (
     AbstractNativeTool,
     CodeExecutionTool,
@@ -147,16 +156,43 @@ def serialize_x_native_tools(
 type AnyRunContext = Any
 
 
+def digest_history(history: Sequence[ModelMessage]) -> Hasher:
+    """Digest the messages a response is created from, excluding app-only metadata."""
+    return history_hasher(history, None)
+
+
+def response_digest(history: Hasher, response: ModelResponse, continuation_id: str) -> str:
+    """Digest `response` after `history`, bound to the backend id it can be resumed by."""
+    return continuation_digest(history, response.parts, continuation_id)
+
+
+def response_digest_matches(
+    history: Sequence[ModelMessage],
+    response: ModelResponse,
+    continuation_id: str,
+) -> bool:
+    """Return True while `response` and everything before it are unchanged since it was made."""
+    recorded = response.history_digest
+    if recorded is None:
+        return False
+    expected = response_digest(digest_history(history), response, continuation_id)
+    return hmac.compare_digest(recorded.encode(), expected.encode())
+
+
 __all__ = [
     "AnyRunContext",
     "CredentialsRefreshError",
+    "Hasher",
     "OAuthCredentialSource",
     "OAuthCredentialsProvider",
     "build_x_responses_profile",
+    "digest_history",
     "disable_responses_websocket",
     "jwt_claims",
     "jwt_expires_at",
     "lookup_context_window",
     "post_token_request",
+    "response_digest",
+    "response_digest_matches",
     "serialize_x_native_tools",
 ]

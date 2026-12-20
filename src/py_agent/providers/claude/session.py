@@ -1,4 +1,10 @@
-"""Connection and prompt lifecycle for a queue-suspended Claude Agent SDK session."""
+"""Connection and prompt lifecycle for a queue-suspended Claude Agent SDK session.
+
+Claude Code keeps its own transcript and prompt cache, so Py keeps one live session for as long as
+it can. An interrupted turn (the user steering or cancelling) is interrupted in place and the next
+prompt continues the same session. A new process resumes the saved session behind Py's newest
+verified Claude response. Only when neither is possible is Py's history replayed as bounded text.
+"""
 
 import asyncio
 import contextlib
@@ -6,58 +12,38 @@ import tempfile
 from collections.abc import Mapping, Sequence
 
 from pydantic_ai.exceptions import UserError
-from pydantic_ai.messages import FinishReason, ModelMessage
+from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.settings import ModelSettings
-lazy from claude_agent_sdk import (
-    AssistantMessage,
-    ClaudeSDKClient,
-    ResultMessage,
-    StreamEvent,
-    UserMessage,
-)
+lazy from claude_agent_sdk import ClaudeSDKClient, ClaudeSDKError
 
 from py_agent._shims.claude_sdk import ClaudeOptionsSpec, build_claude_agent_options
+from py_agent._shims.pydantic_ai_private import Hasher, digest_history
+from py_agent.providers._bridge_interrupt import InterruptibleTurnMixin
 from py_agent.providers._common import (
     bridge_tool_definitions,
     drain_queue,
     extract_instructions,
     extract_latest_tool_returns,
     extract_latest_user_attachments,
-    extract_latest_user_prompt,
     latest_conversation_id,
-    serialize_history_seed,
     shielded_reset,
 )
-from py_agent.providers.claude.events import extract_bridged_tool_calls, has_tool_result_blocks
+from py_agent.providers._history_seed import compose_prompt
+from py_agent.providers.claude.continuity import ResumePlan, plan_resume
 from py_agent.providers.claude.provider import ClaudeProvider
+from py_agent.providers.claude.pump import ClaudePumpMixin, ClaudeQueueItem
 from py_agent.providers.claude.settings import (
-    StepBoundary,
     StreamCancelled,
     build_multimodal_query_stream,
-    extract_stream_stop_reason,
-    format_result_error,
-    map_stop_reason,
     prepare_system_prompt_option,
     requested_claude_native_tools,
     resolve_claude_settings,
 )
 lazy from py_agent.providers._mcp_bridge import FastMCPToolBridge
 
-_INTERRUPT_TIMEOUT_SECONDS = 1.0
 
-type ClaudeQueueItem = (
-    StreamEvent
-    | AssistantMessage
-    | UserMessage
-    | ResultMessage
-    | StepBoundary
-    | StreamCancelled
-    | Exception
-)
-
-
-class ClaudeSession:
+class ClaudeSession(ClaudePumpMixin, InterruptibleTurnMixin):
     """Manages one live FastMCPToolBridge + stripped-down ClaudeSDKClient session."""
 
     def __init__(
@@ -77,10 +63,12 @@ class ClaudeSession:
         self._active_effort: str | None = None
         self._active_thinking: dict[str, object] | None = None
         self._active_native_tools: tuple[str, ...] = ()
+        self._resume: ResumePlan | None = None
         self.native_call_ids: dict[str, str] = {}
+        self.step_history: Hasher | None = None
         self._queue: asyncio.Queue[ClaudeQueueItem] = asyncio.Queue()
         self._pump_task: asyncio.Task[None] | None = None
-        self._turn_in_progress = self._needs_reconnect = False
+        self._turn_in_progress = self._needs_reconnect = self._interrupting = False
 
     @property
     def bridge(self) -> FastMCPToolBridge:
@@ -93,6 +81,11 @@ class ClaudeSession:
     def prompt_pending(self) -> bool:
         """Return True while a Claude SDK prompt turn is actively suspended or streaming."""
         return self._turn_in_progress
+
+    @property
+    def resumed_from(self) -> str | None:
+        """Return the saved session this connection resumed, if it resumed one."""
+        return None if self._resume is None else self._resume.session_id
 
     def _needs_reset(
         self,
@@ -127,10 +120,10 @@ class ClaudeSession:
             self._pump_task.cancel()
             await asyncio.gather(self._pump_task, return_exceptions=True)
         self._pump_task = None
-        self._turn_in_progress = False
+        self._turn_in_progress = self._interrupting = False
         drain_queue(self._queue)
         if self._client is not None:
-            with contextlib.suppress(OSError, RuntimeError):
+            with contextlib.suppress(OSError, RuntimeError, ClaudeSDKError):
                 await self._client.disconnect()
             self._client = None
         if self._prompt_dir is not None:
@@ -138,22 +131,75 @@ class ClaudeSession:
             self._prompt_dir = None
         if self._bridge is not None:
             await self._bridge.stop()
-        self._instructions = self._conversation_id = None
+        self._instructions = self._conversation_id = self._resume = None
         self._seen_message_count = 0
         self._needs_reconnect = False
 
-    async def cancel_stream(self) -> None:
-        """Cooperatively interrupt the active turn and wake waiting stream consumers."""
-        self._needs_reconnect = True
-        if self._bridge is not None:
-            self._bridge.turns.cancel_pending("Claude stream cancelled.")
+    async def _interrupt_backend(self) -> None:
+        if self._client is None:
+            return
         try:
-            if self._client is not None:
-                with contextlib.suppress(OSError, RuntimeError, TimeoutError):
-                    async with asyncio.timeout(_INTERRUPT_TIMEOUT_SECONDS):
-                        await self._client.interrupt()
-        finally:
-            self._queue.put_nowait(StreamCancelled())
+            await self._client.interrupt()
+        except ClaudeSDKError as exc:
+            raise RuntimeError(str(exc)) from exc
+
+    def _release_pending_calls(self, reason: str) -> None:
+        if self._bridge is not None:
+            self._bridge.turns.cancel_pending(reason)
+
+    def _turn_task(self) -> asyncio.Task[None] | None:
+        return self._pump_task
+
+    def _is_connected(self) -> bool:
+        return self._client is not None
+
+    def _wake_consumers(self) -> None:
+        self._queue.put_nowait(StreamCancelled())
+
+    def _discard_queued(self) -> None:
+        drain_queue(self._queue)
+
+    def _options_spec(
+        self,
+        prompt_option: str | dict[str, str],
+        *,
+        effort: str | None,
+        thinking: dict[str, object] | None,
+        native_tools: tuple[str, ...],
+    ) -> ClaudeOptionsSpec:
+        plan = self._resume
+        return ClaudeOptionsSpec(
+            model=self._model_name,
+            cli_path=self._provider.binary.path,
+            fast_mode=self._provider.fast_mode(self._model_name),
+            native_tools=native_tools,
+            system_prompt=prompt_option,
+            mcp_prefix=self.bridge.mcp_tool_prefix(),
+            server_name=self.bridge.server_name,
+            mcp_http_config=self.bridge.mcp_http_config,
+            effort=effort,
+            thinking=thinking,
+            resume=None if plan is None else plan.session_id,
+            resume_at=None if plan is None or not plan.fork else plan.message_uuid,
+            fork=plan is not None and plan.fork,
+            cwd=None if plan is None else plan.cwd,
+        )
+
+    async def _start_client(
+        self,
+        instructions: str,
+        *,
+        effort: str | None,
+        thinking: dict[str, object] | None,
+        native_tools: tuple[str, ...],
+    ) -> None:
+        await self.bridge.start()
+        prompt_option, self._prompt_dir = prepare_system_prompt_option(instructions)
+        spec = self._options_spec(
+            prompt_option, effort=effort, thinking=thinking, native_tools=native_tools
+        )
+        self._client = ClaudeSDKClient(options=build_claude_agent_options(spec))
+        await self._client.connect()
 
     async def _ensure_connected(
         self,
@@ -172,36 +218,37 @@ class ClaudeSession:
             self.bridge.sync_tools(active_tools)
             return False
         await self.reset()
-        binary = self._provider.binary
-        try:
-            self.bridge.sync_tools(active_tools)
-            await self.bridge.start()
-            prompt_option, self._prompt_dir = prepare_system_prompt_option(instructions)
-            options = build_claude_agent_options(
-                ClaudeOptionsSpec(
-                    model=self._model_name,
-                    cli_path=binary.path,
-                    fast_mode=self._provider.fast_mode(self._model_name),
-                    native_tools=native_tools,
-                    system_prompt=prompt_option,
-                    mcp_prefix=self.bridge.mcp_tool_prefix(),
-                    server_name=self.bridge.server_name,
-                    mcp_http_config=self.bridge.mcp_http_config,
-                    effort=effort,
-                    thinking=thinking,
+        plans = [await plan_resume(messages)]
+        if plans[0] is not None:
+            plans.append(None)
+        for attempt, plan in enumerate(plans, start=1):
+            self._resume = plan
+            try:
+                self.bridge.sync_tools(active_tools)
+                await self._start_client(
+                    instructions, effort=effort, thinking=thinking, native_tools=native_tools
                 )
-            )
-            self._client = ClaudeSDKClient(options=options)
-            await self._client.connect()
-        except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
-            await self.reset()
-            msg = f"Failed to start Claude Code ({binary.path}): {exc}\nRun `py login claude`."
-            raise UserError(msg) from exc
+                break
+            except (OSError, RuntimeError, ValueError, TimeoutError, ClaudeSDKError) as exc:
+                await self.reset()
+                if attempt < len(plans):
+                    continue
+                path = self._provider.binary.path
+                msg = f"Failed to start Claude Code ({path}): {exc}\nRun `py login claude`."
+                raise UserError(msg) from exc
         self._instructions = instructions
         self._active_effort, self._active_thinking = effort, thinking
         self._active_native_tools = native_tools
         self._conversation_id = latest_conversation_id(messages)
         return True
+
+    def _compose_prompt(self, messages: Sequence[ModelMessage], *, newly_started: bool) -> str:
+        return compose_prompt(
+            messages,
+            provider_name=self._provider.name,
+            live=not newly_started,
+            resumed_after=None if self._resume is None else self._resume.anchor_index,
+        )
 
     async def start_or_resume_step(
         self,
@@ -211,7 +258,7 @@ class ClaudeSession:
         model_request_parameters: ModelRequestParameters,
         instructions: str | None = None,
     ) -> None:
-        """Start a new prompt or resume a suspended FastMCP tool call step."""
+        """Deliver tool results to a suspended turn, or send the next prompt to the session."""
         resolved = extract_instructions(messages) if instructions is None else instructions
         newly_started = await self._ensure_connected(
             messages=messages,
@@ -220,29 +267,29 @@ class ClaudeSession:
             model_request_parameters=model_request_parameters,
         )
         self._seen_message_count = len(messages)
+        self.step_history = digest_history(messages)
         tool_returns = extract_latest_tool_returns(messages)
         if (
             self._turn_in_progress
+            and not self._interrupting
             and len(tool_returns) > 0
             and not newly_started
             and self.bridge.turns.deliver_tool_results(tool_returns)
         ):
             return
-        if self._turn_in_progress:
+        if (self._turn_in_progress or self._interrupting) and not await self._settle_turn():
             await self.reset()
-            await self._ensure_connected(
+            newly_started = await self._ensure_connected(
                 messages=messages,
                 instructions=resolved,
                 model_settings=model_settings,
                 model_request_parameters=model_request_parameters,
             )
-            newly_started = True
             self._seen_message_count = len(messages)
-        prompt = (
-            serialize_history_seed(messages)
-            if newly_started
-            else extract_latest_user_prompt(messages)
-        )
+        await self._send_prompt(messages, newly_started=newly_started)
+
+    async def _send_prompt(self, messages: Sequence[ModelMessage], *, newly_started: bool) -> None:
+        prompt = self._compose_prompt(messages, newly_started=newly_started)
         stream_payload = build_multimodal_query_stream(
             prompt, extract_latest_user_attachments(messages)
         )
@@ -260,90 +307,6 @@ class ClaudeSession:
             await self.reset()
             raise
         self._pump_task = asyncio.create_task(self._pump_response())
-
-    async def _handle_result_message(
-        self,
-        message: ResultMessage,
-        last_stop_reason: str | None,
-    ) -> None:
-        await self._queue.put(message)
-        self._turn_in_progress = False
-        error = format_result_error(
-            is_error=message.is_error, errors=message.errors, result=message.result
-        )
-        if message.is_error:
-            self.bridge.turns.cancel_pending("Claude prompt failed.")
-            self._needs_reconnect = True
-            finish_reason: FinishReason = "error"
-        else:
-            self._needs_reconnect = not self.bridge.turns.finish_turn()
-            finish_reason = map_stop_reason(message.stop_reason or last_stop_reason, default="stop")
-        await self._queue.put(
-            StepBoundary(
-                turn_complete=True,
-                finish_reason=finish_reason,
-                error=error,
-                api_error_status=message.api_error_status if message.is_error else None,
-            )
-        )
-
-    async def _dispatch_message(
-        self,
-        message: object,
-        mcp_prefix: str,
-        last_stop_reason: str | None,
-    ) -> tuple[bool, str | None]:
-        if isinstance(message, StreamEvent):
-            stop_reason = extract_stream_stop_reason(message.event)
-            await self._queue.put(message)
-            return False, stop_reason or last_stop_reason
-        if isinstance(message, AssistantMessage):
-            if message.stop_reason is not None and len(message.stop_reason) > 0:
-                last_stop_reason = message.stop_reason
-            tool_calls = extract_bridged_tool_calls(message.content, mcp_prefix)
-            for call_id, raw_name, args in tool_calls:
-                self.bridge.turns.expect_call(call_id, self.bridge.strip_prefix(raw_name), args)
-            await self._queue.put(message)
-            if len(tool_calls) > 0:
-                await self._queue.put(StepBoundary(turn_complete=False, finish_reason="tool_call"))
-            return False, last_stop_reason
-        if isinstance(message, UserMessage) and has_tool_result_blocks(message.content):
-            await self._queue.put(message)
-            return False, last_stop_reason
-        if isinstance(message, ResultMessage):
-            await self._handle_result_message(message, last_stop_reason)
-            return True, last_stop_reason
-        return False, last_stop_reason
-
-    def _abort_pump(self, reason: str) -> None:
-        self._turn_in_progress, self._needs_reconnect = False, True
-        self.bridge.turns.cancel_pending(reason)
-
-    async def _pump_response(self) -> None:
-        client = self._client
-        if client is None:
-            return
-        mcp_prefix = self.bridge.mcp_tool_prefix()
-        last_stop_reason: str | None = None
-        completed = False
-        try:
-            async for message in client.receive_response():
-                done, last_stop_reason = await self._dispatch_message(
-                    message, mcp_prefix, last_stop_reason
-                )
-                if done:
-                    completed = True
-                    return
-        except asyncio.CancelledError:
-            self._abort_pump("Claude prompt cancelled.")
-            raise
-        except (OSError, RuntimeError, ValueError, LookupError) as exc:
-            self._abort_pump("Claude prompt failed.")
-            await self._queue.put(exc)
-            return
-        if not completed:
-            self._abort_pump("Claude response ended early.")
-            await self._queue.put(RuntimeError("Claude response ended before a result message."))
 
     async def next_event(self) -> ClaudeQueueItem:
         """Await the next Claude SDK stream item from the background pump."""

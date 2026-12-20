@@ -247,8 +247,20 @@ async def delegate(settings: PySettings) -> None:
         )
 
 
-async def cancel(settings: PySettings) -> None:
+BACKEND_SESSION_KEYS = {"claude": "claude_session_id", "google-ai": "acp_session_id"}
+"""Bridged providers record the agent CLI session each response came from."""
+
+
+async def backend_sessions(settings: PySettings, thread: str, provider: str) -> list[object]:
+    key = BACKEND_SESSION_KEYS.get(provider)
+    history = await load_thread_history(create_step_store(settings), thread) or []
+    details = [m.provider_details or {} for m in history if isinstance(m, ModelResponse)]
+    return [d[key] for d in details if key is not None and d.get(key) is not None]
+
+
+async def cancel(settings: PySettings, provider: str) -> None:
     async with LocalRuntime(settings) as runtime:
+        await turn(runtime, "stop", "Reply with OK only.")
         request = RunRequest(thread_id="stop", prompt="Count from 1 to 100, one number per line.")
         cancelled = False
         async for event in runtime.run_stream(request):
@@ -256,6 +268,25 @@ async def cancel(settings: PySettings) -> None:
                 cancelled = runtime.cancel("stop")
         require(cancelled and not runtime.cancel("stop"), "Cancellation did not release the turn")
         await turn(runtime, "stop", "Stop counting. Say READY and nothing else.")
+    sessions = set(await backend_sessions(settings, "stop", provider))
+    expected = 1 if provider in BACKEND_SESSION_KEYS else 0
+    require(len(sessions) == expected, "Cancelling discarded the backend session")
+
+
+async def restart(settings: PySettings, provider: str, marker: str) -> None:
+    async with LocalRuntime(settings) as runtime:
+        await turn(runtime, "restart", f"Remember the word {marker}. Reply with OK only.")
+    async with LocalRuntime(settings) as runtime:
+        events = await turn(runtime, "restart", "Without tools, repeat the word to remember.")
+    require(marker in text_of(events), "A restart lost the conversation")
+    if provider != "claude":
+        return
+    history = await load_thread_history(create_step_store(settings), "restart") or []
+    last = next(m for m in reversed(history) if isinstance(m, ModelResponse))
+    require(
+        (last.provider_details or {}).get("claude_resumed_from"),
+        "A restart replayed the history instead of resuming the saved Claude Code session",
+    )
 
 
 async def verify(target: str) -> bool:
@@ -275,7 +306,8 @@ async def verify(target: str) -> bool:
             ("Code Mode and compaction", lambda: read_and_compact(settings, marker)),
             ("session resumption", lambda: resume(settings, marker)),
             ("subagent selection", lambda: delegate(settings)),
-            ("cancellation and reuse", lambda: cancel(settings)),
+            ("cancellation keeps the session", lambda: cancel(settings, prefix)),
+            ("restart continues the session", lambda: restart(settings, prefix, marker)),
             ("web fetch", lambda: web(settings)),
         ):
             async with asyncio.timeout(180):

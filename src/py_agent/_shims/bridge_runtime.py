@@ -17,7 +17,9 @@ from typing import Any, cast
 import uvicorn
 lazy import acp
 lazy from fastmcp.tools import Tool, ToolResult
-lazy from mcp.types import TextContent
+lazy from mcp.types import ImageContent, TextContent
+
+type BridgedToolOutput = tuple[str, tuple[tuple[str, str], ...], bool]
 
 
 def disable_uvicorn_signal_handlers(server: uvicorn.Server) -> None:
@@ -30,17 +32,25 @@ def create_bridged_fastmcp_tool(
     name: str,
     description: str,
     parameters: dict[str, object],
-    handler: Callable[[str, dict[str, object]], Awaitable[tuple[str, bool]]],
+    handler: Callable[[str, dict[str, object]], Awaitable[BridgedToolOutput]],
 ) -> Tool:
-    """Construct a FastMCP Tool delegating execution to a suspended async handler."""
+    """Construct a FastMCP Tool delegating to a suspended async handler.
+
+    The handler returns text, `(media_type, base64)` images, and whether the call failed.
+    """
 
     class _DynamicBridgedTool(Tool):
         _handler: Any = None
 
         async def run(self, arguments: dict[str, Any]) -> ToolResult:
-            content, is_error = await self._handler(self.name, arguments)
+            content, images, is_error = await self._handler(self.name, arguments)
+            blocks: list[TextContent | ImageContent] = [TextContent(type="text", text=content)]
+            blocks.extend(
+                ImageContent(type="image", data=data, mime_type=media_type)
+                for media_type, data in images
+            )
             return ToolResult(
-                content=[TextContent(type="text", text=content)],
+                content=blocks,
                 meta={"is_error": True} if is_error else None,
                 is_error=is_error,
             )
