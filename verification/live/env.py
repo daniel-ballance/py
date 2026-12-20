@@ -343,7 +343,10 @@ def wait_for_tmux_exit(session: str) -> None:
         if probe.returncode != 0:
             return
         time.sleep(0.15)
-    msg = f"TUI did not exit cleanly for tmux session {session}"
+    pane = subprocess.run(
+        ["tmux", "capture-pane", "-t", session, "-p"], capture_output=True, text=True, check=False
+    ).stdout
+    msg = f"TUI did not exit cleanly for tmux session {session}:\n{pane}"
     raise TimeoutError(msg)
 
 

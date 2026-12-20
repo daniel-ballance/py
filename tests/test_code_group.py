@@ -1,15 +1,21 @@
 """Real harness transcripts and boundaries for public nested activity."""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 from ag_ui.core import ActivitySnapshotEvent, ToolCallResultEvent, ToolMessage
+from pydantic_ai import RunContext
 from pydantic_ai.messages import ModelMessage, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+from pydantic_ai.models.test import TestModel
+from pydantic_ai.usage import RunUsage
+from pydantic_ai_harness.file_system import FileEditedEvent
 
 from py_agent.config import PySettings
+from py_agent.core.agent.activity import CodeModeActivityCapability
 from py_agent.core.agent.code_group import Script, public_args
 from py_agent.core.session import LocalRuntime
 from py_agent.plugins.tool_activity import CODE_GROUP, MAX_GROUP_OUTPUT, CodeCall, CodeGroup
@@ -91,3 +97,50 @@ def test_public_output_budget_preserves_outcomes_and_shell_tail() -> None:
     assert "later output omitted" in script.calls["part__2"].card_output
     assert "limit reached" in script.calls["part__4"].card_output
     assert len(CodeGroup.model_validate(script.group(interrupted=False)).calls) == 40
+
+
+@pytest.mark.integration
+async def test_edit_diff_survives_a_slow_event_consumer(tmp_path: Path) -> None:
+    (tmp_path / "calc.py").write_text("old\n")
+    code = "await edit_file(path='calc.py', old_text='old', new_text='new')\n"
+    code += "await shell(command='sleep 1')"
+
+    async def run(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        if len(messages) == 1:
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": code}))}
+        else:
+            yield "done"
+
+    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    rows: list[CodeCall] = []
+    group = None
+    async with LocalRuntime(settings, model=FunctionModel(stream_function=run)) as runtime:
+        async for event in runtime.run_stream(RunRequest(thread_id="s", prompt="edit")):
+            await asyncio.sleep(0.05)
+            if (
+                isinstance(event, ActivitySnapshotEvent)
+                and event.content.get("toolName") == "edit_file"
+            ):
+                rows.append(CodeCall.model_validate(event.content))
+            if isinstance(event, ToolCallResultEvent):
+                group = CodeGroup.model_validate((event.metadata or {})[CODE_GROUP])
+    assert group is not None
+    assert "+new" in group.calls[0].diff
+    assert "+new" in rows[-1].diff
+
+
+async def test_late_diffs_attach_once_and_unattributed_edits_are_ignored() -> None:
+    script = Script()
+    row = CodeCall(tool_call_id="a__1", tool_name="edit_file", summary="edit", status="finished")
+    script.calls[row.tool_call_id] = row
+    assert script.attach_diff("a__2", "-x") is None
+    assert script.attach_diff("a__1", "-old") is row
+    assert script.attach_diff("a__1", "-again") is None
+    assert row.diff == "-old"
+    capability = CodeModeActivityCapability()
+    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage(), run_id="run-1")
+    event = FileEditedEvent(path="a", root_dir="/", content_hash="h", diff="-a", truncated=False)
+    await capability.edited(ctx, event)
+    assert capability._diffs == {}

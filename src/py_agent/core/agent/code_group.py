@@ -113,6 +113,14 @@ class Script:
         if call.tool_kind == "file_system.write_file" and isinstance(call.args, dict):
             row.card_args["content"] = self._take(str(call.args.get("content", "")))
 
+    def attach_diff(self, key: str, diff: str) -> CodeCall | None:
+        """Attach a patch whose event reached listeners after the edit already returned."""
+        row = self.calls.get(key)
+        if row is None or row.status != "finished" or row.diff:
+            return None
+        row.diff = self._take(diff)
+        return row
+
     def group(self, *, interrupted: bool) -> dict[str, object]:
         rows = sorted(self.calls.values(), key=lambda r: r.order)
         for row in rows:

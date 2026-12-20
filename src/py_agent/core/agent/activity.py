@@ -116,9 +116,14 @@ class CodeModeActivityCapability(AbstractCapability[None]):
 
     @on_event(FileEditedEvent)
     async def edited(self, ctx: RunContext[None], event: FileEditedEvent) -> None:
-        _ = ctx
-        if event.tool_call_id is not None:
-            self._diffs[event.tool_call_id] = event.diff
+        key = event.tool_call_id
+        if key is None:
+            return
+        owner = next((s for s in self._scripts.values() if key in s.calls), None)
+        if owner is None or owner.calls[key].status == "started":
+            self._diffs[key] = event.diff
+        elif (row := owner.attach_diff(key, event.diff)) is not None:
+            await ctx.emit(CodeModeToolActivityEvent(row=row.model_copy(deep=True)))
 
     @on_event(SpeculativeCallClaimedEvent)
     async def claimed(self, ctx: RunContext[None], event: SpeculativeCallClaimedEvent) -> None:

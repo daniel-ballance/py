@@ -153,6 +153,7 @@ def _steer_and_restore(session: str, captures: list[str]) -> None:
     assert restored.count("RESTORE_MY_DRAFT") == 1, restored
     captures.append("=== ESC RESTORED THE DRAFT ===\n" + restored)
     subprocess.run(["tmux", "send-keys", "-t", session, "C-u"], check=True)
+    wait_for_pane_text(session, "idle ·")
 
 
 def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
@@ -173,7 +174,8 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             pane_turn2 = wait_for_pane_text(session, "ECHO_OK:")
             captures.append("=== TURN 2 (FOLLOW UP) ===\n" + pane_turn2)
             send_tmux_line(session, "EDIT_CHECK")
-            edited = wait_for_pane_text(session, "    next_row\n")
+            wait_for_pane_text(session, "    next_row\n")
+            edited = wait_for_pane_text(session, "1 +print(43)")
             first = next(line for line in edited.splitlines() if line.strip() == "top_row")
             second = next(line for line in edited.splitlines() if line.strip() == "next_row")
             assert first.index("top_row") == second.index("next_row") >= 4, edited
