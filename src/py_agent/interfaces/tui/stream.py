@@ -68,6 +68,7 @@ class TranscriptStreamController:
         self._active_reasoning: ThinkingBlock | None = None
         self._tool_cards: dict[str, ToolCallCard] = {}
         self._active_code_mode_call_id: str | None = None
+        self._compacted = False
         self._pending_nested_activities: list[tuple[str, str, Mapping[str, object]]] = []
         self.on_activity: Callable[[str], Awaitable[None]] | None = None
         self._on_phase_change: Callable[[str], None] | None = None
@@ -115,6 +116,7 @@ class TranscriptStreamController:
         """Reset per-turn widget pointers, reload state, and token delta accumulators."""
         self.input_tokens = self.output_tokens = self.cached_input_tokens = 0
         self.pending_reload = None
+        self._compacted = False
         self._active_assistant = self._active_reasoning = self._active_code_mode_call_id = None
         self._tool_cards.clear()
         self._pending_nested_activities.clear()
@@ -151,7 +153,7 @@ class TranscriptStreamController:
         """Apply one AG-UI 1.0 event to the transcript, returning True when rendered."""
         return (
             await self._handle_run_event(transcript, event)
-            or await self._handle_activity_event(event)
+            or await self._handle_activity_event(transcript, event)
             or await self._handle_reasoning_event(transcript, event)
             or await self._handle_text_event(transcript, event)
             or await self._handle_tool_event(transcript, event)
@@ -216,7 +218,7 @@ class TranscriptStreamController:
                 return False
         return True
 
-    async def _handle_activity_event(self, event: BaseEvent) -> bool:
+    async def _handle_activity_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         if not isinstance(event, ActivitySnapshotEvent) or not isinstance(event.content, dict):
             return False
         if event.activity_type == "py.capability" and self.on_activity is not None:
@@ -227,13 +229,14 @@ class TranscriptStreamController:
             if card is not None:
                 card.set_panel_change(event.content.get("change"))
             return True
+        if event.activity_type == "py.compaction":
+            if event.content.get("status") == "finished" and not self._compacted:
+                self._compacted = True
+                await transcript.mount(SystemNoticeCard("Context compacted"))
+            return True
         return self._handle_runtime_activity(event)
 
     def _handle_runtime_activity(self, event: ActivitySnapshotEvent) -> bool:
-        if event.activity_type == "py.compaction":
-            phase = "Compacting" if event.content.get("status") == "started" else "Working"
-            self._notify_phase(phase)
-            return True
         if event.activity_type == ACTIVITY_CONTEXT_USAGE:
             window, fraction = extract_context_usage(event.content)
             if window is not None:

@@ -322,4 +322,21 @@ def run_tui_svg_state_gallery(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
             "bytes": len(text.encode("utf-8")),
             "sha256": sha256_file(svg_path),
         }
-    return {"passed": True, "svgs": artifacts}
+    workspace = env.tmp_dir / "background-ws"
+    workspace.mkdir(exist_ok=True)
+    proof = subprocess.run(
+        [
+            str(env.venv_python),
+            "-I",
+            str(Path(__file__).with_name("compaction_driver.py").resolve()),
+        ],
+        cwd=workspace,
+        env=clean_env(
+            {"PY_HOME": str(env.tmp_dir / "background-home"), "PYDANTIC_AI_NO_BANNER": "1"}
+        ),
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return {"passed": True, "svgs": artifacts, "compaction": json.loads(proof.stdout)}

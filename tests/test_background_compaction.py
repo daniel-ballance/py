@@ -32,7 +32,7 @@ from py_agent.core.session import LocalRuntime, create_step_store, load_thread_h
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.plugins import IndependentSessions
 from py_agent.plugins.builtin.background_compaction import BackgroundCompaction, BackgroundOptions
-from py_agent.protocol import BackgroundCompactionStats, RunRequest
+from py_agent.protocol import BackgroundCompactionStats, RunRequest, SteerRequest
 from py_agent.providers.claude import ClaudeModel
 from py_agent.providers.google_ai import GoogleAIModel
 
@@ -197,6 +197,8 @@ async def test_thresholds_charge_once_and_archive_only_on_adoption(
         prompts = [p.content for m in expanded for p in m.parts if isinstance(p, UserPromptPart)]
         assert prompts == ["original", "clearing", "prefetch", "intervening", "latest"]
         assert len(await store.list_runs()) == 6
+        snapshot = await runtime.load_messages_snapshot("chat")
+        assert [m.content for m in snapshot.messages if m.role == "user"] == prompts
 
 
 @pytest.mark.parametrize(
@@ -211,18 +213,25 @@ def test_invalid_thresholds_fail_at_construction(
         LocalRuntime(settings, model=_Native())
 
 
-async def test_idle_prepare_and_manual_focus(settings: PySettings, estimate: _Estimate) -> None:
+@pytest.mark.parametrize("pending", [False, True])
+async def test_idle_prepare_and_manual_focus(
+    settings: PySettings, estimate: _Estimate, *, pending: bool
+) -> None:
     model = _Native()
+    model.block_first = pending
     async with LocalRuntime(settings, model=model) as runtime:
         estimate.idle = 800
         assert not await _turn(runtime, "seed")
-        await _wait(runtime, "ready")
+        await asyncio.wait_for(model.started.wait(), 3)
+        await _wait(runtime, "preparing" if pending else "ready")
         assert _stats(runtime, "other").state == "idle"
         result = await runtime.compact_session("chat", focus="keep decisions")
         assert result.compacted
         assert model.calls == [None, "keep decisions"]
         assert _stats(runtime).discarded == 1
-        assert _stats(runtime).input_tokens == 654
+        assert _stats(runtime).input_tokens == (0 if pending else 654)
+        if pending:
+            await asyncio.wait_for(model.cancelled.wait(), 3)
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -265,8 +274,9 @@ async def test_pending_work_is_cancelled(
     assert model.cancelled.is_set()
 
 
+@pytest.mark.parametrize("steer", [True, False])
 async def test_active_cutover_keeps_code_mode_pair(
-    settings: PySettings, estimate: _Estimate
+    settings: PySettings, estimate: _Estimate, *, steer: bool
 ) -> None:
     model = _Native()
     seen = []
@@ -278,6 +288,8 @@ async def test_active_cutover_keeps_code_mode_pair(
         if len(seen) == 2:
             await _wait(runtime, "ready")
             estimate.request = 900
+            if steer:
+                assert await runtime.steer("chat", SteerRequest(id="cue", prompt="recheck"))
             yield {0: DeltaToolCall(name="run_code", json_args='{"code":"print(77)"}')}
         else:
             yield "reply"
@@ -288,7 +300,11 @@ async def test_active_cutover_keeps_code_mode_pair(
         estimate.request = 800
         await _turn(runtime, "use a tool")
         assert _stats(runtime).applied == 1
-        assert seen[-1] == ["compaction", "user-prompt", "tool-call", "tool-return"]
+        expected = ["compaction", "user-prompt", "tool-call", "tool-return"]
+        assert seen[-1] == expected + (["user-prompt"] if steer else [])
+        replay = await runtime.load_messages_snapshot("chat")
+        assert "seed" in str(replay)
+        assert ("recheck" in str(replay)) is steer
         assert model.calls == [None]
 
 
@@ -477,3 +493,35 @@ async def test_cancel_active_turn_drops_only_its_worker(
             await model.cancelled.wait()
             assert _stats(runtime).state == "idle"
             assert _stats(runtime, "other").state == "ready"
+
+
+async def test_escape_during_adoption_preserves_prior_history(
+    settings: PySettings, estimate: _Estimate
+) -> None:
+    model = _Native()
+    reached = asyncio.Event()
+
+    async def paused(messages, info):
+        if "cutover" in str(messages):
+            reached.set()
+            await asyncio.Event().wait()
+        yield "done"
+
+    model.stream_function = paused
+    async with LocalRuntime(settings, model=model) as runtime:
+        estimate.idle = 800
+        await _turn(runtime, "early fact")
+        await _wait(runtime, "ready")
+        estimate.request = 900
+
+        async def run():
+            async for _ in runtime.run_stream(RunRequest(thread_id="chat", prompt="cutover")):
+                pass
+
+        async with asyncio.timeout(5):
+            task = asyncio.create_task(run())
+            await reached.wait()
+            assert _stats(runtime).applied == 1
+            assert runtime.cancel("chat")
+            await task
+            assert "early fact" in str(await runtime.load_messages_snapshot("chat"))

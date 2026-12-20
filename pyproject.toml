@@ -229,7 +229,7 @@ protected_paths = [
     "verification/check_sync.py", "verification/conformance.py", "verification/feature_map.yaml",
     "verification/live/__init__.py", "verification/live/cli_flows.py", "verification/live/env.py",
     "verification/live/runner.py", "verification/live/tui_pty_flows.py",
-    "verification/live/tui_visual_flows.py",
+    "verification/live/tui_visual_flows.py", "verification/live/compaction_driver.py",
     "verification/manifest.json", "verification/proofs/test_z3_lifecycle_proofs.py",
     "verification/run_tla.py", "verification/tla", "verification/turns.json",
     "tests/test_decisions.py", "tests/test_session_resume.py",
@@ -305,7 +305,11 @@ profile_checks = { providers = ["live_provider_subscriptions"] }
 [[tool.slop-guard-verification.areas]]
 id = "compaction"
 paths = ["src/py_agent/plugins/builtin/background_compaction.py", "src/py_agent/core/agent/context.py", "tests/test_background_compaction.py"]
-tests = ["test_switching_models_invalidates_ready_candidate", "test_active_cutover_keeps_code_mode_pair"]
+tests = ["test_switching_models_invalidates_ready_candidate", "test_active_cutover_keeps_code_mode_pair", "test_two_portable_summaries_restore_the_original_messages", "test_escape_during_adoption_preserves_prior_history"]
+checks = ["tui_svg_state_gallery"]
+scenarios = [
+    "Keep typing during a blocked summary, adopt once at cutover, recall the codename and replay original prompts after restart.",
+]
 
 [[tool.slop-guard-verification.areas]]
 id = "transport"

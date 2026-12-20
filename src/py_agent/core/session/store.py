@@ -116,14 +116,18 @@ async def compact_thread_history(
         history = await restore_history(store, history, model)
     keep_recent_messages = options.get("keep_recent_messages")
     extensions = options.get("extensions", ())
-    strategy = build_compaction_capability(store)
+    strategy = build_compaction_capability()
     if keep_recent_messages is not None:
         recent = history[max(0, len(history) - max(0, keep_recent_messages)) :]
         strategy = ClearToolResults(
             keep_pairs=len(_tool_returns(recent)), placeholder=COMPACTED_TOOL_PLACEHOLDER
         )
-    if extensions:
-        strategy = SessionCompaction(wrapped=strategy, extensions=extensions)
+    if extensions or keep_recent_messages is None:
+        strategy = SessionCompaction(
+            wrapped=strategy,
+            extensions=extensions,
+            store=store if keep_recent_messages is None else None,
+        )
     compacted = (
         await compact_now(
             strategy, history, model=model, conversation_id=thread_id, focus=options.get("focus")

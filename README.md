@@ -380,7 +380,7 @@ When compaction removes the current plan, Py includes Harness's plan reminder in
 
 Run `uv run py plugins enable background_compaction` to opt in. At 75% estimated window use Py tries to clear older tool results. At 80% it can prepare one summary per conversation, starting with native compaction and falling back to a portable summary. The worker keeps its result in memory. At 90% the foreground request can adopt it if the serving model and the summarized messages still match. Py keeps all newer messages and saves the source of an adopted native summary for provider switches.
 
-A slow, stale or failed preparation falls back to the usual inline strategy without waiting for the worker. `/compact [focus]` discards pending work and runs the selected strategy immediately. Background requests can consume tokens even if discarded. `/session` shows their state and reported usage separately for the current runtime.
+A slow, stale or failed preparation falls back to the usual inline strategy without waiting for the worker. `/compact [focus]` discards pending work and runs the selected strategy immediately. A successful cutover shows a single dim notice per turn. Py stores each replaced prefix in the local session database so replay and exports retain the original transcript. Portable summaries retain a historical excerpt of the opening request (up to 160 characters). Background requests can consume tokens even if discarded. `/session` shows their state and reported usage separately for the current runtime.
 
 To try later thresholds, set these whole percentages in `.py/config.toml` after enabling the plugin. Keep them strictly increasing between 0 and 100. A 95% cutover leaves half the default headroom for the next tool result or an underestimate.
 

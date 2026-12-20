@@ -26,8 +26,7 @@ from pydantic_ai_harness.step_persistence import StepStore
 
 from py_agent.config import PySettings
 from py_agent.core.agent.native_history import (
-    StoredNativeCompaction,
-    archive_native,
+    archive_prefix,
     restore_history,
 )
 from py_agent.plugins import PluginRegistry
@@ -44,17 +43,18 @@ COMPACTED_TOOL_PLACEHOLDER = "[compacted tool result]"
 
 def build_compaction_capability(
     store: StepStore | None = None, *, speculative: bool = False
-) -> FallbackCompaction[None]:
+) -> AbstractCapability[None]:
     """Use the serving model's on-demand API when available, then portable strategies."""
     strategies: list[AbstractCapability[None]] = [
-        StoredNativeCompaction(store=store)
-        if store is not None and not speculative
-        else NativeCompaction(),
+        NativeCompaction(),
         SummarizingCompaction(keep_messages=16),
     ]
     if not speculative:
         strategies.append(SlidingWindowCompaction(keep_messages=8))
-    return FallbackCompaction(fallback_chain=strategies)
+    strategy: FallbackCompaction[None] = FallbackCompaction(fallback_chain=strategies)
+    if store is not None:
+        return SessionCompaction(wrapped=strategy, extensions=(), store=store)
+    return strategy
 
 
 def build_background(settings: PySettings, registry: PluginRegistry) -> BackgroundCompaction | None:
@@ -123,10 +123,7 @@ class ContextThresholds(AbstractCapability[None]):
                     ctx.conversation_id, request.conversation_request.model, history
                 )
             return cleared
-        result = self.background.take(ctx.conversation_id, request)
-        if result is not None and self.store is not None:
-            await archive_native(self.store, request, result)
-        return result
+        return self.background.take(ctx.conversation_id, request)
 
     async def after_run(
         self, ctx: RunContext[None], *, result: AgentRunResult[str]
@@ -154,6 +151,7 @@ class SessionCompaction(WrapperCapability[None]):
     """Carry plugin context across a successful compaction, including the cutover request."""
 
     extensions: tuple[SessionExtension, ...]
+    store: StepStore | None
 
     async def compact_history(
         self, ctx: RunContext[None], request: CompactionRequest
@@ -164,6 +162,8 @@ class SessionCompaction(WrapperCapability[None]):
                 result.kept_from = await extension.after_compaction(
                     ctx.conversation_id, result.messages, result.kept_from
                 )
+        if result is not None and self.store is not None:
+            await archive_prefix(self.store, request.messages, result)
         return result
 
 
@@ -177,12 +177,13 @@ def context_capabilities(
     )
     handlers: list[AbstractCapability[None]] = [
         ContextThresholds(clear=clear, store=store, background=background),
-        build_compaction_capability(store),
+        build_compaction_capability(),
         clear,
     ]
-    if extensions:
+    if extensions or store is not None:
         handlers = [
-            SessionCompaction(wrapped=handler, extensions=extensions) for handler in handlers
+            SessionCompaction(wrapped=handler, extensions=extensions, store=store)
+            for handler in handlers
         ]
     return [
         ClampOversizedMessages(max_part_tokens=50_000),

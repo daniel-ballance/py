@@ -16,6 +16,7 @@ from py_agent.core.agent import (
     discover_agent_specs,
 )
 from py_agent.core.agent.builder import AgentBindings
+from py_agent.core.agent.native_history import restore_transcript
 from py_agent.core.agent.providers import ProviderBindings
 from py_agent.core.session.agui import (
     AG_UI_PROTOCOL_VERSION,
@@ -231,7 +232,7 @@ class LocalRuntime(LocalTurnControl):
         if thread_id not in self._thread_labels:
             await self.list_sessions()
         history = await load_thread_history(self._step_store, thread_id)
-        return dump_snapshot(history)
+        return dump_snapshot(await restore_transcript(self._step_store, history or []))
 
     async def compact_session(
         self,
