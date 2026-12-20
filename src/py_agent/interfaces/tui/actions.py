@@ -224,7 +224,16 @@ async def _apply_immediate(cb: CommandCallbacks, action: CommandAction) -> bool:
     return handled
 
 
-async def apply_command_action(cb: CommandCallbacks, action: CommandAction) -> None:
+def _echo_command(notice: str, command: str) -> str:
+    """Head multi-line command output with its command so it can't pass for a model reply."""
+    if len(command.strip()) == 0 or "\n" not in notice:
+        return notice
+    return f"▸ {command.strip()}\n\n{notice}"
+
+
+async def apply_command_action(
+    cb: CommandCallbacks, action: CommandAction, command: str = ""
+) -> None:
     """Apply a CommandAction cleanly against the provided host callbacks."""
     if await _apply_immediate(cb, action):
         return
@@ -244,7 +253,8 @@ async def apply_command_action(cb: CommandCallbacks, action: CommandAction) -> N
     if action.hydrate_thread:
         await cb.hydrate_thread()
     if action.notice is not None:
-        _emit(cb, action.notice, is_error=action.is_error)
+        notice = action.notice if action.is_error else _echo_command(action.notice, command)
+        _emit(cb, notice, is_error=action.is_error)
     cb.refresh_status()
     if action.submit_prompt is not None:
         display = action.submit_display or action.submit_prompt

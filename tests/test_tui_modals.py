@@ -20,10 +20,10 @@ from textual.widgets import Input, OptionList, Static
 
 from py_agent.interfaces.tui.export import (
     SessionStatsContext,
-    format_hotkeys_reference,
     format_session_stats,
     write_session_export,
 )
+from py_agent.interfaces.tui.hotkeys import format_hotkeys_reference
 from py_agent.interfaces.tui.model_modal import (
     ModelPickerModal,
     ModelSelectionResult,
@@ -484,7 +484,7 @@ def test_session_stats_and_hotkeys_formatting(tmp_path: Path) -> None:
     )
     stats = format_session_stats(ctx)
     assert "thread-7 (Sprint Polish)" in stats
-    assert "anthropic:claude-opus-4" in stats
+    assert "(anthropic) claude-opus-4" in stats
     assert "thinking: high" in stats
     assert "cached 8.0k" in stats
     assert "25.0%" in stats
@@ -494,12 +494,14 @@ def test_session_stats_and_hotkeys_formatting(tmp_path: Path) -> None:
     hotkeys = format_hotkeys_reference()
     for section in (
         "App",
-        "Composer & Readline",
+        "Editor",
         "Model & Thinking Modals",
         "Scoped Models Modal",
         "Session Picker",
     ):
         assert section in hotkeys
+    assert "Ctrl+P / Alt+P" in hotkeys
+    assert "Shift+Ctrl+P" not in hotkeys
 
 
 def test_write_session_export_html_and_markdown(tmp_path: Path) -> None:

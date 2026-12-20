@@ -20,6 +20,7 @@ from ag_ui.core import (
 from py_agent.interfaces.tui.chrome import (
     format_context_line,
     format_token_count,
+    model_display_name,
     shorten_workspace_path,
 )
 from py_agent.interfaces.tui.model_choices import model_details
@@ -104,7 +105,7 @@ def format_session_stats(ctx: SessionStatsContext) -> str:
         f"Session:   {session_label}",
         f"Workspace: {shorten_workspace_path(ctx.workspace)}",
         f"Database:  {shorten_workspace_path(ctx.db_path)}",
-        f"Model:     {ctx.model}{reasoning_text}",
+        f"Model:     {model_display_name(ctx.model)}{reasoning_text}",
         f"Agent:     {ctx.agent_name}",
         f"Turns:     {ctx.completed_turns}",
         f"Tokens:    {' · '.join(token_parts)}",
@@ -129,76 +130,6 @@ def format_session_stats(ctx: SessionStatsContext) -> str:
         if names:
             lines.append(f"{title}: {', '.join(names)}")
     lines.extend(ctx.tool_notes)
-    return "\n".join(lines)
-
-
-_HOTKEY_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
-    (
-        "App",
-        (
-            ("Ctrl+C (2x)", "Exit Py"),
-            ("Esc", "Cancel active run"),
-            ("Shift+Tab", "Cycle thinking / reasoning effort"),
-            ("Ctrl+P / Shift+Ctrl+P", "Cycle scoped models forward / backward"),
-            ("Ctrl+L", "Open model picker / clear transcript"),
-            ("Ctrl+N", "Start a new session"),
-        ),
-    ),
-    (
-        "Composer & Readline",
-        (
-            ("Enter", "Submit prompt or slash command"),
-            ("Shift+Enter / Alt+Enter", "Insert newline"),
-            ("Ctrl+A / Ctrl+E", "Move to start / end of line"),
-            ("Ctrl+W", "Delete previous word"),
-            ("Ctrl+U / Ctrl+K", "Kill to line start / end"),
-            ("Up / Down", "Navigate prompt history"),
-            ("Tab", "Autocomplete slash command"),
-        ),
-    ),
-    (
-        "Model & Thinking Modals",
-        (
-            ("Up / Down / PgUp / PgDn", "Navigate list while searching"),
-            ("Enter", "Select highlighted model or thinking level"),
-            ("Ctrl+S", "Select and save as default"),
-            ("Tab", "Toggle Scoped-only vs All models"),
-            ("Esc", "Close modal"),
-        ),
-    ),
-    (
-        "Scoped Models Modal",
-        (
-            ("Enter / Space", "Toggle highlighted model in cycle"),
-            ("Ctrl+A / Ctrl+X", "Enable all / clear all visible models"),
-            ("Ctrl+P", "Toggle all models for highlighted provider"),
-            ("Alt+Up / Alt+Down", "Reorder enabled model in cycle"),
-            ("Ctrl+S", "Save scoped cycle order"),
-            ("Esc", "Cancel without saving"),
-        ),
-    ),
-    (
-        "Session Picker",
-        (
-            ("Up / Down / PgUp / PgDn", "Navigate sessions while searching"),
-            ("Enter", "Resume highlighted session"),
-            ("Ctrl+R", "Inline rename highlighted session"),
-            ("Ctrl+D", "Delete highlighted session (inactive only)"),
-            ("Ctrl+S", "Cycle sort order (recent / runs / name)"),
-            ("Ctrl+N", "Toggle named-only filter"),
-            ("Esc", "Cancel rename or close modal"),
-        ),
-    ),
-)
-
-
-def format_hotkeys_reference() -> str:
-    """Return a clean categorized `/hotkeys` reference table for Py's TUI."""
-    lines: list[str] = ["Py Keyboard Shortcuts"]
-    for title, bindings in _HOTKEY_SECTIONS:
-        lines.append("")
-        lines.append(title)
-        lines.extend(f"  {key:<24} {desc}" for key, desc in bindings)
     return "\n".join(lines)
 
 

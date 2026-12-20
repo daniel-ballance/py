@@ -1,7 +1,7 @@
 """Interactive Textual modal for searching, sorting, renaming, deleting, and resuming sessions."""
 
 from collections.abc import Awaitable, Callable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import ClassVar
 
 from textual.app import ComposeResult
@@ -54,6 +54,18 @@ def _matches_session(session: SessionSummary, query: str, *, named_only: bool) -
     return cleaned in session.thread_id.lower() or cleaned in label_text
 
 
+def format_local_time(moment: datetime, *, now: datetime | None = None) -> str:
+    """Show stored UTC times on the user's clock, naming today and yesterday like Pi."""
+    local = moment.astimezone() if moment.tzinfo is not None else moment
+    today = (now or datetime.now(tz=local.tzinfo)).date()
+    clock = local.strftime("%H:%M")
+    if local.date() == today:
+        return f"today {clock}"
+    if local.date() == today - timedelta(days=1):
+        return f"yesterday {clock}"
+    return local.strftime("%Y-%m-%d %H:%M")
+
+
 def _format_session_row(session: SessionSummary, *, active_thread_id: str) -> str:
     marker = "●" if session.thread_id == active_thread_id else " "
     name = (
@@ -64,7 +76,7 @@ def _format_session_row(session: SessionSummary, *, active_thread_id: str) -> st
     run_word = "run" if session.run_count == 1 else "runs"
     parts = [marker, name, f"({session.run_count} {run_word})"]
     if session.last_started_at is not None:
-        parts.append(session.last_started_at.strftime("%Y-%m-%d %H:%M"))
+        parts.append(format_local_time(session.last_started_at))
     return " ".join(parts)
 
 

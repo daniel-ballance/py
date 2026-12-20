@@ -28,6 +28,7 @@ from py_agent.interfaces.tui.questions import interactive_events
 from py_agent.interfaces.tui.session_ops import extract_context_usage, hydrate_snapshot_messages
 from py_agent.interfaces.tui.sources import mount_sources
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
+from py_agent.interfaces.tui.tool_display import TOOL_OUTCOME_KEY, tool_phase_label
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
     StatusSnapshot,
@@ -300,7 +301,7 @@ class TranscriptStreamController:
         self._active_assistant = None
 
     async def _start_tool_card(self, transcript: VerticalScroll, call_id: str, name: str) -> None:
-        self._notify_phase(f"Running {name}")
+        self._notify_phase(tool_phase_label(name))
         card = ToolCallCard(
             name,
             call_id,
@@ -330,7 +331,7 @@ class TranscriptStreamController:
                 return True
             case ToolCallResultEvent(tool_call_id=call_id, content=content):
                 if (card := self._tool_cards.get(call_id)) is not None:
-                    card.set_result(content)
+                    card.set_result(content, outcome=(event.metadata or {}).get(TOOL_OUTCOME_KEY))
                 if self._active_code_mode_call_id == call_id:
                     self._active_code_mode_call_id = None
                 self._notify_phase("Working")

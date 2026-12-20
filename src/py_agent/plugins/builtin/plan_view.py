@@ -12,7 +12,6 @@ if TYPE_CHECKING:
 MAX_VISIBLE_TASKS = 10
 BAR_WIDTH = 12
 _MARKS = {"in_progress": "◐", "pending": "○", "blocked": "!", "completed": "✓", "cancelled": "⊘"}
-_ORDER = tuple(_MARKS)
 _STYLES: dict[str, Literal["active", "normal", "done", "cancelled"]] = {
     "in_progress": "active",
     "completed": "done",
@@ -30,8 +29,18 @@ def _resolved(counts: Counter[str]) -> int:
     return counts["completed"] + counts["cancelled"]
 
 
+def _window_start(items: list[PlanItem]) -> int:
+    """Scroll a long plan so the first open step sits just below one finished step."""
+    if len(items) <= MAX_VISIBLE_TASKS:
+        return 0
+    first_open = next(
+        (i for i, item in enumerate(items) if item.status not in {"completed", "cancelled"}), 0
+    )
+    return max(0, min(first_open - 1, len(items) - MAX_VISIBLE_TASKS))
+
+
 def render_tasks(items: list[PlanItem]) -> PanelView:
-    """Keep the original step numbers while giving open work first claim on panel space."""
+    """Show steps in the order they were planned, scrolled to the open work."""
     if not items:
         return PanelView(notice="No active plan items.")
     counts = Counter(item.status.value for item in items)
@@ -51,11 +60,14 @@ def render_tasks(items: list[PlanItem]) -> PanelView:
     active = counts["in_progress"]
     rows = [f"To do  {bar}  {progress}" + (f" · {active} in progress" if active else "")]
     view.row_styles.append("heading")
-    ordered.sort(key=lambda pair: _ORDER.index(pair[1].status))
-    for i, item in ordered[:MAX_VISIBLE_TASKS]:
+    start = _window_start(items)
+    if start > 0:
+        rows.append(f"  … {start} earlier step{'s' if start > 1 else ''} · /plan")
+        view.row_styles.append("muted")
+    for i, item in ordered[start : start + MAX_VISIBLE_TASKS]:
         rows.append(_row(i, item, width, live=True))
         view.row_styles.append(_STYLES.get(item.status, "normal"))
-    hidden = Counter(item.status.value for _, item in ordered[MAX_VISIBLE_TASKS:])
+    hidden = Counter(item.status.value for _, item in ordered[start + MAX_VISIBLE_TASKS :])
     if hidden:
         more = ", ".join(f"{n} {status.replace('_', ' ')}" for status, n in hidden.items())
         rows.append(f"  … {more} · /plan")

@@ -23,6 +23,7 @@ from py_agent.core.session.agui import (
     build_run_input,
     dump_snapshot,
 )
+from py_agent.core.session.interrupted import save_interrupted_reply, track_partial_reply
 from py_agent.core.session.reload import (
     LocalRuntimeCatalog,
     SelfReloadQueue,
@@ -53,6 +54,13 @@ from py_agent.protocol import (
     SessionSummary,
     SkillSummary,
 )
+
+
+def _turn_settings(request: RunRequest) -> ModelSettings | None:
+    effort = request.reasoning_effort
+    if effort is None:
+        return None
+    return ModelSettings(thinking=effort, thinking_summary=effort is not False)
 
 
 class LocalRuntime:
@@ -165,6 +173,7 @@ class LocalRuntime:
         token = CancellationToken()
         self._active_tokens[request.thread_id] = token
         finished = False
+        partial: list[str] = []
         try:
             history = await load_thread_history(self._step_store, request.thread_id)
             turn = (
@@ -181,17 +190,11 @@ class LocalRuntime:
                 ),
             )
             model = self._override_models.for_turn(request)
-            eff = request.reasoning_effort
-            model_settings = (
-                None
-                if eff is None
-                else ModelSettings(thinking=eff, thinking_summary=eff is not False)
-            )
             raw_stream = adapter.run_stream(
                 conversation_id=request.thread_id,
                 message_history=history,
                 model=model,
-                model_settings=model_settings,
+                model_settings=_turn_settings(request),
                 usage_limits=UsageLimits(request_limit=self._settings.request_limit),
                 cancellation_token=token,
                 capabilities=turn.capabilities(self._plugins, self._settings) if turn else None,
@@ -199,12 +202,17 @@ class LocalRuntime:
             if turn is not None and self._bindings.interactive_approvals:
                 raw_stream = turn.with_approvals(raw_stream)
             async for event in self._reload_queue.iter_bound(request.thread_id, raw_stream):
+                track_partial_reply(partial, event)
                 finished = event.type == EventType.RUN_FINISHED and not token.cancelled
                 reload_ev = self._reload_queue.event_for(request.thread_id, event, token)
                 if reload_ev is not None:
                     yield reload_ev
                 yield event
         finally:
+            if token.cancelled:
+                await save_interrupted_reply(
+                    self._step_store, request.thread_id, request.prompt, "".join(partial)
+                )
             if not finished:
                 self._bindings.discard_compaction(request.thread_id)
             self._catalog.end_interaction(request.thread_id)
@@ -222,7 +230,9 @@ class LocalRuntime:
 
     async def list_sessions(self) -> list[SessionSummary]:
         """List persisted conversation threads from StepPersistence."""
-        return await summarize_sessions(self._step_store)
+        sessions = await summarize_sessions(self._step_store)
+        self._thread_labels.update({s.thread_id: s.label for s in sessions if s.label is not None})
+        return sessions
 
     async def new_session(self) -> str:
         """Generate a new unique thread identifier."""
@@ -230,6 +240,8 @@ class LocalRuntime:
 
     async def load_messages_snapshot(self, thread_id: str) -> MessagesSnapshotEvent:
         """Convert persisted thread history into an AG-UI 1.0 MessagesSnapshotEvent."""
+        if thread_id not in self._thread_labels:
+            await self.list_sessions()
         history = await load_thread_history(self._step_store, thread_id)
         return dump_snapshot(history)
 

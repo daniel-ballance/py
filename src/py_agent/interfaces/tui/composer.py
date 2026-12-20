@@ -116,7 +116,7 @@ class Composer(TextArea):
         super().__init__(
             "",
             id="composer",
-            placeholder="Ask Py… (Shift+Enter newline, Ctrl+Vx2 expand paste, /help)",
+            placeholder="Ask Py… (Shift+Enter newline, / commands, @ files, ! shell)",
             show_line_numbers=False,
             highlight_cursor_line=False,
         )

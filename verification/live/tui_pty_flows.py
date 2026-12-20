@@ -68,6 +68,20 @@ def _verify_persisted_turn(env: BuiltWheelEnv, workspace: Path, db_path: Path, t
     )
 
 
+_EMBLEM_ROWS = ("▀▀▀ ▄", "█▀▀▀█", "▀ ▀▀▀")
+
+
+def _assert_emblem_whole(pane: str) -> None:
+    """Require the 5-cell emblem rows on consecutive lines, never split by wrapped hints."""
+    lines = [line.strip() for line in pane.splitlines()]
+    starts = [i for i, line in enumerate(lines) if line.startswith(_EMBLEM_ROWS[0])]
+    assert any(
+        all(lines[i + k].startswith(row) for k, row in enumerate(_EMBLEM_ROWS))
+        for i in starts
+        if i + len(_EMBLEM_ROWS) <= len(lines)
+    ), pane
+
+
 def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
     workspace = env.tmp_dir / "tmux-boot-ws"
     workspace.mkdir(parents=True, exist_ok=True)
@@ -79,7 +93,18 @@ def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
         ["-w", str(workspace)],
         extra_env={"PY_SESSION_DB": str(db_path)},
     ) as session:
-        captures.append("=== INITIAL (120x40) ===\n" + wait_for_pane_text(session, "workspace:"))
+        initial = wait_for_pane_text(session, "esc interrupt")
+        _assert_emblem_whole(initial)
+        captures.append("=== INITIAL (120x40) ===\n" + initial)
+        subprocess.run(
+            ["tmux", "resize-window", "-t", session, "-x", "44", "-y", "30"],
+            check=True,
+            capture_output=True,
+        )
+        time.sleep(0.25)
+        narrow = wait_for_pane_text(session, "ctrl+c twice quit")
+        _assert_emblem_whole(narrow)
+        captures.append("=== NARROW (44x30) ===\n" + narrow)
         subprocess.run(
             ["tmux", "resize-window", "-t", session, "-x", "90", "-y", "30"],
             check=True,

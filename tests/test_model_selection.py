@@ -173,7 +173,10 @@ async def test_picker_stages_fast_until_confirmed(settings: PySettings) -> None:
         await app._handle_slash_command("/model zzzzz")
         await pilot.pause()
         await pilot.press("ctrl+f", "enter")
-        assert app.screen.query_one("#model-list", OptionList).option_count == 0
+        no_match = app.screen.query_one("#model-list", OptionList)
+        assert no_match.option_count == 1
+        assert no_match.get_option_at_index(0).disabled
+        assert "No matches" in str(no_match.get_option_at_index(0).prompt)
         await pilot.press("escape")
         await app._handle_slash_command("/model")
         await pilot.press("ctrl+f", "enter")

@@ -325,6 +325,7 @@ def test_welcome_content_includes_updated_pi_keybinding_hints() -> None:
         workspace="/workspace/demo", skills=("audit",), plugins=("git",)
     )
     plain = welcome.plain
-    assert "ctrl+l model · ctrl+p cycle · ctrl+o tools · ctrl+t thinking · / commands" in plain
+    assert "esc interrupt · ctrl+c twice quit" in plain
+    assert "ctrl+l model" in plain
     assert "audit" in plain
     assert "git" in plain

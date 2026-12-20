@@ -302,6 +302,11 @@ async def hydrate_snapshot_messages(
             await transcript.mount(block)
             rendered += 1
         elif isinstance(message, AssistantMessage):
+            if message.content is not None and len(message.content.strip()) > 0:
+                last_assistant = message.content
+                await transcript.mount(AssistantMessageView(message.content))
+                await mount_sources(transcript, message.metadata)
+                rendered += 1
             if message.tool_calls is not None:
                 for call in message.tool_calls:
                     tool_card = ToolCallCard(
@@ -315,17 +320,15 @@ async def hydrate_snapshot_messages(
                     await tool_card.finalize_args()
                     hydrated_tools[call.id] = tool_card
                     rendered += 1
-            if message.content is not None and len(message.content.strip()) > 0:
-                last_assistant = message.content
-                await transcript.mount(AssistantMessageView(message.content))
-                await mount_sources(transcript, message.metadata)
-                rendered += 1
         elif (
             isinstance(message, ToolMessage)
             and (found := hydrated_tools.get(message.tool_call_id)) is not None
         ):
             found.set_result(
-                message.content, metadata=message.metadata, is_error=message.error is not None
+                message.content,
+                metadata=message.metadata,
+                is_error=message.error is not None,
+                replayed=True,
             )
     return rendered, last_assistant
 

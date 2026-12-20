@@ -5,10 +5,11 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from textual.content import Content, Span
+from textual.events import Resize
 from textual.widgets import Static
 
 from py_agent.interfaces.tui.file_index import extract_at_token, fuzzy_filter_paths
+from py_agent.interfaces.tui.slash_render import render_menu
 from py_agent.plugins import (
     PromptHook,
     ToolHeaderRenderer,
@@ -17,7 +18,7 @@ from py_agent.plugins import (
 from py_agent.protocol import SkillSummary
 
 MAX_VISIBLE_SLASH_ITEMS = 8
-COMMAND_COL_WIDTH = 24
+MIN_DESCRIPTION_QUERY = 3
 _CompletionKind = Literal["command", "arg", "file"]
 
 
@@ -126,7 +127,7 @@ def build_slash_command_specs(
     specs = [spec for spec in BUILTIN_SLASH_SPECS if skills_enabled or spec.command != "/skills"]
     for contrib in contributions:
         specs.extend(
-            SlashCommandSpec(f"/{cmd.name.lstrip('/')}", cmd.description)
+            SlashCommandSpec(f"/{cmd.name.lstrip('/')}", cmd.description.rstrip("."))
             for cmd in sorted(contrib.commands, key=lambda item: item.name)
         )
     specs.extend(
@@ -162,22 +163,26 @@ def apply_queue_command[T](queued_prompts: deque[tuple[T, str]], *, clear: bool)
 
 
 def filter_slash_commands(specs: Sequence[SlashCommandSpec], query: str) -> list[SlashCommandSpec]:
-    """Filter slash commands by prefix first, then substring, matching Pi's popup."""
+    """Rank name prefixes, then name substrings; descriptions only rescue a query no name has."""
     cleaned = query.strip().lower()
     if len(cleaned) == 0 or not cleaned.startswith("/"):
         return []
-    prefix_matches: list[SlashCommandSpec] = []
-    other_matches: list[SlashCommandSpec] = []
     needle = cleaned[1:]
+    exact: list[SlashCommandSpec] = []
+    prefix: list[SlashCommandSpec] = []
+    inner: list[SlashCommandSpec] = []
     for spec in specs:
-        cmd_body = spec.command[1:].lower()
-        if cmd_body == needle:
-            prefix_matches.insert(0, spec)
-        elif cmd_body.startswith(needle):
-            prefix_matches.append(spec)
-        elif needle in cmd_body or needle in spec.description.lower():
-            other_matches.append(spec)
-    return [*prefix_matches, *other_matches][:MAX_VISIBLE_SLASH_ITEMS]
+        body = spec.command[1:].lower()
+        if body == needle:
+            exact.append(spec)
+        elif body.startswith(needle):
+            prefix.append(spec)
+        elif needle in body:
+            inner.append(spec)
+    named = [*exact, *prefix, *inner]
+    if named or len(needle) < MIN_DESCRIPTION_QUERY:
+        return named
+    return [spec for spec in specs if needle in spec.description.lower()]
 
 
 def _filter_arg_candidates(
@@ -193,7 +198,7 @@ def _filter_arg_candidates(
             prefix_matches.append(item)
         elif needle in lower_val or needle in description.lower():
             other_matches.append(item)
-    return [*prefix_matches, *other_matches][:MAX_VISIBLE_SLASH_ITEMS]
+    return [*prefix_matches, *other_matches]
 
 
 class SlashCommandMenu(Static):
@@ -313,27 +318,10 @@ class SlashCommandMenu(Static):
         self.display = False
 
     def _render_items(self) -> None:
-        rows: list[Content] = []
-        for idx, item in enumerate(self._items):
-            if idx > 0:
-                rows.append(Content("\n"))
-            is_selected = idx == self._selected_index
-            prefix = "▸ " if is_selected else "  "
-            has_desc = len(item.description) > 0
-            if has_desc and len(item.label) < COMMAND_COL_WIDTH:
-                name_col = f"{item.label:<{COMMAND_COL_WIDTH}}"
-            else:
-                name_col = f"{item.label} " if has_desc else item.label
-            name_style = "bold #7aa2f7" if is_selected else "#c0caf5"
-            desc_style = "#a9b1d6" if is_selected else "#565f89"
-            prefix_style = "bold #e0af68" if is_selected else "#565f89"
-            parts = [
-                Content(prefix, [Span(0, len(prefix), prefix_style)]),
-                Content(name_col, [Span(0, len(name_col), name_style)]),
-            ]
-            if has_desc:
-                parts.append(
-                    Content(item.description, [Span(0, len(item.description), desc_style)])
-                )
-            rows.append(Content.assemble(*parts))
-        self.update(Content.assemble(*rows))
+        entries = [(item.label, item.description) for item in self._items]
+        self.update(render_menu(entries, self._selected_index, self.content_region.width))
+
+    def on_resize(self, event: Resize) -> None:
+        _ = event
+        if self.is_open:
+            self._render_items()

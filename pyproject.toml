@@ -335,6 +335,8 @@ id = "tui_composer"
 paths = [
     "src/py_agent/interfaces/tui/composer.py",
     "src/py_agent/interfaces/tui/slash_menu.py",
+    "src/py_agent/interfaces/tui/slash_render.py",
+    "src/py_agent/interfaces/tui/hotkeys.py",
     "src/py_agent/interfaces/tui/file_index.py",
     "src/py_agent/interfaces/tui/commands.py",
     "src/py_agent/interfaces/tui/shell_exec.py",
@@ -371,6 +373,7 @@ id = "tui_layout"
 paths = [
     "src/py_agent/interfaces/tui/__init__.py",
     "src/py_agent/interfaces/tui/app.py",
+    "src/py_agent/interfaces/tui/banner.py",
     "src/py_agent/interfaces/tui/chrome.py",
     "src/py_agent/interfaces/tui/export.py",
     "src/py_agent/interfaces/tui/indicators.py",
@@ -383,6 +386,7 @@ paths = [
     "src/py_agent/interfaces/tui/styles.tcss",
     "src/py_agent/interfaces/tui/thinking_view.py",
     "src/py_agent/interfaces/tui/tool_card.py",
+    "src/py_agent/interfaces/tui/tool_display.py",
     "src/py_agent/interfaces/tui/tool_format.py",
     "src/py_agent/interfaces/tui/widgets.py",
     "tests/test_tui.py",
@@ -390,12 +394,14 @@ paths = [
     "tests/test_tui_polish_batch.py",
     "tests/test_hardening_tui.py",
     "tests/test_ux_polish.py",
+    "tests/test_ui_review_fixes.py",
 ]
 needs = ["transport", "sessions"]
 tests = ["test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context"]
 checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery"]
 scenarios = [
     "Inspect artifacts/live SVGs and tmux captures at 120x40 and 60x18 to verify streamed markdown, tool cards, status bar, and composer fit without clipping or overlap.",
+    "Launch py in a terminal narrower than 50 columns and confirm the startup emblem stays whole while the hints reflow beside or below it.",
 ]
 
 [[tool.slop-guard-verification.areas]]

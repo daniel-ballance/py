@@ -29,18 +29,11 @@ from py_agent.interfaces.tui.lifecycle import (
     restore_queue_to_composer,
     scroll_transcript,
 )
-from py_agent.interfaces.tui.modals_controller import (
-    ModalHost,
-    TuiModalController,
-)
+from py_agent.interfaces.tui.modals_controller import ModalHost, TuiModalController
 from py_agent.interfaces.tui.palette import PY_APP_BINDINGS, PyCommandProvider
-from py_agent.interfaces.tui.session_ops import (
-    edit_text_in_external_editor,
-)
+from py_agent.interfaces.tui.session_ops import edit_text_in_external_editor
 from py_agent.interfaces.tui.shell_exec import BangShellBuffer
-from py_agent.interfaces.tui.slash_menu import (
-    SlashCommandMenu,
-)
+from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.widgets import (
     StatusBar,
@@ -212,6 +205,7 @@ class PyApp(App[str | None]):
             return
         self._last_ctrl_c_at = now
         self.query_one("#composer", Composer).clear_input()
+        self.notify("Press Ctrl+C again to quit", timeout=CTRL_C_EXIT_WINDOW_SECONDS)
 
     def action_cancel_run(self) -> None:
         """Cancel the currently running agent turn and restore queued prompts to the editor."""
@@ -221,8 +215,9 @@ class PyApp(App[str | None]):
         if self._runtime.cancel(self._state.turn_state.session_id):
             restored = restore_queue_to_composer(self, self._state)
             self._state.turn_state = request_cancel(self._state.turn_state)
-            suffix = f" (restored {restored} queued prompt(s) to editor)" if restored > 0 else ""
-            self._append_notice(f"Cancelling active run…{suffix}")
+            self._working_indicator.set_phase("Cancelling")
+            if restored > 0:
+                self._append_notice(f"Restored {restored} queued prompt(s) to the editor")
             self._refresh_status()
 
     async def action_shortcut(self, name: str) -> None:
@@ -315,7 +310,7 @@ class PyApp(App[str | None]):
             current_thread_id=self._state.turn_state.session_id,
             is_active=self._state.turn_state.is_active,
         )
-        await apply_command_action(self._modals.build_command_callbacks(), action)
+        await apply_command_action(self._modals.build_command_callbacks(), action, raw_input)
 
     def _on_tree_branch_selected(self, selected_thread: str | None) -> None:
         if selected_thread is not None and selected_thread != self._state.turn_state.session_id:

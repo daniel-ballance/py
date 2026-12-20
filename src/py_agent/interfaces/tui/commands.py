@@ -4,8 +4,8 @@ import inspect
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from py_agent.interfaces.tui.export import format_hotkeys_reference
 from py_agent.interfaces.tui.extensions import index_commands
+from py_agent.interfaces.tui.hotkeys import format_hotkeys_reference
 from py_agent.interfaces.tui.model_modal import ModelSelectionResult
 from py_agent.interfaces.tui.plugin_view import inspect_plugins
 from py_agent.interfaces.tui.session_ops import (
@@ -68,7 +68,7 @@ class SlashCommandRouter:
         """Return formatted help for all built-in and plugin slash commands."""
         lines = [line for line in HELP_BUILTIN_LINES if self.skills_enabled or "/skill" not in line]
         lines.extend(
-            f"  /{name:<24} {cmd.description}"
+            f"  /{name:<24} {cmd.description.rstrip('.')}"
             for name, cmd in sorted(self._plugin_commands.items())
         )
         return "\n".join(lines)

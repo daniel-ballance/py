@@ -23,6 +23,11 @@ from py_agent.interfaces.tui.indicators import (
     truncate_preview,
     unwrap_code_mode_output,
 )
+from py_agent.interfaces.tui.tool_display import (
+    ERROR_OUTCOMES,
+    QUESTION_TOOLS,
+    clean_tool_result,
+)
 from py_agent.interfaces.tui.tool_format import (
     build_header_content,
     format_tool_result_content,
@@ -122,8 +127,14 @@ class ToolCallCard(Vertical):
             if custom is not None and len(custom) > 0:
                 self._header_view.update(styled(custom, "bold #7aa2f7"))
                 return
+        code_is_the_only_detail = len(self._activities) == 0
         self._header_view.update(
-            build_header_content(self.tool_name, self._raw_args, expanded=self._expanded)
+            build_header_content(
+                self.tool_name,
+                self._raw_args,
+                expanded=self._expanded,
+                code_preview=code_is_the_only_detail,
+            )
         )
 
     async def finalize_args(self) -> None:
@@ -147,6 +158,8 @@ class ToolCallCard(Vertical):
                 self._activities.append(_NestedActivity(summary, "finished", now, 0))
         else:
             self._activities.append(_NestedActivity(summary, "started", now))
+        if len(self._activities) == 1 and self._raw_args:
+            self._render_header()
         self._activity_lines = [
             f"{'✓' if i.status == 'finished' else '◐'} {i.summary}" for i in self._activities
         ]
@@ -176,6 +189,8 @@ class ToolCallCard(Vertical):
         *,
         is_error: bool = False,
         metadata: Mapping[str, object] | None = None,
+        replayed: bool = False,
+        outcome: object = None,
     ) -> None:
         """Render the cleaned tool result and transition the card to its completed tint."""
         self._stop_elapsed_timer()
@@ -184,23 +199,35 @@ class ToolCallCard(Vertical):
             rendered, exit_code = clean_shell_output(rendered)
         elif self.tool_name == "run_code":
             rendered = unwrap_code_mode_output(rendered)
-        self._full_result, self._done = rendered.strip(), True
+        raw = rendered.strip()
+        self._full_result, self._done = clean_tool_result(self.tool_name, raw), True
         shell_err = exit_code is not None and exit_code != 0
-        non_shell_err = self.tool_name != "shell" and detect_tool_error(self._full_result)
-        self._has_error = is_error or shell_err or non_shell_err
+        non_shell_err = self.tool_name not in {"shell", *QUESTION_TOOLS} and detect_tool_error(raw)
+        self._has_error = is_error or shell_err or non_shell_err or outcome in ERROR_OUTCOMES
+        self._render_header()
         self._render_body()
-        elapsed = format_elapsed(time.monotonic() - self._started_at)
         self.add_class("tool-error" if self._has_error else "tool-done")
-        if self._has_error:
-            msg = f"Exit {exit_code} · Took {elapsed}" if shell_err else f"Error · Took {elapsed}"
-            self._footer_view.update(styled(msg, "#f7768e"))
-        else:
-            self._footer_view.update(styled(f"Took {elapsed}", "#565f89"))
+        footer = self._footer_text(exit_code if shell_err else None, replayed=replayed)
+        self._footer_view.update(footer)
+        self._footer_view.display = len(footer) > 0
+        if outcome == "interrupted":
+            self.append_footer_note("interrupted")
 
         if metadata is not None:
             self._restore_annotations(metadata)
         self._compact_result()
         self._render_change()
+
+    def _footer_text(self, exit_code: int | None, *, replayed: bool) -> Content:
+        status = f"Exit {exit_code}" if exit_code is not None else "Error"
+        if replayed:
+            return styled(status, "#f7768e") if self._has_error else Content("")
+        elapsed = format_elapsed(time.monotonic() - self._started_at)
+        if self._has_error:
+            return styled(f"{status} · Took {elapsed}", "#f7768e")
+        if self.tool_name in QUESTION_TOOLS:
+            return styled("Answered", "#565f89")
+        return styled(f"Took {elapsed}", "#565f89")
 
     def _compact_result(self) -> None:
         renderer = self._custom_renderer

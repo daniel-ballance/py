@@ -1,0 +1,201 @@
+"""Pi-style startup banner: the Py pixel emblem beside width-aware session hints."""
+
+from collections.abc import Sequence
+from pathlib import Path
+
+from textual.content import Content, Span
+from textual.events import Resize
+from textual.widgets import Static
+
+PY_BANNER_VERSION = "v0.1.0"
+LOGO_WIDTH = 5
+LOGO_GAP = 2
+STACK_BELOW_WIDTH = 32
+DEFAULT_BANNER_WIDTH = 100
+_MUTED, _KEY, _TITLE = "#565f89", "#7aa2f7", "bold #c0caf5"
+_SEP = " · "
+BANNER_HINTS: tuple[tuple[str, str], ...] = (
+    ("esc", "interrupt"),
+    ("ctrl+c twice", "quit"),
+    ("/", "commands"),
+    ("!", "shell"),
+    ("shift+tab", "thinking level"),
+    ("ctrl+l", "model"),
+    ("ctrl+p", "cycle models"),
+    ("ctrl+o", "tool output"),
+    ("ctrl+t", "thinking blocks"),
+    ("ctrl+g", "editor"),
+)
+
+_LOGO_COLORS: dict[str, str] = {"L": "#5A9FD4", "D": "#306998", "Y": "#FFD43B"}
+_LOGO_GRID: tuple[str, ...] = ("LLL..", "D.Y.Y", "DDYYY", "D...Y", "D.YYY", ".....")
+
+
+def shorten_workspace_path(raw_path: str) -> str:
+    """Collapse the user's home directory prefix to `~` when applicable."""
+    home = str(Path.home())
+    if raw_path == home:
+        return "~"
+    prefix = f"{home}/"
+    if raw_path.startswith(prefix):
+        return f"~/{raw_path[len(prefix) :]}"
+    return raw_path
+
+
+def _pixel(top: str, bottom: str) -> Content:
+    match _LOGO_COLORS.get(top), _LOGO_COLORS.get(bottom):
+        case None, None:
+            return Content(" ")
+        case str() as top_c, None:
+            return Content("▀", [Span(0, 1, top_c)])
+        case None, str() as bot_c:
+            return Content("▄", [Span(0, 1, bot_c)])
+        case str() as top_c, str() as bot_c if top_c == bot_c:
+            return Content("█", [Span(0, 1, top_c)])
+        case str() as top_c, str() as bot_c:
+            return Content("▀", [Span(0, 1, f"{top_c} on {bot_c}")])
+
+
+def render_logo_rows() -> list[Content]:
+    """Render the 5x6 pixel grid as three half-block terminal rows."""
+    return [
+        Content.assemble(*(_pixel(t, b) for t, b in zip(top, bot, strict=True)))
+        for top, bot in zip(_LOGO_GRID[::2], _LOGO_GRID[1::2], strict=True)
+    ]
+
+
+def _hint(key: str, label: str) -> Content:
+    return Content.assemble(Content(key, [Span(0, len(key), _KEY)]), Content(f" {label}"))
+
+
+def pack_hints(width: int) -> list[Content]:
+    """Greedily pack hints into rows no wider than `width`, never splitting one hint."""
+    rows: list[Content] = []
+    current: Content | None = None
+    for key, label in BANNER_HINTS:
+        item = _hint(key, label)
+        if current is None:
+            current = item
+        elif len(current) + len(_SEP) + len(item) <= width:
+            current = Content.assemble(
+                current, Content(_SEP, [Span(0, len(_SEP), "#414868")]), item
+            )
+        else:
+            rows.append(current)
+            current = item
+    if current is not None:
+        rows.append(current)
+    return [row.stylize_before(_MUTED) for row in rows]
+
+
+_MIN_PATH_ROOM = len("…/x")
+
+
+def _title_row(workspace: str, width: int) -> Content:
+    title = Content.assemble(
+        Content("py", [Span(0, 2, _TITLE)]),
+        Content(f" {PY_BANNER_VERSION}", [Span(0, len(PY_BANNER_VERSION) + 1, _MUTED)]),
+    )
+    room = width - len(title) - len(_SEP)
+    if len(workspace) == 0 or room < _MIN_PATH_ROOM:
+        return title
+    shown = workspace if len(workspace) <= room else f"…{workspace[-(room - 1) :]}"
+    return Content.assemble(title, Content(f"{_SEP}{shown}", [Span(0, len(shown) + 3, _MUTED)]))
+
+
+def _resource_lines(
+    files: Sequence[str], skills: Sequence[str], plugins: Sequence[str]
+) -> list[Content]:
+    lines: list[Content] = []
+    sections: list[tuple[str, Sequence[str]]] = [
+        ("Context", [name for name in ("AGENTS.md", "CLAUDE.md", "README.md") if name in files]),
+        ("Skills", skills),
+        ("Plugins", plugins),
+    ]
+    for title, items in sections:
+        if len(items) == 0:
+            continue
+        header, body = f"[{title}]", f"  {', '.join(items)}"
+        lines.extend(
+            [
+                Content(""),
+                Content(header, [Span(0, len(header), "#e0af68")]),
+                Content(body, [Span(0, len(body), "#a9b1d6")]),
+            ]
+        )
+    return lines
+
+
+def build_welcome_content(
+    *,
+    workspace: str,
+    skills: Sequence[str],
+    plugins: Sequence[str],
+    files: Sequence[str] = (),
+    width: int | None = None,
+) -> Content:
+    """Lay text beside the emblem, indenting overflow rows so the emblem never wraps apart."""
+    total = width if width is not None and width > 0 else DEFAULT_BANNER_WIDTH
+    logo = render_logo_rows()
+    indent = LOGO_WIDTH + LOGO_GAP
+    if total < STACK_BELOW_WIDTH:
+        text_rows = [_title_row(shorten_workspace_path(workspace), total), *pack_hints(total)]
+        lines = [*logo, *text_rows]
+    else:
+        room = total - indent
+        text_rows = [_title_row(shorten_workspace_path(workspace), room), *pack_hints(room)]
+        blank = Content(" " * LOGO_WIDTH)
+        lines = []
+        for idx in range(max(len(logo), len(text_rows))):
+            left = logo[idx] if idx < len(logo) else blank
+            right = text_rows[idx] if idx < len(text_rows) else Content("")
+            lines.append(Content.assemble(left, Content(" " * LOGO_GAP), right))
+    lines.extend(_resource_lines(files, skills, plugins))
+    return Content("\n").join(lines)
+
+
+class WelcomeBanner(Static):
+    """Scrollable Pi-style startup summary mounted at the top of the transcript."""
+
+    can_focus = False
+
+    def __init__(self, workspace: str) -> None:
+        super().__init__(
+            build_welcome_content(workspace=workspace, skills=(), plugins=()),
+            id="welcome-banner",
+            classes="welcome-banner",
+            markup=False,
+        )
+        self._workspace = workspace
+        self._skills: tuple[str, ...] = ()
+        self._plugins: tuple[str, ...] = ()
+        self._files: tuple[str, ...] = ()
+
+    def refresh_banner(
+        self,
+        *,
+        workspace: str,
+        skills: Sequence[str],
+        plugins: Sequence[str],
+        files: Sequence[str] = (),
+    ) -> None:
+        """Update the startup block with resolved runtime workspace, skills, and plugins."""
+        self._workspace, self._skills = workspace, tuple(skills)
+        self._plugins, self._files = tuple(plugins), tuple(files)
+        self._rerender()
+
+    def on_resize(self, event: Resize) -> None:
+        _ = event
+        self._rerender()
+
+    def _rerender(self) -> None:
+        width = self.content_region.width if self.is_mounted else 0
+        self.update(
+            build_welcome_content(
+                workspace=self._workspace,
+                skills=self._skills,
+                plugins=self._plugins,
+                files=self._files,
+                width=width or None,
+            )
+        )

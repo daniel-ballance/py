@@ -38,6 +38,8 @@ Markdown > MarkdownParagraph:last-child {
 MarkdownH1, MarkdownH2, MarkdownH3, MarkdownH4, MarkdownH5, MarkdownH6 {
     color: $primary;
     text-style: bold;
+    text-align: left;
+    content-align: left top;
     margin: 0 0 1 0;
     padding: 0;
 }
@@ -61,8 +63,9 @@ MarkdownFence:last-child, MarkdownFence:ansi:last-child {
 }
 
 MarkdownFence > .code-lang-header {
-    color: #7aa2f7;
-    text-style: bold;
+    color: $text-muted;
+    text-style: italic;
+    text-align: right;
     background: $surface;
     padding: 0;
     margin: 0;
@@ -118,6 +121,11 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
 .assistant-view Markdown > MarkdownOrderedList,
 .assistant-view Markdown > MarkdownTable {
     padding: 0 1;
+}
+
+.assistant-view Markdown > MarkdownTable {
+    width: auto;
+    max-width: 100%;
 }
 
 .assistant-view Markdown > MarkdownHorizontalRule {

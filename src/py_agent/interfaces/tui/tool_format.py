@@ -98,9 +98,13 @@ def _clip_code_block(text: str, *, expanded: bool, is_python: bool) -> Content:
     return rendered
 
 
-def _code_or_shell_header(tool_name: str, parsed: dict[str, object], *, expanded: bool) -> Content:
+def _code_or_shell_header(
+    tool_name: str, parsed: dict[str, object], *, expanded: bool, code_preview: bool
+) -> Content:
     if tool_name == "run_code":
         title, code = styled("codemode", "bold #c0caf5"), parsed.get("code")
+        if not code_preview:
+            return with_hint(title, "  (code hidden · ctrl+o to show)")
         if isinstance(code, str) and len(code.strip()) > 0:
             body = _clip_code_block(code, expanded=expanded, is_python=True)
             return Content.assemble(title, Content("\n"), body)
@@ -112,13 +116,17 @@ def _code_or_shell_header(tool_name: str, parsed: dict[str, object], *, expanded
     return title
 
 
-def build_header_content(tool_name: str, raw_args: str, *, expanded: bool = False) -> Content:
+def build_header_content(
+    tool_name: str, raw_args: str, *, expanded: bool = False, code_preview: bool = True
+) -> Content:
     """Build the styled header block for Code Mode, shell, FS, subagent, or generic tools."""
     parsed = parse_json_mapping(raw_args)
     if (fs_hdr := _fs_header(tool_name, parsed)) is not None:
         return fs_hdr
     if tool_name in {"run_code", "shell"}:
-        return _code_or_shell_header(tool_name, parsed, expanded=expanded)
+        return _code_or_shell_header(
+            tool_name, parsed, expanded=expanded, code_preview=code_preview or expanded
+        )
     if len(parsed) == 0:
         return styled(tool_name, "bold #c0caf5")
     items = [f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in list(parsed.items())[:4]]

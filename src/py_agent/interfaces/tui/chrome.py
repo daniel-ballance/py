@@ -2,15 +2,18 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 
 from textual.content import Content, Span
-from textual.widgets import Static
 
 from py_agent.config.providers import provider_label
+from py_agent.interfaces.tui.banner import (
+    PY_BANNER_VERSION,
+    WelcomeBanner,
+    build_welcome_content,
+    shorten_workspace_path,
+)
 from py_agent.protocol import ReasoningLevel, parse_reasoning_level
 
-PY_BANNER_VERSION = "v0.1.0"
 DEFAULT_REASONING_CYCLE: tuple[str, ...] = ("off", "low", "medium", "high")
 
 
@@ -38,20 +41,6 @@ COMPACT_MILLION = 1_000_000
 MIN_FOOTER_GAP = 2
 MIN_LEFT_COLUMN = 8
 
-_LOGO_COLORS: dict[str, str] = {
-    "L": "#5A9FD4",
-    "D": "#306998",
-    "Y": "#FFD43B",
-}
-_LOGO_GRID: tuple[str, ...] = (
-    "LLL..",
-    "D.Y.Y",
-    "DDYYY",
-    "D...Y",
-    "D.YYY",
-    ".....",
-)
-
 
 @dataclass(slots=True, frozen=True)
 class FooterRenderData:
@@ -70,17 +59,6 @@ class FooterRenderData:
     queued_count: int
     plugin_badges: tuple[str, ...] = ()
     session_label: str | None = None
-
-
-def shorten_workspace_path(raw_path: str) -> str:
-    """Collapse the user's home directory prefix to `~` when applicable."""
-    home = str(Path.home())
-    if raw_path == home:
-        return "~"
-    prefix = f"{home}/"
-    if raw_path.startswith(prefix):
-        return f"~/{raw_path[len(prefix) :]}"
-    return raw_path
 
 
 def format_token_count(count: int) -> str:
@@ -137,6 +115,14 @@ def _align_row(left: Content, right: Content, width: int) -> Content:
     trimmed_right = _truncate_content(right, allowed_right)
     gap = max(1, width - len(trimmed_left) - len(trimmed_right))
     return Content.assemble(trimmed_left, Content(" " * gap), trimmed_right)
+
+
+def model_display_name(spec: str) -> str:
+    """Name a model the way the footer does: `(chatgpt) gpt-6.3-astra`."""
+    if ":" not in spec:
+        return spec
+    provider, name = spec.split(":", maxsplit=1)
+    return f"({provider_label(provider)}) {name}"
 
 
 def _format_model_right(model: str, reasoning: str, *, include_provider: bool = True) -> Content:
@@ -224,15 +210,13 @@ def _format_footer_top_row(data: FooterRenderData, *, width: int) -> Content:
 def build_footer_content(data: FooterRenderData, *, width: int) -> Content:
     """Build Pi's two-line footer: workspace (branch) above token/cache/context + model."""
     line_one = _format_footer_top_row(data, width=width)
-    tok_text = f"↑{format_token_count(data.input_tokens)} ↓{format_token_count(data.output_tokens)}"
-    bot_left_parts: list[Content] = [Content(tok_text, [Span(0, len(tok_text), "#565f89")])]
+    bot_left_parts: list[Content] = []
+    if data.input_tokens > 0 or data.output_tokens > 0:
+        tok = f"↑{format_token_count(data.input_tokens)} ↓{format_token_count(data.output_tokens)}"
+        bot_left_parts.append(Content(tok, [Span(0, len(tok), "#565f89")]))
     if data.cached_input_tokens > 0:
         read_str = f"R{format_token_count(data.cached_input_tokens)}"
         bot_left_parts.append(Content(read_str, [Span(0, len(read_str), "#565f89")]))
-        if data.input_tokens > 0:
-            hit_pct = min(100.0, (data.cached_input_tokens / data.input_tokens) * 100.0)
-            hit_str = f"CH{hit_pct:.1f}%"
-            bot_left_parts.append(Content(hit_str, [Span(0, len(hit_str), "#565f89")]))
     if data.context_fraction is not None:
         bot_left_parts.append(
             _format_context_usage(data.context_fraction, data.context_window_tokens)
@@ -248,96 +232,6 @@ def build_footer_content(data: FooterRenderData, *, width: int) -> Content:
     return Content.assemble(line_one, Content("\n"), line_two)
 
 
-def _render_pixel_cell(top: str, bottom: str) -> Content:
-    match _LOGO_COLORS.get(top), _LOGO_COLORS.get(bottom):
-        case None, None:
-            return Content(" ")
-        case str() as top_c, None:
-            return Content("▀", [Span(0, 1, top_c)])
-        case None, str() as bot_c:
-            return Content("▄", [Span(0, 1, bot_c)])
-        case str() as top_c, str() as bot_c if top_c == bot_c:
-            return Content("█", [Span(0, 1, top_c)])
-        case str() as top_c, str() as bot_c:
-            return Content("▀", [Span(0, 1, f"{top_c} on {bot_c}")])
-
-
-def _render_py_logo_rows() -> tuple[Content, Content, Content]:
-    rows: list[Content] = []
-    for row_idx in range(0, len(_LOGO_GRID), 2):
-        top_row = _LOGO_GRID[row_idx]
-        bot_row = _LOGO_GRID[row_idx + 1]
-        cells = [_render_pixel_cell(top, bot) for top, bot in zip(top_row, bot_row, strict=True)]
-        rows.append(Content.assemble(*cells))
-    return rows[0], rows[1], rows[2]
-
-
-def build_welcome_content(
-    *,
-    workspace: str,
-    skills: Sequence[str],
-    plugins: Sequence[str],
-    files: Sequence[str] = (),
-) -> Content:
-    """Build the compact Pi-style startup block with the 5x5 Py pixel emblem and resources."""
-    ws_display = shorten_workspace_path(workspace)
-    logo_r0, logo_r1, logo_r2 = _render_py_logo_rows()
-    hint1 = "  esc cancel · ctrl+cx2 quit · ! client shell · shift+tab think · ctrl+vx2 paste"
-    hint2 = "  ctrl+l model · ctrl+p cycle · ctrl+o tools · ctrl+t thinking · / commands"
-    row1 = Content.assemble(
-        logo_r0,
-        Content("  py", [Span(2, 4, "bold #c0caf5")]),
-        Content(f" {PY_BANNER_VERSION}", [Span(0, len(PY_BANNER_VERSION) + 1, "#565f89")]),
-        Content(f"  ·  workspace: {ws_display}", [Span(0, len(ws_display) + 16, "#565f89")]),
-    )
-    row2 = Content.assemble(logo_r1, Content(hint1, [Span(0, len(hint1), "#565f89")]))
-    row3 = Content.assemble(logo_r2, Content(hint2, [Span(0, len(hint2), "#565f89")]))
-    lines: list[Content] = [row1, row2, row3]
-
-    sections: list[tuple[str, Sequence[str]]] = [
-        ("Context", [name for name in ("AGENTS.md", "CLAUDE.md", "README.md") if name in files]),
-        ("Skills", skills),
-        ("Plugins", plugins),
-    ]
-    for title, items in sections:
-        if len(items) == 0:
-            continue
-        header = f"[{title}]"
-        body = f"  {', '.join(items)}"
-        lines.append(Content(""))
-        lines.append(Content(header, [Span(0, len(header), "#e0af68")]))
-        lines.append(Content(body, [Span(0, len(body), "#a9b1d6")]))
-
-    return _join_spans(lines, Content("\n"))
-
-
-class WelcomeBanner(Static):
-    """Scrollable Pi-style startup summary mounted at the top of the transcript."""
-
-    can_focus = False
-
-    def __init__(self, workspace: str) -> None:
-        super().__init__(
-            build_welcome_content(workspace=workspace, skills=(), plugins=()),
-            id="welcome-banner",
-            classes="welcome-banner",
-            markup=False,
-        )
-
-    def refresh_banner(
-        self,
-        *,
-        workspace: str,
-        skills: Sequence[str],
-        plugins: Sequence[str],
-        files: Sequence[str] = (),
-    ) -> None:
-        """Update the startup block with resolved runtime workspace, skills, and plugins."""
-        self.update(
-            build_welcome_content(workspace=workspace, skills=skills, plugins=plugins, files=files)
-        )
-
-
 def format_context_line(used: int | None, window: int | None) -> str:
     if used is not None and window is not None and window > 0:
         pct = (used / window) * 100.0
@@ -347,3 +241,18 @@ def format_context_line(used: int | None, window: int | None) -> str:
     if used is not None:
         return format_token_count(used)
     return "n/a"
+
+
+__all__ = [
+    "PY_BANNER_VERSION",
+    "FooterRenderData",
+    "WelcomeBanner",
+    "build_footer_content",
+    "build_welcome_content",
+    "cycle_reasoning_label",
+    "format_context_line",
+    "format_token_count",
+    "model_display_name",
+    "reasoning_label_to_level",
+    "shorten_workspace_path",
+]

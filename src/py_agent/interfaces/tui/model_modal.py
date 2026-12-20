@@ -13,8 +13,8 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from py_agent.config.providers import canonical_model_spec
-from py_agent.interfaces.tui.chrome import format_token_count
+from py_agent.config.providers import canonical_model_spec, provider_label
+from py_agent.interfaces.tui.chrome import format_token_count, model_display_name
 from py_agent.interfaces.tui.model_choices import (
     cycle_scoped_model,
     fuzzy_match_score,
@@ -98,6 +98,8 @@ class _PickerBase[T](ModalScreen[T | None]):
                 hi = idx
         if rows:
             opt_list.highlighted = hi
+        else:
+            opt_list.add_option(Option(Content("No matches · keep typing or Esc"), disabled=True))
 
     def _refresh(self, query: str, *, initial: bool = False) -> None:
         _ = (query, initial)
@@ -133,7 +135,9 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
 
     _prefix: ClassVar[str] = "model"
     _placeholder: ClassVar[str] = "Search models (e.g. opus, grok, gemini, astra)..."
-    _hint: ClassVar[str] = "Enter select · Ctrl+S save model · Tab scope · Esc close"
+    _hint: ClassVar[str] = (
+        "Enter use now · Ctrl+S save as default · Tab scoped/all · ● current ★ scoped · Esc close"
+    )
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+f", "toggle_fast", "Toggle Fast", priority=True),
         Binding("ctrl+s", "activate('save')", "Save default", priority=True),
@@ -174,7 +178,7 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
                 tail += " think"
             if self._fast(m):
                 tail += " · Fast*"
-            rows.append((m.spec, f"{mark} {m.model_id} [{m.provider}]{tail}"))
+            rows.append((m.spec, f"{mark} {m.model_id} [{provider_label(m.provider)}]{tail}"))
         self._populate(rows, self._current if initial else None)
         self._show_details()
 
@@ -318,7 +322,7 @@ class ThinkingPickerModal(_PickerBase[ThinkingSelectionResult]):
     def __init__(self, levels: _StrSeq, current_level: str, *, model: str) -> None:
         super().__init__()
         self._levels, self._current = list(levels), current_level
-        self._title_text = f"Thinking Level — {model}"
+        self._title_text = f"Thinking Level — {model_display_name(model)}"
 
     def _refresh(self, query: str, *, initial: bool = False) -> None:
         _ = (query, initial)

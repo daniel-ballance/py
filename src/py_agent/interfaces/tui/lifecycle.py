@@ -7,6 +7,7 @@ from functools import partial
 
 from textual.app import App
 from textual.containers import VerticalScroll
+from textual.events import Resize
 from textual.geometry import Size
 from textual.message import Message
 from textual.widget import Widget
@@ -41,6 +42,8 @@ from py_agent.protocol import (
 )
 
 __all__ = ["TuiSessionState", "build_run_request", "create_session_state"]
+
+INTERRUPTED_NOTICE = "Interrupted"
 
 
 class TranscriptScroll(VerticalScroll):
@@ -86,6 +89,14 @@ class TranscriptScroll(VerticalScroll):
         else:
             self._follow_bottom = new_value >= self.max_scroll_y - 0.5
         self._sync_jump_indicator()
+
+    def on_resize(self, event: Resize) -> None:
+        """Keep following the latest output across terminal resizes; else offer the jump pill."""
+        _ = event
+        if self._follow_bottom:
+            self.call_after_refresh(self.snap_to_bottom)
+        else:
+            self._sync_jump_indicator()
 
     def watch_virtual_size(self, old_value: Size, new_value: Size) -> None:
         """Keep the viewport pinned to new streamed content only when following the bottom."""
@@ -140,7 +151,6 @@ async def execute_turn(runner: TurnRunner, transcript: VerticalScroll, prompt: T
         )
     except asyncio.CancelledError:
         was_cancelled = True
-        runner.append_notice("Run cancelled.")
     except (RuntimeError, OSError, ValueError, LookupError) as exc:
         failed = True
         runner.append_error(f"Run failed: {exc}")
@@ -149,6 +159,8 @@ async def execute_turn(runner: TurnRunner, transcript: VerticalScroll, prompt: T
         await runner.stream.finalize()
         st = runner.state
         cancelled = was_cancelled or st.turn_state.phase == TurnPhase.CANCELLING
+        if cancelled:
+            runner.append_notice(INTERRUPTED_NOTICE)
         if st.turn_state.is_active:
             st.turn_state = finish_turn(
                 st.turn_state,
