@@ -9,16 +9,19 @@ _PREVIEW_LIMIT = 160
 _SHELL_END = re.compile(r"\n\(exit code: -?\d+\)\n\n")
 
 
-def first_prompt(messages: Sequence[ModelMessage]) -> str | None:
+def first_prompt(messages: Sequence[ModelMessage], *, latest: bool = False) -> str | None:
     """Read only user-authored text, including prompts with image attachments."""
-    for message in messages:
-        for part in message.parts:
-            if isinstance(part, UserPromptPart) and (title := _preview(part.content)) is not None:
+    for message in reversed(messages) if latest else messages:
+        for part in reversed(message.parts) if latest else message.parts:
+            if (
+                isinstance(part, UserPromptPart)
+                and (title := prompt_preview(part.content)) is not None
+            ):
                 return title
     return None
 
 
-def _preview(prompt: str | Sequence[UserContent]) -> str | None:
+def prompt_preview(prompt: str | Sequence[UserContent]) -> str | None:
     """Keep text only, omitting injected client shell output and file bodies."""
     parts = [prompt] if isinstance(prompt, str) else prompt
     for part in parts:

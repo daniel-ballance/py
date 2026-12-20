@@ -24,6 +24,7 @@ class Steering(AbstractCapability[None]):
     workspace: Path
     token: CancellationToken = field(default_factory=CancellationToken)
     context: RunContext[None] | None = None
+    delivered: str | None = None
     pending: dict[str, SteerRequest] = field(default_factory=dict)
 
     async def before_run(self, ctx: RunContext[None]) -> None:
@@ -65,6 +66,7 @@ class Steering(AbstractCapability[None]):
         if isinstance(event, ActivitySnapshotEvent):
             item = self.pending.pop(event.message_id, None)
             if item is not None:
+                self.delivered = item.prompt
                 return CustomEvent(name=EVENT_STEERED, value={"id": item.id, "prompt": item.prompt})
         return event
 

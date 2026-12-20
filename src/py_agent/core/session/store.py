@@ -25,8 +25,8 @@ from py_agent.core.agent.context import (
     SessionCompaction,
     build_compaction_capability,
 )
-from py_agent.core.agent.native_history import restore_history
-from py_agent.core.agent.preview import first_prompt
+from py_agent.core.agent.native_history import restore_history, restore_transcript
+from py_agent.core.session.previews import SessionTitles, prompt_titles
 from py_agent.plugins.session import SessionExtension
 from py_agent.protocol import CompactionSummary, ForkResult, SessionSummary
 
@@ -195,8 +195,7 @@ async def fork_thread_history(
         "kind": "fork",
         "parent_thread_id": thread_id,
     }
-    if (preview := first_prompt(messages)) is not None:
-        metadata["preview"] = preview
+    metadata.update(prompt_titles(await restore_transcript(store, messages)))
     if cleaned_label is not None:
         metadata["label"] = cleaned_label
 
@@ -285,26 +284,12 @@ async def delete_thread(store: StepStore, thread_id: str) -> bool:
     return True
 
 
-async def _first_prompt(
-    store: StepStore, records: list[RunRecord], cache: dict[str, str]
-) -> str | None:
-    """Use indexed run metadata, falling back to the first checkpoint for older sessions."""
-    for record in records:
-        if (preview := record.metadata.get("preview") or cache.get(record.run_id)) is not None:
-            return preview
-        snapshot = await store.latest_snapshot(run_id=record.run_id)
-        if snapshot is not None and (title := first_prompt(snapshot.messages)) is not None:
-            cache[record.run_id] = title
-            return title
-    return None
-
-
 async def summarize_sessions(
-    store: StepStore, *, previews: dict[str, str] | None = None
+    store: StepStore, *, previews: dict[str, str] | None = None, persist: bool = True
 ) -> list[SessionSummary]:
     """Aggregate persisted runs into per-thread summaries with branch lineage."""
     runs = await store.list_runs()
-    cache = previews if previews is not None else {}
+    titles = SessionTitles(store, runs, previews if previews is not None else {})
     grouped: dict[str, list[RunRecord]] = {}
     for record in runs:
         thread_id = record.conversation_id
@@ -320,12 +305,13 @@ async def summarize_sessions(
         content_runs = [r for r in records if r.metadata.get("kind") not in _META_RUN_KINDS]
         last = content_runs[-1] if len(content_runs) > 0 else records[-1]
         parent_thread, parent_run, label = _extract_lineage(records)
+        preview, latest = await titles.resolve(content_runs)
         summaries.append(
             SessionSummary(
                 thread_id=thread_id,
                 run_count=len(content_runs),
-                preview=await _first_prompt(store, content_runs, cache),
-                latest_prompt=last.metadata.get("latest_prompt"),
+                preview=preview,
+                latest_prompt=latest,
                 last_run_id=last.run_id,
                 last_started_at=last.started_at,
                 parent_thread_id=parent_thread,
@@ -333,6 +319,8 @@ async def summarize_sessions(
                 label=label,
             )
         )
+    if persist:
+        await titles.save()
     epoch = datetime.fromtimestamp(0, tz=UTC)
     summaries.sort(
         key=lambda item: item.last_started_at if item.last_started_at is not None else epoch,
@@ -347,4 +335,4 @@ async def list_persisted_sessions_readonly(settings: PySettings) -> list[Session
     if not db_path.is_file():
         return []
     store = SqliteStepStore(database=db_path)
-    return await summarize_sessions(store)
+    return await summarize_sessions(store, persist=False)

@@ -84,6 +84,7 @@ async def test_steering_at_request_boundary(tmp_path: Path, *, tool: bool) -> No
         assert sum(isinstance(e, RunFinishedEvent) for e in events) == 1
         assert not await runtime.steer("t", change)
         assert (await runtime.list_sessions())[0].run_count == 1
+        assert (await runtime.list_sessions())[0].latest_prompt == "read @note"
         fork = await runtime.fork_session("t")
     async with LocalRuntime(settings, model=model) as runtime:
         for key in ("t", fork.thread_id):

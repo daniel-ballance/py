@@ -25,6 +25,7 @@ from py_agent.core.session.agui import (
     dump_snapshot,
 )
 from py_agent.core.session.interrupted import PartialTurn
+from py_agent.core.session.previews import index_steer
 from py_agent.core.session.reload import (
     LocalRuntimeCatalog,
     SelfReloadQueue,
@@ -208,6 +209,8 @@ class LocalRuntime(LocalTurnControl):
                 reload_ev = self._reload_queue.event_for(thread, event, steering.token)
                 if reload_ev is not None:
                     yield reload_ev
+                if finished and steering.delivered is not None:
+                    await index_steer(self._step_store, thread, steering.delivered)
                 yield steering.project(event)
         finally:
             if steering.token.cancelled:
