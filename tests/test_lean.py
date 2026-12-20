@@ -33,6 +33,7 @@ from py_agent.core.agent.lean import (
     slim_return_schema,
 )
 from py_agent.core.session import LocalRuntime
+from py_agent.core.session.store import create_step_store, load_thread_history
 from py_agent.plugins.builtin.recall import SEARCH_DESCRIPTION
 from py_agent.protocol import RunRequest
 
@@ -99,7 +100,7 @@ async def test_plain_code_output_rewrites_only_the_request():
         model_settings=None,
         model_request_parameters=ModelRequestParameters(),
     )
-    sent = (await PlainCodeOutput().before_model_request(CTX, request)).messages
+    sent = (await PlainCodeOutput().prepare_model_request(CTX, request)).messages
     assert [sent[0], sent[1], sent[3]] == [history[0], history[1], history[3]]
     assert sent[3] is history[3]
     assert isinstance(sent[2], ModelRequest)
@@ -170,6 +171,12 @@ async def test_lean_requests_end_to_end(tmp_path: Path):
     assert "Output:" not in sent.content
     assert "PID:" not in sent.content
     assert '"exit_code": 0}' in sent.content
+    history = await load_thread_history(create_step_store(settings), "t")
+    assert history is not None
+    stored = [
+        part for message in history for part in message.parts if isinstance(part, ToolReturnPart)
+    ]
+    assert [part.content for part in stored] == [{"output": sent.content}]
     assert "media_type: str" in catalogs[0]
     assert "Identifier for the binary content" not in catalogs[0]
     assert SEARCH_DESCRIPTION in catalogs[0]

@@ -1,7 +1,9 @@
-"""Model-facing token economies that leave what the user sees, and what the session stores, alone.
+"""Model-facing token economies that leave what the user sees alone.
 
 Every request re-sends the catalog of sandboxed functions and every earlier tool result, so a few
-tokens of framing in either are paid again on each later step of a conversation.
+tokens of framing in either are paid again on each later step of a conversation. A finished shell
+command's handles are dropped where the tool returns, so history keeps the short form too; the
+plain `run_code` text and the slim catalog types change only what goes to the model.
 """
 
 import re
@@ -91,12 +93,12 @@ def plain_code_output(message: ModelMessage) -> ModelMessage:
 class PlainCodeOutput(AbstractCapability[None]):
     """Send a `run_code` result that is only printed text as text, not as a JSON envelope.
 
-    JSON escapes every newline and quote of the printed text. Only the request changes: history,
-    the session store and the interfaces keep the envelope, so cards and recall read it as before,
-    and the rewrite is the same on every request, which keeps the prompt cache prefix stable.
+    JSON escapes every newline and quote of the printed text. The rewrite runs per attempt, so only
+    the wire request changes: history, the session store and the interfaces keep the envelope that
+    cards and recall read. It is the same on every request, which keeps the cache prefix stable.
     """
 
-    async def before_model_request(
+    async def prepare_model_request(
         self, ctx: RunContext[None], request_context: ModelRequestContext
     ) -> ModelRequestContext:
         _ = ctx
