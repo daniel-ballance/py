@@ -13,8 +13,8 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from py_agent.config.providers import canonical_model_spec, provider_label
-from py_agent.interfaces.tui.chrome import format_token_count, model_display_name
+from py_agent.config.providers import canonical_model_spec
+from py_agent.interfaces.tui.chrome import model_display_name
 from py_agent.interfaces.tui.hotkeys import picker_hint
 from py_agent.interfaces.tui.model_choices import (
     cycle_scoped_model,
@@ -23,6 +23,7 @@ from py_agent.interfaces.tui.model_choices import (
     resolve_model_query,
     resolve_scoped,
 )
+from py_agent.interfaces.tui.model_rows import model_rows
 from py_agent.protocol import ModelCatalogEntry
 
 __all__ = ["cycle_scoped_model", "fuzzy_match_score", "resolve_model_query"]
@@ -171,31 +172,19 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
     def _refresh(self, query: str, *, initial: bool = False) -> None:
         pool = resolve_scoped(self._models, self._scoped) if self._scoped_only else self._models
         self._visible = resolve_model_query(query, pool)[1]
-        rows: list[tuple[str, str | Content]] = []
-        specs = self._scoped_specs
-        name_w = max((len(m.model_id) for m in self._visible), default=0)
-        prov_w = max((len(provider_label(m.provider)) + 2 for m in self._visible), default=0)
-        for m in self._visible:
-            mark = "▸" if m.spec == self._current else ("★" if m.spec in specs else " ")
-            cw = m.context_window
-            tail = f"{format_token_count(cw):>5}" if cw is not None and cw > 0 else "     "
-            if m.reasoning_levels:
-                tail += " think"
-            if self._fast(m):
-                tail += " · Fast*"
-            provider = f"[{provider_label(m.provider)}]"
-            rows.append(
-                (
-                    m.spec,
-                    Content.assemble(
-                        f"{mark} ",
-                        (m.model_id.ljust(name_w), "bold"),
-                        (f"  {provider.ljust(prov_w)}  {tail}", "#7a84a8"),
-                    ),
-                )
-            )
+        options = self.query_one("#model-list", OptionList)
+        rows = model_rows(options, self._visible, self._current, self._scoped_specs, self._fast)
         self._populate(rows, self._current if initial else None)
         self._show_details()
+
+    def on_resize(self) -> None:
+        self.call_after_refresh(self._resize_rows)
+
+    def _resize_rows(self) -> None:
+        options = self.query_one("#model-list", OptionList)
+        index = options.highlighted
+        self._refresh(self.query_one("#model-search", Input).value)
+        options.highlighted = index
 
     def _highlighted(self) -> ModelCatalogEntry | None:
         index = self.query_one("#model-list", OptionList).highlighted

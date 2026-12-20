@@ -342,6 +342,8 @@ scenarios = [
 id = "tui_modals"
 paths = [
     "src/py_agent/interfaces/tui/model_modal.py",
+    "src/py_agent/interfaces/tui/model_rows.py",
+    "tests/test_narrow_layout.py",
     "src/py_agent/interfaces/tui/model_choices.py",
     "src/py_agent/interfaces/tui/session_modal.py",
     "src/py_agent/interfaces/tui/tree_modal.py",
@@ -350,7 +352,8 @@ paths = [
     "tests/test_tui_modals.py",
 ]
 needs = ["sessions"]
-tests = ["test_resume_active_thread_keeps_turn_and_pending_context"]
+tests = ["test_resume_active_thread_keeps_turn_and_pending_context",
+    "test_narrow_layout[False]", "test_narrow_layout[True]"]
 checks = ["tui_pty_modals_model_session_tree", "tui_svg_state_gallery"]
 scenarios = [
     "Check that /tree shows the latest prompt alongside the original and a stable key for repeated titles after resizing.",
@@ -369,6 +372,7 @@ paths = [
     "src/py_agent/interfaces/tui/terminal_keys.py",
     "src/py_agent/core/session/steering.py",
     "src/py_agent/config/keybindings.py", "src/py_agent/interfaces/tui/key_dispatch.py",
+    "tests/test_narrow_layout.py",
     "tests/test_keymap.py",
     "tests/test_queue_controls.py", "tests/test_prompt_replay.py",
     "src/py_agent/core/session/prompt_replay.py",
@@ -395,6 +399,7 @@ tests = ["test_late_bang_output_stays_with_originating_session",
     "test_queue_configuration_layers", "test_invalid_queue_bindings_are_rejected",
     "test_escape_after_textual_timeout_is_separate", "test_legacy_and_extended_alt_enter", "test_remapped_queue_and_interrupt_restore_draft",
     "test_late_steers_precede_file_followups", "test_withdraw_head_promotes_next_held_steer",
+    "test_narrow_layout[False]", "test_narrow_layout[True]",
     "test_all_action_names_and_conflicts", "test_editor_remaps_and_history",
     "test_modal_and_editor_scopes", "test_remapped_tool_and_panel_hints",
     "test_interactive_terminal_key_lifetime", "test_attachment_server_restart_and_acp_replay",

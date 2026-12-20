@@ -261,6 +261,8 @@ async def run() -> None:
         await pilot.pause()
         composer = app_tiny.query_one("#composer", Composer)
         assert composer.region.height > 0 and composer.region.bottom <= 18
+        hint = composer.render_line(0).text
+        assert hint == str(composer.placeholder) and hint.endswith("/ commands  @ files"), hint
         (out_dir / "tui_compact_60x18.svg").write_text(
             app_tiny.export_screenshot(title="Py Compact (60x18)"), encoding="utf-8"
         )

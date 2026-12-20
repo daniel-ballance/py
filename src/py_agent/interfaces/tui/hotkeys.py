@@ -3,6 +3,7 @@
 import re
 
 from textual import active_app
+from textual.content import Content
 
 from py_agent.config.keybindings import (
     COMPLETE,
@@ -22,7 +23,7 @@ def label(bindings: Keybindings, action: str, *, first: bool = False) -> str:
     return " / ".join(key.title().replace("Escape", "Esc") for key in keys) or "Unbound"
 
 
-def composer_hint(bindings: Keybindings, *, running: bool) -> str:
+def composer_hint(bindings: Keybindings, width: int, *, running: bool) -> str:
     submit = label(bindings, SUBMIT, first=True)
     if running:
         pieces = [f"{submit} steer"]
@@ -30,10 +31,17 @@ def composer_hint(bindings: Keybindings, *, running: bool) -> str:
             pieces.append(f"{label(bindings, FOLLOW, first=True)} follow-up")
         pieces.append(f"{label(bindings, INTERRUPT, first=True)} stop")
         return " · ".join(pieces)
-    hint = "Ask Py" if submit == "Enter" else f"Ask Py  ·  {submit} send"
+    segments = []
+    if submit != "Enter":
+        segments.append(f"  ·  {submit} send")
     if bindings[NEWLINE]:
-        hint += f"  ·  {label(bindings, NEWLINE, first=True)} newline"
-    return hint + "  / commands  @ files"
+        segments.append(f"  ·  {label(bindings, NEWLINE, first=True)} newline")
+    hint = "Ask Py"
+    for segment in [*segments, "  / commands", "  @ files"]:
+        if Content(hint + segment).cell_length > width:
+            break
+        hint += segment
+    return hint
 
 
 def shortcut(action: str) -> str:

@@ -317,7 +317,9 @@ def refresh_tui_chrome(
     composer.set_class(state.turn_state.is_active, "running")
     bindings = composer.keybindings
     app.query_one(WorkingIndicator).interrupt_key = label(bindings, INTERRUPT, first=True).lower()
-    composer.placeholder = composer_hint(bindings, running=state.turn_state.is_active)
+    composer.placeholder = composer_hint(
+        bindings, composer.content_size.width, running=state.turn_state.is_active
+    )
     active_cls = f"thinking-{state.reasoning_label}"
     for cls in _THINKING_BORDER_CLASSES:
         composer.set_class(cls == active_cls, cls)

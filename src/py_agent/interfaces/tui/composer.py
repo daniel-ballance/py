@@ -105,12 +105,7 @@ class Composer(TextArea):
     def __init__(
         self, *, slash_menu: SlashCommandMenu | None = None, workspace: Path | None = None
     ) -> None:
-        super().__init__(
-            id="composer",
-            placeholder=composer_hint(DEFAULTS, running=False),
-            show_line_numbers=False,
-            highlight_cursor_line=False,
-        )
+        super().__init__(id="composer", show_line_numbers=False, highlight_cursor_line=False)
         self.keybindings, self.cursor_blink = DEFAULTS, False
         self._catalog: Path | RuntimeCatalog | None = workspace
         self._slash_menu, self._workspace = slash_menu, workspace
@@ -120,6 +115,11 @@ class Composer(TextArea):
         self._history: list[str] = []
         self._history_index: int | None = None
         self._draft_text, self._suppress_next_filter = "", False
+
+    def on_resize(self) -> None:
+        self.placeholder = composer_hint(
+            self.keybindings, self.content_size.width, running=self.has_class("running")
+        )
 
     def set_workspace(self, workspace: Path | None, catalog: RuntimeCatalog | None = None) -> None:
         self._workspace, self._catalog = workspace, workspace if catalog is None else catalog
