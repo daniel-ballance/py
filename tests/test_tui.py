@@ -17,6 +17,8 @@ from ag_ui.core import (
     RunFinishedEvent,
     RunStartedEvent,
     TextPart,
+    ToolCallResultEvent,
+    ToolCallStartEvent,
 )
 from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
@@ -45,6 +47,7 @@ from py_agent.plugins import (
     register_builtin_plugins,
 )
 from py_agent.protocol import (
+    ACTIVITY_CODE_MODE_TOOL,
     ACTIVITY_CONTEXT_USAGE,
     CompactionSummary,
     ForkResult,
@@ -449,3 +452,31 @@ async def test_tui_renders_reasoning_drawer_error_card_and_context_activity(tmp_
         await pilot.press("enter")
         await pilot.pause()
         assert len(list(app.query(SystemNoticeCard))) == 0
+
+
+@pytest.mark.tui
+async def test_early_nested_activity_preserves_edit_details_until_card_mounts(
+    tmp_path: Path,
+) -> None:
+    events: list[BaseEvent] = [
+        RunStartedEvent(thread_id="s", run_id="r"),
+        ActivitySnapshotEvent(
+            message_id="edit",
+            activity_type=ACTIVITY_CODE_MODE_TOOL,
+            content={
+                "summary": "edit_file(f.py)",
+                "status": "finished",
+                "edits": [{"old_text": "x", "new_text": "y"}],
+            },
+        ),
+        ToolCallStartEvent(tool_call_id="c", tool_call_name="run_code"),
+        ToolCallResultEvent(message_id="result", tool_call_id="c", content="Edited f.py."),
+        RunFinishedEvent(thread_id="s", run_id="r"),
+    ]
+    app = PyApp(_ScriptedRuntime(events), PySettings(workspace=tmp_path))
+    async with app.run_test() as pilot:
+        app.query_one(Composer).load_text("Change x to y")
+        await pilot.press("enter")
+        await _wait_until_idle(app)
+        card = app.query_one(ToolCallCard)
+        assert "edit f.py\n-x\n+y" in str(card._activity_view.render())

@@ -19,11 +19,13 @@ from ag_ui.core import (
 )
 from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+from pydantic_ai_harness.step_persistence import InMemoryStepStore, RunRecord
 
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import edit_pairs
 from py_agent.core.session import COMPACTED_TOOL_PLACEHOLDER, LocalRuntime
 from py_agent.core.session.agui import _file_activities
+from py_agent.core.session.store import summarize_sessions
 from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, ACTIVITY_CONTEXT_USAGE, RunRequest
 
 
@@ -327,3 +329,12 @@ def test_code_mode_annotations_omit_hidden_failed_and_unrelated_arguments() -> N
         )
         == []
     )
+
+
+@pytest.mark.integration
+async def test_session_without_a_checkpoint_has_no_preview() -> None:
+    store = InMemoryStepStore()
+    await store.register_run(RunRecord(run_id="first", conversation_id="new", agent_name="py"))
+    (session,) = await summarize_sessions(store)
+    assert session.thread_id == "new"
+    assert session.preview is None
