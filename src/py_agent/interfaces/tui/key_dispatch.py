@@ -1,8 +1,10 @@
 """Translate a physical key once, before Textual dispatches priority and widget bindings."""
 
-from typing import TYPE_CHECKING
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from textual import events
+from textual.app import App
 from textual.screen import ModalScreen, Screen
 
 from py_agent.config.keybindings import (
@@ -21,9 +23,6 @@ from py_agent.interfaces.tui.model_modal import (
     ThinkingPickerModal,
 )
 from py_agent.interfaces.tui.session_modal import SessionPickerModal
-
-if TYPE_CHECKING:
-    from py_agent.interfaces.tui.app import PyApp
 
 
 def _scope(screen: Screen) -> dict[str, tuple[str, ...]]:
@@ -77,38 +76,45 @@ def _context_key(composer: Composer, keys: Keybindings, key: str) -> str | None:
     return _translate(keys, EDITOR_KEYS, key)
 
 
-def _editor_action(app: PyApp, composer: Composer, action: str) -> None:
-    if action == "app.clear":
-        app.action_ctrl_c()
-    elif action.startswith("app.session."):
-        app.run_palette_command("/" + action.rsplit(".", 1)[-1])
-    elif action.startswith("tui.editor.history"):
-        composer.browse_history(-1 if action.endswith("Previous") else 1)
-    elif action.startswith("tui.editor.page"):
-        if action.endswith("Up"):
-            composer.action_cursor_page_up()
+@dataclass(frozen=True, slots=True)
+class KeyRouter:
+    """Use the host's existing clear and slash command handlers for direct actions."""
+
+    app: App
+    clear: Callable[[], None]
+    command: Callable[[str], None]
+
+    def _editor_action(self, composer: Composer, action: str) -> None:
+        if action == "app.clear":
+            self.clear()
+        elif action.startswith("app.session."):
+            self.command("/" + action.rsplit(".", 1)[-1])
+        elif action.startswith("tui.editor.history"):
+            composer.browse_history(-1 if action.endswith("Previous") else 1)
+        elif action.startswith("tui.editor.page"):
+            if action.endswith("Up"):
+                composer.action_cursor_page_up()
+            else:
+                composer.action_cursor_page_down()
         else:
-            composer.action_cursor_page_down()
-    else:
-        app.query_one("#transcript").scroll_relative(
-            y=-1 if action.endswith("Up") else 1, animate=False
-        )
+            self.app.query_one("#transcript").scroll_relative(
+                y=-1 if action.endswith("Up") else 1, animate=False
+            )
 
-
-def route_key(app: PyApp, event: events.Event, keys: Keybindings) -> bool:
-    """Return whether this key was consumed before normal Textual delivery."""
-    if not isinstance(event, events.Key) or event.is_forwarded:
-        return False
-    key = {"ctrl+-": "ctrl+minus", "ctrl+_": "ctrl+underscore"}.get(event.key, event.key)
-    if isinstance(app.focused, Composer):
-        mapped = _editor_key(app.focused, keys, key)
-        if mapped is not None and mapped in DEFAULTS:
-            _editor_action(app, app.focused, mapped)
+    def route(self, event: events.Event, keys: Keybindings) -> bool:
+        """Return whether this key was consumed before normal Textual delivery."""
+        if not isinstance(event, events.Key) or event.is_forwarded:
+            return False
+        key = {"ctrl+-": "ctrl+minus", "ctrl+_": "ctrl+underscore"}.get(event.key, event.key)
+        if isinstance(self.app.focused, Composer):
+            mapped = _editor_key(self.app.focused, keys, key)
+            if mapped is not None and mapped in DEFAULTS:
+                self._editor_action(self.app.focused, mapped)
+                return True
+        else:
+            mapped = _translate(keys, _scope(self.app.screen), key)
+        if mapped is None:
             return True
-    else:
-        mapped = _translate(keys, _scope(app.screen), key)
-    if mapped is None:
-        return True
-    if mapped != event.key:
-        event.key, event.character = mapped, None
-    return False
+        if mapped != event.key:
+            event.key, event.character = mapped, None
+        return False

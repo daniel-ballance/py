@@ -27,7 +27,7 @@ from py_agent.interfaces.tui.extensions import TuiExtensions
 from py_agent.interfaces.tui.file_index import TurnPrompt, attach_paths
 from py_agent.interfaces.tui.hotkeys import shortcut
 from py_agent.interfaces.tui.indicators import JumpToEndBar, PendingQueueStrip, WorkingIndicator
-from py_agent.interfaces.tui.key_dispatch import route_key
+from py_agent.interfaces.tui.key_dispatch import KeyRouter
 from py_agent.interfaces.tui.lifecycle import (
     create_session_state,
     refresh_tui_chrome,
@@ -80,8 +80,8 @@ class PyApp(App[str | None], inherit_bindings=False):
         self._startup_prompt: str | None = None
         self._active_task: asyncio.Task[None] | None = None
         self._last_ctrl_c_at: float | None = None
-        self._stream = TranscriptStreamController()
-        self._commands = SlashCommandRouter()
+        self._stream, self._commands = TranscriptStreamController(), SlashCommandRouter()
+        self._key_router = KeyRouter(self, self.action_ctrl_c, self.run_palette_command)
         self._slash_menu = SlashCommandMenu()
         self._extensions = TuiExtensions(
             runtime, self._state, self._stream, self._commands, self._refresh_status
@@ -178,7 +178,7 @@ class PyApp(App[str | None], inherit_bindings=False):
             self.call_later(self._start_prompt_turn, prompt, display_text=prompt)
 
     async def on_event(self, event: events.Event) -> None:
-        if not route_key(self, event, self._settings.keybindings):
+        if not self._key_router.route(event, self._settings.keybindings):
             await super().on_event(event)
 
     def on_mouse_up(self, event: events.MouseUp) -> None:
