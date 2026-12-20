@@ -270,6 +270,7 @@ id = "agent"
 paths = ["src/py_agent/core/agent", "tests/test_agent_baseline.py", "src/py_agent/plugins/workspace.py", "tests/test_host_file_tools.py"]
 needs = ["permissions", "providers"]
 tests = ["test_baseline_and_opt_ins", "test_code_mode_limits_only_the_outer_result[plugins0]", "test_code_mode_limits_only_the_outer_result[plugins1]",
+    "test_default_read_only_patterns_still_guard_secrets_inside_and_outside",
     "test_file_tools_reach_outside_paths_and_resolve_relative_ones_in_the_workspace", "test_permissions_govern_outside_writes_as_they_govern_workspace_writes[protected]",
     "test_permissions_govern_outside_writes_as_they_govern_workspace_writes[read-only]", "test_parent_and_specialists_share_the_host_file_tools"]
 

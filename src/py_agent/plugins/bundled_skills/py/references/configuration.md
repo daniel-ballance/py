@@ -135,7 +135,7 @@ command = "git push --force"
 reason = "Force pushes are disabled."
 ```
 
-File tools accept any host path, like the shell. Relative paths resolve from the workspace, and these controls apply to paths outside it. No file is read-only by default, so add `.env`, `.git` or key paths to `protected_paths` if they need approval.
+File tools accept any host path, like the shell. Relative paths resolve from the workspace, and these controls apply to paths outside it. The file tools still refuse to write `.git`, `.env` files, keys and secrets at any depth; add other paths to `protected_paths` if they need approval.
 
 These controls apply at tool invocation. They do not sandbox Python plugins, shell programs or server processes.
 

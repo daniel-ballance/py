@@ -28,6 +28,7 @@ def host_file_system(tools: Sequence[str]) -> FileSystem[None]:
 
     Relative paths still resolve from the workspace. Permissions modes, rules and
     `protected_paths` check these tools as before, and files outside the workspace keep no
-    instruction authority, so trust is unchanged.
+    instruction authority, so trust is unchanged. The default read-only patterns match at any
+    depth, so `.git`, `.env`, keys and secrets stay unwritable by these tools wherever they are.
     """
-    return FileSystem(root_dir="/", read_only_patterns=[], tools=tools)
+    return FileSystem(root_dir="/", tools=tools)

@@ -65,7 +65,6 @@ async def test_file_tools_reach_outside_paths_and_resolve_relative_ones_in_the_w
         f"await edit_file(path='{outside}/app.conf', old_text='80', new_text='8080')\n"
         f"await write_file(path='{outside}/site.conf', content='on')\n"
         "await write_file(path='notes.txt', content='local')\n"
-        "await write_file(path='.env', content='TOKEN=1')\n"
         "print(await read_file(path='notes.txt'))"
     )
     results: list[str] = []
@@ -75,8 +74,26 @@ async def test_file_tools_reach_outside_paths_and_resolve_relative_ones_in_the_w
     assert (outside / "app.conf").read_text() == "port = 8080\n"
     assert (outside / "site.conf").read_text() == "on"
     assert (workspace / "notes.txt").read_text() == "local"
-    assert (workspace / ".env").read_text() == "TOKEN=1"
     assert "port = 80" in results[0], results
+
+
+async def test_default_read_only_patterns_still_guard_secrets_inside_and_outside(
+    tmp_path: Path,
+) -> None:
+    workspace, outside = _layout(tmp_path)
+    targets = [".env", f"{outside}/.env.local", f"{outside}/server.key", f"{outside}/.git/config"]
+    code = "\n".join(
+        f"try:\n    await write_file(path='{path}', content='x')\n"
+        f"except Exception as error:\n    print('refused', {path!r}, error)"
+        for path in targets
+    )
+    results: list[str] = []
+    settings = PySettings(workspace=workspace, enabled_plugins=(), reasoning_effort=False)
+    async with LocalRuntime(settings, model=_script(code, results)) as runtime:
+        await _approvals(runtime)
+    assert not (workspace / ".env").exists()
+    assert not [path for path in outside.rglob("*") if path.name != "app.conf"]
+    assert results[0].count("refused") == len(targets), results
 
 
 @pytest.mark.parametrize(
@@ -130,7 +147,8 @@ def test_parent_and_specialists_share_the_host_file_tools(tmp_path: Path) -> Non
         (specialist, {"read_file", "list_files", "grep"}),
     ]:
         (system,) = (cap for cap in caps if isinstance(cap, FileSystem))
-        assert (system.root_dir, list(system.read_only_patterns)) == ("/", [])
+        assert system.root_dir == "/"
+        assert "**/.env" in system.read_only_patterns
         assert set(system.tools or ()) == tools
 
 
