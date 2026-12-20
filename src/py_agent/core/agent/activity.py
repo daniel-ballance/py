@@ -33,7 +33,16 @@ class CodeModeToolActivityEvent(CapabilityEvent, namespace="py_code_mode"):
     status: Literal["started", "finished"]
     summary: str
     path: str | None = None
+    missing: bool = False
     edits: list[dict[str, str]] = field(default_factory=list)
+
+
+def missing_path(kind: object, path: object, result: object) -> bool:
+    """Distinguish a missing path even when the harness reports a successful lookup."""
+    return (
+        kind in ("file_system.read_file", "file_system.file_info")
+        and result == f"Path not found: {path}"
+    )
 
 
 def edit_pairs(args: object) -> list[dict[str, str]]:
@@ -153,6 +162,7 @@ class CodeModeActivityCapability(AbstractCapability[None]):
                     nested_tool_name=call.tool_name,
                     nested_tool_call_id=call.tool_call_id,
                     status="finished",
+                    missing=missing_path(call.tool_kind, args.get("path"), result),
                     edits=edit_pairs(call.args)
                     if call.tool_kind == "file_system.edit_file"
                     and call.ui_visibility in (None, "public")

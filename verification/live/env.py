@@ -73,6 +73,10 @@ async def main() -> None:
             else:
                 yield f"TOOL_MISSING_OUTPUT: {last_text}"
             return
+        if "MISSING_CHECK" in last_text and messages[-1].parts[0].part_kind == "user-prompt":
+            args = json.dumps({"code": "await read_file(path='missing.txt')"})
+            yield {0: DeltaToolCall(name="run_code", json_args=args)}
+            return
         if "EDIT_CHECK" in last_text and messages[-1].parts[0].part_kind == "user-prompt":
             edit = (
                 "await read_file(path='hello.py')\\n"

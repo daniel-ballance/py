@@ -268,7 +268,8 @@ async def test_completed_code_mode_edits_are_projected_live_and_on_resume(tmp_pa
     code = (
         "await read_file(path='hello.py')\n"
         "await edit_file(path='hello.py',old_text='a',new_text='b')\n"
-        "await edit_file(path='hello.py',replacements=[{'old_text':'b','new_text':'c'}])"
+        "await edit_file(path='hello.py',replacements=[{'old_text':'b','new_text':'c'}])\n"
+        "await read_file(path='missing.txt')"
     )
 
     async def stream_fn(
@@ -295,7 +296,15 @@ async def test_completed_code_mode_edits_are_projected_live_and_on_resume(tmp_pa
     assert all(item["status"] == "finished" for item in edits)
     result = next(m for m in snapshot.messages if isinstance(m, ToolMessage))
     replay = (result.metadata or {})[ACTIVITY_CODE_MODE_TOOL]
-    assert [row["edits"] for row in replay] == [[], *(e["edits"] for e in edits)]
+    assert [row["edits"] for row in replay] == [[], *(e["edits"] for e in edits), []]
+    assert [row["missing"] for row in replay] == [False] * 3 + [True]
+    assert any(
+        isinstance(ev, ActivitySnapshotEvent)
+        and ev.content.get("status") == "finished"
+        and ev.content.get("missing") is True
+        and ev.content["summary"] == "read_file(missing.txt)"
+        for ev in events
+    )
 
 
 def test_code_mode_annotations_omit_hidden_failed_and_unrelated_arguments() -> None:

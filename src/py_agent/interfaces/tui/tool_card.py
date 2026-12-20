@@ -84,10 +84,9 @@ class ToolCallCard(Vertical):
         self._activity_view = Static("", classes="tool-activity", markup=False)
         self._result_view = Static("", classes="tool-result", markup=False)
         self._change_view = Static("", classes="tool-activity", markup=False)
-        self._change_view.display = False
-        self._activity_view.display, self._result_view.display = False, False
-        init_foot = styled("Running…", "#565f89")
-        self._footer_view = Static(init_foot, classes="tool-footer", markup=False)
+        self._change_view.display = self._activity_view.display = self._result_view.display = False
+        foot = styled("Running…", "#565f89")
+        self._footer_view = Static(foot, classes="tool-footer", markup=False)
 
     @property
     def title(self) -> str:
@@ -159,19 +158,20 @@ class ToolCallCard(Vertical):
         """Match repeated calls by ID, with summary fallback for older streams."""
         data = payload or {}
         call_id = data.get("toolCallId")
+        status = "missing" if data.get("missing") is True else status
         diff = nested_edit_lines(data.get("edits")) if status == "finished" else []
         for entry in reversed(self._activities):
             matches = entry.call_id == call_id if call_id is not None else entry.summary == summary
-            if matches and status == "finished" and entry.status == "started":
+            if matches and status in {"finished", "missing"} and entry.status == "started":
                 entry.status, entry.diff = status, diff
                 break
         else:
             self._activities.append(_NestedActivity(summary, status, call_id, diff))
         if len(self._activities) == 1 and self._raw_args:
             self._render_header()
+        markers = {"finished": "✓", "missing": "✗"}
         self._activity_lines = [
-            f"{'✓' if i.status == 'finished' else '▸'} {humanize_activity(i.summary)}"
-            for i in self._activities
+            f"{markers.get(i.status, '▸')} {humanize_activity(i.summary)}" for i in self._activities
         ]
         self._render_activities()
 
@@ -188,7 +188,7 @@ class ToolCallCard(Vertical):
             label = humanize_activity(item.summary)
             if item.status == "finished":
                 lead, colour = styled("✓ ", "#9ece6a"), "#c0caf5"
-            elif self._done:
+            elif self._done or item.status == "missing":
                 lead, colour = styled("✗ ", "#565f89"), "#565f89"
             else:
                 lead, colour = styled("▸ ", "#e0af68"), "#c0caf5"
@@ -230,7 +230,10 @@ class ToolCallCard(Vertical):
         self._render_body()
         self._render_activities()
         self._declined = self.tool_name in QUESTION_TOOLS and is_declined_answer(raw)
-        if (outcome == "interrupted" or self._declined) and not self._has_error:
+        if metadata is not None:
+            self._restore_annotations(metadata)
+        missing = any(item.status == "missing" for item in self._activities)
+        if (outcome == "interrupted" or self._declined or missing) and not self._has_error:
             self.add_class("tool-neutral")
         else:
             self.add_class("tool-error" if self._has_error else "tool-done")
@@ -239,9 +242,6 @@ class ToolCallCard(Vertical):
         self._footer_view.display = len(footer) > 0
         if outcome == "interrupted":
             self.append_footer_note("interrupted")
-
-        if metadata is not None:
-            self._restore_annotations(metadata)
         self._compact_result()
         self._render_change()
 

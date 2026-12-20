@@ -150,6 +150,10 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             edited = wait_for_pane_text(session, "+print(43)")
             assert "-print(42)" in edited, edited
             captures.append("=== NESTED EDIT ===\n" + edited)
+            send_tmux_line(session, "MISSING_CHECK")
+            missing = wait_for_pane_text(session, "✗ read missing.txt")
+            assert "✓ read missing.txt" not in missing, missing
+            captures.append("=== MISSING FILE ===\n" + missing)
             send_tmux_line(session, "/quit")
             wait_for_tmux_exit(session)
         srv_ws, srv_db = srv.workspace, srv.db_path

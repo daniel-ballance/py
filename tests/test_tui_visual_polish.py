@@ -492,3 +492,17 @@ def test_nested_edits_match_by_id_and_expand_without_repeating_the_status() -> N
     assert "read a.py" in str(replay._activity_view.render())
     assert "-0\n+10" in str(replay._activity_view.render())
     assert replay._result_view.display is True
+
+
+def test_missing_nested_lookup_is_never_a_success_checkmark() -> None:
+    label = "read_file(missing.txt)"
+    row = {"summary": label, "missing": True}
+    live = ToolCallCard("run_code", "a", collapsed=True)
+    live.record_nested_activity(label, "started")
+    live.record_nested_activity(label, "finished", row)
+    live.set_result("done")
+    replay = ToolCallCard("run_code", "b", collapsed=True)
+    replay.set_result("done", replayed=True, metadata={ACTIVITY_CODE_MODE_TOOL: [row]})
+    for card in (live, replay):
+        assert str(card._activity_view.render()) == "✗ read missing.txt"
+        assert card.has_class("tool-neutral")

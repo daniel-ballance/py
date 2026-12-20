@@ -39,7 +39,12 @@ from pydantic_ai_harness.compaction import ContextUsageMeasuredEvent
 lazy from pydantic_ai_harness.ask_user import AskUserRequest, AskUserRequestedEvent
 
 from py_agent.core.agent import CodeModeToolActivityEvent
-from py_agent.core.agent.activity import REPLAY_SUMMARIES, edit_pairs, summarize_tool_call
+from py_agent.core.agent.activity import (
+    REPLAY_SUMMARIES,
+    edit_pairs,
+    missing_path,
+    summarize_tool_call,
+)
 from py_agent.core.session.questions import InteractiveTurn
 from py_agent.plugins.session import PanelChangeEvent
 from py_agent.plugins.workspace_files import expand_at_file_references
@@ -109,6 +114,7 @@ def _file_activities(metadata: dict[str, object]) -> list[dict[str, object]]:
             {
                 "summary": summarize_tool_call(name, {"path": args["path"]}),
                 "toolCallId": key,
+                "missing": missing_path(call.get("tool_kind"), args["path"], result.get("content")),
                 "edits": edit_pairs(args) if name == "edit_file" else [],
             }
         )
@@ -245,6 +251,7 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
                     "toolName": event.nested_tool_name,
                     "toolCallId": event.nested_tool_call_id,
                     "status": event.status,
+                    **({"missing": True} if event.missing else {}),
                     "summary": event.summary,
                     **({"edits": event.edits} if event.edits else {}),
                     **({"path": event.path} if event.path is not None else {}),
