@@ -198,7 +198,8 @@ _HOTKEY_SECTIONS = (
 _UNBOUND_HINTS = {
     "app.suspend": '  Unbound (optional)       Suspend: "app.suspend" = "f8" under [keybindings]'
     " (requires shell job control)",
-    "tui.editor.yank": '  Unbound                  Yank: set "tui.editor.yank" = "f9" in [keybindings]',
+    "tui.editor.yank": '  Unbound                  Yank: set "tui.editor.yank" = "f9"'
+    " in [keybindings]",
 }
 
 
