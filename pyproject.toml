@@ -427,6 +427,7 @@ tests = ["test_late_bang_output_stays_with_originating_session", "test_resume_ac
 checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery"]
 scenarios = [
     "Verify single-cell plan, model and running markers and hanging indents in /session at 60 columns.",
+    "After a priced turn the footer shows the session spend marked (sub); delegate a subagent and check `subagents ▸ N · ✓ N · $x` appears before the run state and its spend joins the total.",
     "Expand a 1,000-line shell result, verify its last line stays visible, and check interrupted calls are explicitly labelled.",
     "Verify a plan plugin can keep its compact expandable summary on a child card under the code heading.",
     "Verify slow child calls show individual durations and fast calls only show them after expansion.",
