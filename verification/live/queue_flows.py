@@ -100,7 +100,9 @@ def check_shortcuts(session, captures):
     press(session, "F10")
     tools = wait_for_pane_text(session, "f10 collapse")
     captures.append("=== REMAPPED TOOLS ===\n" + tools)
-    send(session, "TAIL", "F5")
+    subprocess.run(["tmux", "send-keys", "-t", session, "-l", "TAIL"], check=True)
+    wait_for_pane_text(session, "TAIL")
+    press(session, "F5")
     subprocess.run(["tmux", "send-keys", "-t", session, "-l", "HEAD"], check=True)
     captures.append("=== REMAPPED EDITOR ===\n" + wait_for_pane_text(session, "HEADTAIL"))
     press(session, "C-c")
@@ -135,6 +137,7 @@ def check_remapped_queue(env, workspace, captures):
         '"tui.input.submit" = "f2"\n'
         '"app.message.followUp" = "f3"\n'
         '"app.message.dequeue" = "f4"\n'
+        '"tui.editor.yank" = "f9"\n'
         '"tui.editor.cursorLineStart" = "f5"\n'
         '"app.model.select" = "f6"\n'
         '"app.session.resume" = "f7"\n'
@@ -168,6 +171,10 @@ def check_remapped_queue(env, workspace, captures):
             ("F12", "Close modal"),
         ):
             assert any(key in line and label in line for line in hotkeys.splitlines()), hotkeys
+        send(session, "ring", "C-u")
+        send(session, "check-", "F9")
+        wait_for_pane_text(session, "check-ring")
+        press(session, "C-u")
         captures.append("=== REMAPPED HOTKEYS ===\n" + hotkeys)
         send(session, "STEER_TOOL", "F2")
         wait_for_pane_text(session, "$ sleep 3")
