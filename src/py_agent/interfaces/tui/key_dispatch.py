@@ -1,5 +1,6 @@
 """Translate a physical key once, before Textual dispatches priority and widget bindings."""
 
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -77,6 +78,15 @@ def _context_key(composer: Composer, keys: Keybindings, key: str) -> str | None:
     return _translate(keys, EDITOR_KEYS, key)
 
 
+def _has_job_control(app: App) -> bool:
+    if app.is_headless or app.is_web or os.name != "posix":
+        return False
+    try:
+        return os.tcgetpgrp(0) == os.getpgrp() and os.getsid(0) != os.getpgrp()
+    except OSError:
+        return False
+
+
 @dataclass(frozen=True, slots=True)
 class KeyRouter:
     """Use the host's existing clear and slash command handlers for direct actions."""
@@ -86,7 +96,13 @@ class KeyRouter:
     command: Callable[[str], None]
 
     def _editor_action(self, composer: Composer, action: str) -> None:
-        if action == "app.clear":
+        if action == "app.suspend":
+            if _has_job_control(self.app):
+                self.app.action_suspend_process()
+                self.app.refresh(layout=True)
+            else:
+                self.app.notify("Suspend unavailable: no shell job control.")
+        elif action == "app.clear":
             self.clear()
         elif action.startswith("app.session."):
             self.command("/" + action.rsplit(".", 1)[-1])

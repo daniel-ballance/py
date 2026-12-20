@@ -53,6 +53,7 @@ EDITOR_KEYS: dict[str, tuple[str, ...]] = {
     "tui.altScreen.previousPrompt": ("ctrl+shift+up",),
     "tui.altScreen.nextPrompt": ("ctrl+shift+down",),
     "app.clear": ("ctrl+c",),
+    "app.suspend": (),
     "app.exit": ("ctrl+d",),
     "app.clipboard.pasteImage": ("ctrl+v",),
     "app.session.new": ("ctrl+n",),
@@ -79,6 +80,8 @@ SESSION_KEYS: dict[str, tuple[str, ...]] = {
     "app.session.toggleSort": ("ctrl+s",),
     "app.session.toggleNamedFilter": ("ctrl+n",),
     "app.session.rename": ("ctrl+r",),
+    "app.session.togglePath": ("ctrl+p",),
+    "app.session.deleteNoninvasive": ("ctrl+backspace",),
     "app.session.delete": ("ctrl+d",),
 }
 MODEL_KEYS: dict[str, tuple[str, ...]] = {

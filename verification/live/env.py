@@ -270,6 +270,7 @@ def tmux_py_session(
     cli_args: list[str],
     *,
     extra_env: dict[str, str] | None = None,
+    job_control: bool = False,
 ) -> Generator[str]:
     if shutil.which("tmux") is None:
         msg = "tmux is required for live PTY TUI verification"
@@ -290,7 +291,8 @@ def tmux_py_session(
     if extra_env is not None:
         env_parts.extend(f"{k}={shlex.quote(v)}" for k, v in extra_env.items())
     cmd_parts = [shlex.quote(str(env.py_bin)), *(shlex.quote(arg) for arg in cli_args)]
-    launch_cmd = f"{' '.join(env_parts)} {' '.join(cmd_parts)}"
+    command = f"{' '.join(env_parts)} {' '.join(cmd_parts)}"
+    launch_cmd = "env PS1=job-shell bash --norc -i" if job_control else command
     try:
         subprocess.run(
             ["tmux", "new-session", "-d", "-s", session, "-x", "120", "-y", "40", launch_cmd],
@@ -298,6 +300,9 @@ def tmux_py_session(
             capture_output=True,
             text=True,
         )
+        if job_control:
+            wait_for_pane_text(session, "job-shell")
+            send_tmux_line(session, command)
         yield session
     finally:
         subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True, check=False)

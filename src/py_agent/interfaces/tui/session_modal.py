@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
 from typing import ClassVar
 
+from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Vertical
@@ -14,8 +15,9 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from py_agent.interfaces.tui.hotkeys import picker_hint
-from py_agent.protocol import ConcurrentRunError, SessionSummary
+from py_agent.interfaces.tui.hotkeys import picker_hint, shortcut
+from py_agent.interfaces.tui.session_filter import _matches_session, _sort_sessions, session_title
+from py_agent.protocol import AgentRuntime, ConcurrentRunError, SessionSummary
 
 _SHORT_TIME_WIDTH, _TWO_PROMPT_WIDTH = 56, 30
 _SORT_MODES: tuple[str, ...] = ("recent", "runs", "name")
@@ -24,50 +26,6 @@ _RENAME_PLACEHOLDER = "New session name (Enter to save, Esc to cancel)..."
 
 type RenameCallback = Callable[[str, str], Awaitable[SessionSummary]]
 type DeleteCallback = Callable[[str], Awaitable[bool]]
-
-
-def _timestamp_key(dt: datetime | None) -> float:
-    return dt.timestamp() if dt is not None else float("-inf")
-
-
-def _sort_sessions(sessions: Sequence[SessionSummary], mode: str) -> list[SessionSummary]:
-    if mode == "runs":
-        return sorted(
-            sessions,
-            key=lambda s: (-s.run_count, -_timestamp_key(s.last_started_at), s.thread_id),
-        )
-    if mode == "name":
-        return sorted(
-            sessions,
-            key=lambda s: (session_title(s).lower(), s.thread_id),
-        )
-    return sorted(
-        sessions,
-        key=lambda s: (-_timestamp_key(s.last_started_at), s.thread_id),
-    )
-
-
-def _matches_session(session: SessionSummary, query: str, *, named_only: bool) -> bool:
-    has_label = session.label is not None and len(session.label.strip()) > 0
-    if named_only and not has_label:
-        return False
-    cleaned = query.strip().lower()
-    if len(cleaned) == 0:
-        return True
-    return any(
-        cleaned in value.lower()
-        for value in (
-            session.thread_id,
-            session.label or "",
-            session.preview or "",
-            session.latest_prompt or "",
-        )
-    )
-
-
-def session_title(session: SessionSummary) -> str:
-    """Prefer the user's explicit title, then the first prompt, then the ID."""
-    return session.label or session.preview or session.thread_id
 
 
 def format_local_time(moment: datetime, *, now: datetime | None = None) -> str:
@@ -112,12 +70,27 @@ def _format_session_row(
     return Content.assemble(name, Content(details).stylize("dim"))
 
 
+def session_picker(
+    sessions: Sequence[SessionSummary], active: str, runtime: AgentRuntime
+) -> SessionPickerModal:
+    """Use the catalog workspace, not a remote client's local directory."""
+    return SessionPickerModal(
+        sessions,
+        active,
+        workspace=runtime.session_info(active).workspace,
+        on_rename=runtime.catalog.rename_session,
+        on_delete=runtime.catalog.delete_session,
+    )
+
+
 class SessionPickerModal(ModalScreen[str | None]):
     """Interactive session browser with search, sort, named filter, inline rename, and delete."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "dismiss_modal", "Close", priority=True),
         Binding("ctrl+r", "start_rename", "Rename", priority=True),
+        Binding("ctrl+p", "toggle_path", "Paths", priority=True),
+        Binding("ctrl+backspace", "delete_if_empty", "Delete if empty", priority=True),
         Binding("ctrl+d", "delete_session", "Delete", priority=True),
         Binding("ctrl+s", "cycle_sort", "Sort", priority=True),
         Binding("ctrl+n", "toggle_named", "Named Only", priority=True),
@@ -132,10 +105,13 @@ class SessionPickerModal(ModalScreen[str | None]):
         sessions: Sequence[SessionSummary],
         active_thread_id: str,
         *,
+        workspace: str = "",
         on_rename: RenameCallback | None = None,
         on_delete: DeleteCallback | None = None,
     ) -> None:
         super().__init__()
+        self._workspace = workspace
+        self._show_path = False
         self._sessions = list(sessions)
         self._active_thread_id = active_thread_id
         self._on_rename = on_rename
@@ -160,7 +136,9 @@ class SessionPickerModal(ModalScreen[str | None]):
                     "Enter resume · Ctrl+R rename · Ctrl+D delete · Ctrl+S sort"
                     " · Ctrl+N named · Esc close",
                     "session",
-                ),
+                )
+                + f" · {shortcut('app.session.togglePath')} path"
+                + f" · {shortcut('app.session.deleteNoninvasive')} delete if search empty",
                 classes="modal-hint",
                 markup=False,
             )
@@ -171,6 +149,9 @@ class SessionPickerModal(ModalScreen[str | None]):
         self.query_one("#session-search", Input).focus()
 
     def on_resize(self, _event: Resize) -> None:
+        self._refresh_highlight()
+
+    def _refresh_highlight(self) -> None:
         current = self._highlighted_session()
         if current is not None:
             query = (
@@ -211,6 +192,8 @@ class SessionPickerModal(ModalScreen[str | None]):
                 opt_list.content_size.width - 4,
                 repeated=prefixes[session_title(session)[:18].casefold()] > 1,
             )
+            if self._show_path and self._workspace:
+                label += Content(f"\n  {self._workspace}").stylize("dim")
             opt_list.add_option(Option(label, id=session.thread_id))
             if highlight_id is not None and session.thread_id == highlight_id:
                 highlight_idx = idx
@@ -228,12 +211,14 @@ class SessionPickerModal(ModalScreen[str | None]):
         self._refresh_list(self._saved_query, highlight_id=highlight_id)
         search.focus()
 
-    def on_input_changed(self, event: Input.Changed) -> None:
+    @on(Input.Changed)
+    def _filter_search(self, event: Input.Changed) -> None:
         """Filter sessions live while not in inline rename mode."""
         if self._renaming_thread_id is None:
             self._refresh_list(event.value)
 
-    async def on_input_submitted(self, event: Input.Submitted) -> None:
+    @on(Input.Submitted)
+    async def _submit_search(self, event: Input.Submitted) -> None:
         """Commit an inline rename or resume the highlighted session on Enter."""
         if self._renaming_thread_id is not None:
             thread_id = self._renaming_thread_id
@@ -251,12 +236,30 @@ class SessionPickerModal(ModalScreen[str | None]):
         if (session := self._highlighted_session()) is not None:
             self.dismiss(session.thread_id)
 
-    def on_option_list_option_selected(self, _event: OptionList.OptionSelected) -> None:
+    @on(OptionList.OptionSelected)
+    def _select_session(self, _event: OptionList.OptionSelected) -> None:
         """Resume the selected session when not in inline rename mode."""
         if self._renaming_thread_id is not None:
             return
         if (session := self._highlighted_session()) is not None:
             self.dismiss(session.thread_id)
+
+    async def action_delete_if_empty(self) -> None:
+        """Keep word editing available in searches and inline names."""
+        search = self.query_one(Input)
+        if search.value or self._renaming_thread_id is not None:
+            search.action_delete_left_word()
+        else:
+            await self.action_delete_session()
+
+    def check_consume_key(self, key: str, character: str | None) -> bool:
+        _ = character
+        return key == "ctrl+p"
+
+    def action_toggle_path(self) -> None:
+        """All summaries in this catalog share the runtime workspace."""
+        self._show_path = not self._show_path
+        self._refresh_highlight()
 
     def action_cycle_sort(self) -> None:
         """Cycle session sort order between recent, runs, and name."""
