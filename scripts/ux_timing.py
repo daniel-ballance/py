@@ -7,11 +7,18 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from time import monotonic
 
-from ag_ui.core import ActivitySnapshotEvent, BaseEvent, TextMessageContentEvent, ToolCallArgsEvent
+from ag_ui.core import (
+    ActivitySnapshotEvent,
+    BaseEvent,
+    RunFinishedEvent,
+    TextMessageContentEvent,
+    ToolCallArgsEvent,
+)
 
 from py_agent.bootstrap import cli
 from py_agent.core.session import LocalRuntime
-from py_agent.protocol import ACTIVITY_CONTEXT_USAGE, RunRequest
+from py_agent.plugins.recall_view import RECALL_TOOLS
+from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, ACTIVITY_CONTEXT_USAGE, RunRequest
 
 
 class TimedRuntime(LocalRuntime):
@@ -19,13 +26,24 @@ class TimedRuntime(LocalRuntime):
         start = monotonic()
         row: dict[str, object] = {"thread": request.thread_id}
         readings = []
+        recalls = {}
         async for event in super().run_stream(request):
             elapsed = round(monotonic() - start, 3)
             if isinstance(event, (TextMessageContentEvent, ToolCallArgsEvent)):
                 row.setdefault("first_token", elapsed)
             if isinstance(event, TextMessageContentEvent):
                 row.setdefault("first_text", elapsed)
+            if isinstance(event, RunFinishedEvent) and event.usage is not None:
+                row["input"] = sum(item.input_tokens or 0 for item in event.usage)
+                row["cached"] = sum(item.cached_input_tokens or 0 for item in event.usage)
+                row["output"] = sum(item.output_tokens or 0 for item in event.usage)
             if isinstance(event, ActivitySnapshotEvent):
+                if (
+                    event.activity_type == ACTIVITY_CODE_MODE_TOOL
+                    and event.content.get("status") == "finished"
+                    and event.content.get("toolName") in RECALL_TOOLS
+                ):
+                    recalls[event.content.get("toolCallId")] = event.content.get("elapsed")
                 if event.activity_type == ACTIVITY_CONTEXT_USAGE:
                     readings.append(event.content.get("usedTokens"))
                 if (
@@ -36,6 +54,8 @@ class TimedRuntime(LocalRuntime):
                         "background" if event.content.get("background") else "inline"
                     )
             yield event
+        if recalls:
+            row["recall_seconds"] = list(recalls.values())
         row["usage"] = readings
         row["seconds"] = round(monotonic() - start, 3)
         await asyncio.to_thread(_write, row)

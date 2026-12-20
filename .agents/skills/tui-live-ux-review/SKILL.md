@@ -199,6 +199,24 @@ python3 "$U" launch py --timings --size normal --env PY_HOME="$home" -- -m opena
 | Wording | Plain words, no internal names (hashes, `client shell`, model-facing instructions). |
 | Narrow | 60x18 stays usable: nothing clipped mid-word that matters, footer degrades gracefully. |
 
+## Proving recall after compaction
+
+- Plant the detail in an ordinary second turn. Py deliberately carries opening
+  prompts and mid-tool corrections into portable summaries. Fill the context with
+  unrelated work, then use `/compact` with a narrow focus. For automatic runs put
+  the detail midway through a longer manifest and cross the thresholds above.
+- Inspect the actual saved summary **and** the latest model history with
+  `load_thread_history`. A hydrated transcript shows the original messages again.
+  Only count a recovery if the detail is absent before asking. Create forks before
+  the first question to avoid handing later tests the answer.
+- Ask naturally without naming a tool. Check the lookup, answer and Ctrl+O excerpt
+  after restart, on a fork and in an unrelated session. Delete a scratch file after
+  a script returns only its length. The answer should come from the work log.
+- With `--timings`, compare `recall_seconds` for each lookup, `first_text`, total
+  turn `seconds`, `input`, `cached` and `output`. A second model request includes
+  the whole prompt again. Use consecutive response usage to measure the input
+  increase separately. Keep queries and returned text out of timing logs.
+
 ## Gotchas
 
 - Hyprland config is Lua. `hyprctl dispatch exec ...` fails; use `hl.exec_cmd(cmd, {workspace=...})`
@@ -209,6 +227,8 @@ python3 "$U" launch py --timings --size normal --env PY_HOME="$home" -- -m opena
   taller window captures with a white band at the bottom.
 - `cua-driver serve` must run with `CUA_DRIVER_RS_ENABLE_WAYLAND=1`, otherwise native Wayland windows
   are invisible to it.
+- If `hyprctl locked` is true, ask the operator to unlock. A captured headless
+  window can still look normal while Hyprland refuses focus.
 - Wayland has one keyboard focus: background and foreground delivery modes are refused (no libei
   portal, plugin mutation disabled). `ux_review.py` focuses the target, sends input with `scope: "desktop"`,
   then restores the previous focus. Keystrokes the user types in that window of time go to Py.
@@ -216,6 +236,8 @@ python3 "$U" launch py --timings --size normal --env PY_HOME="$home" -- -m opena
   `launch` with the same title only resizes the existing process, even after switching branches.
 - Window-scoped clicks can fail with `background_unavailable` or `screenshot_context_missing`.
   Use Ctrl+O for group expansion and test individual card clicks with Textual's Pilot.
+- A listener may run after `ctx.emit()` returns. Build result cards from the
+  completed call or handle either ordering. Test with a slow stream consumer.
 - Speculative reads can have a temporary ID. Match the claimed ID before judging duplicate
   cards. Check applied edit events for line numbers and checkpoint metadata for replay.
 - Capture right after a resize can show the old frame; `ux_review.py` waits a second after placing.
@@ -244,6 +266,21 @@ python3 "$U" launch py --timings --size normal --env PY_HOME="$home" -- -m opena
 - Keep the checkout fixed throughout tier 2. Read every FAIL line and the exit status.
   Inspect the LCOV DA records for changed **statements**. A change inside a multiline
   expression may be charged to the opening assignment several lines above the diff.
+
+To reproduce load-only races, run the affected flows under bounded CPU load on a
+review machine. Stop just the load workers you created when the flows finish.
+
+```bash
+(
+  workers=()
+  trap 'kill "${workers[@]}" 2>/dev/null || true' EXIT
+  for i in $(seq 32); do
+    timeout 400 sh -c 'while :; do :; done' &
+    workers+=("$!")
+  done
+  uv run --locked python scripts/verify_live.py --flow tui_pty_turn_stream_and_tools --flow tui_svg_state_gallery
+)
+```
 
 ## Reporting
 
