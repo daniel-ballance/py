@@ -117,7 +117,6 @@ def _resource_lines(
         if len(items) == 0:
             continue
         header = f"[{title}]"
-        # Wrap here so continuation rows keep the two-space indent under the header.
         body = textwrap.fill(
             ", ".join(items),
             width=max(width, 12),

@@ -26,6 +26,7 @@ from py_agent.interfaces.tui.indicators import JumpToEndBar, PendingQueueStrip, 
 from py_agent.interfaces.tui.lifecycle import (
     create_session_state,
     refresh_tui_chrome,
+    replace_composer_text,
     restore_queue_to_composer,
     scroll_transcript,
 )
@@ -270,7 +271,7 @@ class PyApp(App[str | None]):
         composer = self.query_one("#composer", Composer)
         updated = await edit_text_in_external_editor(self, composer.text)
         if updated is not None:
-            composer.replace_text(updated.rstrip("\n"))
+            replace_composer_text(composer, updated.rstrip("\n"))
 
     @on(Composer.CopyLastRequested)
     def _on_composer_copy_last(self) -> None:
@@ -291,7 +292,6 @@ class PyApp(App[str | None]):
 
     async def _start_prompt_turn(self, prompt: TurnPrompt, *, display_text: str) -> None:
         if self._state.turn_state.is_active:
-            # The pinned queue strip above the editor shows it; no transcript echo needed.
             self._state.queued_prompts.append((prompt, display_text))
             self._refresh_status()
             return

@@ -153,11 +153,6 @@ class Composer(TextArea):
             self._slash_menu.close()
         return had_text
 
-    def replace_text(self, text: str) -> None:
-        """Replace the draft and park the cursor at its end, ready to keep typing."""
-        self.load_text(text)
-        self.move_cursor(self.document.end)
-
     def expand_text(self, text: str) -> str:
         """Expand all collapsed paste markers in text back to their original pasted payloads."""
         for marker, payload in self._pastes.items():

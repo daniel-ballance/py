@@ -143,7 +143,6 @@ def render_edit_or_write(
     if tool_name == "edit_file":
         replacements = parsed.get("replacements")
         if isinstance(replacements, list) and replacements:
-            # Batched edits: show each replacement as its own hunk under one diff.
             old_parts, new_parts = [], []
             for item in replacements:
                 if isinstance(item, dict):

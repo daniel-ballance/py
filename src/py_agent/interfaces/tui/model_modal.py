@@ -173,7 +173,6 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
         self._visible = resolve_model_query(query, pool)[1]
         rows: list[tuple[str, str | Content]] = []
         specs = self._scoped_specs
-        # Align name, provider and capability columns; only the model name is bright.
         name_w = max((len(m.model_id) for m in self._visible), default=0)
         prov_w = max((len(provider_label(m.provider)) + 2 for m in self._visible), default=0)
         for m in self._visible:

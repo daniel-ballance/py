@@ -28,11 +28,7 @@ from py_agent.interfaces.tui.questions import interactive_events
 from py_agent.interfaces.tui.session_ops import extract_context_usage, hydrate_snapshot_messages
 from py_agent.interfaces.tui.sources import mount_sources
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
-from py_agent.interfaces.tui.tool_display import (
-    TOOL_OUTCOME_KEY,
-    humanize_run_error,
-    tool_phase_label,
-)
+from py_agent.interfaces.tui.tool_display import TOOL_OUTCOME_KEY, run_error_text, tool_phase_label
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
     StatusSnapshot,
@@ -184,9 +180,6 @@ class TranscriptStreamController:
     async def finalize(self) -> None:
         await self._finish_assistant()
         await self._finish_reasoning()
-        # A cancel or failure can end the turn before a call ever reports a result.
-        for card in self._tool_cards.values():
-            card.abandon()
 
     async def _finish_reasoning(self) -> None:
         if self._active_reasoning is None:
@@ -211,8 +204,7 @@ class TranscriptStreamController:
                 self._record_usage(event)
                 return True
             case RunErrorEvent(message=message):
-                text = f"Error: {humanize_run_error(message)}"
-                await transcript.mount(SystemNoticeCard(text, is_error=True))
+                await transcript.mount(SystemNoticeCard(run_error_text(message), is_error=True))
                 return True
             case _:
                 return False

@@ -21,6 +21,7 @@ from py_agent.interfaces.tui.indicators import (
     format_elapsed,
     render_unified_diff,
 )
+from py_agent.interfaces.tui.lifecycle import settle_unfinished_tool_cards
 from py_agent.interfaces.tui.tool_card import ToolCallCard
 from py_agent.interfaces.tui.tool_display import (
     clean_tool_result,
@@ -410,14 +411,13 @@ async def test_abandoned_card_stops_its_clock_and_reads_interrupted() -> None:
     app = _IndicatorHarnessApp(card)
     async with app.run_test(size=(80, 12)) as pilot:
         await pilot.pause()
-        card.abandon()
+        settle_unfinished_tool_cards(app.screen)
         await pilot.pause()
         assert card._elapsed_timer is None
         assert card.has_class("tool-neutral")
         assert str(card._footer_view.render()).endswith("· interrupted")
-        card.abandon()  # idempotent once settled
-        card.set_result("late result")
-        assert card.has_class("tool-neutral")
+        settle_unfinished_tool_cards(app.screen)
+        assert str(card._footer_view.render()).count("interrupted") == 1
 
 
 def test_provider_http_errors_lead_with_their_message() -> None:

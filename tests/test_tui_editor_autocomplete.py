@@ -10,6 +10,7 @@ from textual.widgets import Button
 from py_agent.interfaces.tui import composer as composer_mod
 from py_agent.interfaces.tui.composer import Composer, write_system_clipboard
 from py_agent.interfaces.tui.file_index import extract_at_token, fuzzy_filter_paths
+from py_agent.interfaces.tui.lifecycle import replace_composer_text
 from py_agent.interfaces.tui.slash_menu import BUILTIN_SLASH_SPECS, SlashCommandMenu
 from py_agent.plugins.workspace_files import (
     IGNORED_DIRS,
@@ -454,7 +455,7 @@ async def test_replace_text_parks_cursor_at_end_so_typing_appends() -> None:
     async with app.run_test() as pilot:
         composer = app.query_one(Composer)
         composer.focus()
-        composer.replace_text("first queued\n\nsecond queued")
+        replace_composer_text(composer, "first queued\n\nsecond queued")
         await pilot.pause()
         assert composer.cursor_location == composer.document.end
         await pilot.press("ctrl+u")

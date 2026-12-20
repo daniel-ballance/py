@@ -19,7 +19,6 @@ _HTTP_ERROR = re.compile(
     r"status_code: (?P<status>\d+), model_name: [^,]+, body: (?P<body>\{.*\})$"
 )
 _MODEL_CODES = frozenset({"model_not_found", "model_not_supported"})
-# Content hashes let the model edit safely; people only need the file name and size.
 _READ_BANNER = re.compile(r"^\[(?P<path>[^|\]]+) \| (?P<size>\d+ lines?) \| hash:[0-9a-f]+\]$")
 _HASH_SUFFIX = re.compile(r"\s*\[hash:[0-9a-f]+\]")
 _ACTIVITY_CALL = re.compile(r"^(?P<name>[a-z_]+)\((?P<arg>.*)\)$", flags=re.DOTALL)
@@ -51,6 +50,11 @@ def humanize_activity(summary: str) -> str:
     return f"{verb} {arg}"
 
 
+def run_error_text(message: str) -> str:
+    """Format a failed run for the transcript, humanising provider HTTP errors."""
+    return f"Error: {humanize_run_error(message)}"
+
+
 def humanize_run_error(message: str) -> str:
     """Lead provider HTTP errors with their own message instead of a raw response dict."""
     match = _HTTP_ERROR.search(message.strip())
@@ -79,14 +83,16 @@ def _is_supervisor_line(stripped: str) -> bool:
 
 
 def strip_framework_text(text: str) -> str:
-    """Drop plan reminders and shell supervisor bookkeeping that only the model needs."""
+    """Drop model-only text: plan reminders, shell supervisor lines and content hashes.
+
+    Only blank lines are trimmed at the ends, so a read result keeps its gutter indent.
+    """
     without_tags = _FRAMEWORK_TAGS.sub("", text)
     kept = [
         _HASH_SUFFIX.sub("", line)
         for line in without_tags.splitlines()
         if not _is_supervisor_line(line.strip()) and _READ_BANNER.match(line.strip()) is None
     ]
-    # Strip blank lines only, so a read result's first line keeps its gutter indent.
     return _EXCESS_BLANKS.sub("\n\n", "\n".join(kept)).rstrip().lstrip("\n")
 
 
@@ -144,6 +150,7 @@ __all__ = [
     "humanize_activity",
     "humanize_run_error",
     "is_declined_answer",
+    "run_error_text",
     "strip_framework_text",
     "tool_phase_label",
 ]

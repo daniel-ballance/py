@@ -129,7 +129,6 @@ class ToolCallCard(Vertical):
                 self._header_view.update(styled(custom, "bold #7aa2f7"))
                 return
         code_is_the_only_detail = len(self._activities) == 0
-        # Nested calls already say what the code did; the code itself waits behind ctrl+o.
         nested_only = self.tool_name == "run_code" and not code_is_the_only_detail
         self.set_class(nested_only and not self._expanded, "nested-only")
         self._header_view.display = not (nested_only and not self._expanded)
@@ -206,7 +205,7 @@ class ToolCallCard(Vertical):
             rendered, exit_code = clean_shell_output(rendered)
         elif self.tool_name == "run_code":
             rendered = unwrap_code_mode_output(rendered)
-        raw = rendered.rstrip().lstrip("\n")  # leading spaces are output (git status)
+        raw = rendered.rstrip().lstrip("\n")
         self._full_result, self._done = clean_tool_result(self.tool_name, raw), True
         shell_err = exit_code is not None and exit_code != 0
         non_shell_err = self.tool_name not in {"shell", *QUESTION_TOOLS} and detect_tool_error(raw)
@@ -288,18 +287,6 @@ class ToolCallCard(Vertical):
             self._change_view.update(
                 Content(change.summary + ("\n" + change.detail if self._expanded else ""))
             )
-
-    def abandon(self) -> None:
-        """Settle a call the turn ended without a result for: stop the clock, tint it neutral."""
-        if self._done:
-            return
-        self._stop_elapsed_timer()
-        self._done = True
-        elapsed = format_elapsed(time.monotonic() - self._started_at)
-        self.add_class("tool-neutral")
-        self._render_activities()
-        label = "codemode" if self.tool_name == "run_code" else "Stopped"
-        self._footer_view.update(styled(f"{label} · {elapsed} · interrupted", "#565f89"))
 
     def append_footer_note(self, note: str) -> None:
         """Append a subtle muted suffix to the tool card's footer line."""
