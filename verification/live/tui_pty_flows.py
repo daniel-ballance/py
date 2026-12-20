@@ -166,6 +166,13 @@ def run_tmux_composer_slash_and_at_files(env: BuiltWheelEnv, artifact_dir: Path)
         wait_for_pane_text(session, "esc interrupt")
         send_tmux_line(session, "!printf SHELL_INCLUDED_1")
         captures.append("=== ! SHELL ===\n" + wait_for_pane_text(session, "SHELL_INCLUDED_1"))
+        send_tmux_line(session, "!printf '    first\\n    second\\n'")
+        shell = wait_for_pane_text(session, "    second\n")
+        rows = shell.splitlines()
+        first = next(line for line in rows if line.strip() == "first")
+        second = next(line for line in rows if line.strip() == "second")
+        assert first.index("first") == second.index("second") >= 4, shell
+        captures.append("=== INDENTED OUTPUT ===\n" + shell)
         send_tmux_line(session, "!!printf SHELL_EXCLUDED_2")
         captures.append("=== !! SHELL ===\n" + wait_for_pane_text(session, "SHELL_EXCLUDED_2"))
         subprocess.run(

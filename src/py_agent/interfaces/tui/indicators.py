@@ -80,7 +80,7 @@ def clean_shell_output(raw: str) -> tuple[str, int | None]:
                 exit_code = val
                 continue
         kept.append(line)
-    return "\n".join(kept).strip(), exit_code
+    return "\n".join(kept).rstrip().lstrip("\n"), exit_code
 
 
 def unwrap_code_mode_output(raw: str) -> str:

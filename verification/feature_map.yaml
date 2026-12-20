@@ -34,7 +34,7 @@ flows:
   - id: tui_pty_composer_slash_and_at_files
     kind: tmux
     entrypoint: "py --connect <loopback> inside real tmux PTY driving !, !!, and @file attachment"
-    description: "Exercise client shell execution (! and !!) and @file attachment from the composer in a real tmux PTY against the loopback server."
+    description: "Exercise client shell execution (! and !!) and @file attachment from the composer in a real tmux PTY against the loopback server. Check that the first two indented output lines align."
     proof: "tmux_composer_slash.txt pane capture verifying shell output and SEEN_ATTACHMENT response"
 
   - id: tui_pty_modals_model_session_tree

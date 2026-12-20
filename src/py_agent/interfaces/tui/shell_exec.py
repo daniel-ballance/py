@@ -38,7 +38,7 @@ async def _collect(proc: asyncio.subprocess.Process) -> tuple[str, int]:
                 proc.kill()
         await proc.communicate()
         raise
-    text = data[:MAX_SHELL_BYTES].decode("utf-8", errors="replace").strip()
+    text = data[:MAX_SHELL_BYTES].decode("utf-8", errors="replace").rstrip()
     if len(data) > MAX_SHELL_BYTES:
         text += "\n… (truncated)"
     return text, code

@@ -354,6 +354,7 @@ needs = ["transport"]
 tests = ["test_late_bang_output_stays_with_originating_session"]
 checks = ["tui_pty_composer_slash_and_at_files"]
 scenarios = [
+    "Check that a two-line indented !printf result preserves the first line indentation alongside the second.",
     "Drive / slash autocomplete, @file fuzzy attachment, !cmd, and !!cmd interactively in py and confirm clean transcript rendering and focus.",
 ]
 

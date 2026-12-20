@@ -50,6 +50,7 @@ def test_clean_shell_output_strips_harness_supervisor_boilerplate() -> None:
     err_cleaned, err_code = clean_shell_output(err_raw)
     assert err_cleaned == "boom"
     assert err_code == 2
+    assert clean_shell_output("\n    first\n    second\n") == ("    first\n    second", None)
 
 
 def test_highlight_python_code_returns_styled_spans_without_errors() -> None:
