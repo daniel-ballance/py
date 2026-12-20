@@ -180,6 +180,9 @@ class TranscriptStreamController:
     async def finalize(self) -> None:
         await self._finish_assistant()
         await self._finish_reasoning()
+        # A cancel or failure can end the turn before a call ever reports a result.
+        for card in self._tool_cards.values():
+            card.abandon()
 
     async def _finish_reasoning(self) -> None:
         if self._active_reasoning is None:

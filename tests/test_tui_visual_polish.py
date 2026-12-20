@@ -401,3 +401,19 @@ def test_approval_body_shows_diffs_and_commands_instead_of_json() -> None:
     assert '"replacements"' not in edit
     assert approval_body("shell", {"command": "git push"}).plain == "$ git push"
     assert '"q": 1' in approval_body("mcp_call", {"q": 1}).plain
+
+
+@pytest.mark.tui
+async def test_abandoned_card_stops_its_clock_and_reads_interrupted() -> None:
+    card = ToolCallCard("run_code", "tc-abandon-1", collapsed=True)
+    app = _IndicatorHarnessApp(card)
+    async with app.run_test(size=(80, 12)) as pilot:
+        await pilot.pause()
+        card.abandon()
+        await pilot.pause()
+        assert card._elapsed_timer is None
+        assert card.has_class("tool-neutral")
+        assert str(card._footer_view.render()).endswith("· interrupted")
+        card.abandon()  # idempotent once settled
+        card.set_result("late result")
+        assert card.has_class("tool-neutral")
