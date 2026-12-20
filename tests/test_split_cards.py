@@ -7,6 +7,7 @@ from textual.app import App
 
 from py_agent.interfaces.tui.code_output import numbered_diff, script_output
 from py_agent.interfaces.tui.split_cards import CodeModeCard, NestedCard, tool_card
+from py_agent.interfaces.tui.tool_format import nested_edit_body
 from py_agent.plugins import ToolRenderer
 from py_agent.plugins.tool_activity import CODE_GROUP, CodeCall, CodeGroup, output_digest
 from py_agent.protocol import ACTIVITY_PANEL_CHANGE
@@ -165,7 +166,9 @@ async def test_panel_summary_and_fallback_diff_do_not_hide_the_group() -> None:
         )
         assert "codemode" in str(group._header_view.render())
         assert "Updated" in str(group._change_view.render())
-        assert "+y" in str(group.query(NestedCard).first()._result_view.render())
+        edit = str(group.query(NestedCard).first()._result_view.render())
+        assert "+y" in edit
+        assert "Line numbers unavailable" in edit
         assert group.query(NestedCard).last().has_class("tool-neutral")
 
 
@@ -251,3 +254,10 @@ async def test_expanded_shell_keeps_final_line_and_pure_code_keeps_timing() -> N
         group.set_result(output)
         group.set_expanded(expanded=True)
         assert str(group.query_one(NestedCard)._result_view.render()) == output
+
+
+def test_legacy_edit_excerpt_never_invents_coordinates() -> None:
+    assert not nested_edit_body([], expanded=False)
+    body = nested_edit_body(["+example"] * 50, expanded=False).plain
+    assert "ctrl+o" in body
+    assert "Line numbers unavailable" in body

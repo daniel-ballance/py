@@ -100,6 +100,11 @@ async def run() -> None:
         assert q_reply.answers == {"Mode": ["Fast"]}, q_reply
 
         composer = app.query_one("#composer", Composer)
+        legacy = ToolCallCard("edit_file", "legacy", collapsed=True)
+        legacy.append_args(json.dumps(edit_req.arguments))
+        await legacy.finalize_args()
+        excerpt = str(legacy._result_view.render())
+        assert "line numbers unavailable" in excerpt and "@@ -1" not in excerpt, excerpt
         failed = ToolCallCard("run_code", "denied", collapsed=True)
         question = ToolCallCard("ask_user_question", "declined", collapsed=True)
         await app.query_one("#transcript").mount(failed, question)

@@ -136,7 +136,8 @@ async def test_tool_card_edit_file_renders_colored_unified_diff() -> None:
     assert isinstance(diff_content, Content)
     assert "-y = 2" in diff_content.plain
     assert "+y = 99" in diff_content.plain
-    assert "@@" in diff_content.plain
+    assert "@@ line numbers unavailable @@" in diff_content.plain
+    assert "@@ -1" not in diff_content.plain
     styles = {str(span.style) for span in diff_content.spans}
     assert "#9ece6a" in styles
     assert "#f7768e" in styles

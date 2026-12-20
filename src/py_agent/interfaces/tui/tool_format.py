@@ -160,11 +160,14 @@ def nested_edit_lines(edits: object) -> list[str]:
 
 def nested_edit_body(lines: list[str], *, expanded: bool) -> Content:
     """Keep collapsed edits short while preserving colour and the expansion key."""
+    if not lines:
+        return Content("")
     if expanded or len(lines) <= DIFF_COLLAPSED_LINES:
-        return highlight_diff(lines)
+        return with_hint(highlight_diff(lines), "\nLine numbers unavailable")
     return with_hint(
         highlight_diff(lines[:DIFF_COLLAPSED_LINES]),
-        f"\n(+{len(lines) - DIFF_COLLAPSED_LINES} more lines · ctrl+o to expand)",
+        f"\n(+{len(lines) - DIFF_COLLAPSED_LINES} more lines · ctrl+o to expand)"
+        "\nLine numbers unavailable",
     )
 
 

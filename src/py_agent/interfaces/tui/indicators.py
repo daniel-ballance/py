@@ -193,7 +193,9 @@ def render_unified_diff(
     if total == 0:
         return Content(""), 0
     shown = raw[:max_lines] if max_lines is not None else raw
-    body = highlight_diff(shown)
+    body = highlight_diff(
+        ["@@ line numbers unavailable @@" if line.startswith("@@") else line for line in shown]
+    )
     if max_lines is not None and total > max_lines:
         hint = styled(f"\n… (+{total - max_lines} more lines · ctrl+o to expand)", "#565f89")
         return Content.assemble(body, hint), total
