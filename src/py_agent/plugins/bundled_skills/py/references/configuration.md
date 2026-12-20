@@ -76,6 +76,7 @@ Py uses the following Pi action names. The editor, transcript and app shortcuts 
 | `app.session` | `app.session.new`, `app.session.tree`, `app.session.fork`, `app.session.resume`, `app.session.toggleSort`, `app.session.toggleNamedFilter`, `app.session.rename`, `app.session.delete` |
 | `app.thinking` | `app.thinking.cycle`, `app.thinking.toggle`, `app.thinking.save` |
 | `app.tools` | `app.tools.expand` |
+| Transcript search | `tui.altScreen.search` (Ctrl+Shift+F), `tui.altScreen.searchNext` (Enter / Ctrl+G), `tui.altScreen.searchPrevious` (Shift+Enter / Ctrl+Shift+G), `tui.altScreen.searchClose` (Esc, required). Navigation and close apply only during search. |
 | `tui.altScreen` | `tui.altScreen.pageUp`, `tui.altScreen.pageDown`, `tui.altScreen.top`, `tui.altScreen.bottom`, `tui.altScreen.lineUp`, `tui.altScreen.lineDown` |
 | `tui.editor` | `tui.editor.cursorUp`, `tui.editor.cursorDown`, `tui.editor.historyPrevious`, `tui.editor.historyNext`, `tui.editor.cursorLeft`, `tui.editor.cursorRight`, `tui.editor.cursorWordLeft`, `tui.editor.cursorWordRight`, `tui.editor.cursorLineStart`, `tui.editor.cursorLineEnd`, `tui.editor.pageUp`, `tui.editor.pageDown`, `tui.editor.deleteCharBackward`, `tui.editor.deleteCharForward`, `tui.editor.deleteWordBackward`, `tui.editor.deleteWordForward`, `tui.editor.deleteToLineStart`, `tui.editor.deleteToLineEnd`, `tui.editor.undo` |
 | `tui.input` | `tui.input.submit`, `tui.input.newLine`, `tui.input.tab`, `tui.input.copy` |

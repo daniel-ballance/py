@@ -163,6 +163,8 @@ follow_up_mode = "one-at-a-time"
 "app.editor.external" = "ctrl+g"
 ```
 
+Press Ctrl+Shift+F to search the transcript, including expandable tool output. Enter and Shift+Enter cycle through matches. Esc returns to your draft.
+
 Each entry replaces its defaults with a key or list of keys. Use `[]` to disable an optional action. Submit, interrupt, confirm and cancel each need a key. Py checks for conflicts within each context, so the same key can open the model picker and save a model there. See [all supported actions](src/py_agent/plugins/bundled_skills/py/references/configuration.md#composer-shortcuts) or use `/hotkeys` for your active shortcuts.
 
 Py accepts CSI-u and the older Esc followed by carriage return for **Alt+Enter**. If a terminal strips Alt, use **Ctrl+Q**. A very fast Esc then Enter can send the same bytes as legacy Alt+Enter, even across separate terminal reads. Wait for the interrupt to register before pressing Enter. To queue unambiguously, use Ctrl+Q. For tmux 3.2 or later, enable `set -g extended-keys on` in `~/.tmux.conf`. On tmux 3.5 or later also add `set -g extended-keys-format csi-u`.

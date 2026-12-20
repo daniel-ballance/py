@@ -100,7 +100,9 @@ def check_shortcuts(session, captures):
     press(session, "F10")
     tools = wait_for_pane_text(session, "f10 collapse")
     captures.append("=== REMAPPED TOOLS ===\n" + tools)
-    send(session, "TAIL", "F5")
+    subprocess.run(["tmux", "send-keys", "-t", session, "-l", "TAIL"], check=True)
+    wait_for_pane_text(session, "\nTAIL")
+    press(session, "F5")
     subprocess.run(["tmux", "send-keys", "-t", session, "-l", "HEAD"], check=True)
     captures.append("=== REMAPPED EDITOR ===\n" + wait_for_pane_text(session, "HEADTAIL"))
     press(session, "C-c")
@@ -139,6 +141,7 @@ def check_remapped_queue(env, workspace, captures):
         '"app.model.select" = "f6"\n'
         '"app.session.resume" = "f7"\n'
         '"app.session.toggleSort" = "f8"\n'
+        '"tui.altScreen.search" = "f9"\n'
         '"app.tools.expand" = "f10"\n'
         '"tui.select.confirm" = "f11"\n'
         '"tui.select.cancel" = "f12"\n'
@@ -169,6 +172,16 @@ def check_remapped_queue(env, workspace, captures):
         ):
             assert any(key in line and label in line for line in hotkeys.splitlines()), hotkeys
         captures.append("=== REMAPPED HOTKEYS ===\n" + hotkeys)
+        press(session, "F9")
+        wait_for_pane_text(session, "Search 0/0")
+        subprocess.run(["tmux", "send-keys", "-t", session, "-l", "search match"], check=True)
+        wait_for_pane_text(session, "Search 1/2")
+        press(session, "Enter")
+        captures.append(wait_for_pane_text(session, "Search 2/2"))
+        press(session, "Enter")
+        wait_for_pane_text(session, "Search 1/2")
+        press(session, "Escape")
+        wait_for_pane_text(session, "F2 send", absent=("Search 1/2",))
         send(session, "STEER_TOOL", "F2")
         wait_for_pane_text(session, "$ sleep 3")
         send(session, "USE_NEW_PLAN", "F2")

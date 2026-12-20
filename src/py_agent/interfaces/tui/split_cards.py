@@ -238,12 +238,13 @@ class CodeModeCard(ToolCallCard):
         else:
             super()._tick_elapsed()
 
-    def set_expanded(self, *, expanded: bool) -> None:
-        super().set_expanded(expanded=expanded)
+    def set_expanded(self, *, expanded: bool) -> bool:
+        previous = super().set_expanded(expanded=expanded)
         if self._rows:
             self._sync_children()
             for child in self._children_by_id.values():
                 child.set_expanded(expanded=expanded)
+        return previous
 
     def set_result(
         self,
