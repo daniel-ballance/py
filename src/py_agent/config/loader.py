@@ -102,6 +102,9 @@ def _merge_nested_tables(
     return combined
 
 
+_MERGED_TABLES = frozenset({"mcp_servers", "plugins", "model_overrides", "keybindings"})
+
+
 def _merge_config_layers(
     global_data: Mapping[str, object],
     project_data: Mapping[str, object],
@@ -109,11 +112,7 @@ def _merge_config_layers(
     merged: dict[str, object] = dict(global_data)
     for key, value in project_data.items():
         existing = merged.get(key)
-        if (
-            key in {"mcp_servers", "plugins", "model_overrides", "keybindings"}
-            and isinstance(existing, dict)
-            and isinstance(value, dict)
-        ):
+        if key in _MERGED_TABLES and isinstance(existing, dict) and isinstance(value, dict):
             incoming = value
             if key == "model_overrides":
                 existing, incoming = canonical_overrides(existing), canonical_overrides(value)
