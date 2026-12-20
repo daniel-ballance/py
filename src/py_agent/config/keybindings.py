@@ -123,7 +123,6 @@ TREE_KEYS: dict[str, tuple[str, ...]] = {
     "app.tree.filter.cycleBackward": ("alt+i", "ctrl+shift+o"),
 }
 DEFAULTS = TREE_KEYS | EDITOR_KEYS | SELECTION_KEYS | SESSION_KEYS | MODEL_KEYS | THINKING_KEYS
-# Terminal-safe aliases added after these chords were already user-assignable.
 _FALLBACKS = {
     SEARCH: "alt+g",
     "tui.altScreen.previousPrompt": "alt+k",
@@ -182,7 +181,10 @@ def _bindings(value: object) -> object:
 
 
 def _yield_fallbacks(result: dict[str, tuple[str, ...]], chosen: set[str]) -> None:
-    """Let an explicit binding take a fallback chord from an action the user left at default."""
+    """Let an explicit binding take a fallback chord from an action the user left at default.
+
+    These terminal-safe aliases became defaults after users could already assign the chords.
+    """
     for action, key in _FALLBACKS.items():
         if action in chosen:
             continue
