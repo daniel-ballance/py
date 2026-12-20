@@ -23,18 +23,17 @@ from pydantic_ai_harness import (
     ReportStaleFiles,
     Shell,
     StepPersistence,
-    ToolOutputLimits,
     WrapUpAtLimits,
 )
 from pydantic_ai_harness.permissions import Permissions
 from pydantic_ai_harness.step_persistence import StepStore
 from pydantic_ai_harness.sub_agents import DelegationTasks, SubAgents
-from pydantic_ai_harness.tool_output_limits import Band, Spill, Truncate
 from pydantic_ai_harness.work_log import InMemoryWorkLogStore
 
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import CodeModeActivityCapability
 from py_agent.core.agent.context import build_background, context_capabilities
+from py_agent.core.agent.lean import SlimReturnSchemas, tool_result_capabilities
 from py_agent.core.agent.preview import first_prompt
 from py_agent.core.agent.providers import ProviderBindings
 from py_agent.core.agent.reasoning import (
@@ -238,13 +237,10 @@ def build_capabilities(
             if skills_enabled(registry)
             else (),
         ),
-        FileSystem(tools=settings.filesystem_tools),
+        SlimReturnSchemas(FileSystem(tools=settings.filesystem_tools)),
         RepoContext(extra_sources=settings.resolved_global_context_files),
         _code_mode(settings, registry, observer, policies, host),
-        ToolOutputLimits(
-            tools=["run_code"],
-            bands=[Band(over=64_000, action=Spill(then=Truncate()))],
-        ),
+        *tool_result_capabilities(),
         DetectLoops(),
         WrapUpAtLimits(),
         ReportStaleFiles(),
