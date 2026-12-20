@@ -33,7 +33,7 @@ _SHELL = (
     "In one code mode call use the shell to run sleep 5 && head -40 long.txt and return its output."
 )
 _FAIL = "In code mode use the read tool once on missing.txt. Let it fail. No retry."
-_CANCEL = "In code mode use the shell to run sleep 15."
+_CANCEL = "In code mode use the shell to run sleep 15 in the foreground. Wait for it to finish."
 
 CODEMODE = [
     f"type {_READ} Reply with the function names only. ;; key return ;; sleep 8 ;; shot reads",
