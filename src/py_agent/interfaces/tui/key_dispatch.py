@@ -121,9 +121,17 @@ class KeyRouter:
         if not isinstance(event, events.Key) or event.is_forwarded:
             return False
         key = {"ctrl+-": "ctrl+minus", "ctrl+_": "ctrl+underscore"}.get(event.key, event.key)
+        key = key.replace("ctrl+right_square_bracket", "ctrl+]")
+        key = key.replace("ctrl+alt+right_square_bracket", "alt+ctrl+]").replace(
+            "ctrl+alt+]", "alt+ctrl+]"
+        )
         if isinstance(self.app.focused, Composer):
             mapped = _editor_key(self.app.focused, keys, key)
-            if mapped is not None and (mapped in DEFAULTS or mapped in PROMPT_KEYS):
+            if (
+                mapped is not None
+                and (mapped in DEFAULTS or mapped in PROMPT_KEYS)
+                and mapped != "tui.editor.yank"
+            ):
                 self._editor_action(self.app.focused, PROMPT_KEYS.get(mapped, mapped))
                 return True
         else:

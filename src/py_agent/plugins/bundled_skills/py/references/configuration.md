@@ -63,6 +63,8 @@ In `config.toml` put the mode settings above any tables. Add a client-side `[key
 
 Quote the dotted action name. Each value replaces the action’s default keys. A trusted project can override individual actions. Use a single key, a list or `[]` to disable an optional action. Keep at least one key each for `tui.input.submit`, `app.interrupt`, `tui.select.confirm` and `tui.select.cancel`. Py rejects unknown names, invalid keys and conflicting assignments. Reuse a key in separate contexts, for example F6 to open a model picker and F6 to save a model there. Check `/hotkeys` after `/reload`.
 
+Ctrl+] and Ctrl+Alt+] jump forward or backward to the next character you type. Bind `"tui.editor.yank" = "f9"` to restore the last word or line deletion (unbound because Ctrl+Y is redo). Consecutive deletions accumulate. Press Alt+Y immediately after yanking to cycle older entries.
+
 Py uses the following Pi action names. The editor, transcript and app shortcuts apply when composing. Selection keys work in menus and pickers. The session list, scoped models and thinking pickers have their own shortcuts.
 
 | Group | Configurable actions |
@@ -78,7 +80,7 @@ Py uses the following Pi action names. The editor, transcript and app shortcuts 
 | `app.tools` | `app.tools.expand` |
 | `tui.altScreen` | `tui.altScreen.pageUp`, `tui.altScreen.pageDown`, `tui.altScreen.top`, `tui.altScreen.bottom`, `tui.altScreen.lineUp`, `tui.altScreen.lineDown` |
 | `tui.altScreen` navigation | `tui.altScreen.halfPageUp`, `tui.altScreen.halfPageDown` (unbound), `tui.altScreen.previousPrompt` (Ctrl+Shift+Up), `tui.altScreen.nextPrompt` (Ctrl+Shift+Down) |
-| `tui.editor` | `tui.editor.cursorUp`, `tui.editor.cursorDown`, `tui.editor.historyPrevious`, `tui.editor.historyNext`, `tui.editor.cursorLeft`, `tui.editor.cursorRight`, `tui.editor.cursorWordLeft`, `tui.editor.cursorWordRight`, `tui.editor.cursorLineStart`, `tui.editor.cursorLineEnd`, `tui.editor.pageUp`, `tui.editor.pageDown`, `tui.editor.deleteCharBackward`, `tui.editor.deleteCharForward`, `tui.editor.deleteWordBackward`, `tui.editor.deleteWordForward`, `tui.editor.deleteToLineStart`, `tui.editor.deleteToLineEnd`, `tui.editor.undo` |
+| `tui.editor` | `tui.editor.cursorUp`, `tui.editor.cursorDown`, `tui.editor.historyPrevious`, `tui.editor.historyNext`, `tui.editor.cursorLeft`, `tui.editor.cursorRight`, `tui.editor.cursorWordLeft`, `tui.editor.cursorWordRight`, `tui.editor.cursorLineStart`, `tui.editor.cursorLineEnd`, `tui.editor.pageUp`, `tui.editor.pageDown`, `tui.editor.deleteCharBackward`, `tui.editor.deleteCharForward`, `tui.editor.deleteWordBackward`, `tui.editor.deleteWordForward`, `tui.editor.deleteToLineStart`, `tui.editor.deleteToLineEnd`, `tui.editor.undo`, `tui.editor.jumpForward`, `tui.editor.jumpBackward`, `tui.editor.yank`, `tui.editor.yankPop` |
 | `tui.input` | `tui.input.submit`, `tui.input.newLine`, `tui.input.tab`, `tui.input.copy` |
 | `tui.select` | `tui.select.up`, `tui.select.down`, `tui.select.pageUp`, `tui.select.pageDown`, `tui.select.confirm`, `tui.select.cancel` |
 

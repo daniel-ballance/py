@@ -41,6 +41,10 @@ EDITOR_KEYS: dict[str, tuple[str, ...]] = {
     "tui.editor.deleteWordForward": ("alt+d", "alt+delete"),
     "tui.editor.deleteToLineStart": ("ctrl+u",),
     "tui.editor.deleteToLineEnd": ("ctrl+k",),
+    "tui.editor.jumpForward": ("ctrl+]",),
+    "tui.editor.jumpBackward": ("alt+ctrl+]",),
+    "tui.editor.yank": (),
+    "tui.editor.yankPop": ("alt+y",),
     "tui.editor.undo": ("ctrl+z", "ctrl+minus", "ctrl+underscore"),
     "tui.altScreen.pageUp": ("pageup",),
     "tui.altScreen.pageDown": ("pagedown",),
@@ -108,7 +112,9 @@ def _chord(raw: str) -> str:
     key = _ALIASES.get(key, key)
     mods = set(modifiers)
     chord = "+".join([*sorted(mods), key])
-    letter = re.fullmatch("[a-z0-9]|space", key) is not None and mods.intersection({"alt", "ctrl"})
+    letter = re.fullmatch("[a-z0-9]|space|]", key) is not None and mods.intersection(
+        {"alt", "ctrl"}
+    )
     if (
         len(mods) != len(modifiers)
         or not mods <= _MODIFIERS

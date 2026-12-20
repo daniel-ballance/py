@@ -100,8 +100,9 @@ def check_shortcuts(session, captures):
     press(session, "F10")
     tools = wait_for_pane_text(session, "f10 collapse")
     captures.append("=== REMAPPED TOOLS ===\n" + tools)
-    send(session, "TAIL", "F5")
+    subprocess.run(["tmux", "send-keys", "-t", session, "-l", "TAIL"], check=True)
     wait_for_pane_text(session, "\nTAIL\n")
+    press(session, "F5")
     subprocess.run(["tmux", "send-keys", "-t", session, "-l", "HEAD"], check=True)
     captures.append("=== REMAPPED EDITOR ===\n" + wait_for_pane_text(session, "HEADTAIL"))
     press(session, "C-c")
@@ -136,8 +137,9 @@ def check_remapped_queue(env, workspace, captures):
         '"tui.input.submit" = "f2"\n'
         '"app.message.followUp" = "f3"\n'
         '"app.message.dequeue" = "f4"\n'
+        '"tui.editor.yank" = "f9"\n'
         '"tui.editor.cursorLineStart" = "f5"\n'
-        '"tui.altScreen.previousPrompt" = "f9"\n'
+        '"tui.altScreen.previousPrompt" = "f14"\n'
         '"tui.altScreen.halfPageDown" = "f13"\n'
         '"app.model.select" = "f6"\n'
         '"app.session.resume" = "f7"\n'
@@ -167,12 +169,23 @@ def check_remapped_queue(env, workspace, captures):
             ("F3", "Queue a follow-up"),
             ("F4", "Edit queued"),
             ("F6", "Open model picker"),
-            ("F9", "Jump to previous / next user message"),
+            ("F14", "Jump to previous / next user message"),
             ("F13", "Scroll by half a page"),
             ("F10", "Expand or collapse tool output"),
             ("F12", "Close modal"),
         ):
             assert any(key in line and label in line for line in hotkeys.splitlines()), hotkeys
+        typed = ["tmux", "send-keys", "-t", session, "-l"]
+        subprocess.run([*typed, "QRING"], check=True)
+        wait_for_pane_text(session, "QRING")
+        press(session, "C-u")
+        wait_for_pane_text(session, "F2 send", absent=("QRING",))
+        subprocess.run([*typed, "check-"], check=True)
+        wait_for_pane_text(session, "check-")
+        press(session, "F9")
+        wait_for_pane_text(session, "check-QRING")
+        press(session, "C-u")
+        wait_for_pane_text(session, "F2 send", absent=("check-QRING",))
         captures.append("=== REMAPPED HOTKEYS ===\n" + hotkeys)
         send(session, "STEER_TOOL", "F2")
         wait_for_pane_text(session, "$ sleep 3")

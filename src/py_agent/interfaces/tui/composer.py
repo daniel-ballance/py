@@ -12,6 +12,7 @@ from textual.message import Message
 from textual.widgets import TextArea
 
 from py_agent.config.keybindings import DEFAULTS
+from py_agent.interfaces.tui.editor_area import EditorArea
 from py_agent.interfaces.tui.file_index import (
     complete_path_in_text,
     location_to_offset,
@@ -78,7 +79,7 @@ async def write_system_clipboard(text: str) -> bool:
     return await _run_clipboard(_CLIPBOARD_WRITE, text.encode("utf-8")) is not None
 
 
-class Composer(TextArea):
+class Composer(EditorArea):
     """Multi-line composer with Readline shortcuts, path/slash/@ completions, and pastes."""
 
     class Submitted(Message):
@@ -317,7 +318,6 @@ class Composer(TextArea):
             "ctrl+f": self.action_cursor_right,
             "alt+b": self.action_cursor_word_left,
             "alt+f": self.action_cursor_word_right,
-            "alt+d": self.action_delete_word_right,
             "ctrl+c": self._handle_ctrl_c,
             "ctrl+d": self.action_delete_right if self.text else lambda: post(self.ExitRequested()),
             "ctrl+x": self.action_cut if has_sel else lambda: post(self.CopyLastRequested()),
@@ -335,7 +335,8 @@ class Composer(TextArea):
     async def _on_key(self, event: events.Key) -> None:
         key = event.key
         if (
-            self._handle_slash_menu_key(key)
+            await self.handle_edit(event)
+            or self._handle_slash_menu_key(key)
             or (key == "escape" and await self.app.run_action("shortcut('cancel')"))
             or (
                 key in {"up", "down"}
