@@ -49,7 +49,7 @@ from py_agent.protocol.runtime import CachedSessionInfo
 CTRL_C_EXIT_WINDOW_SECONDS = 1.0
 
 
-class PyApp(App[str | None]):
+class PyApp(App[str | None], inherit_bindings=False):
     """Interactive Textual TUI driven strictly by AG-UI 1.0 events."""
 
     TITLE = "Py"
@@ -226,6 +226,7 @@ class PyApp(App[str | None]):
     def _reset_session_buffers(self) -> None:
         self._bang.clear_context()
         self._queued_prompts.clear()
+        self._state.missed_steers = 0
         self._stream.reset_session()
         self._state.select(self._state.model, self._stream)
         self._extensions.panels.reset()
@@ -252,9 +253,8 @@ class PyApp(App[str | None]):
             await self._handle_slash_command(prompt)
             return
         submitted = attach_paths(prompt, self._bang.prepend_to_prompt(prompt))
-        await self._start_prompt_turn(
-            submitted, display_text=message.display, followup=message.followup
-        )
+        display = prompt if self._state.turn_state.is_active else message.display
+        await self._start_prompt_turn(submitted, display_text=display, followup=message.followup)
 
     @on(Composer.ExitRequested)
     def _on_composer_exit(self) -> None:
@@ -337,7 +337,7 @@ class PyApp(App[str | None]):
 
     async def _drain_next_queued_prompt(self) -> None:
         if not self._state.turn_state.is_active and len(self._state.queued_prompts) > 0:
-            next_prompt, next_display = self._state.queued_prompts.popleft()
+            next_prompt, next_display = steering.next_prompt(self._state, self._settings)
             await self._start_prompt_turn(next_prompt, display_text=next_display)
 
     def _append_notice(self, text: str, *, is_error: bool = False) -> None:

@@ -58,6 +58,7 @@ class SlashCommandRouter:
         self._plugin_commands: dict[str, SlashCommand] = {}
         self.client_inventory: PluginInventory | None = None
         self.skills_enabled = True
+        self.hotkeys = format_hotkeys_reference()
         self.set_contributions(contributions)
 
     def set_contributions(self, contributions: Sequence[TuiExtension]) -> None:
@@ -161,7 +162,7 @@ class SlashCommandRouter:
     def _run_sync_builtin(self, name: str, arg: str, runtime: AgentRuntime) -> CommandAction:
         static_actions = {
             "help": CommandAction(notice=self.help_text()),
-            "hotkeys": CommandAction(notice=format_hotkeys_reference()),
+            "hotkeys": CommandAction(notice=self.hotkeys),
             "tree": CommandAction(open_tree=True),
             "scoped-models": CommandAction(open_scoped_models=True),
             "scoped-model": CommandAction(open_scoped_models=True),

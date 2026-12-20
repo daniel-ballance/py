@@ -6,12 +6,20 @@ from uuid import uuid4
 from textual.app import App
 from textual.containers import VerticalScroll
 
+from py_agent.config import PySettings
 from py_agent.interfaces.tui.composer import Composer
-from py_agent.interfaces.tui.file_index import TurnPrompt
+from py_agent.interfaces.tui.file_index import FilePrompt, TurnPrompt
 from py_agent.interfaces.tui.selection import TuiSessionState, build_run_request
 from py_agent.interfaces.tui.slash_menu import apply_queue_command
 from py_agent.interfaces.tui.widgets import UserMessageCard
-from py_agent.protocol import AgentRuntime, SteerRequest, TurnPhase, release_steer, request_steer
+from py_agent.protocol import (
+    AgentRuntime,
+    SteerRequest,
+    TurnPhase,
+    delivery_count,
+    release_steer,
+    request_steer,
+)
 
 
 async def submit_pending(
@@ -55,9 +63,32 @@ async def display_steer(
 
 def handoff_steers(state: TuiSessionState) -> None:
     """At turn end, retry unclaimed instructions ahead of explicit follow-ups."""
-    state.queued_prompts.extendleft(reversed(state.steering.values()))
+    for item in state.steering.values():
+        state.queued_prompts.insert(state.missed_steers, item)
+        state.missed_steers += 1
     state.steering.clear()
-    state.missed_steers = 0
+
+
+def next_prompt(state: TuiSessionState, settings: PySettings) -> tuple[TurnPrompt, str]:
+    """Retry late steering separately before consuming the follow-up queue."""
+    late = state.missed_steers
+    mode = settings.steering_mode if late else settings.follow_up_mode
+    size = delivery_count(late or len(state.queued_prompts), together=mode == "all")
+    if late:
+        state.missed_steers -= size
+    if size == 1:
+        return state.queued_prompts.popleft()
+    items = [state.queued_prompts.popleft() for _ in range(size)]
+    text = "\n\n".join(str(prompt) for prompt, _ in items)
+    paths = tuple(
+        dict.fromkeys(
+            path
+            for prompt, _ in items
+            if isinstance(prompt, FilePrompt)
+            for path in prompt.references
+        )
+    )
+    return FilePrompt(text, paths) if paths else text, "\n\n".join(label for _, label in items)
 
 
 async def withdraw(runtime: AgentRuntime, state: TuiSessionState) -> list[tuple[TurnPrompt, str]]:
@@ -101,6 +132,6 @@ def restore_queue_to_composer(app: App[str | None], state: TuiSessionState) -> i
     state.queued_prompts.clear()
     state.missed_steers = 0
     composer = app.query_one("#composer", Composer)
-    existing = composer.text.strip()
+    existing = composer.text
     replace_composer_text(composer, "\n\n".join([*items, existing] if existing else items))
     return len(items)

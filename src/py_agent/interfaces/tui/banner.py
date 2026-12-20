@@ -3,10 +3,14 @@
 import textwrap
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 from textual.content import Content, Span
 from textual.events import Resize
 from textual.widgets import Static
+
+from py_agent.config.keybindings import DEFAULTS, EDITOR, INTERRUPT, Keybindings
+from py_agent.interfaces.tui.hotkeys import label as key_label
 
 PY_BANNER_VERSION = "v0.1.0"
 LOGO_WIDTH = 5
@@ -71,11 +75,17 @@ def _hint(key: str, label: str) -> Content:
     return Content.assemble(Content(key, [Span(0, len(key), _KEY)]), Content(f" {label}"))
 
 
-def pack_hints(width: int, *, compact: bool = False) -> list[Content]:
+def pack_hints(width: int, *, compact: bool = False, keys: Keybindings = DEFAULTS) -> list[Content]:
     """Greedily pack hints into rows no wider than `width`, never splitting one hint."""
     rows: list[Content] = []
     current: Content | None = None
-    for key, label in BANNER_HINTS[:5] if compact else BANNER_HINTS:
+    for default, label in BANNER_HINTS[:5] if compact else BANNER_HINTS:
+        key = default
+        action = {"esc": INTERRUPT, "ctrl+g": EDITOR}.get(key)
+        if action is not None:
+            if not keys[action]:
+                continue
+            key = key_label(keys, action, first=True).lower()
         item = _hint(key, label)
         if current is None:
             current = item
@@ -146,15 +156,23 @@ def _resource_lines(
     return lines
 
 
+class _BannerOptions(TypedDict, total=False):
+    files: Sequence[str]
+    width: int | None
+    keys: Keybindings
+
+
 def build_welcome_content(
     *,
     workspace: str,
     skills: Sequence[str],
     plugins: Sequence[str],
-    files: Sequence[str] = (),
-    width: int | None = None,
+    **options: Unpack[_BannerOptions],
 ) -> Content:
     """Lay text beside the emblem, indenting overflow rows so the emblem never wraps apart."""
+    width = options.get("width")
+    keys = options.get("keys", DEFAULTS)
+    files = options.get("files", ())
     total = width if width is not None and width > 0 else DEFAULT_BANNER_WIDTH
     compact = (
         STACK_BELOW_WIDTH <= total <= COMPACT_WIDTH and sum(map(bool, (files, skills, plugins))) > 1
@@ -162,13 +180,16 @@ def build_welcome_content(
     logo = render_logo_rows()
     indent = LOGO_WIDTH + LOGO_GAP
     if total < STACK_BELOW_WIDTH:
-        text_rows = [_title_row(shorten_workspace_path(workspace), total), *pack_hints(total)]
+        text_rows = [
+            _title_row(shorten_workspace_path(workspace), total),
+            *pack_hints(total, keys=keys),
+        ]
         lines = [*logo, *text_rows]
     else:
         room = total - indent
         text_rows = [
             _title_row(shorten_workspace_path(workspace), room),
-            *pack_hints(room, compact=compact),
+            *pack_hints(room, compact=compact, keys=keys),
         ]
         blank = Content(" " * LOGO_WIDTH)
         lines = []
@@ -194,6 +215,7 @@ class WelcomeBanner(Static):
             classes="welcome-banner",
             markup=False,
         )
+        self.keybindings = DEFAULTS
         self._workspace = workspace
         self._skills: tuple[str, ...] = ()
         self._plugins: tuple[str, ...] = ()
@@ -210,13 +232,13 @@ class WelcomeBanner(Static):
         """Update the startup block with resolved runtime workspace, skills, and plugins."""
         self._workspace, self._skills = workspace, tuple(skills)
         self._plugins, self._files = tuple(plugins), tuple(files)
-        self._rerender()
+        self.refresh_keys()
 
     def on_resize(self, event: Resize) -> None:
         _ = event
-        self._rerender()
+        self.refresh_keys()
 
-    def _rerender(self) -> None:
+    def refresh_keys(self) -> None:
         width = self.content_region.width if self.is_mounted else 0
         self.update(
             build_welcome_content(
@@ -225,5 +247,6 @@ class WelcomeBanner(Static):
                 plugins=self._plugins,
                 files=self._files,
                 width=width or None,
+                keys=self.keybindings,
             )
         )

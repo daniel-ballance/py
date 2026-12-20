@@ -18,6 +18,7 @@ lazy from py_agent.core.agent import discover_agent_specs, load_skill_catalog
 lazy from py_agent.core.session import list_persisted_sessions_readonly
 lazy from py_agent.interfaces.cli import run_headless_stream
 lazy from py_agent.interfaces.tui import PyApp, decode_restart_handoff
+lazy from py_agent.interfaces.tui.terminal_keys import terminal_keys
 
 
 def try_local_readonly_command(
@@ -255,7 +256,8 @@ def run_interactive_tui(
     )
     if args.startup_prompt is not None:
         app.queue_startup_prompt(args.startup_prompt)
-    resumed_id = app.run()
+    with terminal_keys():
+        resumed_id = app.run()
     restart = decode_restart_handoff(resumed_id)
     if restart is not None:
         return exec_restart_handoff(

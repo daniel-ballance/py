@@ -11,11 +11,13 @@ from textual import events, work
 from textual.message import Message
 from textual.widgets import TextArea
 
+from py_agent.config.keybindings import DEFAULTS
 from py_agent.interfaces.tui.file_index import (
     complete_path_in_text,
     location_to_offset,
     offset_to_location,
 )
+from py_agent.interfaces.tui.hotkeys import composer_hint, editor_key
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
 from py_agent.protocol import RuntimeCatalog
 
@@ -87,18 +89,17 @@ class Composer(TextArea):
             self, value: str, display: str | None = None, *, followup: bool = False
         ) -> None:
             super().__init__()
-            self.value = value
+            self.value, self.followup = value, followup
             self.display = display if display is not None else value
-            self.followup = followup
 
     class ExitRequested(Message):
         """Posted when Ctrl+D is pressed on an empty composer."""
 
     class DequeueRequested(Message):
-        """Posted when Alt+Up is pressed to recall queued follow-up messages."""
+        """Return pending messages to the editor."""
 
     class ExternalEditorRequested(Message):
-        """Posted when Ctrl+G is pressed to edit the draft in $EDITOR."""
+        """Edit the draft in $EDITOR."""
 
     class CopyLastRequested(Message):
         """Posted when Ctrl+X is pressed with no active text selection."""
@@ -114,13 +115,12 @@ class Composer(TextArea):
         self, *, slash_menu: SlashCommandMenu | None = None, workspace: Path | None = None
     ) -> None:
         super().__init__(
-            "",
             id="composer",
-            placeholder="Ask Py  ·  Shift+Enter newline  / commands  @ files",
+            placeholder=composer_hint(DEFAULTS, running=False),
             show_line_numbers=False,
             highlight_cursor_line=False,
         )
-        self.cursor_blink = False
+        self.keybindings, self.cursor_blink = DEFAULTS, False
         self._catalog: Path | RuntimeCatalog | None = workspace
         self._slash_menu, self._workspace = slash_menu, workspace
         self._pastes: dict[str, str] = {}
@@ -233,19 +233,19 @@ class Composer(TextArea):
         pos = len(new_text) if new_text.startswith("/") else offset + len(new_text) - len(old_text)
         self.move_cursor(offset_to_location(new_text, max(0, min(len(new_text), pos))))
 
-    def _handle_slash_menu_key(self, event: events.Key) -> bool:
+    def _handle_slash_menu_key(self, key: str) -> bool:
         menu = self._slash_menu
         if menu is None or not menu.is_open:
             return False
-        if event.key in {"down", "up", "pageup", "pagedown"}:
-            step = {"down": 1, "up": -1, "pagedown": 5, "pageup": -5}[event.key]
+        if key in {"down", "up", "pageup", "pagedown"}:
+            step = {"down": 1, "up": -1, "pagedown": 5, "pageup": -5}[key]
             menu.move_selection(step)
-        elif event.key == "escape":
+        elif key == "escape":
             menu.close()
-        elif event.key in {"enter", "tab"}:
+        elif key in {"enter", "tab"}:
             if not menu.update_filter(self.text, cursor_offset=self._completion_offset()):
                 return False
-            submit = event.key == "enter"
+            submit = key == "enter"
             spec = menu.selected_spec
             if submit and spec is not None and self.text.strip() == spec.command:
                 return False
@@ -307,12 +307,11 @@ class Composer(TextArea):
             self.app.action_ctrl_c()
 
     def _dispatch_editor_key(self, key: str) -> bool:
-        if key in _UNDO_KEYS:
-            self.action_undo()
-            return True
-        norm = {"alt+left": "alt+b", "alt+right": "alt+f", "ctrl+j": "shift+enter"}.get(key, key)
+        aliases = {"alt+left": "alt+b", "alt+right": "alt+f"}
+        norm = "undo" if key in _UNDO_KEYS else aliases.get(key, key)
         post, has_sel = self.post_message, len(self.selected_text) > 0
         actions: dict[str, Callable[[], object]] = {
+            "undo": self.action_undo,
             "pageup": lambda: post(self.ScrollRequested("page_up")),
             "pagedown": lambda: post(self.ScrollRequested("page_down")),
             "ctrl+home": lambda: post(self.ScrollRequested("scroll_home")),
@@ -332,15 +331,16 @@ class Composer(TextArea):
             "shift+enter": lambda: self.insert("\n"),
             "tab": self._complete_workspace_path,
         }
-        if (handler := actions.get(norm)) is None:
-            return False
-        handler()
-        return True
+        if handler := actions.get(norm):
+            handler()
+        return handler is not None
 
     async def _on_key(self, event: events.Key) -> None:
-        key = event.key
+        key = editor_key(self.keybindings, event.key)
         if (
-            self._handle_slash_menu_key(event)
+            not key
+            or self._handle_slash_menu_key(key)
+            or (key == "escape" and await self.app.run_action("shortcut('cancel')"))
             or (key in {"up", "down"} and self._navigate_history(-1 if key == "up" else 1))
             or self._dispatch_editor_key(key)
         ):

@@ -220,6 +220,8 @@ class WorkingIndicator(Static):
 
     can_focus = False
 
+    interrupt_key = "esc"
+
     def __init__(self) -> None:
         super().__init__("", id="working-indicator", markup=False)
         self.display = False
@@ -269,7 +271,7 @@ class WorkingIndicator(Static):
         elapsed = format_elapsed(time.monotonic() - self._started_at)
         frame = SPINNER_FRAMES[self._frame_idx]
         s_frame = styled(f"{frame} ", "bold #7aa2f7")
-        s_tail = styled(f" · {elapsed} (esc to cancel)", "#565f89")
+        s_tail = styled(f" · {elapsed} ({self.interrupt_key} to cancel)", "#565f89")
         self.update(Content.assemble(s_frame, styled(self._phase, "#c0caf5"), s_tail))
 
 
@@ -283,10 +285,15 @@ class PendingQueueStrip(Static):
         self.display = False
 
     def update_queue(
-        self, queued: Sequence[tuple[object, str]], steering: Sequence[tuple[object, str]] = ()
+        self,
+        queued: Sequence[tuple[object, str]],
+        steering: Sequence[tuple[object, str]] = (),
+        *,
+        edit_key: str = "alt+up",
     ) -> None:
         """Hide when empty or display up to two clipped queued prompt previews."""
-        items = [*steering, *queued]
+        visible = steering[:1] if queued else steering
+        items = [*visible, *queued]
         if len(items) == 0:
             self.display = False
             self.update("")
@@ -295,11 +302,13 @@ class PendingQueueStrip(Static):
         for idx, (raw, display) in enumerate(items[:MAX_QUEUE_PREVIEW_ITEMS], start=1):
             chosen = " ".join((display if display.strip() else str(raw)).split())
             clipped = chosen if len(chosen) <= MAX_QUEUE_PREVIEW_CHARS else f"{chosen[:71]}…"
-            label = "Steering · " if idx <= len(steering) else f"Queued #{idx - len(steering)}: "
+            label = "Steering · " if idx <= len(visible) else f"Queued #{idx - len(visible)}: "
             row = Content.assemble(styled(label, "bold #bb9af7"), styled(clipped, "#a9b1d6"))
             rows.append(row.truncate(self.content_size.width or 90, ellipsis=True))
-        extra = len(items) - MAX_QUEUE_PREVIEW_ITEMS
-        hint = f"(+{extra} more) · ↳ alt+up to edit" if extra > 0 else "↳ alt+up to edit"
+        extra = len(steering) + len(queued) - MAX_QUEUE_PREVIEW_ITEMS
+        hint = f"↳ {edit_key} to edit" if edit_key else "/queue to inspect"
+        if extra > 0:
+            hint = f"(+{extra} more) · {hint}"
         rows.append(styled(hint, "#565f89"))
         self.display = True
         self.update(Content("\n").join(rows))

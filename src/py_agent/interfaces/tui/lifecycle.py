@@ -14,8 +14,10 @@ from textual.message import Message
 from textual.widget import Widget
 
 from py_agent.config import PySettings, is_ssh_session
+from py_agent.config.keybindings import DEQUEUE, INTERRUPT
 from py_agent.interfaces.tui.composer import Composer, write_system_clipboard
 from py_agent.interfaces.tui.file_index import TurnPrompt, runtime_paths
+from py_agent.interfaces.tui.hotkeys import composer_hint, label
 from py_agent.interfaces.tui.indicators import PendingQueueStrip, WorkingIndicator
 from py_agent.interfaces.tui.panels import DiffNotice
 from py_agent.interfaces.tui.questions import interactive_events
@@ -313,16 +315,16 @@ def refresh_tui_chrome(
         info = info.model_copy(update={"session_label": state.session_label})
     composer = app.query_one("#composer", Composer)
     composer.set_class(state.turn_state.is_active, "running")
-    composer.placeholder = (
-        "Enter steer · Alt+Enter follow-up · Esc stop"
-        if state.turn_state.is_active
-        else "Ask Py  ·  Shift+Enter newline  / commands  @ files"
-    )
+    bindings = composer.keybindings
+    app.query_one(WorkingIndicator).interrupt_key = label(bindings, INTERRUPT, first=True).lower()
+    composer.placeholder = composer_hint(bindings, running=state.turn_state.is_active)
     active_cls = f"thinking-{state.reasoning_label}"
     for cls in _THINKING_BORDER_CLASSES:
         composer.set_class(cls == active_cls, cls)
     app.query_one("#pending-queue-strip", PendingQueueStrip).update_queue(
-        list(state.queued_prompts), list(state.steering.values())
+        list(state.queued_prompts),
+        list(state.steering.values()),
+        edit_key=label(bindings, DEQUEUE, first=True).lower() if bindings[DEQUEUE] else "",
     )
     app.query_one("#status-bar", StatusBar).refresh_status(
         stream.snapshot_status(

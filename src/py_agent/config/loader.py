@@ -110,7 +110,7 @@ def _merge_config_layers(
     for key, value in project_data.items():
         existing = merged.get(key)
         if (
-            key in {"mcp_servers", "plugins", "model_overrides"}
+            key in {"mcp_servers", "plugins", "model_overrides", "keybindings"}
             and isinstance(existing, dict)
             and isinstance(value, dict)
         ):

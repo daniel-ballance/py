@@ -4,6 +4,10 @@ from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 from py_agent.config import PySettings
+from py_agent.config.keybindings import INTERRUPT
+from py_agent.interfaces.tui.banner import WelcomeBanner
+from py_agent.interfaces.tui.composer import Composer
+from py_agent.interfaces.tui.hotkeys import format_hotkeys_reference
 from py_agent.interfaces.tui.panels import PluginPanels
 from py_agent.interfaces.tui.slash_menu import (
     BUILTIN_SLASH_SPECS,
@@ -82,6 +86,13 @@ class TuiExtensions:
         info = self._runtime.session_info(self._state.turn_state.session_id)
         exts.append(self.panels.extension(info.panels))
         self._commands.set_contributions(exts)
+        self._commands.hotkeys = format_hotkeys_reference(settings.keybindings)
+        app = self.panels.app
+        app.set_keymap({INTERRUPT: ",".join(settings.keybindings[INTERRUPT])})
+        app.query_one(Composer).keybindings = settings.keybindings
+        for banner in app.query(WelcomeBanner):
+            banner.keybindings = settings.keybindings
+            banner.refresh_keys()
         self._commands.skills_enabled = info.skills_enabled
         if isinstance(self._runtime.catalog, CachedSessionInfo):
             self._commands.client_inventory = registry.inventory

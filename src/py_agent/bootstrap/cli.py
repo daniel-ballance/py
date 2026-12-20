@@ -321,7 +321,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         ValueError,
         RuntimeError,
     ) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        message = str(exc)
+        if isinstance(exc, ValidationError) and exc.title == "PySettings":
+            issues = exc.errors(include_input=False, include_url=False)
+            controls = {"keybindings", "steering_mode", "follow_up_mode"}
+            if all(e["loc"] and e["loc"][0] in controls for e in issues):
+                message = "\n".join(
+                    f"{e['loc'][0]}: {e['msg'].removeprefix('Value error, ')}" for e in issues
+                )
+        print(f"Error: {message}", file=sys.stderr)
         return 1
 
 

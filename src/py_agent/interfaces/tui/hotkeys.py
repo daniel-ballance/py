@@ -1,10 +1,50 @@
 """The `/hotkeys` reference, kept in step with the bindings in palette.py and composer.py."""
 
+from py_agent.config.keybindings import (
+    COMPLETE,
+    DEFAULTS,
+    DEQUEUE,
+    EDITOR,
+    FOLLOW,
+    INTERRUPT,
+    NEWLINE,
+    SUBMIT,
+    Keybindings,
+)
+
+
+def label(bindings: Keybindings, action: str, *, first: bool = False) -> str:
+    keys = bindings[action][:1] if first else bindings[action]
+    return " / ".join(key.title().replace("Escape", "Esc") for key in keys) or "Unbound"
+
+
+def composer_hint(bindings: Keybindings, *, running: bool) -> str:
+    submit = label(bindings, SUBMIT, first=True)
+    if running:
+        pieces = [f"{submit} steer"]
+        if bindings[FOLLOW]:
+            pieces.append(f"{label(bindings, FOLLOW, first=True)} follow-up")
+        pieces.append(f"{label(bindings, INTERRUPT, first=True)} stop")
+        return " · ".join(pieces)
+    hint = "Ask Py" if submit == "Enter" else f"Ask Py  ·  {submit} send"
+    if bindings[NEWLINE]:
+        hint += f"  ·  {label(bindings, NEWLINE, first=True)} newline"
+    return hint + "  / commands  @ files"
+
+
+def editor_key(bindings: Keybindings, key: str) -> str:
+    """Map configured keys to composer commands before TextArea handles editor shortcuts."""
+    for action, keys in bindings.items():
+        if key in keys:
+            return DEFAULTS[action][0]
+    return "" if any(key in keys for keys in DEFAULTS.values()) else key
+
+
 _HOTKEY_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
         "App",
         (
-            ("Esc", "Interrupt the running turn"),
+            (INTERRUPT, "Interrupt the running turn"),
             ("Ctrl+C", "Clear the editor (twice quickly: quit)"),
             ("Ctrl+D", "Quit when the editor is empty"),
             ("Shift+Tab", "Cycle thinking level"),
@@ -21,17 +61,17 @@ _HOTKEY_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
         "Editor",
         (
-            ("Enter", "Send or steer the running turn"),
-            ("Alt+Up", "Edit queued messages"),
-            ("Alt+Enter", "Queue a follow-up after the turn"),
-            ("Shift+Enter", "Insert newline"),
+            (SUBMIT, "Send or steer the running turn"),
+            (DEQUEUE, "Edit queued messages"),
+            (FOLLOW, "Queue a follow-up after the turn"),
+            (NEWLINE, "Insert newline"),
             ("Ctrl+A / Ctrl+E", "Move to start / end of line"),
             ("Ctrl+W", "Delete previous word"),
             ("Ctrl+U / Ctrl+K", "Delete to line start / end"),
             ("Up / Down", "Prompt history"),
-            ("Tab", "Complete slash command or @file"),
+            (COMPLETE, "Complete slash command or @file"),
             ("Ctrl+V twice", "Expand a collapsed paste"),
-            ("Ctrl+G", "Edit the draft in $EDITOR"),
+            (EDITOR, "Edit the draft in $EDITOR"),
             ("Ctrl+X", "Copy the last reply (no selection)"),
             ("!command", "Run a shell command yourself"),
             ("@path", "Attach a file"),
@@ -73,13 +113,15 @@ _HOTKEY_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 )
 
 
-def format_hotkeys_reference() -> str:
+def format_hotkeys_reference(keys: Keybindings = DEFAULTS) -> str:
     """Return a clean categorized `/hotkeys` reference table for Py's TUI."""
     lines: list[str] = ["Py Keyboard Shortcuts"]
     for title, bindings in _HOTKEY_SECTIONS:
         lines.append("")
         lines.append(title)
-        lines.extend(f"  {key:<24} {desc}" for key, desc in bindings)
+        for key, desc in bindings:
+            shortcut = label(keys, key) if key in keys else key
+            lines.append(f"  {shortcut:<24} {desc}")
     return "\n".join(lines)
 
 

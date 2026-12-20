@@ -15,6 +15,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from py_agent.config.keybindings import DEFAULTS, Keybindings
 from py_agent.config.paths import bundled_skills_dir, resolve_py_home
 from py_agent.config.providers import (
     ChatGPTOverride,
@@ -72,6 +73,7 @@ class PySettings(BaseSettings):
     model: str = "openai-codex:gpt-6.3-astra"
     reasoning_effort: ReasoningEffort = "low"
     request_limit: int | None = Field(default=None, gt=0)
+    keybindings: Keybindings = Field(default_factory=DEFAULTS.copy)
     steering_mode: DeliveryMode = "one-at-a-time"
     follow_up_mode: DeliveryMode = "one-at-a-time"
     hide_thinking: bool = False

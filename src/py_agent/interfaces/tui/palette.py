@@ -121,7 +121,7 @@ class PyCommandProvider(Provider):
 
 PY_APP_BINDINGS: list[BindingType] = [
     Binding("ctrl+c", "ctrl_c", "Quit (2x)"),
-    Binding("escape", "shortcut('cancel')", "Cancel"),
+    Binding("escape", "shortcut('cancel')", "Cancel", id="app.interrupt"),
     Binding("shift+tab", "shortcut('reasoning')", "Cycle Reasoning", priority=True),
     Binding("ctrl+l", "shortcut('model')", "Models", priority=True),
     Binding("ctrl+p", "shortcut('cycle_model_next')", "Next Model", priority=True),
