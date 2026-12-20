@@ -1,10 +1,12 @@
+# Owner review at PR merge time for guardrail policy, CI, shims, agent instructions, and verification.
 /.pre-commit-config.yaml @daniel-ballance
 /pyproject.toml @daniel-ballance
 /tach.toml @daniel-ballance
 /sgconfig.yml @daniel-ballance
+/AGENTS.md @daniel-ballance
 /rules/ @daniel-ballance
 /rule-tests/ @daniel-ballance
-/scripts/check.py @daniel-ballance
-/scripts/verify_live.py @daniel-ballance
+/scripts/ @daniel-ballance
+/src/py_agent/_shims/ @daniel-ballance
 /verification/ @daniel-ballance
 /.github/ @daniel-ballance

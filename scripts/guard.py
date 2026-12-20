@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-PIN = "85672ec4b8ea58e5e6e378b9f64e8abf51b65b29"
+PIN = "5d214a27c7ce74a9961d9dd4ecf99724fccb971d"
 REPOSITORY = "https://github.com/daniel-ballance/slop-guard.git"
 
 
@@ -31,14 +31,12 @@ def _source(directory: Path) -> Path:
 
 def main() -> int:
     if not sys.argv[1:]:
-        msg = "Usage: python scripts/guard.py check|plan|verify|evidence|approve [--base main]"
+        msg = "Usage: python scripts/guard.py check|inventory|plan|verify|evidence [--base main]"
         raise SystemExit(msg)
     command, *args = sys.argv[1:]
-    if command == "check":
-        args.append("--protect-configs")
-    elif command == "inventory":
+    if command == "inventory":
         command = "check"
-    if sys.argv[1] in {"check", "plan", "verify", "evidence", "approve"} and not any(
+    if sys.argv[1] in {"check", "plan", "verify", "evidence"} and not any(
         arg == "--base" or arg.startswith("--base=") for arg in args
     ):
         args.extend(["--base", os.environ.get("SLOP_GUARD_BASE", "main")])

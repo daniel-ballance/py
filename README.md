@@ -405,7 +405,7 @@ The default base is local `main`. Set `SLOP_GUARD_BASE` to the target ref or SHA
 
 ### Verifying a change
 
-The base supplies the requirements, and the merge base determines the diff. During first adoption, the base has no verification runner. Py keeps the protected static checks, full project suite, live verification and model replay active. Receipt generation and changed-line enforcement start when the base includes the reviewed runner.
+The working tree supplies the requirements, and the merge base determines the diff, so a new area, test or live check applies in the same change. Any weakening relative to the base, such as a lower test floor or a removed required test, prints as a `Policy weakened` notice for the pull request.
 
 ```bash
 uv run --locked python scripts/guard.py plan --base main
@@ -413,7 +413,7 @@ uv run --locked python scripts/guard.py verify --base main
 uv run --locked python scripts/guard.py evidence --base main --json
 ```
 
-Use the same base and optional `--full` flag throughout. The receipt lives in Git's private directory by default. Changing the candidate invalidates it. The evidence command checks the receipt without running the project. Keep receipts private because they contain raw test reports. A repository owner reviews protected changes and records approval at a terminal with `uv run --locked python scripts/guard.py approve --base main`. Review untracked files too.
+Use the same base and optional `--full` flag throughout. The receipt lives in Git's private directory by default. Changing the candidate invalidates it. The evidence command checks the receipt without running the project. Keep receipts private because they contain raw test reports. Owners review guardrail, verification and CI changes at merge time through `.github/CODEOWNERS`. Review untracked files too.
 
 The suite requires at least 371 passing cases, zero skips and 85% aggregate coverage. The reviewed policy also requires named tests and live checks by area. Slop Guard checks LCOV execution counts on changed production lines. Mutation testing includes every mutant selected by the function patterns in `scripts/mutate.py`, requires at least 90% killed and rejects untested, timed-out or unknown outcomes.
 

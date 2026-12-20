@@ -12,7 +12,7 @@ permissions:
 
 env:
   SLOP_GUARD_BASE: ${{ github.event.pull_request.base.sha || (!github.event.created && github.event.before) || github.sha }}
-  SLOP_GUARD_PIN: 65bab28d151e2202d1b3a864d707d566ab384fdf
+  SLOP_GUARD_PIN: 5d214a27c7ce74a9961d9dd4ecf99724fccb971d
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -47,7 +47,7 @@ jobs:
           set -euo pipefail
           uv python install 3.15
           guard() { uv run --project guard --locked --no-dev --python 3.15 slop-guard "$@"; }
-          guard check candidate --base "$SLOP_GUARD_BASE" --protect-configs
+          guard check candidate --base "$SLOP_GUARD_BASE"
           git -C candidate show "$SLOP_GUARD_BASE:pyproject.toml" > "$RUNNER_TEMP/base.toml"
           if grep -Fxq '[tool.slop-guard-verification]' "$RUNNER_TEMP/base.toml"; then
             guard verify candidate --base "$SLOP_GUARD_BASE" --full --receipt "$RUNNER_TEMP/receipt.json"
@@ -123,7 +123,7 @@ jobs:
           set -euo pipefail
           uv python install 3.15
           guard() { uv run --project guard --locked --no-dev --python 3.15 slop-guard "$@"; }
-          guard check candidate --base "$SLOP_GUARD_BASE" --protect-configs
+          guard check candidate --base "$SLOP_GUARD_BASE"
           git -C candidate show "$SLOP_GUARD_BASE:pyproject.toml" > "$RUNNER_TEMP/base.toml"
           if grep -Fxq '[tool.slop-guard-verification]' "$RUNNER_TEMP/base.toml"; then
             guard evidence candidate --base "$SLOP_GUARD_BASE" --full --receipt "$PWD/receipts/receipt.json"
