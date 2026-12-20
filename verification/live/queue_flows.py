@@ -80,6 +80,40 @@ def check_queue(session, server, captures):
     return proof
 
 
+def check_shortcuts(session, captures):
+    press(session, "F6")
+    model = wait_for_pane_text(session, "Select Model")
+    assert "F11 use" in model, model
+    assert "F12 close" in model, model
+    captures.append("=== REMAPPED MODEL ===\n" + model)
+    press(session, "F12")
+    wait_for_pane_text(session, "F2 send", absent=("Select Model",))
+    press(session, "F7")
+    sessions = wait_for_pane_text(session, "Sessions · sort: recent")
+    assert "F8 sort" in sessions, sessions
+    press(session, "F8")
+    captures.append(
+        "=== REMAPPED SORT ===\n" + wait_for_pane_text(session, "Sessions · sort: runs")
+    )
+    press(session, "F12")
+    wait_for_pane_text(session, "F2 send", absent=("Sessions · sort:",))
+    press(session, "F10")
+    tools = wait_for_pane_text(session, "f10 collapse")
+    captures.append("=== REMAPPED TOOLS ===\n" + tools)
+    send(session, "TAIL", "F5")
+    subprocess.run(["tmux", "send-keys", "-t", session, "-l", "HEAD"], check=True)
+    captures.append("=== REMAPPED EDITOR ===\n" + wait_for_pane_text(session, "HEADTAIL"))
+    press(session, "C-c")
+    wait_for_pane_text(session, "F2 send", absent=("HEADTAIL",))
+    return {
+        "model": "F6",
+        "resume": "F7",
+        "sort": "runs",
+        "tools": "f10 collapse",
+        "editor": "HEADTAIL",
+    }
+
+
 def check_remapped_queue(env, workspace, captures):
     home = env.tmp_dir / "remap-home"
     home.mkdir()
@@ -101,6 +135,13 @@ def check_remapped_queue(env, workspace, captures):
         '"tui.input.submit" = "f2"\n'
         '"app.message.followUp" = "f3"\n'
         '"app.message.dequeue" = "f4"\n'
+        '"tui.editor.cursorLineStart" = "f5"\n'
+        '"app.model.select" = "f6"\n'
+        '"app.session.resume" = "f7"\n'
+        '"app.session.toggleSort" = "f8"\n'
+        '"app.tools.expand" = "f10"\n'
+        '"tui.select.confirm" = "f11"\n'
+        '"tui.select.cancel" = "f12"\n'
     )
     (home / "config.toml").write_text(config)
     with (
@@ -114,7 +155,7 @@ def check_remapped_queue(env, workspace, captures):
     ):
         wait_for_pane_text(session, "F2 send")
         subprocess.run(
-            ["tmux", "resize-window", "-t", session, "-x", "120", "-y", "68"], check=True
+            ["tmux", "resize-window", "-t", session, "-x", "120", "-y", "86"], check=True
         )
         send(session, "/hotkeys", "F2")
         hotkeys = wait_for_pane_text(session, "Queue a follow-up after the turn")
@@ -122,6 +163,9 @@ def check_remapped_queue(env, workspace, captures):
             ("F2", "Send or steer"),
             ("F3", "Queue a follow-up"),
             ("F4", "Edit queued"),
+            ("F6", "Open model picker"),
+            ("F10", "Expand or collapse tool output"),
+            ("F12", "Close modal"),
         ):
             assert any(key in line and label in line for line in hotkeys.splitlines()), hotkeys
         captures.append("=== REMAPPED HOTKEYS ===\n" + hotkeys)
@@ -155,6 +199,7 @@ def check_remapped_queue(env, workspace, captures):
             [["STEER_TOOL"], ["USE_NEW_PLAN", "USE_DETAIL"], ["NEXT_ONE\n\nNEXT_TWO"]],
             [0, 0, 1],
         )
+        proof["shortcuts"] = check_shortcuts(session, captures)
         send(session, "/quit", "F2")
         wait_for_tmux_exit(session)
     return {
