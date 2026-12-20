@@ -83,7 +83,15 @@ class PySettings(BaseSettings):
     agent_dirs: tuple[Path, ...] = ()
     active_agent: str | None = None
     enable_subagents: bool = True
-    enabled_plugins: tuple[str, ...] = ("git", "skills", "chatgpt", "claude", "google-ai", "x")
+    enabled_plugins: tuple[str, ...] = (
+        "git",
+        "skills",
+        "chatgpt",
+        "claude",
+        "google-ai",
+        "x",
+        "recall",
+    )
     no_plugins: bool = False
     disabled_plugins: tuple[str, ...] = ()
     global_permissions: dict[str, object] | None = Field(default=None, exclude=True, repr=False)

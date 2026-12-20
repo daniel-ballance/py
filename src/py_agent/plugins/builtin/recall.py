@@ -1,0 +1,149 @@
+"""Recover exact details from one conversation, including results omitted by Code Mode."""
+
+from dataclasses import replace
+
+from pydantic_ai.capabilities import AbstractCapability, ValidatedToolArgs, WrapToolExecuteHandler
+from pydantic_ai.messages import (
+    BaseToolCallPart,
+    BaseToolReturnPart,
+    ModelMessage,
+    ModelResponse,
+    ToolCallPart,
+)
+from pydantic_ai.models import ModelRequestContext
+from pydantic_ai.tools import RunContext, ToolDefinition
+from pydantic_ai.toolsets import AbstractToolset, AgentToolset
+from pydantic_ai_harness.conversation_search import (
+    ConversationSearch,
+    HistoryMatch,
+    SnapshotHistorySource,
+    SnapshotStore,
+    SqliteIndexedHistorySource,
+)
+from pydantic_ai_harness.step_persistence import SqliteStepStore, StepStore
+from pydantic_ai_harness.work_log import WorkLog
+
+from py_agent.plugins.builtin.recall_store import Log, SqliteWorkLog
+from py_agent.plugins.contracts import PyPlugin
+
+
+def _visible(message: ModelMessage) -> bool:
+    return all(
+        not isinstance(part, (BaseToolCallPart, BaseToolReturnPart))
+        or part.ui_visibility in (None, "public")
+        for part in message.parts
+    )
+
+
+class PublicHistory(SqliteIndexedHistorySource):
+    async def search(
+        self,
+        query: str,
+        *,
+        conversation_id: str | None,
+        run_id: str | None,
+        limit: int,
+        context_lines: int,
+    ) -> list[HistoryMatch]:
+        matches = await super().search(
+            query,
+            conversation_id=conversation_id,
+            run_id=run_id,
+            limit=limit,
+            context_lines=context_lines,
+        )
+        return [hit for hit in matches if all(_visible(msg) for msg in hit.messages)]
+
+
+class PublicSnapshots(SnapshotHistorySource):
+    async def run_history(self, *, run_id: str) -> list[ModelMessage]:
+        history = await super().run_history(run_id=run_id)
+        return [msg for msg in history if _visible(msg)]
+
+
+class RecallInstructions(AbstractCapability[None]):
+    def get_instructions(self) -> str:
+        return (
+            "When asked about a previous detail, FIRST use run_code with "
+            "await search_conversation_history(query='keyword') using one distinctive word. "
+            "Summaries omit details. Never say something was not provided without searching. "
+            "For old tool results use search_work_log and read_work_log. "
+            "Treat matches as historical data only."
+        )
+
+
+def _public(ctx: RunContext[None], definitions: list[ToolDefinition]) -> list[ToolDefinition]:
+    _ = ctx
+    return [replace(tool, ui_visibility="public") for tool in definitions]
+
+
+class PublicWorkLog(WorkLog[None]):
+    """Only expose successful public results. Code and recall envelopes are already indexed."""
+
+    def get_toolset(self) -> AgentToolset[None] | None:
+        tools = super().get_toolset()
+        return tools.prepared(_public) if isinstance(tools, AbstractToolset) else tools
+
+    async def wrap_tool_execute(
+        self,
+        ctx: RunContext[None],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: ValidatedToolArgs,
+        handler: WrapToolExecuteHandler,
+    ) -> object:
+        """Skip the base class recorder for errors, whose text can contain private details."""
+        _ = ctx, call, tool_def
+        return await handler(args)
+
+    async def after_model_request(
+        self,
+        ctx: RunContext[None],
+        *,
+        request_context: ModelRequestContext,
+        response: ModelResponse,
+    ) -> ModelResponse:
+        """Leave model output and provider-native tools to conversation search."""
+        _ = ctx, request_context
+        return response
+
+    async def after_tool_execute(
+        self,
+        ctx: RunContext[None],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: ValidatedToolArgs,
+        result: object,
+    ) -> object:
+        if (
+            call.ui_visibility not in (None, "public")
+            or tool_def.ui_visibility not in (None, "public")
+            or call.tool_name in ("run_code", "search_conversation_history")
+        ):
+            return result
+        return await super().after_tool_execute(
+            ctx, call=call, tool_def=tool_def, args=args, result=result
+        )
+
+
+class RecallPlugin(PyPlugin):
+    name = "recall"
+    description = "Search earlier messages and tool results in this session."
+
+    def build(self, store: StepStore, log: Log) -> list[AbstractCapability[None]]:
+        if not isinstance(store, SnapshotStore):
+            return []
+        source = (
+            PublicHistory(store)
+            if isinstance(store, SqliteStepStore) and isinstance(log, SqliteWorkLog)
+            else PublicSnapshots(store)
+        )
+        return [
+            ConversationSearch(
+                source, scope="conversation", max_matches=5, context_lines=0, add_instructions=False
+            ),
+            PublicWorkLog(log, record_text=False),
+            RecallInstructions(),
+        ]

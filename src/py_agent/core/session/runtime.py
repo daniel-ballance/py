@@ -45,6 +45,7 @@ from py_agent.core.session.store import (
 from py_agent.core.session.turn_models import TurnModels, turn_settings
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.builtin import resolve_registry
+from py_agent.plugins.builtin.recall_store import Log, discard_log, session_log
 from py_agent.plugins.builtin.skills import SkillIndex
 from py_agent.plugins.registry import panel_specs
 from py_agent.protocol import (
@@ -80,8 +81,8 @@ class LocalRuntime(LocalTurnControl):
         self._reload_queue = SelfReloadQueue()
         self._step_store = step_store if step_store is not None else create_step_store(settings)
         self._session_db = str(settings.resolved_session_db) if step_store is None else None
+        self._work_log = session_log(self._session_db)
         self._bindings, self._agent = self._construct_agent(settings, self._plugins)
-        self._compacting: set[str] = set()
         self._skills = SkillIndex(settings, self._plugins)
         self._override_models = TurnModels(self._bindings, explicit=model is not None)
         self._thread_labels: dict[str, str] = {}
@@ -101,6 +102,7 @@ class LocalRuntime(LocalTurnControl):
     ) -> tuple[AgentBindings, Agent[None, str]]:
         bindings = AgentBindings(
             ProviderBindings(settings, plugins),
+            work_log=self._work_log,
             request_reload=self._reload_queue.enqueue if self._allow_self_reload else None,
         )
         return bindings, build_agent(
@@ -247,9 +249,7 @@ class LocalRuntime(LocalTurnControl):
         fast_mode: bool | None = None,
     ) -> CompactionSummary:
         """Exclusive with turns and reloads, including over HTTP."""
-        if thread_id in self._turns or thread_id in self._compacting:
-            msg = f"Thread '{thread_id}' is busy."
-            raise ConcurrentRunError(msg)
+        self._require_idle(thread_id)
         self._compacting.add(thread_id)
         self._bindings.discard_compaction(thread_id)
         try:
@@ -279,13 +279,18 @@ class LocalRuntime(LocalTurnControl):
     ) -> ForkResult:
         """Fork a persisted session checkpoint into a new child branch thread."""
 
-        async def initialize(target: str, messages: list[ModelMessage]) -> None:
+        async def initialize(target: str, messages: list[ModelMessage]) -> Log | None:
             current = run_id is None and thread_id not in self._turns
             for extension in self._bindings.sessions:
                 await extension.fork_session(thread_id, target, messages, current=current)
+            return self._work_log if "recall" in self._plugins.names else None
 
         return await fork_thread_history(
-            self._step_store, thread_id, run_id=run_id, label=label, initialize=initialize
+            self._step_store,
+            thread_id,
+            run_id=run_id,
+            label=label,
+            initialize=initialize,
         )
 
     def list_skills(self) -> list[str]:
@@ -304,12 +309,14 @@ class LocalRuntime(LocalTurnControl):
         return summary
 
     async def _delete_session_impl(self, thread_id: str) -> bool:
+        self._require_idle(thread_id)
         self._bindings.discard_compaction(thread_id)
         self._thread_labels.pop(thread_id, None)
         self._override_models.observed.pop(thread_id, None)
         self._bindings.tools.by_thread.pop(thread_id, None)
         deleted = await delete_thread(self._step_store, thread_id)
         if deleted:
+            await discard_log(self._work_log, thread_id)
             for extension in self._bindings.sessions:
                 await extension.delete_session(thread_id)
         return deleted

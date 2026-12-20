@@ -30,6 +30,7 @@ from pydantic_ai_harness.permissions import Permissions
 from pydantic_ai_harness.step_persistence import StepStore
 from pydantic_ai_harness.sub_agents import DelegationTasks, SubAgents
 from pydantic_ai_harness.tool_output_limits import Band, Spill, Truncate
+from pydantic_ai_harness.work_log import InMemoryWorkLogStore
 
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import CodeModeActivityCapability
@@ -46,6 +47,8 @@ from py_agent.plugins import PluginRegistry
 from py_agent.plugins.approvals import InteractiveApprovals
 from py_agent.plugins.builtin import resolve_registry
 from py_agent.plugins.builtin.background_compaction import BackgroundCompaction
+from py_agent.plugins.builtin.recall import RecallPlugin
+from py_agent.plugins.builtin.recall_store import Log
 from py_agent.plugins.builtin.skills import skills_enabled
 from py_agent.plugins.contracts import AgentServices, ReloadHandler
 from py_agent.plugins.session import SessionExtension
@@ -101,6 +104,7 @@ class AgentBindings:
     background: BackgroundCompaction | None = None
     interactive_approvals: bool = False
     built_reasoning_label: str = "off"
+    work_log: Log = field(default_factory=InMemoryWorkLogStore)
     extensions: dict[str, SessionExtension] = field(default_factory=dict)
 
     @property
@@ -203,6 +207,13 @@ def _code_mode(
     )
 
 
+def _recall(
+    registry: PluginRegistry, store: StepStore | None, log: Log
+) -> list[AbstractCapability[None]]:
+    plugin = next((item for item in registry.plugins if isinstance(item, RecallPlugin)), None)
+    return plugin.build(store, log) if plugin is not None and store is not None else []
+
+
 def build_capabilities(
     settings: PySettings,
     *,
@@ -217,6 +228,7 @@ def build_capabilities(
     active = bindings or AgentBindings(ProviderBindings(settings, registry))
     host = active.configure(settings, registry, selected_model)
     plugin_caps = registry.agent_capabilities(settings, agent=host)
+    plugin_caps.extend(_recall(registry, step_store, active.work_log))
     policies = active.bind_capabilities(plugin_caps, host)
     observer = active.tools
     capabilities: list[AbstractCapability[None]] = [

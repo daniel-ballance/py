@@ -20,6 +20,7 @@ from py_agent.plugins.contracts import PyPlugin
 from py_agent.plugins.registry import PluginRegistry
 lazy from py_agent.plugins.builtin.background_compaction import BackgroundCompactionPlugin
 lazy from py_agent.plugins.builtin.permissions import PermissionsPlugin
+lazy from py_agent.plugins.builtin.recall import RecallPlugin
 lazy from py_agent.plugins.builtin.self_reload import SelfReloadPlugin
 
 
@@ -34,6 +35,10 @@ class SubscriptionPlugin(PyPlugin):
 
 def _background_compaction() -> PyPlugin:
     return BackgroundCompactionPlugin()
+
+
+def _recall() -> PyPlugin:
+    return RecallPlugin()
 
 
 def _permissions() -> PyPlugin:
@@ -51,6 +56,7 @@ BUILTIN_PLUGIN_FACTORIES: dict[str, Callable[[], PyPlugin]] = {
     "google-ai": partial(SubscriptionPlugin, "google-ai"),
     "git": GitPlugin,
     "plan": PlanPlugin,
+    "recall": _recall,
     "permissions": _permissions,
     "ask_user": AskUserPlugin,
     "skills": SkillsPlugin,

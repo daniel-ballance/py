@@ -12,7 +12,7 @@ from pydantic_ai.messages import UserPromptPart
 from py_agent.config.providers import canonical_model_spec
 from py_agent.core.session.reload import LocalRuntimeCatalog
 from py_agent.plugins.workspace_files import expand_at_file_references
-from py_agent.protocol import EVENT_STEERED, SteerRequest
+from py_agent.protocol import EVENT_STEERED, ConcurrentRunError, SteerRequest
 
 
 @dataclass(kw_only=True)
@@ -78,6 +78,12 @@ class LocalTurnControl:
 
     def __init__(self) -> None:
         self._turns: dict[str, Steering] = {}
+        self._compacting: set[str] = set()
+
+    def _require_idle(self, thread_id: str) -> None:
+        if thread_id in self._turns or thread_id in self._compacting:
+            msg = f"Thread '{thread_id}' is busy."
+            raise ConcurrentRunError(msg)
 
     async def steer(self, thread_id: str, request: SteerRequest) -> bool:
         return (turn := self._turns.get(thread_id)) is not None and await turn.submit(request)

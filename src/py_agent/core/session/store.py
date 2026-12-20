@@ -27,6 +27,7 @@ from py_agent.core.agent.context import (
 )
 from py_agent.core.agent.native_history import restore_history, restore_transcript
 from py_agent.core.session.previews import SessionTitles, prompt_titles
+from py_agent.plugins.builtin.recall_store import Log, inherit_log
 from py_agent.plugins.session import SessionExtension
 from py_agent.protocol import CompactionSummary, ForkResult, SessionSummary
 
@@ -71,6 +72,7 @@ class _SnapshotWrite:
     messages: list[ModelMessage]
     metadata: dict[str, str]
     parent_run_id: str | None = None
+    inherited: list[ModelMessage] | None = None
 
 
 async def _persist_snapshot(store: StepStore, spec: _SnapshotWrite) -> None:
@@ -83,17 +85,21 @@ async def _persist_snapshot(store: StepStore, spec: _SnapshotWrite) -> None:
             metadata=spec.metadata,
         )
     )
-    await store.save_snapshot(
-        ContinuableSnapshot(
-            run_id=spec.run_id,
-            step_index=0,
-            messages=spec.messages,
-            conversation_id=spec.thread_id,
-            parent_run_id=spec.parent_run_id,
-            agent_name="py",
-            state="complete",
+    checkpoints = [spec.messages]
+    if spec.inherited is not None and spec.inherited is not spec.messages:
+        checkpoints.insert(0, spec.inherited)
+    for step, messages in enumerate(checkpoints):
+        await store.save_snapshot(
+            ContinuableSnapshot(
+                run_id=spec.run_id,
+                step_index=step,
+                messages=messages,
+                conversation_id=spec.thread_id,
+                parent_run_id=spec.parent_run_id,
+                agent_name="py",
+                state="complete",
+            )
         )
-    )
 
 
 class _CompactionOptions(TypedDict, total=False):
@@ -183,19 +189,21 @@ async def fork_thread_history(
     *,
     run_id: str | None = None,
     label: str | None = None,
-    initialize: Callable[[str, list[ModelMessage]], Awaitable[None]] | None = None,
+    initialize: Callable[[str, list[ModelMessage]], Awaitable[Log | None]],
 ) -> ForkResult:
     """Fork a persisted thread checkpoint into a new child thread with recorded lineage."""
     source_run_id, messages = await _resolve_fork_source(store, thread_id, run_id)
     new_thread_id = f"py-{uuid4().hex[:12]}"
-    if initialize is not None:
-        await initialize(new_thread_id, messages)
+    inherited = await restore_transcript(store, messages)
+    log = await initialize(new_thread_id, messages)
+    if log is not None:
+        await inherit_log(log, thread_id, new_thread_id, inherited)
     cleaned_label = label.strip() if label is not None and len(label.strip()) > 0 else None
     metadata: dict[str, str] = {
         "kind": "fork",
         "parent_thread_id": thread_id,
     }
-    metadata.update(prompt_titles(await restore_transcript(store, messages)))
+    metadata.update(prompt_titles(inherited))
     if cleaned_label is not None:
         metadata["label"] = cleaned_label
 
@@ -206,6 +214,7 @@ async def fork_thread_history(
             thread_id=new_thread_id,
             messages=messages,
             metadata=metadata,
+            inherited=inherited if log is not None else None,
             parent_run_id=source_run_id,
         ),
     )
