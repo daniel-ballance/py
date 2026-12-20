@@ -1,0 +1,211 @@
+"""Code Mode groups in a real Textual app, with parallel and replayed activity."""
+
+import json
+
+import pytest
+from textual.app import App
+
+from py_agent.interfaces.tui.code_output import numbered_diff, script_output
+from py_agent.interfaces.tui.split_cards import CodeModeCard, NestedCard, tool_card
+from py_agent.plugins import ToolRenderer
+from py_agent.plugins.tool_activity import CODE_GROUP, CodeCall, CodeGroup
+from py_agent.protocol import ACTIVITY_PANEL_CHANGE
+
+
+def _read(i: int) -> CodeCall:
+    return CodeCall(
+        tool_call_id=f"code__{i}",
+        tool_name="read_file",
+        summary=f"read_file({i}.py)",
+        card_args={"path": f"{i}.py"},
+        card_output=f"read {i}",
+        status="finished",
+    )
+
+
+def _arrive(group: CodeModeCard, row: CodeCall) -> None:
+    group.record_nested_activity(
+        row.summary, row.status, {"parentCallId": "code", **row.model_dump()}
+    )
+
+
+@pytest.mark.tui
+async def test_late_finishes_do_not_reorder_live_or_replayed_cards() -> None:
+    app = App()
+    async with app.run_test() as pilot:
+        group = CodeModeCard("code", expanded=False, renderers={})
+        await app.mount(group)
+        group.append_args('{"code":"await asyncio.gather(a(), b())"}')
+        await group.finalize_args()
+        group._tick_elapsed()
+        for index in (2, 1):
+            _arrive(group, _read(index).model_copy(update={"status": "started"}))
+        group._tick_elapsed()
+        second = group.query(NestedCard).last()
+        _arrive(group, _read(2))
+        _arrive(group, _read(1))
+        assert group.query(NestedCard).last() is second
+        await pilot.pause()
+        first = group.query(NestedCard).first()
+        assert not first._result_view.display
+        await pilot.click(first)
+        await pilot.pause()
+        assert first._result_view.display
+        assert not group._expanded
+        saved = CodeGroup(calls=[_read(1), _read(2)], elapsed=0.8)
+        metadata = {CODE_GROUP: saved.model_dump()}
+        replay = CodeModeCard("code", expanded=False, renderers={})
+        await app.mount(replay)
+        for card in (group, replay):
+            card.set_result('["read 1","read 2"]', metadata=metadata, replayed=card is replay)
+            card.set_expanded(expanded=True)
+            assert tuple(c.row.order for c in card.query(NestedCard)) == (1, 2)
+            assert not card._result_view.display
+            assert "codemode · 2 calls · 0.8s" in str(card._header_view.render())
+        assert "await asyncio" in str(group._header_view.render())
+
+
+@pytest.mark.tui
+async def test_forty_calls_stay_bounded_and_each_outcome_is_reachable() -> None:
+    app = App()
+    async with app.run_test():
+        group = CodeModeCard("code", expanded=False, renderers={})
+        await app.mount(group)
+        for i in range(1, 41):
+            row = _read(i)
+            if i == 39:
+                row.status = "failed"
+            _arrive(group, row)
+        group.set_result("42")
+        assert len(group.query(NestedCard)) == 4
+        assert "+36 more calls · 1 failed" in str(group._activity_view.render())
+        assert "Script output\n42" in str(group._result_view.render())
+        group.set_expanded(expanded=True)
+        assert [c.row.order for c in group.query(NestedCard)] == list(range(1, 41))
+        assert group.query(NestedCard)[38].has_class("tool-error")
+        group.set_expanded(expanded=False)
+        assert sum(c.display for c in group.query(NestedCard)) == 4
+
+
+@pytest.mark.tui
+async def test_script_cancellation_preserves_completed_children_and_plugin_labels() -> None:
+    app = App()
+    async with app.run_test() as pilot:
+        renderer = ToolRenderer("web_search", lambda _n, _args: "Search", compact=True)
+        group = CodeModeCard("code", expanded=False, renderers={"web_search": renderer})
+        await app.mount(group)
+        _arrive(
+            group,
+            CodeCall(
+                tool_call_id="code__1",
+                tool_name="web_search",
+                summary="Search  guides",
+                status="finished",
+            ),
+        )
+        _arrive(
+            group,
+            CodeCall(
+                tool_call_id="code__2",
+                tool_name="shell",
+                summary="shell(sleep 5)",
+                card_args={"command": "sleep 5"},
+            ),
+        )
+        group.set_result("", outcome="interrupted")
+        await pilot.pause()
+        finished, stopped = group.query(NestedCard)
+        assert "✓ Search  guides" in str(finished._header_view.render())
+        assert finished.has_class("tool-done")
+        assert "interrupted" in str(stopped._footer_view.render())
+        assert stopped.has_class("tool-neutral")
+        assert stopped._elapsed_timer is None
+        assert group._elapsed_timer is None
+
+
+@pytest.mark.tui
+async def test_panel_summary_and_fallback_diff_do_not_hide_the_group() -> None:
+    app = App()
+    async with app.run_test():
+        group = CodeModeCard("code", expanded=False, renderers={})
+        await app.mount(group)
+        _arrive(
+            group,
+            CodeCall(
+                tool_call_id="code__1",
+                tool_name="edit_file",
+                status="finished",
+                summary="edit_file(a)",
+                card_args={"path": "a"},
+                edits=[{"old_text": "x", "new_text": "y"}],
+            ),
+        )
+        _arrive(
+            group,
+            CodeCall(
+                tool_call_id="code__2",
+                tool_name="read_file",
+                status="finished",
+                summary="read_file(b)",
+                card_args={"path": "b"},
+                missing=True,
+                card_output="Path not found: b",
+            ),
+        )
+        group.set_result(
+            "12",
+            metadata={
+                ACTIVITY_PANEL_CHANGE: {"summary": "Updated", "detail": "details", "compact": True}
+            },
+        )
+        assert "codemode" in str(group._header_view.render())
+        assert "Updated" in str(group._change_view.render())
+        assert "+y" in str(group.query(NestedCard).first()._result_view.render())
+        assert group.query(NestedCard).last().has_class("tool-neutral")
+
+
+@pytest.mark.tui
+async def test_pure_script_and_malformed_activity_keep_the_ordinary_result() -> None:
+    app = App()
+    async with app.run_test():
+        card = tool_card("run_code", "c", {}, expanded=False)
+        await app.mount(card)
+        card.record_nested_activity("bad", "finished", {"parentCallId": "c"})
+        card.set_result("42", metadata={CODE_GROUP: {"calls": "invalid"}})
+        assert "42" in str(card._result_view.render())
+        assert not list(card.query(NestedCard))
+
+
+def test_program_output_omits_whole_echoes_and_preserves_distinct_values() -> None:
+    rows = [_read(1), _read(2)]
+    values = [r.card_output for r in rows]
+    for text in [
+        values[0],
+        json.dumps(values),
+        json.dumps({"result": values}),
+        json.dumps({"output": str(values) + "\n"}),
+        json.dumps({"output": "read 1\nread 2\n"}),
+    ]:
+        assert script_output(text, rows) == ""
+    mixed = json.dumps(
+        {"output": "    header\nread 1\n    footer\n", "result": [*values, "unique"]}
+    )
+    assert script_output(mixed, rows) == "    header\n    footer\nunique"
+    assert script_output(json.dumps({"output": "read 1\n", "result": 42}), rows) == "42"
+    assert script_output('{"error":"read 1"}', rows) == "Error: read 1"
+    assert script_output("keep this", rows) == "keep this"
+    assert script_output("[]", rows) == "[]"
+    assert script_output('{"result":{"a":"b"}}', rows) == '{\n  "a": "b"\n}'
+
+
+def test_numbered_hunks_use_the_file_position_and_cap_collapsed_diffs() -> None:
+    patch = (
+        "--- a/x\n+++ b/x\n@@ -6,2 +6,3 @@\n context\n-old\n+new\n+extra\n"
+        "@@ -50,1 +51,3 @@\n-z\n+a\n+b\n+c"
+    )
+    full = numbered_diff(patch, expanded=True).plain
+    assert "6  context" in full
+    assert "7 -old" in full
+    assert "50 -z" in full
+    assert "53 +c" in full
+    assert "1 more line" in numbered_diff(patch, expanded=False).plain

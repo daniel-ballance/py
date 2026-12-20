@@ -201,6 +201,28 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
     margin: 0;
 }
 
+CodeModeCard.tool-card.split-group {
+    background: transparent;
+    border: none;
+    padding: 0;
+}
+
+CodeModeCard.split-group > .tool-header {
+    margin: 0 0 1 1;
+}
+
+CodeModeCard.split-group > .tool-result, CodeModeCard.split-group > .tool-activity {
+    margin: 1 1 0 1;
+}
+
+CodeModeCard.split-group NestedCard .tool-result {
+    margin: 0;
+}
+
+NestedCard.tool-card.compact-read {
+    border: none;
+}
+
 .tool-card.tool-compact {
     border: none;
 }

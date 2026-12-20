@@ -394,6 +394,8 @@ paths = [
     "src/py_agent/interfaces/tui/plugin_view.py",
     "src/py_agent/interfaces/tui/selection.py",
     "src/py_agent/interfaces/tui/stream.py",
+    "src/py_agent/interfaces/tui/split_cards.py",
+    "src/py_agent/interfaces/tui/code_output.py",
     "src/py_agent/interfaces/tui/styles.tcss",
     "src/py_agent/interfaces/tui/thinking_view.py",
     "src/py_agent/interfaces/tui/tool_card.py",
@@ -402,6 +404,7 @@ paths = [
     "src/py_agent/interfaces/tui/widgets.py",
     "tests/test_tui.py",
     "tests/test_tui_visual_polish.py",
+    "tests/test_split_cards.py",
     "tests/test_tui_polish_batch.py",
     "tests/test_hardening_tui.py",
     "tests/test_ux_polish.py",
@@ -411,6 +414,8 @@ needs = ["transport", "sessions"]
 tests = ["test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context"]
 checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery"]
 scenarios = [
+    "Verify a plan plugin can keep its compact expandable summary on a child card under the code heading.",
+    "In tmux, restart both Py and its server and verify the split cards, numbered diff, missing path and script output survive.",
     "After restart, compare each public child ID, call order, status, command output and edit hunk to its live group.",
     "Read a missing file inside run_code and verify the failed lookup has a cross both live and on replay.",
     "Print two indented lines and return an edit result from the same script. Check both lines retain the same indentation.",

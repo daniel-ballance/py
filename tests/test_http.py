@@ -202,7 +202,7 @@ async def test_textual_tui_drives_remote_http_runtime_end_to_end(tmp_path: Path)
                 await tui._active_task
             await pilot.pause()
 
-            assert len(list(tui.query(ToolCallCard))) == 1
+            assert [c.tool_name for c in tui.query(ToolCallCard)] == ["run_code", "read_file"]
             views = list(tui.query(AssistantMessageView))
             assert len(views) == 1
             assert views[0].full_text == "Streamed through HTTP SSE."

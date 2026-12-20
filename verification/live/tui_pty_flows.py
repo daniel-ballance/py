@@ -152,7 +152,11 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             first = next(line for line in edited.splitlines() if line.strip() == "top_row")
             second = next(line for line in edited.splitlines() if line.strip() == "next_row")
             assert first.index("top_row") == second.index("next_row") >= 4, edited
-            assert "+print(43)" in edited, edited
+            assert "codemode · 2 calls" in edited, edited
+            assert "✓ read hello.py" in edited, edited
+            assert "✓ edit hello.py" in edited, edited
+            assert "Script output" in edited, edited
+            assert "1 +print(43)" in edited, edited
             assert "-print(42)" in edited, edited
             captures.append("=== NESTED EDIT ===\n" + edited)
             send_tmux_line(session, "MISSING_CHECK")
@@ -163,6 +167,27 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             wait_for_tmux_exit(session)
         srv_ws, srv_db = srv.workspace, srv.db_path
     _verify_persisted_turn(env, srv_ws, srv_db, "live-turn-1")
+    with (
+        loopback_server(env, "turn") as reopened,
+        tmux_py_session(
+            env, "replay", ["--connect", reopened.url, "-w", str(client_ws), "-s", "live-turn-1"]
+        ) as session,
+    ):
+        saved = wait_for_pane_text(session, "✗ read missing.txt")
+        for fragment in (
+            "codemode · 2 calls",
+            "✓ read hello.py",
+            "✓ edit hello.py",
+            "1 -print(42)",
+            "1 +print(43)",
+            "Script output",
+            "top_row",
+            "next_row",
+        ):
+            assert fragment in saved, saved
+        captures.append("=== SPLIT CARDS AFTER RESTART ===\n" + saved)
+        send_tmux_line(session, "/quit")
+        wait_for_tmux_exit(session)
     return _save_capture(artifact_dir, "tmux_turn_tools.txt", captures)
 
 

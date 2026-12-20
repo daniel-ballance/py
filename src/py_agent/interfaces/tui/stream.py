@@ -27,6 +27,7 @@ from textual.containers import VerticalScroll
 from py_agent.interfaces.tui.questions import interactive_events
 from py_agent.interfaces.tui.session_ops import extract_context_usage, hydrate_snapshot_messages
 from py_agent.interfaces.tui.sources import mount_sources
+from py_agent.interfaces.tui.split_cards import tool_card
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
 from py_agent.interfaces.tui.tool_display import TOOL_OUTCOME_KEY, run_error_text, tool_phase_label
 from py_agent.interfaces.tui.widgets import (
@@ -171,6 +172,7 @@ class TranscriptStreamController:
             transcript,
             snapshot,
             default_thinking_collapsed=self.default_thinking_collapsed,
+            expanded=self.default_tools_expanded,
             tool_renderers=self._tool_renderers,
         )
         if len(last_text) > 0:
@@ -242,12 +244,11 @@ class TranscriptStreamController:
         return False
 
     def _record_nested_activity(self, activity: tuple[str, str, Mapping[str, object]]) -> None:
-        if self._active_code_mode_call_id is not None:
-            card = self._tool_cards.get(self._active_code_mode_call_id)
-            if card is not None:
-                card.record_nested_activity(*activity)
-                return
-        self._pending_nested_activities.append(activity)
+        key = activity[2].get("parentCallId", self._active_code_mode_call_id)
+        if isinstance(key, str) and (card := self._tool_cards.get(key)) is not None:
+            card.record_nested_activity(*activity)
+        else:
+            self._pending_nested_activities.append(activity)
 
     async def _handle_reasoning_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         match event:
@@ -302,19 +303,14 @@ class TranscriptStreamController:
 
     async def _start_tool_card(self, transcript: VerticalScroll, call_id: str, name: str) -> None:
         self._notify_phase(tool_phase_label(name))
-        card = ToolCallCard(
-            name,
-            call_id,
-            custom_renderer=self._tool_renderers.get(name),
-            collapsed=not self.default_tools_expanded,
-        )
+        card = tool_card(name, call_id, self._tool_renderers, expanded=self.default_tools_expanded)
         self._tool_cards[call_id] = card
+        await transcript.mount(card)
         if name == "run_code":
             self._active_code_mode_call_id = call_id
-            for activity in self._pending_nested_activities:
-                card.record_nested_activity(*activity)
-            self._pending_nested_activities.clear()
-        await transcript.mount(card)
+            pending, self._pending_nested_activities = self._pending_nested_activities, []
+            for activity in pending:
+                self._record_nested_activity(activity)
 
     async def _handle_tool_event(self, transcript: VerticalScroll, event: BaseEvent) -> bool:
         match event:
@@ -331,7 +327,11 @@ class TranscriptStreamController:
                 return True
             case ToolCallResultEvent(tool_call_id=call_id, content=content):
                 if (card := self._tool_cards.get(call_id)) is not None:
-                    card.set_result(content, outcome=(event.metadata or {}).get(TOOL_OUTCOME_KEY))
+                    card.set_result(
+                        content,
+                        metadata=event.metadata,
+                        outcome=(event.metadata or {}).get(TOOL_OUTCOME_KEY),
+                    )
                 if self._active_code_mode_call_id == call_id:
                     self._active_code_mode_call_id = None
                 self._notify_phase("Working")

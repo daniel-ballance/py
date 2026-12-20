@@ -28,7 +28,7 @@ flows:
   - id: tui_pty_turn_stream_and_tools
     kind: tmux
     entrypoint: "py --connect <loopback> inside real tmux PTY driving tool call + follow-up turn"
-    description: "Submit a tool-calling prompt and follow-up turn through the real built-wheel TUI binary over loopback HTTP/SSE, verify streamed tool result render, clean /quit, and server SQLite persistence after restart. Verify printed indentation alongside a returned result, both deleted and added lines of a nested edit_file call and the missing-path marker on a read. Require a persisted code group and real edit hunk after restart."
+    description: "Submit a tool-calling prompt and follow-up turn through the real built-wheel TUI binary over loopback HTTP/SSE, verify streamed tool result render, clean /quit, and server SQLite persistence after restart. Verify printed indentation alongside a returned result, both deleted and added lines of a nested edit_file call and the missing-path marker on a read. Require a persisted code group and real edit hunk after restart. Restart both processes and check the same split read and edit cards, numbers, script output and missing path."
     proof: "tmux_turn_tools.txt pane capture and reopened SQLite snapshot assertion"
 
   - id: tui_pty_composer_slash_and_at_files
@@ -46,7 +46,7 @@ flows:
   - id: tui_approvals_questions_and_cancel
     kind: tui
     entrypoint: "Built-wheel PyApp in Textual Pilot driving ApprovalDialog, QuestionDialog, and live Escape cancel"
-    description: "Verify tool approval allow and deny paths, an edit approval rendered as a coloured diff rather than raw JSON arguments, ask_user QuestionDialog option selection, one visible decline label, collapsed error cause and expanded traceback, and clean Escape cancellation of a streaming turn without leaving composer stuck running."
+    description: "Verify tool approval allow and deny paths, an edit approval rendered as a coloured diff rather than raw JSON arguments, ask_user QuestionDialog option selection, one visible decline label, collapsed error cause and expanded traceback, and clean Escape cancellation of a streaming turn without leaving composer stuck running. Expand a compact plugin summary inside a code group and check its details."
     proof: "approval_allow, approval_deny, approval_diff, question, and cancel results recorded in report.json"
 
   - id: tui_svg_state_gallery

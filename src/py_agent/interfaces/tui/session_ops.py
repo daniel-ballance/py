@@ -22,7 +22,9 @@ from py_agent.config import is_ssh_session, resolve_external_editor
 from py_agent.interfaces.tui.composer import write_system_clipboard
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
 from py_agent.interfaces.tui.sources import mount_sources
+from py_agent.interfaces.tui.split_cards import tool_card
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
+from py_agent.interfaces.tui.tool_display import TOOL_OUTCOME_KEY
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
     ToolCallCard,
@@ -285,6 +287,7 @@ async def hydrate_snapshot_messages(
     snapshot: MessagesSnapshotEvent,
     *,
     default_thinking_collapsed: bool = True,
+    expanded: bool = False,
     tool_renderers: Mapping[str, ToolHeaderRenderer] | None = None,
 ) -> tuple[int, str]:
     """Mount persisted AG-UI messages into transcript, returning `(count, last_assistant_text)`."""
@@ -309,16 +312,13 @@ async def hydrate_snapshot_messages(
                 rendered += 1
             if message.tool_calls is not None:
                 for call in message.tool_calls:
-                    tool_card = ToolCallCard(
-                        call.function.name,
-                        call.id,
-                        collapsed=True,
-                        custom_renderer=(tool_renderers or {}).get(call.function.name),
+                    card = tool_card(
+                        call.function.name, call.id, tool_renderers or {}, expanded=expanded
                     )
-                    tool_card.append_args(call.function.arguments)
-                    await transcript.mount(tool_card)
-                    await tool_card.finalize_args()
-                    hydrated_tools[call.id] = tool_card
+                    card.append_args(call.function.arguments)
+                    await transcript.mount(card)
+                    await card.finalize_args()
+                    hydrated_tools[call.id] = card
                     rendered += 1
         elif (
             isinstance(message, ToolMessage)
@@ -327,6 +327,7 @@ async def hydrate_snapshot_messages(
             found.set_result(
                 message.content,
                 metadata=message.metadata,
+                outcome=(message.metadata or {}).get(TOOL_OUTCOME_KEY),
                 is_error=message.error is not None,
                 replayed=True,
             )

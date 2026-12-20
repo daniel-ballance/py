@@ -330,7 +330,10 @@ async def test_live_and_resumed_tool_cards_expand_in_original_order(settings: Py
             panel = app.query_one(PluginPanels)
             assert panel.badges() == "plan:2/4"
             assert "◐ 3. Fixing renderer" in str(panel.render())
-            card = app.query_one(ToolCallCard)
+            group, card = app.query(ToolCallCard)
+            assert "codemode · 1 call" in str(group._header_view.render())
+            assert not group._result_view.display
+            assert "✓" in str(card._header_view.render())
             assert "Plan created · 2/4 resolved" in str(card._header_view.render())
             assert card.size.height == 1
             assert not card._result_view.display

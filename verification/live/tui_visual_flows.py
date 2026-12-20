@@ -21,6 +21,7 @@ from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.approvals import ApprovalDialog
 from py_agent.interfaces.tui.questions import QuestionDialog
 from py_agent.interfaces.tui.widgets import Composer, ToolCallCard
+from py_agent.interfaces.tui.split_cards import CodeModeCard, NestedCard
 from py_agent.protocol import ApprovalRequest
 from textual.widgets import Static
 
@@ -110,6 +111,19 @@ async def run() -> None:
         question.set_result("The user declined to answer.")
         assert str(question._result_view.render()) == "Declined"
         assert not question._footer_view.display
+        group = CodeModeCard("plan", expanded=False, renderers={})
+        await app.query_one("#transcript").mount(group)
+        row = {"toolCallId": "plan__1", "toolName": "write_plan",
+               "summary": "write_plan(2 items)", "status": "finished"}
+        change = {"summary": "Plan created", "detail": "Check the arithmetic", "compact": True}
+        group.set_result("ok", metadata={"py.code_group": {"calls": [row], "elapsed": 1.2},
+                                         "py.panel_change": change})
+        child = group.query_one(NestedCard)
+        assert "Plan created" in str(child._header_view.render())
+        assert "codemode · 1 call" in str(group._header_view.render())
+        child.on_click()
+        assert "Check the arithmetic" in str(child._result_view.render())
+        assert child._result_view.display
         composer.load_text("Start slow stream")
         await pilot.press("enter")
         await asyncio.wait_for(started.wait(), timeout=5)

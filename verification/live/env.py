@@ -255,6 +255,7 @@ def loopback_server(env: BuiltWheelEnv, name: str) -> Generator[LoopbackServerIn
     ws = run_root / "workspace"
     db_path = run_root / "sessions.db"
     ready_file = run_root / "ready.json"
+    ready_file.unlink(missing_ok=True)
     script = run_root / "server.py"
     script.write_text(_LOOPBACK_SERVER_CODE.strip() + "\n", encoding="utf-8")
     proc = subprocess.Popen(

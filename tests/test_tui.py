@@ -243,10 +243,9 @@ async def test_tui_streams_code_mode_nested_activity_and_context_gauge(tmp_path:
         status_text = str(app.query_one("#status-bar", StatusBar).render())
 
         assert len(user_cards) == 1
-        assert len(tool_cards) == 1
-        assert tool_cards[0].tool_name == "run_code"
+        assert [card.tool_name for card in tool_cards] == ["run_code", "read_file"]
         assert "(done)" in str(tool_cards[0].title)
-        assert any("read note.txt" in line for line in tool_cards[0]._activity_lines)
+        assert "✓ read note.txt" in str(tool_cards[1]._header_view.render())
         assert len(assistant_views) == 1
         assert assistant_views[0].full_text == "Found note: textual pilot ok."
         assert "plugin:active" in status_text

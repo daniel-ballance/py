@@ -263,7 +263,7 @@ async def test_tui_modals_shortcuts_and_commands_end_to_end(tmp_path: Path) -> N
         await pilot.pause()
 
         cards = list(app.query(ToolCallCard))
-        assert len(cards) == 1
+        assert [card.tool_name for card in cards] == ["run_code", "list_files"]
         await pilot.press("ctrl+o")
         await pilot.pause()
         assert cards[0]._expanded is True
