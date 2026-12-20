@@ -116,6 +116,34 @@ def check_shortcuts(session, captures):
     }
 
 
+def check_yank(session):
+    """Type, wait for the text to render, then press: keys sent together can race."""
+    typed = ["tmux", "send-keys", "-t", session, "-l"]
+    subprocess.run([*typed, "QRING"], check=True)
+    wait_for_pane_text(session, "QRING")
+    press(session, "C-u")
+    wait_for_pane_text(session, "F2 send", absent=("QRING",))
+    subprocess.run([*typed, "check-"], check=True)
+    wait_for_pane_text(session, "check-")
+    press(session, "F9")
+    wait_for_pane_text(session, "check-QRING")
+    press(session, "C-u")
+    wait_for_pane_text(session, "F2 send", absent=("check-QRING",))
+
+
+def check_search(session, captures):
+    press(session, "M-s")
+    wait_for_pane_text(session, "Search 0/0")
+    subprocess.run(["tmux", "send-keys", "-t", session, "-l", "search match"], check=True)
+    wait_for_pane_text(session, "Search 1/2")
+    press(session, "Enter")
+    captures.append(wait_for_pane_text(session, "Search 2/2"))
+    press(session, "Enter")
+    wait_for_pane_text(session, "Search 1/2")
+    press(session, "Escape")
+    wait_for_pane_text(session, "F2 send", absent=("Search 1/2",))
+
+
 def check_remapped_queue(env, workspace, captures):
     home = env.tmp_dir / "remap-home"
     home.mkdir()
@@ -176,28 +204,9 @@ def check_remapped_queue(env, workspace, captures):
             ("F12", "Close modal"),
         ):
             assert any(key in line and label in line for line in hotkeys.splitlines()), hotkeys
-        typed = ["tmux", "send-keys", "-t", session, "-l"]
-        subprocess.run([*typed, "QRING"], check=True)
-        wait_for_pane_text(session, "QRING")
-        press(session, "C-u")
-        wait_for_pane_text(session, "F2 send", absent=("QRING",))
-        subprocess.run([*typed, "check-"], check=True)
-        wait_for_pane_text(session, "check-")
-        press(session, "F9")
-        wait_for_pane_text(session, "check-QRING")
-        press(session, "C-u")
-        wait_for_pane_text(session, "F2 send", absent=("check-QRING",))
+        check_yank(session)
         captures.append("=== REMAPPED HOTKEYS ===\n" + hotkeys)
-        press(session, "M-s")
-        wait_for_pane_text(session, "Search 0/0")
-        subprocess.run(["tmux", "send-keys", "-t", session, "-l", "search match"], check=True)
-        wait_for_pane_text(session, "Search 1/2")
-        press(session, "Enter")
-        captures.append(wait_for_pane_text(session, "Search 2/2"))
-        press(session, "Enter")
-        wait_for_pane_text(session, "Search 1/2")
-        press(session, "Escape")
-        wait_for_pane_text(session, "F2 send", absent=("Search 1/2",))
+        check_search(session, captures)
         send(session, "STEER_TOOL", "F2")
         wait_for_pane_text(session, "$ sleep 3")
         send(session, "USE_NEW_PLAN", "F2")
