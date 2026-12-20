@@ -204,7 +204,11 @@ async def _apply_immediate(cb: CommandCallbacks, action: CommandAction) -> bool:
         if len(sessions) == 0:
             cb.append_notice("No persisted sessions to display in tree.")
         else:
-            cb.open_tree(SessionTreeModal(sessions, st.turn_state.session_id))
+            cb.open_tree(
+                SessionTreeModal(
+                    sessions, st.turn_state.session_id, cb.runtime.catalog.rename_session
+                )
+            )
     elif action.show_queue:
         cb.append_notice(await queue_notice(cb.runtime, st, clear=action.clear_queue))
         cb.refresh_status()

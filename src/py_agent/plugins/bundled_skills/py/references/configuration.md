@@ -79,11 +79,14 @@ Py uses the following Pi action names. The editor, transcript and app shortcuts 
 | `app.thinking` | `app.thinking.cycle`, `app.thinking.toggle`, `app.thinking.save` |
 | `app.tools` | `app.tools.expand` |
 | Transcript search | `tui.altScreen.search` (Ctrl+Shift+F), `tui.altScreen.searchNext` (Enter / Ctrl+G), `tui.altScreen.searchPrevious` (Shift+Enter / Ctrl+Shift+G), `tui.altScreen.searchClose` (Esc, required). Navigation and close apply only during search. |
+| `app.tree` | `app.tree.foldOrUp`, `app.tree.unfoldOrDown`, `app.tree.editLabel`, `app.tree.toggleLabelTimestamp`, `app.tree.filter.default`, `app.tree.filter.noTools`, `app.tree.filter.userOnly`, `app.tree.filter.labeledOnly`, `app.tree.filter.all`, `app.tree.filter.cycleForward`, `app.tree.filter.cycleBackward` |
 | `tui.altScreen` | `tui.altScreen.pageUp`, `tui.altScreen.pageDown`, `tui.altScreen.top`, `tui.altScreen.bottom`, `tui.altScreen.lineUp`, `tui.altScreen.lineDown` |
 | `tui.altScreen` navigation | `tui.altScreen.halfPageUp`, `tui.altScreen.halfPageDown` (unbound), `tui.altScreen.previousPrompt` (Ctrl+Shift+Up), `tui.altScreen.nextPrompt` (Ctrl+Shift+Down) |
 | `tui.editor` | `tui.editor.cursorUp`, `tui.editor.cursorDown`, `tui.editor.historyPrevious`, `tui.editor.historyNext`, `tui.editor.cursorLeft`, `tui.editor.cursorRight`, `tui.editor.cursorWordLeft`, `tui.editor.cursorWordRight`, `tui.editor.cursorLineStart`, `tui.editor.cursorLineEnd`, `tui.editor.pageUp`, `tui.editor.pageDown`, `tui.editor.deleteCharBackward`, `tui.editor.deleteCharForward`, `tui.editor.deleteWordBackward`, `tui.editor.deleteWordForward`, `tui.editor.deleteToLineStart`, `tui.editor.deleteToLineEnd`, `tui.editor.undo`, `tui.editor.jumpForward`, `tui.editor.jumpBackward`, `tui.editor.yank`, `tui.editor.yankPop` |
 | `tui.input` | `tui.input.submit`, `tui.input.newLine`, `tui.input.tab`, `tui.input.copy` |
 | `tui.select` | `tui.select.up`, `tui.select.down`, `tui.select.pageUp`, `tui.select.pageDown`, `tui.select.confirm`, `tui.select.cancel` |
+
+`/tree` shows sessions, not entries. `default`, `noTools` and `all` show the same rows because there are no tool-result rows. `userOnly` requires a stored prompt; `labeledOnly` requires a session name. Shift+L renames a session and Shift+T shows the last run time on named sessions, not a label edit time. Ctrl+O cycles filters. Ctrl+Left/Right or Alt+Left/Right fold or unfold branches and jump between branch segments.
 
 The history, editor paging, transcript line scrolling and direct tree, fork and resume actions start unbound. Up and Down still browse history at the draft boundaries. Ctrl+C copies a selection or clears the editor. Ctrl+D deletes forward or quits from an empty editor. Py supports the text part of `app.clipboard.pasteImage`. Ctrl+X cuts selected text and otherwise copies the last reply by default.
 

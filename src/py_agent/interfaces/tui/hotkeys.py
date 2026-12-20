@@ -166,6 +166,22 @@ _HOTKEY_SECTIONS = (
         ),
     ),
     (
+        "Session Tree",
+        (
+            ("app.tree.foldOrUp", "Fold or jump to previous branch"),
+            ("app.tree.unfoldOrDown", "Unfold or jump to next branch"),
+            ("app.tree.editLabel", "Rename session"),
+            ("app.tree.toggleLabelTimestamp", "Toggle last run time on named sessions"),
+            ("app.tree.filter.default", "Reset filter"),
+            ("app.tree.filter.noTools", "Hide tools (sessions unchanged)"),
+            ("app.tree.filter.userOnly", "Sessions with prompts"),
+            ("app.tree.filter.labeledOnly", "Named sessions"),
+            ("app.tree.filter.all", "All sessions"),
+            ("app.tree.filter.cycleForward", "Next filter"),
+            ("app.tree.filter.cycleBackward", "Previous filter"),
+        ),
+    ),
+    (
         "Session Picker",
         (
             ("app.session.togglePath", "Toggle workspace paths"),

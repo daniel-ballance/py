@@ -17,6 +17,7 @@ from py_agent.config.keybindings import (
     SELECTION_KEYS,
     SESSION_KEYS,
     THINKING_KEYS,
+    TREE_KEYS,
     Keybindings,
 )
 from py_agent.interfaces.tui.composer import Composer
@@ -28,9 +29,12 @@ from py_agent.interfaces.tui.model_modal import (
 from py_agent.interfaces.tui.session_modal import SessionPickerModal
 from py_agent.interfaces.tui.transcript_navigation import PROMPT_KEYS, navigate_transcript
 from py_agent.interfaces.tui.transcript_search import SearchInput
+from py_agent.interfaces.tui.tree_modal import SessionTreeModal
 
 
 def _scope(screen: Screen) -> dict[str, tuple[str, ...]]:
+    if isinstance(screen, SessionTreeModal) and not screen.editing:
+        return SELECTION_KEYS | TREE_KEYS
     if isinstance(screen, SessionPickerModal):
         return SELECTION_KEYS | SESSION_KEYS
     if isinstance(screen, ScopedModelsModal):
@@ -39,9 +43,7 @@ def _scope(screen: Screen) -> dict[str, tuple[str, ...]]:
         return SELECTION_KEYS | {"app.models.save": MODEL_KEYS["app.models.save"]}
     if isinstance(screen, ThinkingPickerModal):
         return SELECTION_KEYS | THINKING_KEYS
-    if isinstance(screen, ModalScreen):
-        return SELECTION_KEYS
-    return EDITOR_KEYS
+    return SELECTION_KEYS if isinstance(screen, ModalScreen) else EDITOR_KEYS
 
 
 def _translate(keys: Keybindings, defaults: Keybindings, key: str) -> str | None:
@@ -143,7 +145,15 @@ class KeyRouter:
                 self._editor_action(self.app.focused, PROMPT_KEYS.get(mapped, mapped))
                 return True
         else:
-            mapped = _translate(keys, _scope(self.app.screen), key)
+            screen = self.app.screen
+            scope = _scope(screen)
+            if isinstance(screen, SessionTreeModal) and not screen.editing:
+                key = f"shift+{key.lower()}" if len(key) == 1 and key.isupper() else key
+                for action in TREE_KEYS:
+                    if key in keys[action]:
+                        screen.tree_action(action)
+                        return True
+            mapped = _translate(keys, scope, key)
         if mapped is None:
             return True
         if mapped != event.key:
