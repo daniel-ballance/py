@@ -1,0 +1,166 @@
+"""Observe native tmux keys, both queues and the model's request boundaries."""
+
+import json
+import subprocess
+
+from verification.live.env import (
+    clean_env,
+    loopback_server,
+    send_tmux_line,
+    tmux_py_session,
+    wait_for_pane_text,
+    wait_for_tmux_exit,
+)
+
+
+def press(session, key):
+    subprocess.run(["tmux", "send-keys", "-t", session, key], check=True)
+
+
+def send(session, text, key):
+    subprocess.run(["tmux", "send-keys", "-t", session, "-l", text], check=True)
+    press(session, key)
+
+
+def assert_requests(server, expected, runs):
+    trace = json.loads((server.db_path.parent / "requests.json").read_text())
+    assert [row["inputs"] for row in trace] == expected, trace
+    ids = [row["run"] for row in trace]
+    assert all(ids), trace
+    labels = list(dict.fromkeys(ids))
+    assert [labels.index(key) for key in ids] == runs, trace
+    first_followup = runs.index(1)
+    previous = trace[first_followup]["preceding"]
+    expected_reply = "SECOND_STEER_RECEIVED" if first_followup == 3 else "BOTH_STEERS_RECEIVED"
+    assert previous == [expected_reply], trace
+    return {"requests": [row["inputs"] for row in trace], "turns": runs, "after": previous[0]}
+
+
+def check_queue(session, server, captures):
+    send_tmux_line(session, "STEER_TOOL")
+    wait_for_pane_text(session, "$ sleep 3")
+    send_tmux_line(session, "USE_NEW_PLAN")
+    pending = wait_for_pane_text(session, "Steering · USE_NEW_PLAN")
+    assert "Alt+Enter follow-up" in pending, pending
+    captures.append("=== PENDING STEER ===\n" + pending)
+    send(session, "NEXT_ONE", "M-Enter")
+    both = wait_for_pane_text(session, "Queued #1: NEXT_ONE")
+    assert "Steering · USE_NEW_PLAN" in both, both
+    captures.append("=== STEERING AND ALT+ENTER ===\n" + both)
+    send_tmux_line(session, "USE_DETAIL")
+    send(session, "NEXT_TWO", "C-q")
+    wait_for_pane_text(session, "(+2 more)")
+    wait_for_pane_text(session, "FOLLOW_UP_RECEIVED", occurrences=2)
+    delivered = wait_for_pane_text(session, "idle ·")
+    assert "STEER_RECEIVED_BEFORE_FINISH" in delivered, delivered
+    assert "SECOND_STEER_RECEIVED" in delivered, delivered
+    assert delivered.count("FOLLOW_UP_RECEIVED") == 2, delivered
+    assert delivered.count("USE_NEW_PLAN") == 1, delivered
+    assert "✓ shell · " in delivered, delivered
+    assert "Steering ·" not in delivered, delivered
+    assert delivered.index("$ sleep 3") < delivered.index("USE_NEW_PLAN"), delivered
+    captures.append("=== STEER DELIVERED ===\n" + delivered)
+    proof = assert_requests(
+        server,
+        [["STEER_TOOL"], ["USE_NEW_PLAN"], ["USE_DETAIL"], ["NEXT_ONE"], ["NEXT_TWO"]],
+        [0, 0, 0, 1, 2],
+    )
+    proof["pending"] = ["Steering · USE_NEW_PLAN", "Queued #1: NEXT_ONE"]
+    send_tmux_line(session, "RESTORE_TOOL")
+    wait_for_pane_text(session, "$ sleep 12")
+    send_tmux_line(session, "RESTORE_MY_DRAFT")
+    wait_for_pane_text(session, "Steering · RESTORE_MY_DRAFT")
+    subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
+    restored = wait_for_pane_text(session, "Restored 1 queued prompt")
+    assert "Steering ·" not in restored, restored
+    assert restored.count("RESTORE_MY_DRAFT") == 1, restored
+    captures.append("=== ESC RESTORED THE DRAFT ===\n" + restored)
+    subprocess.run(["tmux", "send-keys", "-t", session, "C-u"], check=True)
+    wait_for_pane_text(session, "idle ·")
+    return proof
+
+
+def check_remapped_queue(env, workspace, captures):
+    home = env.tmp_dir / "remap-home"
+    home.mkdir()
+    (home / "config.toml").write_text('[keybindings]\n"app.message.followUp" = "ctrl+oops"\n')
+    rejected = subprocess.run(
+        [str(env.py_bin), "--sessions", "--no-trust", "-w", str(workspace)],
+        env=clean_env({"PY_HOME": str(home)}),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+    assert rejected.returncode == 1, rejected
+    assert rejected.stderr.strip() == (
+        "Error: keybindings: Unknown key 'ctrl+oops'. Try alt+enter, ctrl+q or f2."
+    ), rejected
+    config = (
+        'follow_up_mode = "all"\n[keybindings]\n'
+        '"tui.input.submit" = "f2"\n'
+        '"app.message.followUp" = "f3"\n'
+        '"app.message.dequeue" = "f4"\n'
+    )
+    (home / "config.toml").write_text(config)
+    with (
+        loopback_server(env, "together", steering_mode="all") as srv,
+        tmux_py_session(
+            env,
+            "remapped",
+            ["--connect", srv.url, "-w", str(workspace), "-s", "all-queues"],
+            extra_env={"PY_HOME": str(home)},
+        ) as session,
+    ):
+        wait_for_pane_text(session, "F2 send")
+        subprocess.run(
+            ["tmux", "resize-window", "-t", session, "-x", "120", "-y", "68"], check=True
+        )
+        send(session, "/hotkeys", "F2")
+        hotkeys = wait_for_pane_text(session, "Queue a follow-up after the turn")
+        for key, label in (
+            ("F2", "Send or steer"),
+            ("F3", "Queue a follow-up"),
+            ("F4", "Edit queued"),
+        ):
+            assert any(key in line and label in line for line in hotkeys.splitlines()), hotkeys
+        captures.append("=== REMAPPED HOTKEYS ===\n" + hotkeys)
+        send(session, "STEER_TOOL", "F2")
+        wait_for_pane_text(session, "$ sleep 3")
+        send(session, "USE_NEW_PLAN", "F2")
+        send(session, "NEXT_ONE", "F3")
+        both = wait_for_pane_text(session, "Queued #1: NEXT_ONE")
+        assert "F2 steer · F3 follow-up" in both, both
+        assert "f4 to edit" in both, both
+        press(session, "F4")
+        draft = wait_for_pane_text(session, "NEXT_ONE", absent=("Steering ·", "Queued #1"))
+        assert "Steering ·" not in draft, draft
+        assert "Queued #1" not in draft, draft
+        assert "USE_NEW_PLAN" in draft, draft
+        captures.append("=== REMAPPED RESTORE ===\n" + draft)
+        press(session, "C-c")
+        for text, key in (
+            ("USE_NEW_PLAN", "F2"),
+            ("USE_DETAIL", "F2"),
+            ("NEXT_ONE", "F3"),
+            ("NEXT_TWO", "F3"),
+        ):
+            send(session, text, key)
+        wait_for_pane_text(session, "FOLLOW_UP_RECEIVED")
+        done = wait_for_pane_text(session, "idle ·")
+        assert "BOTH_STEERS_RECEIVED" in done, done
+        captures.append("=== BATCHED MESSAGES ===\n" + done)
+        proof = assert_requests(
+            srv,
+            [["STEER_TOOL"], ["USE_NEW_PLAN", "USE_DETAIL"], ["NEXT_ONE\n\nNEXT_TWO"]],
+            [0, 0, 1],
+        )
+        send(session, "/quit", "F2")
+        wait_for_tmux_exit(session)
+    return {
+        **proof,
+        "invalid_key": rejected.stderr.strip(),
+        "submit": "F2",
+        "follow_up": "F3",
+        "dequeue": "F4",
+    }

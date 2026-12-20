@@ -230,7 +230,8 @@ protected_paths = [
     "verification/live/__init__.py", "verification/live/cli_flows.py", "verification/live/env.py",
     "verification/live/runner.py", "verification/live/tui_pty_flows.py",
     "verification/live/tui_visual_flows.py", "verification/live/compaction_driver.py",
-    "verification/live/recall_driver.py",
+    "verification/live/recall_driver.py", "verification/live/loopback_driver.py",
+    "verification/live/queue_flows.py",
     "verification/manifest.json", "verification/proofs/test_z3_lifecycle_proofs.py",
     "verification/run_tla.py", "verification/tla", "verification/turns.json",
     "tests/test_decisions.py", "tests/test_session_resume.py",
@@ -361,6 +362,12 @@ id = "tui_composer"
 paths = [
     "src/py_agent/interfaces/tui/composer.py",
     "src/py_agent/interfaces/tui/steering.py",
+    "src/py_agent/interfaces/tui/terminal_keys.py",
+    "src/py_agent/core/session/steering.py",
+    "src/py_agent/config/keybindings.py",
+    "tests/test_queue_controls.py",
+    "verification/live/queue_flows.py",
+    "verification/live/loopback_driver.py",
     "tests/test_steering.py",
     "src/py_agent/interfaces/tui/slash_menu.py",
     "src/py_agent/interfaces/tui/slash_render.py",
@@ -375,9 +382,19 @@ paths = [
     "tests/test_track1_power.py",
 ]
 needs = ["transport"]
-tests = ["test_late_bang_output_stays_with_originating_session"]
-checks = ["tui_pty_composer_slash_and_at_files"]
+tests = ["test_late_bang_output_stays_with_originating_session",
+    "test_steering_at_request_boundary[one-at-a-time-True]", "test_steering_at_request_boundary[one-at-a-time-False]",
+    "test_steering_at_request_boundary[all-True]", "test_steering_at_request_boundary[all-False]",
+    "test_followup_boundaries[one-at-a-time]", "test_followup_boundaries[all]",
+    "test_queue_configuration_layers", "test_invalid_queue_bindings_are_rejected",
+    "test_legacy_and_extended_alt_enter", "test_remapped_queue_and_interrupt_restore_draft",
+    "test_late_steers_precede_file_followups", "test_withdraw_head_promotes_next_held_steer",
+    "test_interactive_terminal_key_lifetime"]
+checks = ["tui_pty_composer_slash_and_at_files", "tui_pty_turn_stream_and_tools"]
 scenarios = [
+    "Verify raw ESC+CR, CSI-u Alt+Enter, Ctrl+Q and plain Enter. Reject unknown actions, invalid chords and duplicate assignments.",
+    "Queue a follow-up while steering in tmux. Require two successive corrections on one run and two later turns, then repeat with each queue set to all and remapped submit, follow-up and dequeue.",
+    "Check /hotkeys, composer, pending strip and interrupt hints against the active bindings. Return an entire collapsed paste to the editor with the draft intact.",
     "Enter steers the next model request during a tool or text. Alt+Enter queues a separate turn. Esc restores both pending drafts.",
     "Check that a two-line indented !printf result preserves the first line indentation alongside the second.",
     "Drive / slash autocomplete, @file fuzzy attachment, !cmd, and !!cmd interactively in py and confirm clean transcript rendering and focus.",

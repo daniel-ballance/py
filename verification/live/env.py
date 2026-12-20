@@ -18,111 +18,6 @@ ROOT = Path(__file__).resolve().parents[2]
 STRIPPED_ENV_PREFIXES = ("PY_", "OTEL_", "LOGFIRE_")
 TMUX_POLL_TIMEOUT_SECONDS = 15.0
 
-_LOOPBACK_SERVER_CODE = """
-import asyncio
-import json
-import socket
-import sys
-from pathlib import Path
-
-import uvicorn
-from pydantic_ai.models.function import DeltaToolCall, FunctionModel
-
-from py_agent.config import PySettings
-from py_agent.core.session import LocalRuntime
-from py_agent.interfaces.http import create_http_app
-
-
-class ReadyServer(uvicorn.Server):
-    def __init__(self, config: uvicorn.Config) -> None:
-        super().__init__(config)
-        self.ready = asyncio.Event()
-
-    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
-        await super().startup(sockets=sockets)
-        self.ready.set()
-
-
-async def main() -> None:
-    ws = Path(sys.argv[1])
-    db_path = Path(sys.argv[2])
-    ready_file = Path(sys.argv[3])
-    ws.mkdir(parents=True, exist_ok=True)
-    (ws / "hello.py").write_text("print(42)\\n", encoding="utf-8")
-    (ws / "alpha.txt").write_text("MARKER_ALPHA_99\\n", encoding="utf-8")
-
-    async def stream_fn(messages, info):
-        _ = info
-        last_text = str(messages[-1])
-        first_user = str(messages[0])
-        if "STEER_TOOL" in last_text or "RESTORE_TOOL" in last_text:
-            seconds = 3 if "STEER_TOOL" in last_text else 12
-            args = json.dumps({"code": f"await shell(command='sleep {seconds}')"})
-            yield {0: DeltaToolCall(name="run_code", json_args=args)}
-            return
-        if "USE_NEW_PLAN" in last_text:
-            parts = [p for m in messages for p in m.parts if p.part_kind in
-                     ("tool-return", "user-prompt", "text", "tool-call")]
-            kinds = [p.part_kind for p in parts[-3:]]
-            expected = ["tool-call", "tool-return", "user-prompt"]
-            if kinds == expected and parts[-2].tool_name == "run_code":
-                yield "STEER_RECEIVED_BEFORE_FINISH"
-            else:
-                yield f"UNEXPECTED_SECOND_TURN: {kinds}"
-            return
-        if "LONG_TURN_CHECK" in first_user:
-            rounds = len(messages) // 2
-            if rounds >= 51:
-                yield "Long turn complete."
-            else:
-                args = json.dumps({"code": str(rounds)})
-                yield {0: DeltaToolCall(name="run_code", json_args=args)}
-            return
-        if "TOOL_CHECK" in last_text and len(messages) == 1:
-            code = '{"code": "await read_file(path=\\'hello.py\\')"}'
-            yield {0: DeltaToolCall(name="run_code", json_args=code)}
-            return
-        if "TOOL_CHECK" in first_user and len(messages) == 3:
-            if "print(42)" in last_text:
-                yield "TOOL_RESULT: hello.py prints 42."
-            else:
-                yield f"TOOL_MISSING_OUTPUT: {last_text}"
-            return
-        if "MISSING_CHECK" in last_text and messages[-1].parts[0].part_kind == "user-prompt":
-            args = json.dumps({"code": "await read_file(path='missing.txt')"})
-            yield {0: DeltaToolCall(name="run_code", json_args=args)}
-            return
-        if "EDIT_CHECK" in last_text and messages[-1].parts[0].part_kind == "user-prompt":
-            edit = (
-                "await read_file(path='hello.py')\\n"
-                "print('    top_row')\\nprint('    next_row')\\n"
-                "await edit_file(path='hello.py', old_text='print(42)', new_text='print(43)')"
-            )
-            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": edit}))}
-            return
-        if "ATTACH_CHECK" in last_text:
-            if "MARKER_ALPHA_99" in last_text:
-                yield "SEEN_ATTACHMENT: alpha.txt verified."
-            else:
-                yield "MISSING_ATTACHMENT"
-            return
-        yield f"ECHO_OK: turn {len(messages)}"
-
-    settings = PySettings(workspace=ws, enabled_plugins=(), session_db=db_path)
-    runtime = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
-    config = uvicorn.Config(create_http_app(runtime), host="127.0.0.1", port=0, log_level="error")
-    server = ReadyServer(config)
-    with config.bind_socket() as listener:
-        port = listener.getsockname()[1]
-        task = asyncio.create_task(server.serve(sockets=[listener]))
-        await server.ready.wait()
-        ready_file.write_text(json.dumps({"url": f"http://127.0.0.1:{port}"}), encoding="utf-8")
-        await task
-
-
-asyncio.run(main())
-"""
-
 
 @dataclass(frozen=True, slots=True)
 class BuiltWheelEnv:
@@ -263,7 +158,9 @@ def build_isolated_wheel_env(tmp_dir: Path) -> BuiltWheelEnv:
 
 
 @contextmanager
-def loopback_server(env: BuiltWheelEnv, name: str) -> Generator[LoopbackServerInfo]:
+def loopback_server(
+    env: BuiltWheelEnv, name: str, *, steering_mode: str = "one-at-a-time"
+) -> Generator[LoopbackServerInfo]:
     """Run a deterministic built-wheel AG-UI server over loopback TCP."""
     run_root = env.tmp_dir / f"srv-{name}"
     run_root.mkdir(parents=True, exist_ok=True)
@@ -271,10 +168,17 @@ def loopback_server(env: BuiltWheelEnv, name: str) -> Generator[LoopbackServerIn
     db_path = run_root / "sessions.db"
     ready_file = run_root / "ready.json"
     ready_file.unlink(missing_ok=True)
-    script = run_root / "server.py"
-    script.write_text(_LOOPBACK_SERVER_CODE.strip() + "\n", encoding="utf-8")
+    script = Path(__file__).with_name("loopback_driver.py").resolve()
     proc = subprocess.Popen(
-        [str(env.venv_python), "-I", str(script), str(ws), str(db_path), str(ready_file)],
+        [
+            str(env.venv_python),
+            "-I",
+            str(script),
+            str(ws),
+            str(db_path),
+            str(ready_file),
+            steering_mode,
+        ],
         cwd=run_root,
         env=clean_env({"PY_HOME": str(run_root / "home")}),
         stdout=subprocess.PIPE,
@@ -306,7 +210,12 @@ def loopback_server(env: BuiltWheelEnv, name: str) -> Generator[LoopbackServerIn
 
 
 def wait_for_pane_text(
-    session: str, expected: str, *, timeout: float = TMUX_POLL_TIMEOUT_SECONDS
+    session: str,
+    expected: str,
+    *,
+    timeout: float = TMUX_POLL_TIMEOUT_SECONDS,
+    absent: tuple[str, ...] = (),
+    occurrences: int = 1,
 ) -> str:
     deadline = time.monotonic() + timeout
     last_pane = ""
@@ -319,7 +228,11 @@ def wait_for_pane_text(
         )
         if cap.returncode == 0:
             last_pane = cap.stdout
-            if expected in last_pane:
+            if (
+                expected in last_pane
+                and last_pane.count(expected) >= occurrences
+                and not any(item in last_pane for item in absent)
+            ):
                 return last_pane
         time.sleep(0.15)
     msg = f"Timed out waiting for {expected!r} in tmux pane:\n{last_pane}"
