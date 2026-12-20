@@ -270,7 +270,7 @@ async def test_connected_reload_separates_client_and_server_failures(tmp_path) -
         await pilot.pause()
         messages = "\n".join(str(card.render()) for card in app.query(SystemNoticeCard))
         assert "added host" in messages
-        assert "Local client plugins · added ui" in messages
+        assert "Local client plugins ∙ added ui" in messages
         _write(client_plugin, "def invalid:")
         server_plugin.unlink()
         assert await app._modals.perform_reload() is None

@@ -62,7 +62,7 @@ async def test_late_finishes_do_not_reorder_live_or_replayed_cards() -> None:
             card.set_expanded(expanded=True)
             assert tuple(c.row.order for c in card.query(NestedCard)) == (1, 2)
             assert not card._result_view.display
-            assert "codemode · 2 calls · 0.8s" in str(card._header_view.render())
+            assert "codemode ∙ 2 calls ∙ 0.8s" in str(card._header_view.render())
         assert "await asyncio" in str(group._header_view.render())
 
 
@@ -79,7 +79,7 @@ async def test_forty_calls_stay_bounded_and_each_outcome_is_reachable() -> None:
             _arrive(group, row)
         group.set_result("42")
         assert len(group.query(NestedCard)) == 4
-        assert "+36 more calls · 1 failed" in str(group._activity_view.render())
+        assert "+36 more calls ∙ 1 failed" in str(group._activity_view.render())
         assert "Script output\n42" in str(group._result_view.render())
         group.set_expanded(expanded=True)
         assert [c.row.order for c in group.query(NestedCard)] == list(range(1, 41))
@@ -277,7 +277,7 @@ async def test_child_timing_preserves_command_and_skips_fast_calls() -> None:
         )
         child = NestedCard(row, expanded=False, renderer=None)
         await app.mount(child)
-        assert str(child._header_view.render()).splitlines() == ["✓ shell · 3.1s", "$ sleep 3"]
+        assert str(child._header_view.render()).splitlines() == ["✓ shell ∙ 3.1s", "$ sleep 3"]
         child.show_call(row.model_copy(update={"elapsed": 0.015}))
         assert "0.1s" not in str(child._header_view.render())
         child.set_expanded(expanded=True)

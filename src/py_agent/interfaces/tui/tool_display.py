@@ -70,7 +70,7 @@ def humanize_run_error(message: str) -> str:
         return message
     code = error.get("code") if isinstance(error, dict) else None
     detail = f"{match['status']} {code}" if isinstance(code, str) else match["status"]
-    hint = " · ctrl+l to pick another model" if code in _MODEL_CODES else ""
+    hint = " ∙ ctrl+l to pick another model" if code in _MODEL_CODES else ""
     return f"{text.strip()} ({detail}){hint}"
 
 
@@ -110,13 +110,13 @@ def is_declined_answer(text: str) -> bool:
 
 
 def format_question_answers(text: str) -> str:
-    """Render `{"question header": ["choice"]}` replies as readable `header → choice` lines."""
+    """Render `{"question header": ["choice"]}` replies as readable `header ⟶ choice` lines."""
     if is_declined_answer(text):
         return "Declined"
     parsed = parse_json_mapping(text)
     if len(parsed) == 0:
         return text
-    return "\n".join(f"{header} → {_answer_text(value)}" for header, value in parsed.items())
+    return "\n".join(f"{header} ⟶ {_answer_text(value)}" for header, value in parsed.items())
 
 
 def _label_read_banner(text: str) -> str:

@@ -32,7 +32,7 @@ def format_session_node_label(
     tail = ""
     if latest is not None and latest != title and space >= _MIN_PAIR_WIDTH:
         budget = min(space // 2, max(9, space - 23))
-        tail = Content(f" · {latest}").truncate(budget, ellipsis=True).plain
+        tail = Content(f" ∙ {latest}").truncate(budget, ellipsis=True).plain
         space -= Content(tail).cell_length
     return marker + Content(title).truncate(space, ellipsis=True).plain + tail + suffix
 
@@ -59,7 +59,7 @@ class SessionTreeModal(ModalScreen[str | None]):
         """Render the centered session tree modal."""
         with Vertical(id="tree-dialog"):
             yield Static(
-                "Session Tree · Enter switch · Esc close",
+                "Session Tree ∙ Enter switch ∙ Esc close",
                 classes="tree-title",
                 markup=False,
             )

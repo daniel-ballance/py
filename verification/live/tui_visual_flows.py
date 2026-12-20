@@ -25,7 +25,6 @@ from py_agent.interfaces.tui.split_cards import CodeModeCard, NestedCard
 from py_agent.protocol import ApprovalRequest
 from textual.widgets import Static
 
-
 async def run() -> None:
     ws = Path(__WS__)
     ws.mkdir(parents=True, exist_ok=True)
@@ -55,14 +54,12 @@ async def run() -> None:
         await pilot.press("down", "enter")
         allow_reply = await asyncio.wait_for(allow_fut, timeout=5)
         assert allow_reply.decision == "allow", allow_reply
-
         deny_fut = asyncio.get_running_loop().create_future()
         app.push_screen(ApprovalDialog(approval_req), deny_fut.set_result)
         await pilot.pause()
         await pilot.press("escape")
         deny_reply = await asyncio.wait_for(deny_fut, timeout=5)
         assert deny_reply.decision == "deny", deny_reply
-
         edit_req = ApprovalRequest(
             id="apr-2",
             agent="py",
@@ -78,7 +75,6 @@ async def run() -> None:
         assert '"old_text"' not in shown, shown
         await pilot.press("escape")
         assert (await asyncio.wait_for(diff_fut, timeout=5)).decision == "deny"
-
         q_req = AskUserRequest(
             id="q-1",
             questions=(
@@ -98,7 +94,6 @@ async def run() -> None:
         await pilot.press("enter")
         q_reply = await asyncio.wait_for(q_fut, timeout=5)
         assert q_reply.answers == {"Mode": ["Fast"]}, q_reply
-
         composer = app.query_one("#composer", Composer)
         legacy = ToolCallCard("edit_file", "legacy", collapsed=True)
         legacy.append_args(json.dumps(edit_req.arguments))
@@ -125,7 +120,7 @@ async def run() -> None:
                                          "py.panel_change": change})
         child = group.query_one(NestedCard)
         assert "Plan created" in str(child._header_view.render())
-        assert "codemode · 1 call" in str(group._header_view.render())
+        assert "codemode ∙ 1 call" in str(group._header_view.render())
         child.on_click()
         assert "Check the arithmetic" in str(child._result_view.render())
         assert child._result_view.display
@@ -160,7 +155,6 @@ async def run() -> None:
     }
     print(json.dumps(payload))
 
-
 asyncio.run(run())
 """
 
@@ -175,7 +169,7 @@ from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
 from py_agent.interfaces.tui.widgets import Composer, SystemNoticeCard
 from py_agent.protocol import CompactionSummary
-
+from py_agent.plugins.builtin.plan_view import _MARKS
 
 class GalleryRuntime(LocalRuntime):
     async def compact_session(self, thread_id, **options):
@@ -183,7 +177,6 @@ class GalleryRuntime(LocalRuntime):
             thread_id=thread_id, messages_before=16, messages_after=16,
             cleared_tool_returns=0, compacted=True,
         )
-
 
 async def run() -> None:
     out_dir = Path(__OUT__)
@@ -199,7 +192,7 @@ async def run() -> None:
             return
         yield "Read `hello.py`: prints `42`."
 
-    settings = PySettings(workspace=ws, session_db=ws / ".py" / "svg.db")
+    settings = PySettings(workspace=ws, session_db=ws / ".py" / "long-session-database-for-wrap.db")
     results = {}
 
     def make_app() -> PyApp:
@@ -215,6 +208,14 @@ async def run() -> None:
             app_idle.export_screenshot(title="Py Idle (80x24)"), encoding="utf-8"
         )
         results["idle_compact"] = "tui_idle_compact.svg"
+        await pilot.resize_terminal(60,18)
+        composer.load_text("/session")
+        await pilot.press("enter")
+        await pilot.pause()
+        stats = str(app_idle.query(SystemNoticeCard).last().render())
+        database = stats.split("Database:  ",1)[1].split("Model:",1)[0]
+        assert "\\n           " in database, database
+        assert _MARKS["in_progress"] == "▸" and _MARKS["pending"] == "∘"
 
     app_wide = make_app()
     async with app_wide.run_test(size=(120, 40)) as pilot:
@@ -236,7 +237,6 @@ async def run() -> None:
         assert "ctrl+t to show" in str(block.render())
         await pilot.press("ctrl+t")
         assert str(block.render()) == "Checking the example"
-
         composer.load_text("/compact")
         await pilot.press("enter")
         await pilot.pause()
@@ -263,7 +263,6 @@ async def run() -> None:
         results["compact_60x18"] = "tui_compact_60x18.svg"
 
     print(json.dumps(results))
-
 
 asyncio.run(run())
 """
@@ -327,6 +326,10 @@ def run_tui_svg_state_gallery(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
             "bytes": len(text.encode("utf-8")),
             "sha256": sha256_file(svg_path),
         }
+    return {"passed": True, "svgs": artifacts, "compaction": _compaction_proof(env)}
+
+
+def _compaction_proof(env: BuiltWheelEnv) -> dict[str, Any]:
     workspace = env.tmp_dir / "background-ws"
     workspace.mkdir(exist_ok=True)
     proof = subprocess.run(
@@ -344,4 +347,4 @@ def run_tui_svg_state_gallery(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
         text=True,
         timeout=30,
     )
-    return {"passed": True, "svgs": artifacts, "compaction": json.loads(proof.stdout)}
+    return json.loads(proof.stdout)

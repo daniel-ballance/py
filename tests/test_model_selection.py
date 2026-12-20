@@ -22,6 +22,7 @@ from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.chrome import format_context_line
 from py_agent.interfaces.tui.model_modal import ModelPickerModal
 from py_agent.interfaces.tui.selection import build_run_request
+from py_agent.interfaces.tui.widgets import SessionStatsCard
 from py_agent.protocol import RunRequest
 from py_agent.providers import ProviderStatus
 from py_agent.providers.claude import ClaudeModel
@@ -188,11 +189,8 @@ async def test_picker_stages_fast_until_confirmed(settings: PySettings) -> None:
 
 
 @pytest.mark.tui
-async def test_switch_refreshes_session_before_first_request(
-    settings: PySettings, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_switch_refreshes_session_before_first_request(settings: PySettings) -> None:
     app = PyApp(LocalRuntime(settings, model="test"), settings)
-    notes = []
     async with app.run_test(size=(110, 34)) as pilot:
         state = app._state
         state.fast_mode = True
@@ -215,12 +213,13 @@ async def test_switch_refreshes_session_before_first_request(
         await pilot.press("ctrl+f", "enter")
         await pilot.pause()
         assert build_run_request(state, "prompt").fast_mode is False
-        monkeypatch.setattr(app._modals._host, "append_notice", notes.append)
         await app._handle_slash_command("/session")
-        assert "window 60k" in notes[-1]
-        assert "Standard" in notes[-1]
-        assert "Pending first request" in notes[-1]
-        assert "Daybreak" not in notes[-1]
+        await pilot.pause()
+        note = str(app.query_one(SessionStatsCard).render())
+        assert "window 60k" in note
+        assert "Standard" in note
+        assert "Pending first request" in note
+        assert "Daybreak" not in note
         await app._handle_slash_command("/model chatgpt:basic")
         assert not state.fast_requested
         assert state.fast_mode is None

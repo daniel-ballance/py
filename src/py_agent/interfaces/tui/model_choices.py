@@ -85,11 +85,11 @@ def model_details(entry: ModelCatalogEntry, *, fast: bool, picker: bool = False)
         parts.append("Effort " + " / ".join(entry.reasoning_levels))
     if entry.max_context_window is not None and entry.context_window != entry.max_context_window:
         parts.append(f"Max {format_token_count(entry.max_context_window)}")
-    lines = [" · ".join(parts)] if parts else []
+    lines = [" ∙ ".join(parts)] if parts else []
     if fast or entry.fast_supported is True or entry.fast_mode:
         speed = "Fast requested (premium usage)" if fast else "Standard"
         if picker:
-            speed += " · Ctrl+F " + ("standard" if fast else "Fast (premium)")
+            speed += " ∙ Ctrl+F " + ("standard" if fast else "Fast (premium)")
         lines.append(speed)
     if entry.daybreak_available is not None:
         status = "offered" if entry.daybreak_available else "unavailable"

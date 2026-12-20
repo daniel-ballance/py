@@ -40,7 +40,7 @@ async def _collect(proc: asyncio.subprocess.Process) -> tuple[str, int]:
         raise
     text = data[:MAX_SHELL_BYTES].decode("utf-8", errors="replace").rstrip()
     if len(data) > MAX_SHELL_BYTES:
-        text += "\n… (truncated)"
+        text += "\n⋯ (truncated)"
     return text, code
 
 
@@ -68,7 +68,7 @@ async def execute_direct_shell(command: str, cwd: Path) -> tuple[str, int]:
 def format_shell_context_block(command: str, output: str, exit_code: int) -> str:
     """Format a user `! <cmd>` run for injection into the next agent prompt."""
     clipped = (
-        f"{output[:MAX_CONTEXT_OUTPUT_CHARS]}\n… (truncated)"
+        f"{output[:MAX_CONTEXT_OUTPUT_CHARS]}\n⋯ (truncated)"
         if len(output) > MAX_CONTEXT_OUTPUT_CHARS
         else output
     )

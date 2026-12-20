@@ -15,7 +15,7 @@ STACK_BELOW_WIDTH = 32
 DEFAULT_BANNER_WIDTH = 100
 COMPACT_WIDTH = 68
 _MUTED, _KEY, _TITLE = "#565f89", "#7aa2f7", "bold #c0caf5"
-_SEP = " · "
+_SEP = " ∙ "
 BANNER_HINTS: tuple[tuple[str, str], ...] = (
     ("esc", "interrupt"),
     ("ctrl+c twice", "quit"),
@@ -91,7 +91,7 @@ def pack_hints(width: int, *, compact: bool = False) -> list[Content]:
     return [row.stylize_before(_MUTED) for row in rows]
 
 
-_MIN_PATH_ROOM = len("…/x")
+_MIN_PATH_ROOM = len("⋯/x")
 
 
 def _title_row(workspace: str, width: int) -> Content:
@@ -102,7 +102,7 @@ def _title_row(workspace: str, width: int) -> Content:
     room = width - len(title) - len(_SEP)
     if len(workspace) == 0 or room < _MIN_PATH_ROOM:
         return title
-    shown = workspace if len(workspace) <= room else f"…{workspace[-(room - 1) :]}"
+    shown = workspace if len(workspace) <= room else f"⋯{workspace[-(room - 1) :]}"
     return Content.assemble(title, Content(f"{_SEP}{shown}", [Span(0, len(shown) + 3, _MUTED)]))
 
 

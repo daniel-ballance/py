@@ -314,9 +314,9 @@ def refresh_tui_chrome(
     composer = app.query_one("#composer", Composer)
     composer.set_class(state.turn_state.is_active, "running")
     composer.placeholder = (
-        "Enter steer · Alt+Enter follow-up · Esc stop"
+        "Enter steer ∙ Alt+Enter follow-up ∙ Esc stop"
         if state.turn_state.is_active
-        else "Ask Py  ·  Shift+Enter newline  / commands  @ files"
+        else "Ask Py  ∙  Shift+Enter newline  / commands  @ files"
     )
     active_cls = f"thinking-{state.reasoning_label}"
     for cls in _THINKING_BORDER_CLASSES:
@@ -329,7 +329,7 @@ def refresh_tui_chrome(
             turn_state=state.turn_state,
             info=info,
             model=state.model,
-            reasoning=state.reasoning_label + (" · Fast*" if state.fast_requested else ""),
+            reasoning=state.reasoning_label + (" ∙ Fast*" if state.fast_requested else ""),
             queued_count=len(state.queued_prompts),
         )
     )

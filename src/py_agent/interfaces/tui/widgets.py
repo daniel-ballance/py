@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 from textual.app import ComposeResult
 from textual.containers import Vertical
+from textual.content import Content
 from textual.widgets import Collapsible, Markdown, Static
 from textual.widgets.markdown import MarkdownStream
 
@@ -115,6 +116,42 @@ class SystemNoticeCard(Static):
         super().__init__(text, classes=css_class, markup=False)
 
 
+def _stat_lines(value: str, width: int) -> list[str]:
+    if value.startswith(("/", "~/")):
+        lines = []
+        while Content(value).cell_length > width:
+            piece = Content(value).truncate(width).plain
+            cut = piece.rfind("/") + 1
+            stop = cut if cut > 1 else len(piece)
+            lines.append(value[:stop])
+            value = value[stop:]
+        return [*lines, value]
+    return [part.plain.rstrip() for part in Content(value).wrap(width)]
+
+
+class SessionStatsCard(SystemNoticeCard):
+    """Reflow long session values under their first cell after each terminal resize."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self._stats = text.splitlines()
+
+    def on_resize(self) -> None:
+        rows = []
+        width = self.content_size.width
+        for line in self._stats:
+            _, sep, value = line.partition(": ")
+            column = len(line) - len(value.lstrip()) if sep else len(line) - len(line.lstrip())
+            if not 0 < column < width - 1:
+                rows.append(line)
+                continue
+            prefix = line[:column]
+            for part in _stat_lines(line[column:], width - column):
+                rows.append(prefix + part)
+                prefix = " " * column
+        self.update("\n".join(rows))
+
+
 class AssistantMessageView(Vertical):
     """Streams assistant Markdown tokens smoothly with OSC 8 link upgrades."""
 
@@ -162,7 +199,7 @@ class ReasoningCard(Collapsible):
         title = (
             f"Reasoning ({len(initial_text)} chars)"
             if len(initial_text) > 0
-            else "Reasoning (streaming…)"
+            else "Reasoning (streaming⋯)"
         )
         super().__init__(
             self._body,

@@ -69,7 +69,7 @@ def test_tool_results_hide_framework_plumbing_and_humanise_answers() -> None:
     )
     assert clean_tool_result("run_code", raw) == "Plan updated.\nhello"
     answers = clean_tool_result("ask_user_question", '{"CLI library": ["argparse", "click"]}')
-    assert answers == "CLI library → argparse, click"
+    assert answers == "CLI library ⟶ argparse, click"
     assert tool_phase_label("run_code") == "Running code"
     assert tool_phase_label("grep") == "Running grep"
 
@@ -114,7 +114,7 @@ def test_footer_hides_token_counts_until_there_are_any() -> None:
         context_window_tokens=None,
         queued_count=0,
     )
-    assert "↑0" not in build_footer_content(data, width=100).plain
+    assert "▴0" not in build_footer_content(data, width=100).plain
 
 
 async def _active(app: PyApp) -> None:

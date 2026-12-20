@@ -50,6 +50,7 @@ class CommandCallbacks:
     set_theme: Callable[[str], None]
     exit_app: Callable[[str | None], None]
     append_notice: Callable[[str], None]
+    show_stats: Callable[[str], None]
     append_error: Callable[[str], None]
     refresh_status: Callable[[], None]
     reset_session: Callable[[], None]
@@ -133,7 +134,7 @@ async def _emit_session_stats(cb: CommandCallbacks) -> None:
             background_compaction=info.background_compaction,
         )
     )
-    cb.append_notice(stats)
+    cb.show_stats(stats)
 
 
 async def _handle_modal_or_utility(cb: CommandCallbacks, action: CommandAction) -> bool:

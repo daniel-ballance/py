@@ -60,7 +60,7 @@ def truncate_preview(content: str, limit: int = MAX_RESULT_PREVIEW_CHARS) -> str
     """Truncate long tool output previews for terminal responsiveness."""
     if len(content) <= limit:
         return content
-    return f"{content[:limit]}\n… ({len(content) - limit} chars omitted)"
+    return f"{content[:limit]}\n⋯ ({len(content) - limit} chars omitted)"
 
 
 def clean_shell_output(raw: str) -> tuple[str, int | None]:
@@ -119,7 +119,7 @@ def clip_preview_lines(
     out_lines: list[str] = []
     for line in subset:
         if len(line) > max_chars:
-            out_lines.append(f"{line[: max_chars - 1]}…")
+            out_lines.append(f"{line[: max_chars - 1]}⋯")
             clipped_any = True
         else:
             out_lines.append(line)
@@ -197,7 +197,7 @@ def render_unified_diff(
         ["@@ line numbers unavailable @@" if line.startswith("@@") else line for line in shown]
     )
     if max_lines is not None and total > max_lines:
-        hint = styled(f"\n… (+{total - max_lines} more lines · ctrl+o to expand)", "#565f89")
+        hint = styled(f"\n⋯ (+{total - max_lines} more lines ∙ ctrl+o to expand)", "#565f89")
         return Content.assemble(body, hint), total
     return body, total
 
@@ -269,7 +269,7 @@ class WorkingIndicator(Static):
         elapsed = format_elapsed(time.monotonic() - self._started_at)
         frame = SPINNER_FRAMES[self._frame_idx]
         s_frame = styled(f"{frame} ", "bold #7aa2f7")
-        s_tail = styled(f" · {elapsed} (esc to cancel)", "#565f89")
+        s_tail = styled(f" ∙ {elapsed} (esc to cancel)", "#565f89")
         self.update(Content.assemble(s_frame, styled(self._phase, "#c0caf5"), s_tail))
 
 
@@ -294,12 +294,12 @@ class PendingQueueStrip(Static):
         rows: list[Content] = []
         for idx, (raw, display) in enumerate(items[:MAX_QUEUE_PREVIEW_ITEMS], start=1):
             chosen = " ".join((display if display.strip() else str(raw)).split())
-            clipped = chosen if len(chosen) <= MAX_QUEUE_PREVIEW_CHARS else f"{chosen[:71]}…"
-            label = "Steering · " if idx <= len(steering) else f"Queued #{idx - len(steering)}: "
+            clipped = chosen if len(chosen) <= MAX_QUEUE_PREVIEW_CHARS else f"{chosen[:71]}⋯"
+            label = "Steering ∙ " if idx <= len(steering) else f"Queued #{idx - len(steering)}: "
             row = Content.assemble(styled(label, "bold #bb9af7"), styled(clipped, "#a9b1d6"))
             rows.append(row.truncate(self.content_size.width or 90, ellipsis=True))
         extra = len(items) - MAX_QUEUE_PREVIEW_ITEMS
-        hint = f"(+{extra} more) · ↳ alt+up to edit" if extra > 0 else "↳ alt+up to edit"
+        hint = f"(+{extra} more) ∙ ↳ alt+up to edit" if extra > 0 else "↳ alt+up to edit"
         rows.append(styled(hint, "#565f89"))
         self.display = True
         self.update(Content("\n").join(rows))
@@ -316,7 +316,7 @@ class JumpToEndBar(Static):
     def __init__(self) -> None:
         super().__init__(
             Content.assemble(
-                styled("↓ Jump to latest ", "bold #7aa2f7"),
+                styled("▾ Jump to latest ", "bold #7aa2f7"),
                 styled("(ctrl+end)", "#565f89"),
             ),
             id="jump-to-end",

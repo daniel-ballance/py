@@ -23,7 +23,7 @@ def visible_window(total: int, selected: int, rows: int = VISIBLE_ROWS) -> tuple
 def _clip(text: str, width: int) -> str:
     if width <= 0:
         return ""
-    return text if len(text) <= width else f"{text[: max(0, width - 1)]}…"
+    return text if len(text) <= width else f"{text[: max(0, width - 1)]}⋯"
 
 
 def _row(label: str, description: str, *, selected: bool, name_width: int, width: int) -> Content:

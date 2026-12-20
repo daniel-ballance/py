@@ -85,13 +85,13 @@ class ToolCallCard(Vertical):
         self._result_view = Static("", classes="tool-result", markup=False)
         self._change_view = Static("", classes="tool-activity", markup=False)
         self._change_view.display = self._activity_view.display = self._result_view.display = False
-        foot = styled("Running…", "#565f89")
+        foot = styled("Running⋯", "#565f89")
         self._footer_view = Static(foot, classes="tool-footer", markup=False)
 
     @property
     def title(self) -> str:
         """Return a concise status title describing this tool invocation."""
-        return f"Tool: {self.tool_name} ({'done' if self._done else 'running…'})"
+        return f"Tool: {self.tool_name} ({'done' if self._done else 'running⋯'})"
 
     def compose(self) -> ComposeResult:
         yield from (
@@ -119,7 +119,7 @@ class ToolCallCard(Vertical):
             self._stop_elapsed_timer()
             return
         elapsed = format_elapsed(time.monotonic() - self._started_at)
-        label = f"codemode · {elapsed}" if self.tool_name == "run_code" else f"Elapsed {elapsed}"
+        label = f"codemode ∙ {elapsed}" if self.tool_name == "run_code" else f"Elapsed {elapsed}"
         self._footer_view.update(styled(label, "#565f89"))
 
     def append_args(self, delta: str) -> None:
@@ -183,7 +183,7 @@ class ToolCallCard(Vertical):
         omitted = len(self._activities) - len(shown)
         rows: list[Content] = []
         if omitted > 0:
-            rows.append(styled(f"… +{omitted} earlier calls", "#565f89"))
+            rows.append(styled(f"⋯ +{omitted} earlier calls", "#565f89"))
         for item in shown:
             label = humanize_activity(item.summary)
             if item.status == "finished":
@@ -251,11 +251,11 @@ class ToolCallCard(Vertical):
             return styled(status, "#f7768e") if self._has_error else Content("")
         elapsed = format_elapsed(time.monotonic() - self._started_at)
         if self._has_error:
-            return styled(f"{status} · Took {elapsed}", "#f7768e")
+            return styled(f"{status} ∙ Took {elapsed}", "#f7768e")
         if self.tool_name in QUESTION_TOOLS:
             return styled("Declined" if self._declined else "Answered", "#565f89")
         if self.tool_name == "run_code":
-            return styled(f"codemode · {elapsed}", "#565f89")
+            return styled(f"codemode ∙ {elapsed}", "#565f89")
         return styled(f"Took {elapsed}", "#565f89")
 
     def _compact_result(self) -> None:
@@ -309,7 +309,7 @@ class ToolCallCard(Vertical):
     def append_footer_note(self, note: str) -> None:
         """Append a subtle muted suffix to the tool card's footer line."""
         existing = str(self._footer_view.render())
-        text = f"{existing} · {note}" if len(existing) > 0 else note
+        text = f"{existing} ∙ {note}" if len(existing) > 0 else note
         self._footer_view.update(styled(text, "#565f89"))
 
     def set_expanded(self, *, expanded: bool) -> None:

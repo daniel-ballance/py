@@ -199,10 +199,10 @@ async def test_model_picker_search_nav_select_and_save() -> None:
         opt_list = modal.query_one("#model-list", OptionList)
         assert app.focused is search
         prompts = [str(opt.prompt) for opt in opt_list.options]
-        assert "●" in prompts[0]
+        assert "▸" in prompts[0]
         assert "200k" in prompts[0]
         assert "think" in prompts[0]
-        assert "★" in prompts[3]
+        assert "*" in prompts[3]
         assert "1.0M" in prompts[3]
 
         await pilot.press("down")
@@ -506,7 +506,7 @@ def test_session_stats_and_hotkeys_formatting(tmp_path: Path) -> None:
     assert "cached 8.0k" in stats
     assert "25.0%" in stats
     assert "run_code, shell" in stats
-    assert "Background compaction: ready · applied 1 · discarded 2 · in 654 · out 12" in stats
+    assert "Background compaction: ready ∙ applied 1 ∙ discarded 2 ∙ in 654 ∙ out 12" in stats
 
     hotkeys = format_hotkeys_reference()
     for section in (

@@ -19,7 +19,7 @@ class SourceList(Static):
     def set_expanded(self, *, expanded: bool) -> None:
         self._expanded = expanded
         marker = "▾" if expanded else "▸"
-        rows = [styled(f"{marker} Sources · {len(self.sources)}", "bold #7aa2f7")]
+        rows = [styled(f"{marker} Sources ∙ {len(self.sources)}", "bold #7aa2f7")]
         if expanded:
             for index, source in enumerate(self.sources, 1):
                 title, url = source["title"], source["url"]

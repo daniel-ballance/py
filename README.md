@@ -370,7 +370,7 @@ Py opens connections on demand and shares Pydantic AI's in-memory tool lists acr
 
 Run `uv run py plugins enable plan` and start Py or use `/reload`. The agent gets Harness Planning's six standard tools inside Code Mode. Subtasks and dependencies stay off.
 
-The TUI shows up to ten tasks above the composer, with active work first, followed by pending, completed and cancelled tasks. Step numbers stay in plan order. Both ✓ completed and ⊘ cancelled steps count toward progress. The panel disappears when everything is resolved. Use `/plan` for the full list in order or `/plan clear` to clear this conversation's plan.
+The TUI shows up to ten tasks above the composer, with active work first, followed by pending, completed and cancelled tasks. Step numbers stay in plan order. The panel uses ▸ for active work and ∘ for pending steps. Both ✓ completed and ⊘ cancelled steps count toward progress. The panel disappears when everything is resolved. Use `/plan` for the full list in order or `/plan clear` to clear this conversation's plan.
 
 Click a plan change in the transcript to see the checklist as it was then. Code that also runs other tools or prints output keeps its normal tool card. Plans persist in SQLite and work with both local and HTTP sessions. `/fork` copies the current plan. A fork from a specific checkpoint copies the plan recorded there, so older checkpoints saved before plan tracking start with an empty list. Branches update independently.
 

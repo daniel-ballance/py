@@ -194,7 +194,7 @@ def build_reload_continuation_prompt(
         else "Next: "
     )
     return (
-        "Reload complete — conversation preserved. "
+        "Reload complete - conversation preserved. "
         f"({summary.skills_count} skills, {summary.agents_count} agents, "
         f"{summary.models_count} models.) {availability} "
         "Verify behavior explicitly before claiming success.\n\n"

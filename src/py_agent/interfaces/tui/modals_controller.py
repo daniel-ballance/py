@@ -46,6 +46,7 @@ from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.thinking_view import set_thinking_hidden, toggle_all_thinking
 from py_agent.interfaces.tui.tree_modal import SessionTreeModal
 from py_agent.interfaces.tui.trust import manage_trust
+from py_agent.interfaces.tui.widgets import SessionStatsCard
 from py_agent.plugins import TuiExtension
 from py_agent.plugins.inventory import PluginInventory
 from py_agent.protocol import (
@@ -165,7 +166,7 @@ class TuiModalController:
             return
         state = self._host.state
         state.select(result.spec, self._host.stream, fast_mode=result.fast_mode)
-        suffix = " · Fast requested (premium usage)" if state.fast_requested else ""
+        suffix = " ∙ Fast requested (premium usage)" if state.fast_requested else ""
         if result.save_default:
             target = resolve_config_target(
                 self._host.settings.resolved_workspace, global_scope=True
@@ -313,6 +314,9 @@ class TuiModalController:
         def _open_tree(modal: SessionTreeModal) -> None:
             h.app.push_screen(modal, h.on_session_selected)
 
+        def show_stats(text: str) -> None:
+            h.app.query_one("#transcript", VerticalScroll).mount(SessionStatsCard(text))
+
         return CommandCallbacks(
             runtime=h.runtime,
             settings=h.settings,
@@ -322,6 +326,7 @@ class TuiModalController:
             set_theme=lambda name: setattr(h.app, "theme", name),
             exit_app=h.app.exit,
             append_notice=h.append_notice,
+            show_stats=show_stats,
             append_error=h.append_error,
             refresh_status=h.refresh_status,
             reset_session=h.reset_session,

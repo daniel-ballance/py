@@ -100,14 +100,14 @@ def _format_session_row(
         )
         details = details.replace(stamp, short)
     title = session_title(session)
-    prefix = "fork · " if session.parent_thread_id is not None else ""
+    prefix = "fork ∙ " if session.parent_thread_id is not None else ""
     space = max(8, width - len(details))
     latest = session.latest_prompt
     show_latest = bool(latest and latest != title and space >= _TWO_PROMPT_WIDTH)
     tail = space // 2 if show_latest else 0
     name = Content(marker + prefix + title).truncate(space - tail, ellipsis=True, pad=True)
     if show_latest:
-        name += Content(f" · {latest}").truncate(tail, ellipsis=True, pad=True).stylize("dim")
+        name += Content(f" ∙ {latest}").truncate(tail, ellipsis=True, pad=True).stylize("dim")
     return Content.assemble(name, Content(details).stylize("dim"))
 
 
@@ -155,8 +155,8 @@ class SessionPickerModal(ModalScreen[str | None]):
             yield Static("", id="session-status", classes="modal-status", markup=False)
             yield OptionList(id="session-list")
             yield Static(
-                "Enter resume · Ctrl+R rename · Ctrl+D delete · Ctrl+S sort"
-                " · Ctrl+N named · Esc close",
+                "Enter resume ∙ Ctrl+R rename ∙ Ctrl+D delete ∙ Ctrl+S sort"
+                " ∙ Ctrl+N named ∙ Esc close",
                 classes="modal-hint",
                 markup=False,
             )
@@ -178,8 +178,8 @@ class SessionPickerModal(ModalScreen[str | None]):
 
     def _title_text(self) -> str:
         mode = _SORT_MODES[self._sort_idx]
-        suffix = " · named only" if self._named_only else ""
-        return f"Sessions · sort: {mode}{suffix}"
+        suffix = " ∙ named only" if self._named_only else ""
+        return f"Sessions ∙ sort: {mode}{suffix}"
 
     def _set_status(self, text: str) -> None:
         self.query_one("#session-status", Static).update(text)
@@ -290,7 +290,7 @@ class SessionPickerModal(ModalScreen[str | None]):
         search.placeholder = _RENAME_PLACEHOLDER
         with search.prevent(Input.Changed):
             search.value = session.label or ""
-        self._set_status(f"Renaming {session.thread_id} — Enter save · Esc cancel")
+        self._set_status(f"Renaming {session.thread_id} - Enter save ∙ Esc cancel")
         search.focus()
 
     async def action_delete_session(self) -> None:

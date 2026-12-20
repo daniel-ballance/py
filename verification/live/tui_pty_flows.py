@@ -134,22 +134,22 @@ def _steer_and_restore(session: str, captures: list[str]) -> None:
     send_tmux_line(session, "STEER_TOOL")
     wait_for_pane_text(session, "$ sleep 3")
     send_tmux_line(session, "USE_NEW_PLAN")
-    pending = wait_for_pane_text(session, "Steering · USE_NEW_PLAN")
+    pending = wait_for_pane_text(session, "Steering ∙ USE_NEW_PLAN")
     assert "Alt+Enter follow-up" in pending, pending
     captures.append("=== PENDING STEER ===\n" + pending)
     delivered = wait_for_pane_text(session, "STEER_RECEIVED_BEFORE_FINISH")
     assert delivered.count("USE_NEW_PLAN") == 1, delivered
-    assert "✓ shell · " in delivered, delivered
-    assert "Steering ·" not in delivered, delivered
+    assert "✓ shell ∙ " in delivered, delivered
+    assert "Steering ∙" not in delivered, delivered
     assert delivered.index("$ sleep 3") < delivered.index("USE_NEW_PLAN"), delivered
     captures.append("=== STEER DELIVERED ===\n" + delivered)
     send_tmux_line(session, "RESTORE_TOOL")
     wait_for_pane_text(session, "$ sleep 12")
     send_tmux_line(session, "RESTORE_MY_DRAFT")
-    wait_for_pane_text(session, "Steering · RESTORE_MY_DRAFT")
+    wait_for_pane_text(session, "Steering ∙ RESTORE_MY_DRAFT")
     subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
     restored = wait_for_pane_text(session, "Restored 1 queued prompt")
-    assert "Steering ·" not in restored, restored
+    assert "Steering ∙" not in restored, restored
     assert restored.count("RESTORE_MY_DRAFT") == 1, restored
     captures.append("=== ESC RESTORED THE DRAFT ===\n" + restored)
     subprocess.run(["tmux", "send-keys", "-t", session, "C-u"], check=True)
@@ -177,7 +177,7 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             first = next(line for line in edited.splitlines() if line.strip() == "top_row")
             second = next(line for line in edited.splitlines() if line.strip() == "next_row")
             assert first.index("top_row") == second.index("next_row") >= 4, edited
-            assert "codemode · 2 calls" in edited, edited
+            assert "codemode ∙ 2 calls" in edited, edited
             assert "✓ read hello.py" in edited, edited
             assert "✓ edit hello.py" in edited, edited
             assert "Script output" in edited, edited
@@ -200,7 +200,7 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
     ):
         saved = wait_for_pane_text(session, "✗ read missing.txt")
         for fragment in (
-            "codemode · 2 calls",
+            "codemode ∙ 2 calls",
             "✓ read hello.py",
             "✓ edit hello.py",
             "1 -print(42)",
@@ -260,9 +260,9 @@ def _check_latest_prompt(session: str, captures: list[str]) -> None:
     send_tmux_line(session, "Resolve alignment")
     wait_for_pane_text(session, "ECHO_OK: turn 3")
     send_tmux_line(session, "/resume")
-    wait_for_pane_text(session, "Sessions · sort")
+    wait_for_pane_text(session, "Sessions ∙ sort")
     subprocess.run(["tmux", "send-keys", "-t", session, "-l", "alignment"], check=True)
-    latest = wait_for_pane_text(session, "· Resolve alignment")
+    latest = wait_for_pane_text(session, "∙ Resolve alignment")
     assert "Seed session for modals" in latest, latest
     captures.append("=== LATEST PROMPT ===\n" + latest)
     subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
@@ -317,7 +317,7 @@ def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
         time.sleep(0.2)
         send_tmux_line(session, "/tree")
-        tree = wait_for_pane_text(session, "· Resol")
+        tree = wait_for_pane_text(session, "∙ Resol")
         assert "Session Tree" in tree, tree
         assert "Seed session for modals" in tree, tree
         captures.append("=== /tree ===\n" + tree)

@@ -100,7 +100,7 @@ def format_session_stats(ctx: SessionStatsContext) -> str:
     )
     if ctx.tools_pending:
         tools_text = "Pending first request with this model"
-    reasoning_text = f" · thinking: {ctx.reasoning}" if ctx.reasoning else ""
+    reasoning_text = f" ∙ thinking: {ctx.reasoning}" if ctx.reasoning else ""
     lines = [
         f"Session:   {session_label}",
         f"Workspace: {shorten_workspace_path(ctx.workspace)}",
@@ -108,7 +108,7 @@ def format_session_stats(ctx: SessionStatsContext) -> str:
         f"Model:     {model_display_name(ctx.model)}{reasoning_text}",
         f"Agent:     {ctx.agent_name}",
         f"Turns:     {ctx.completed_turns}",
-        f"Tokens:    {' · '.join(token_parts)}",
+        f"Tokens:    {' ∙ '.join(token_parts)}",
         f"Context:   {format_context_line(ctx.context_used, ctx.context_window)}",
         f"Tools:     {tools_text}",
     ]
@@ -116,9 +116,9 @@ def format_session_stats(ctx: SessionStatsContext) -> str:
         lines.insert(4, "Options:   " + details.replace("\n", "\n           "))
     if (bg := ctx.background_compaction) is not None:
         lines.append(
-            f"Background compaction: {bg.state} · applied {bg.applied}"
-            f" · discarded {bg.discarded} · in {format_token_count(bg.input_tokens)}"
-            f" · out {format_token_count(bg.output_tokens)}"
+            f"Background compaction: {bg.state} ∙ applied {bg.applied}"
+            f" ∙ discarded {bg.discarded} ∙ in {format_token_count(bg.input_tokens)}"
+            f" ∙ out {format_token_count(bg.output_tokens)}"
         )
     if ctx.tools_pending:
         return "\n".join(lines)

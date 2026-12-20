@@ -165,7 +165,7 @@ async def test_edit_and_recover_live_input(
         await asyncio.wait_for(started.wait(), 3)
         await send("draft")
         await send("/queue")
-        assert "Steering · draft" in str(app.query(SystemNoticeCard).last().render())
+        assert "Steering ∙ draft" in str(app.query(SystemNoticeCard).last().render())
         await pilot.press("alt+up")
         assert composer.text == "draft"
         await send("remove")

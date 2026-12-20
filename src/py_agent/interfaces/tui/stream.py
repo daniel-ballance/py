@@ -95,7 +95,7 @@ class TranscriptStreamController:
         """Build a StatusSnapshot combining TurnState, SessionInfo, and stream telemetry."""
         thread_display = turn_state.session_id
         if info.session_label is not None and info.session_label:
-            thread_display = f"{info.session_label} · {thread_display}"
+            thread_display = f"{info.session_label} ∙ {thread_display}"
         return StatusSnapshot(
             model=model,
             thread_id=thread_display,

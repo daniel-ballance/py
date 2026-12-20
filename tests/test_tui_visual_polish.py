@@ -66,7 +66,7 @@ async def test_working_indicator_starts_ticks_changes_phase_and_stops() -> None:
         await pilot.pause()
         assert indicator.display is True
         initial_text = str(indicator.render())
-        assert initial_text.startswith(f"{SPINNER_FRAMES[0]} Thinking · ")
+        assert initial_text.startswith(f"{SPINNER_FRAMES[0]} Thinking ∙ ")
         assert "(esc to cancel)" in initial_text
 
         indicator.set_phase("Running shell")
@@ -105,7 +105,7 @@ async def test_pending_queue_strip_shows_up_to_two_previews_and_hides_when_empty
         rendered = str(strip.render())
         assert "Queued #1: First queued prompt with newline" in rendered
         assert "Queued #2: Second " in rendered
-        assert "…" in rendered
+        assert "⋯" in rendered
         assert "Queued #3" not in rendered
         assert "(+1 more)" in rendered
         assert "↳ alt+up to edit" in rendered
@@ -168,7 +168,7 @@ async def test_tool_card_write_file_highlights_and_truncates_compactly() -> None
     assert isinstance(collapsed_body, Content)
     assert "value_4 = 4" in collapsed_body.plain
     assert "value_5 = 5" not in collapsed_body.plain
-    assert "(+11 more lines, 15 total · ctrl+o to expand)" in collapsed_body.plain
+    assert "(+11 more lines, 15 total ∙ ctrl+o to expand)" in collapsed_body.plain
     assert len(collapsed_body.spans) > 0
 
     card.set_expanded(expanded=True)
@@ -188,7 +188,7 @@ async def test_tool_card_read_grep_list_and_generic_arg_clipping() -> None:
 
     read_card.set_result("\n".join(f"line {idx}" for idx in range(1, 13)))
     collapsed_read = str(read_card._result_view.render())
-    assert "12 lines · ctrl+o to expand" in collapsed_read
+    assert "12 lines ∙ ctrl+o to expand" in collapsed_read
     assert "line 12" not in collapsed_read
 
     read_card.set_expanded(expanded=True)
@@ -212,7 +212,7 @@ async def test_tool_card_read_grep_list_and_generic_arg_clipping() -> None:
     gen_header = str(generic_card._header_view.render())
     assert gen_header.startswith("custom_tool ")
     assert len(gen_header) <= len("custom_tool ") + 100
-    assert gen_header.endswith("…")
+    assert gen_header.endswith("⋯")
 
 
 async def test_tool_card_shell_tail_preview_keeps_error_lines_and_toggles() -> None:
@@ -229,7 +229,7 @@ async def test_tool_card_shell_tail_preview_keeps_error_lines_and_toggles() -> N
 
     assert card.has_class("tool-error")
     collapsed_text = str(card._result_view.render())
-    assert "… 8 earlier lines · ctrl+o to expand" in collapsed_text
+    assert "⋯ 8 earlier lines ∙ ctrl+o to expand" in collapsed_text
     assert "AssertionError: boom at the end" in collapsed_text
     assert "step 1\n" not in collapsed_text
 
@@ -249,7 +249,7 @@ def test_tool_card_detects_non_shell_errors_and_is_error_flag() -> None:
     err_card = ToolCallCard("read_file", "tc-err-1", collapsed=True)
     err_card.set_result("Error: file missing")
     assert err_card.has_class("tool-error")
-    assert "Error · Took " in str(err_card._footer_view.render())
+    assert "Error ∙ Took " in str(err_card._footer_view.render())
 
     json_err_card = ToolCallCard("custom_api", "tc-err-2", collapsed=True)
     json_err_card.set_result('{"error": "rate limit"}')
@@ -287,7 +287,7 @@ def test_nested_activity_labels_read_like_direct_tool_headers() -> None:
     assert humanize_activity("edit_file(src/calc.py)") == "edit src/calc.py"
     assert humanize_activity("shell(make test)") == "$ make test"
     assert humanize_activity("write_plan(2 items)") == "write_plan(2 items)"
-    assert humanize_activity("Plan created · 2/4 resolved") == "Plan created · 2/4 resolved"
+    assert humanize_activity("Plan created ∙ 2/4 resolved") == "Plan created ∙ 2/4 resolved"
 
 
 def test_content_hashes_stay_out_of_displayed_tool_results() -> None:
@@ -377,18 +377,18 @@ def test_footer_session_label_progressive_narrowing_and_thinking_off() -> None:
 
     wide = build_footer_content(data, width=110).plain.splitlines()
     assert len(wide) == 2
-    assert "/workspace/my-project (main) • auth-refactor" in wide[0]
-    assert "(anthropic) claude-opus-4-7 • high" in wide[1]
+    assert "/workspace/my-project (main) ∙ auth-refactor" in wide[0]
+    assert "(anthropic) claude-opus-4-7 ∙ high" in wide[1]
 
     mid = build_footer_content(data, width=68).plain.splitlines()
     assert len(mid[1]) <= 68
     assert "(anthropic)" not in mid[1]
-    assert "claude-opus-4-7 • high" in mid[1]
+    assert "claude-opus-4-7 ∙ high" in mid[1]
 
     narrow = build_footer_content(data, width=36).plain.splitlines()
     assert len(narrow[0]) <= 36
     assert len(narrow[1]) <= 36
-    assert "…" in narrow[1]
+    assert "⋯" in narrow[1]
 
     off_data = FooterRenderData(
         workspace="/workspace/demo",
@@ -404,7 +404,7 @@ def test_footer_session_label_progressive_narrowing_and_thinking_off() -> None:
         queued_count=0,
     )
     off_lines = build_footer_content(off_data, width=100).plain.splitlines()
-    assert "(openai) gpt-5.4 • thinking off" in off_lines[1]
+    assert "(openai) gpt-5.4 ∙ thinking off" in off_lines[1]
 
 
 def test_welcome_content_includes_updated_pi_keybinding_hints() -> None:
@@ -412,7 +412,7 @@ def test_welcome_content_includes_updated_pi_keybinding_hints() -> None:
         workspace="/workspace/demo", skills=("audit",), plugins=("git",)
     )
     plain = welcome.plain
-    assert "esc interrupt · ctrl+c twice quit" in plain
+    assert "esc interrupt ∙ ctrl+c twice quit" in plain
     assert "ctrl+l model" in plain
     assert "audit" in plain
     assert "git" in plain
@@ -443,7 +443,7 @@ async def test_abandoned_card_stops_its_clock_and_reads_interrupted() -> None:
         await pilot.pause()
         assert card._elapsed_timer is None
         assert card.has_class("tool-neutral")
-        assert str(card._footer_view.render()).endswith("· interrupted")
+        assert str(card._footer_view.render()).endswith("∙ interrupted")
         settle_unfinished_tool_cards(app.screen)
         assert str(card._footer_view.render()).count("interrupted") == 1
 
@@ -455,7 +455,7 @@ def test_provider_http_errors_lead_with_their_message() -> None:
     )
     assert humanize_run_error(raw) == (
         "The 'gpt-nope' model is not supported. (400 model_not_found)"
-        " · ctrl+l to pick another model"
+        " ∙ ctrl+l to pick another model"
     )
     assert humanize_run_error("Synthetic failure [code]") == "Synthetic failure [code]"
     malformed = "status_code: 500, model_name: m, body: {'message': oops}"
