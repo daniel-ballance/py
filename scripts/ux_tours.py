@@ -1,4 +1,4 @@
-"""Review sequences shared by real Ghostty windows. Code mode, split and steer submit turns."""
+"""Ghostty tours. Code mode, split, steer, queues and batched submit live turns."""
 
 SMOKE = [
     "type /help ;; key return ;; sleep 0.8 ;; shot help",
@@ -102,4 +102,41 @@ STEER = [
     ),
 ]
 
-TOURS = {"smoke": SMOKE, "layout": LAYOUT, "codemode": CODEMODE, "split": SPLIT, "steer": STEER}
+_WAIT = "Run sleep 14 in the shell once, wait for it to finish and reply only READY."
+QUEUES = [
+    (
+        f"type {_WAIT} ;; key return ;; sleep 4 ;; type Say BLUE instead. ;; key return "
+        ";; type Reply only LATER. ;; hotkey alt return ;; type Say GREEN instead. ;; key return "
+        ";; type Reply only LAST. ;; hotkey ctrl q ;; sleep .5 ;; shot pending "
+        ";; sleep 20 ;; shot done"
+    )
+]
+BATCHED = [
+    (
+        f"type {_WAIT} ;; key f2 ;; sleep 4 ;; type Say BLUE instead. ;; key f2 "
+        ";; type Append GREEN to that. ;; key f2 ;; type Reply with just these words. ;; key f3 "
+        ";; type EAST WEST ;; key f3 ;; sleep .5 ;; shot pending "
+        ";; sleep 20 ;; shot done"
+    )
+]
+RECALL_KEYS = [
+    (
+        "shot cards ;; key f10 ;; sleep .6 ;; shot expanded ;; key f10 ;; sleep .6 "
+        ";; key pageup ;; sleep .5 ;; shot split ;; hotkey ctrl end ;; sleep .4"
+    ),
+    (
+        "key f6 ;; sleep 1 ;; shot model ;; key f12 ;; key f7 ;; sleep .8 "
+        ";; key f8 ;; sleep .5 ;; shot sessions ;; key f12"
+    ),
+]
+
+TOURS = {
+    "smoke": SMOKE,
+    "layout": LAYOUT,
+    "codemode": CODEMODE,
+    "split": SPLIT,
+    "steer": STEER,
+    "queues": QUEUES,
+    "batched": BATCHED,
+    "recall-keys": RECALL_KEYS,
+}

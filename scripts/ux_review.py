@@ -22,7 +22,8 @@ from typing import Any, cast
 from ux_tours import TOURS
 
 OUTPUTS = {"py-ux": "PYUX", "pi-ux": "PIUX"}
-SIZES = {"wide": (1180, 840), "normal": (740, 600), "narrow": (450, 300)}
+PRESETS = {"wide": (1180, 840), "normal": (740, 600), "narrow": (450, 300)}
+SIZES = PRESETS | {"120x40": (906, 684), "90x30": (687, 529), "60x18": (469, 325)}
 INPUT_STEPS = frozenset({"type", "key", "hotkey", "click", "scroll"})
 FOCUS_SETTLE_SECONDS, STEP_GAP_SECONDS = 0.12, 0.15
 
@@ -279,7 +280,7 @@ def cmd_do(args: argparse.Namespace) -> None:
 
 
 def cmd_tour(args: argparse.Namespace) -> None:
-    sizes = list(SIZES) if args.suite == "sweep" else [""]
+    sizes = list(PRESETS) if args.suite == "sweep" else [""]
     for size in sizes:
         if size:
             place(args.title, size)

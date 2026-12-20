@@ -133,6 +133,24 @@ Exercise each, screenshot before and after any fix:
   Inspect model inputs and `run_context.run_id` in the wheel flow. A merged request
   may lack a run ID, and Pydantic AI drains again after before_model_request hooks.
   A screenshot alone cannot prove where each instruction was delivered.
+- For a combined sweep use `size py-ux 120x40`, `90x30` and `60x18`.
+  These pixel sizes fit this Ghostty profile. Verify rows and columns with
+  `stty -F /proc/$uv_pid/fd/0 size` using the review window's uv child.
+  Give each size and mode its own `tour --prefix`. Run `--suite queues`
+  with defaults and `--suite batched` with both modes set to all. Both run
+  sleep 14 in scratch and submit two steers and two follow-ups. Wait for idle
+  between tours if the provider takes longer than the scripted pause.
+  For batched use F2 for `tui.input.submit` and F3 for `app.message.followUp`.
+  For `--suite recall-keys` resume a session with a multi-read, edit and recall.
+  Bind F6 to `app.model.select`, F7 to `app.session.resume`, F8 to
+  `app.session.toggleSort`, F10 to `app.tools.expand`, F11 to
+  `tui.select.confirm` and F12 to `tui.select.cancel`. Inspect hints, spend,
+  the numbered edit and the recall count. Return a dictionary of child results
+  alongside distinct printed output to check for repeated file bodies.
+- Restart with a real @file after a client-side shell command. Compare the live
+  prompt, snapshot user content, connected replay and ACP projection. File bodies
+  belong in model history and snapshot metadata. Searching the serialized snapshot
+  alone cannot tell whether they leaked into the transcript.
 - After restart compare the original conversation, /fork and /tree. Check keys and latest
   prompts at 60x18. Cold-test legacy previews twice in **different processes** and count
   snapshot loads. An old edit without an applied patch must show an unnumbered excerpt.
