@@ -126,6 +126,13 @@ Exercise each, screenshot before and after any fix:
   on Esc, and a last-instant steer that should become the next turn. Check /hotkeys too.
   Repeat via HTTP. Verify ordered user parts after tool returns in the model input,
   including when the tool result and prompts share a single request.
+- In tmux send real M-Enter (often ESC + CR), then Ctrl+Q with a steer still pending.
+  Capture both rows at 60x18. Verify two steers reach successive requests in one run,
+  then two follow-ups reach separate runs. Repeat with both modes set to all and
+  remap submit, follow-up and dequeue. Check /hotkeys and restore the draft.
+  Inspect model inputs and `run_context.run_id` in the wheel flow. A merged request
+  may lack a run ID, and Pydantic AI drains again after before_model_request hooks.
+  A screenshot alone cannot prove where each instruction was delivered.
 - After restart compare the original conversation, /fork and /tree. Check keys and latest
   prompts at 60x18. Cold-test legacy previews twice in **different processes** and count
   snapshot loads. An old edit without an applied patch must show an unnumbered excerpt.

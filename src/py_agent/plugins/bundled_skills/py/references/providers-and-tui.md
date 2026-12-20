@@ -32,7 +32,7 @@ Only ChatGPT accepts `service_tier = "fast"` or `"default"`. Only Claude accepts
 - `/compact [focus]` runs native compaction, summarization or a sliding window on the idle thread. By default, automatic clearing starts above 70% estimated context use and full compaction above 85%. With `background_compaction`, defaults are 75% for clearing, 80% for preparing and 90% for applying. Manual compaction discards any prepared summary. `/session` shows background status and reported token use since the last runtime start or reload.
 - The default `git` plugin shows the runtime branch or detached commit. `/status` shows short status. `/diff` and `/diff staged` show unstaged and staged summaries. Click to expand a saved patch, or start with `/diff full` or `/diff staged full`. With `--connect`, these commands use the server checkout. The agent never receives their output.
 - With the `plan` plugin enabled, `/plan` shows every task in order and `/plan clear` clears this thread's list. The checklist prioritizes unfinished tasks and counts completed and cancelled steps as resolved. Click a change in the transcript to expand its saved checklist. Forks inherit the plan and then track changes independently.
-- `/queue [clear]` manages queued follow-ups.
+- `/queue` shows pending steers and follow-ups. `/queue clear` withdraws them.
 - `/trust` shows local folder trust and changes saved decisions for future launches.
 - `/plugins` shows plugin names, sources, descriptions and diagnostics. With `--connect` it separates the server and client inventories.
 - `/reload` refreshes settings, plugins, skills, agents and models. Reports added, removed and changed plugins. Failed discovery keeps the previous registry active on that host.
@@ -44,7 +44,9 @@ Only ChatGPT accepts `service_tier = "fast"` or `"default"`. Only Claude accepts
 
 | Key | Action |
 |---|---|
-| `Enter` / `Shift+Enter` | Submit prompt / insert newline |
+| `Enter` | Send a prompt or steer the next model request during a turn |
+| `Alt+Enter` / `Ctrl+Q` | Queue a follow-up after the current turn |
+| `Shift+Enter` / `Ctrl+J` | Insert a newline |
 | `Ctrl+L` | Open `/model` picker |
 | `Ctrl+P` / `Alt+P` | Cycle scoped models forward / backward |
 | `Shift+Tab` | Cycle thinking effort |
@@ -57,6 +59,10 @@ Only ChatGPT accepts `service_tier = "fast"` or `"default"`. Only Claude accepts
 | `Alt+Up` / `Escape` | Recall queued prompts / cancel active run and restore queue |
 | `F1` | Open Command Palette |
 | `/` / `@` / `Tab` | Slash & arg completion / fuzzy workspace `@file` completion / path completion |
+
+These are the defaults. Use `/hotkeys` to see the current keys and [configuration.md](configuration.md#composer-shortcuts) to remap them. By default, each model request receives one steer and each follow-up starts a new turn. To batch messages, set `steering_mode = "all"` on the runtime or `follow_up_mode = "all"` on the client.
+
+Py handles both CSI-u and Esc + carriage return for Alt+Enter. Use Ctrl+Q if your terminal drops Alt. In tmux 3.2+ enable `set -g extended-keys on` in `~/.tmux.conf`. On 3.5+ also use `set -g extended-keys-format csi-u`.
 
 ## Headless & Remote AG-UI HTTP Mode
 

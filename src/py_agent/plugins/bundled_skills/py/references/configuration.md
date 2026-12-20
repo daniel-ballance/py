@@ -30,6 +30,8 @@ Declining skips project TOML (including MCP), drop-in plugins, YAML agents and b
 | `model` | `str` | `"openai-codex:gpt-6.3-astra"` | Default `<provider>:<model>` spec |
 | `model_overrides` | table | `{}` | Per-model context budget and subscription speed options. See [Model overrides](providers-and-tui.md#model-overrides). |
 | `reasoning_effort` | `str \| bool` | `"low"` | `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, `"minimal"`, or `false` |
+| `steering_mode` | `str` | `"one-at-a-time"` | One pending steer per model request. Use `"all"` to deliver pending steers together. Set on the runtime host. |
+| `follow_up_mode` | `str` | `"one-at-a-time"` | One new turn per follow-up. Use `"all"` to join queued prompts with blank lines in a single turn. Set on the TUI client. |
 | `request_limit` | `int` | unset | Optional positive limit on model requests per turn, including the final answer. Omit for no cap. |
 | `hide_thinking` | `bool` | `false` | Collapse thinking blocks to a 1-line label by default (`Ctrl+T` / `/thinking hide\|show`) |
 | `fold_shell_into_code_mode` | `bool` | `true` | Fold `shell` into `run_code` via `FOLD_INTO_CODE_MODE`; set `false` to keep `shell` native |
@@ -48,6 +50,18 @@ Declining skips project TOML (including MCP), drop-in plugins, YAML agents and b
 | `logfire_service_name` | `str` | `"py"` | Service name reported to Logfire when telemetry is enabled |
 | `claude_cli_path` | `str \| null` | `null` | Optional explicit path to the `claude` CLI binary |
 | `google_ai_cli_path` | `str \| null` | `null` | Optional explicit path to the `agy` CLI binary |
+
+## Composer shortcuts
+
+In `config.toml` put the mode settings above any tables. Add a client-side `[keybindings]` table to change individual shortcuts. For example, to keep Enter for steering and use F3 or Ctrl+Q for a follow-up, set
+
+```toml
+[keybindings]
+"app.message.followUp" = ["f3", "ctrl+q"]
+"app.message.dequeue" = "f4"
+```
+
+Quote the dotted action name. Each value replaces the action’s default keys. A trusted project can override individual actions. Use a single key, a list or `[]` to disable an optional action. `tui.input.submit` and `app.interrupt` require a key. The other actions are `app.message.followUp`, `app.message.dequeue`, `tui.input.newLine`, `tui.input.tab` and `app.editor.external`. Py rejects unknown names, invalid keys and conflicting assignments. Check `/hotkeys` after a change.
 
 ## Opt-in built-ins
 

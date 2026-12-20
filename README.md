@@ -139,7 +139,29 @@ ChatGPT discovery distinguishes a model's default window from its maximum. Py us
 
 Press **Enter** during a turn to guide the next model request. The current response and tool calls finish first, including an entire Code Mode script. Py shows the instruction above the editor until delivery, then places it in the transcript. Multiple instructions keep their order. A message that misses the end of a turn runs next.
 
-Press **Alt+Enter** to queue a separate follow-up after the task. **Shift+Enter** inserts a newline. **Alt+Up** returns pending messages to the editor. **Esc** stops the turn and restores pending messages. Use `/queue` to inspect them or `/queue clear` to withdraw them. These controls also work with `--connect`.
+Press **Alt+Enter** or **Ctrl+Q** to queue a follow-up after the turn. **Shift+Enter** or **Ctrl+J** inserts a newline. **Alt+Up** returns pending messages to the editor. **Esc** stops the turn and restores pending messages alongside your draft. Use `/queue` to inspect them or `/queue clear` to withdraw them.
+
+By default Py delivers one steer per model request and one follow-up per new turn. Set either mode to `"all"` to send pending steers together or combine pending follow-ups into one prompt separated by blank lines. With `--connect`, set `steering_mode` on the server and `follow_up_mode` and keys on the client.
+
+These are the defaults in `config.toml`. Put the two modes above any table headers. Under `[keybindings]`, quote the action names and include only the actions you want to change.
+
+```toml
+steering_mode = "one-at-a-time"
+follow_up_mode = "one-at-a-time"
+
+[keybindings]
+"tui.input.submit" = "enter"
+"tui.input.newLine" = ["shift+enter", "ctrl+j"]
+"tui.input.tab" = "tab"
+"app.message.followUp" = ["alt+enter", "ctrl+q"]
+"app.message.dequeue" = "alt+up"
+"app.interrupt" = "escape"
+"app.editor.external" = "ctrl+g"
+```
+
+Each entry replaces its defaults with a key or list of keys. Use `[]` to disable an optional action. Submit and interrupt always need a key. Py rejects unknown actions, invalid keys and conflicting assignments. See `/hotkeys` for your active shortcuts.
+
+Py accepts CSI-u and the older Esc followed by carriage return for **Alt+Enter**. If a terminal strips Alt, use **Ctrl+Q**. For tmux 3.2 or later, enable `set -g extended-keys on` in `~/.tmux.conf`. On tmux 3.5 or later also add `set -g extended-keys-format csi-u`.
 
 ### Steering and resuming Claude and Gemini sessions
 
