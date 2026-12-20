@@ -15,6 +15,28 @@ def _column(text: str, width: int) -> str:
     return value.plain + " " * (width - value.cell_length)
 
 
+def _labels(models: Sequence[ModelCatalogEntry], width: int) -> dict[str, str]:
+    """Grow the suffix for colliding variants sharing a trailing date or version."""
+    labels = {m.model_id: _column(m.model_id, width) for m in models}
+    groups: dict[str, list[str]] = {}
+    for name, label in labels.items():
+        groups.setdefault(label, []).append(name)
+    for names in groups.values():
+        if len(names) == 1 or width == 1:
+            continue
+        for length in range(min(5, width - 1), width):
+            variants = {}
+            for name in names:
+                suffix = name[-length:]
+                remaining = width - Content(suffix).cell_length
+                if remaining > 0:
+                    variants[name] = _column(name, remaining) + suffix
+            if len(set(variants.values())) == len(names):
+                labels.update(variants)
+                break
+    return labels
+
+
 def model_rows(
     options: OptionList,
     models: Sequence[ModelCatalogEntry],
@@ -40,12 +62,13 @@ def model_rows(
         1,
         min(max((Content(m.model_id).cell_length for m in models), default=0), available - prov_w),
     )
+    labels = _labels(models, name_w)
     rows = []
     for m, provider, tail in zip(models, providers, tails, strict=True):
         mark = "▸" if m.spec == current else ("★" if m.spec in scoped else " ")
         prompt = Content.assemble(
             f"{mark} ",
-            (_column(m.model_id, name_w), "bold"),
+            (labels[m.model_id], "bold"),
             (f"  {_column(provider, prov_w)}  {tail}", "#7a84a8"),
         )
         rows.append((m.spec, prompt))

@@ -8,14 +8,15 @@ from pathlib import Path
 from pydantic_ai.messages import CompactionPart, ModelResponse, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.profiles import ModelProfile
-from textual.widgets import Static
+from textual.widgets import OptionList, Static
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
+from py_agent.interfaces.tui.model_modal import ModelPickerModal
 from py_agent.interfaces.tui.split_cards import NestedCard
 from py_agent.interfaces.tui.widgets import AssistantMessageView, Composer, SystemNoticeCard
-from py_agent.protocol import RunRequest
+from py_agent.protocol import ModelCatalogEntry, RunRequest
 
 
 class GatedModel(FunctionModel):
@@ -127,6 +128,24 @@ async def recall_after_loss() -> dict[str, dict[str, str]]:
                     "collapsed": header,
                     "expanded": str(view.content).splitlines()[0],
                 }
+            if replay:
+                models = [
+                    ModelCatalogEntry(
+                        spec=f"google-vertex:{name}",
+                        provider="google-vertex",
+                        model_id=name,
+                        reasoning_levels=["high"],
+                        context_window=200_000,
+                    )
+                    for name in ("gemini-pro-orchestrator", "gemini-pro-orchestrator-neon")
+                ]
+                modal = ModelPickerModal(models, models[0].spec, initial_query="gemini")
+                app.push_screen(modal)
+                await pilot.pause()
+                options = modal.query_one(OptionList)
+                labels = {str(opt.prompt)[2:] for opt in options.options}
+                assert len(labels) == options.virtual_size.height == 2
+                assert any("…-neon" in label for label in labels), labels
     return cards
 
 

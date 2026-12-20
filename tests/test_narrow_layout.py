@@ -53,3 +53,39 @@ async def test_narrow_layout(tmp_path: Path, *, remap: bool):
             assert "…" in row
             assert row.endswith("200k think")
             assert options.virtual_size.height == 1
+
+
+async def test_colliding_model_labels(tmp_path: Path):
+    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    app = PyApp(LocalRuntime(settings, model=LocalModel()), settings)
+    base = "gemini-pro-orchestrator"
+    names = [base, base + "-neon", base + "-red-latest", base + "-blue-latest"]
+    models = [
+        ModelCatalogEntry(
+            spec=f"google-vertex:{name}",
+            model_id=name,
+            provider="google-vertex",
+            context_window=200_000,
+            reasoning_levels=["high"],
+        )
+        for name in [*names, "unrelated"]
+    ]
+    async with app.run_test(size=(60, 18)) as pilot:
+        modal = ModelPickerModal(models, models[-1].spec)
+        app.push_screen(modal)
+        await pilot.pause()
+        await pilot.press(*"gemini")
+        options = modal.query_one(OptionList)
+        for size in [(60, 18), (90, 30), (120, 40)]:
+            await pilot.resize_terminal(*size)
+            await pilot.pause()
+            labels = {
+                str(opt.prompt)[2:].split("  [google-vertex]")[0].rstrip()
+                for opt in options.options
+            }
+            assert len(labels) == options.virtual_size.height == len(names)
+            if size[0] == 60:
+                assert all(label.startswith("gemini") for label in labels)
+                assert any("…" in label and label.endswith("-neon") for label in labels)
+            else:
+                assert labels == set(names)
