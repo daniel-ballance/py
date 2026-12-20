@@ -82,7 +82,10 @@ async def test_forty_calls_stay_bounded_and_each_outcome_is_reachable() -> None:
         assert "Script output\n42" in str(group._result_view.render())
         group.set_expanded(expanded=True)
         assert [c.row.order for c in group.query(NestedCard)] == list(range(1, 41))
-        assert group.query(NestedCard)[38].has_class("tool-error")
+        failed = group.query(NestedCard)[38]
+        assert failed.has_class("tool-error")
+        assert "✗" in str(failed._header_view.render())
+        assert not failed._footer_view.display
         group.set_expanded(expanded=False)
         assert sum(c.display for c in group.query(NestedCard)) == 4
 

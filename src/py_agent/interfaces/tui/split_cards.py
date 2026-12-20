@@ -50,10 +50,11 @@ class NestedCard(ToolCallCard):
                 outcome=row.status,
                 replayed=True,
             )
+            if row.missing or str(self._footer_view.render()) == "Error":
+                self._footer_view.display = False
             if row.missing:
                 self.remove_class("tool-error")
                 self.add_class("tool-neutral")
-                self._footer_view.display = False
 
     def _render_header(self) -> None:
         super()._render_header()
