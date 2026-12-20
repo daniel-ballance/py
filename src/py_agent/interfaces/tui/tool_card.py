@@ -28,6 +28,7 @@ from py_agent.interfaces.tui.tool_display import (
     QUESTION_TOOLS,
     clean_tool_result,
     humanize_activity,
+    is_declined_answer,
 )
 from py_agent.interfaces.tui.tool_format import (
     build_header_content,
@@ -65,6 +66,7 @@ class ToolCallCard(Vertical):
         self.tool_name, self.tool_call_id = tool_name, tool_call_id
         self._custom_renderer, self._started_at = custom_renderer, time.monotonic()
         self._done, self._has_error, self._expanded = False, False, not collapsed
+        self._declined = False
         self._args_chunks: list[str] = []
         self._raw_args = ""
         self._parsed_args: dict[str, object] = {}
@@ -212,8 +214,9 @@ class ToolCallCard(Vertical):
         self._render_header()
         self._render_body()
         self._render_activities()
-        if outcome == "interrupted" and not self._has_error:
-            self.add_class("tool-interrupted")
+        self._declined = self.tool_name in QUESTION_TOOLS and is_declined_answer(raw)
+        if (outcome == "interrupted" or self._declined) and not self._has_error:
+            self.add_class("tool-neutral")
         else:
             self.add_class("tool-error" if self._has_error else "tool-done")
         footer = self._footer_text(exit_code if shell_err else None, replayed=replayed)
@@ -235,7 +238,7 @@ class ToolCallCard(Vertical):
         if self._has_error:
             return styled(f"{status} · Took {elapsed}", "#f7768e")
         if self.tool_name in QUESTION_TOOLS:
-            return styled("Answered", "#565f89")
+            return styled("Declined" if self._declined else "Answered", "#565f89")
         if self.tool_name == "run_code":
             return styled(f"codemode · {elapsed}", "#565f89")
         return styled(f"Took {elapsed}", "#565f89")

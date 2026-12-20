@@ -308,10 +308,24 @@ async def test_interrupted_code_mode_card_is_neutral_and_marks_unfinished_calls(
         assert "▸ $ sleep 9" in str(card._activity_view.render())
         card.set_result("interrupted", outcome="interrupted")
         await pilot.pause()
-        assert card.has_class("tool-interrupted")
+        assert card.has_class("tool-neutral")
         assert not card.has_class("tool-done")
         assert "✗ $ sleep 9" in str(card._activity_view.render())
         assert "interrupted" in str(card._footer_view.render())
+
+
+@pytest.mark.tui
+async def test_declined_question_reads_as_declined_not_answered() -> None:
+    card = ToolCallCard("ask_user_question", "tc-q-1", collapsed=True)
+    app = _IndicatorHarnessApp(card)
+    async with app.run_test(size=(80, 12)) as pilot:
+        card.set_result(
+            "The user declined to answer. Continue without the answer, or ask differently."
+        )
+        await pilot.pause()
+        assert str(card._result_view.render()) == "Declined"
+        assert str(card._footer_view.render()) == "Declined"
+        assert card.has_class("tool-neutral")
 
 
 def test_footer_session_label_progressive_narrowing_and_thinking_off() -> None:

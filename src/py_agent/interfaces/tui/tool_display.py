@@ -13,6 +13,7 @@ _FRAMEWORK_TAGS = re.compile(
     r"<(plan_reminder|system-reminder)>.*?</\1>\s*", flags=re.DOTALL | re.IGNORECASE
 )
 _EXCESS_BLANKS = re.compile(r"\n{3,}")
+_DECLINED_PREFIX = "The user declined to answer."
 # Content hashes let the model edit safely; people only need the file name and size.
 _READ_BANNER = re.compile(r"^\[(?P<path>[^|\]]+) \| (?P<size>\d+ lines?) \| hash:[0-9a-f]+\]$")
 _HASH_SUFFIX = re.compile(r"\s*\[hash:[0-9a-f]+\]")
@@ -72,8 +73,15 @@ def _answer_text(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def is_declined_answer(text: str) -> bool:
+    """Report whether the harness told the model the user declined the question."""
+    return text.strip().startswith(_DECLINED_PREFIX)
+
+
 def format_question_answers(text: str) -> str:
     """Render `{"question header": ["choice"]}` replies as readable `header → choice` lines."""
+    if is_declined_answer(text):
+        return "Declined"
     parsed = parse_json_mapping(text)
     if len(parsed) == 0:
         return text
@@ -109,6 +117,7 @@ __all__ = [
     "clean_tool_result",
     "format_question_answers",
     "humanize_activity",
+    "is_declined_answer",
     "strip_framework_text",
     "tool_phase_label",
 ]

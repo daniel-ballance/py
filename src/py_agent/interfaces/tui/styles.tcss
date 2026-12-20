@@ -191,7 +191,7 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
     border-bottom: block #2d1b24;
 }
 
-.tool-card.tool-interrupted {
+.tool-card.tool-neutral {
     background: $surface;
     border-top: block $surface;
     border-bottom: block $surface;
@@ -401,8 +401,8 @@ ApprovalDialog, QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal,
 }
 
 #question-dialog {
-    height: 85%;
-    max-height: 19;
+    height: auto;
+    max-height: 85%;
     padding: 0 2;
 }
 
@@ -413,7 +413,8 @@ ApprovalDialog, QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal,
 }
 
 #question-options {
-    height: 1fr;
+    height: auto;
+    max-height: 12;
     background: $surface;
     border: none;
 }
