@@ -17,12 +17,15 @@ from ag_ui.core import (
     ToolMessage,
     UserMessage,
 )
-from pydantic_ai import ModelMessage
-from pydantic_ai.messages import ModelRequest, UserPromptPart
+from pydantic_ai import ModelMessage, RunContext
+from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+from pydantic_ai.models.test import TestModel
+from pydantic_ai.usage import RunUsage
 from pydantic_ai_harness.step_persistence import ContinuableSnapshot, InMemoryStepStore, RunRecord
 
 from py_agent.config import PySettings
+from py_agent.core.agent.builder import ParentSteps
 from py_agent.core.agent.code_group import edit_pairs
 from py_agent.core.session import COMPACTED_TOOL_PLACEHOLDER, LocalRuntime
 from py_agent.core.session.agui import _file_activities
@@ -352,3 +355,22 @@ async def test_session_without_a_checkpoint_has_no_preview() -> None:
     assert (await summarize_sessions(store, previews=cache))[0].preview == "legacy title"
     assert cache == {"first": "legacy title"}
     assert (await summarize_sessions(store, previews=cache))[0].preview == "legacy title"
+
+
+@pytest.mark.integration
+async def test_run_titles_come_only_from_a_trailing_user_prompt() -> None:
+    steps = ParentSteps(store=InMemoryStepStore(), agent_name="py")
+    ask, follow_up = ModelRequest(parts=[UserPromptPart("ask")]), UserPromptPart("follow up")
+    tool_return = ModelRequest(parts=[ToolReturnPart("read_file", "ok", "call-1")])
+    cases: tuple[tuple[list[ModelMessage], dict[str, str]], ...] = (
+        ([ask], {"preview": "ask"}),
+        ([ask, ModelRequest(parts=[follow_up])], {"latest_prompt": "follow up"}),
+        ([ask, tool_return], {}),
+    )
+    for messages, metadata in cases:
+        ctx = RunContext(
+            deps=None, model=TestModel(), usage=RunUsage(), messages=messages, run_id="run-1"
+        )
+        run_steps = await steps.for_run(ctx)
+        assert isinstance(run_steps, ParentSteps)
+        assert dict(run_steps.metadata) == metadata
