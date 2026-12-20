@@ -297,6 +297,10 @@ class SlashCommandRouter:
                     f"Session {thread_id} is already compact ({summary.messages_before} messages)."
                 )
             )
+        if summary.messages_before == summary.messages_after:
+            return CommandAction(
+                notice=f"Context compacted. Kept {summary.messages_after} messages."
+            )
         return CommandAction(
             notice=(
                 f"Compacted {thread_id} from {summary.messages_before} "

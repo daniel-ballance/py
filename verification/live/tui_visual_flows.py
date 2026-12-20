@@ -143,7 +143,16 @@ from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
-from py_agent.interfaces.tui.widgets import Composer
+from py_agent.interfaces.tui.widgets import Composer, SystemNoticeCard
+from py_agent.protocol import CompactionSummary
+
+
+class GalleryRuntime(LocalRuntime):
+    async def compact_session(self, thread_id, **options):
+        return CompactionSummary(
+            thread_id=thread_id, messages_before=16, messages_after=16,
+            cleared_tool_returns=0, compacted=True,
+        )
 
 
 async def run() -> None:
@@ -164,7 +173,7 @@ async def run() -> None:
     results = {}
 
     def make_app() -> PyApp:
-        rt = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
+        rt = GalleryRuntime(settings, model=FunctionModel(stream_function=stream_fn))
         return PyApp(rt, settings)
 
     app_idle = make_app()
@@ -198,6 +207,11 @@ async def run() -> None:
         await pilot.press("ctrl+t")
         assert str(block.render()) == "Checking the example"
 
+        composer.load_text("/compact")
+        await pilot.press("enter")
+        await pilot.pause()
+        notices = [str(card.render()) for card in app_wide.query(SystemNoticeCard)]
+        assert "Context compacted. Kept 16 messages." in notices, notices
         composer.load_text("/model")
         await pilot.press("enter")
         await pilot.pause(0.2)

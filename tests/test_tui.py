@@ -480,3 +480,25 @@ async def test_early_nested_activity_preserves_edit_details_until_card_mounts(
         await _wait_until_idle(app)
         card = app.query_one(ToolCallCard)
         assert "edit f.py\n-x\n+y" in str(card._activity_view.render())
+
+
+@pytest.mark.tui
+async def test_same_length_compaction_confirms_context_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = _ScriptedRuntime([])
+    result = CompactionSummary(
+        thread_id="s", messages_before=16, messages_after=16, cleared_tool_returns=0, compacted=True
+    )
+
+    async def compact(_thread_id: str, **_options: object) -> CompactionSummary:
+        return result
+
+    monkeypatch.setattr(runtime, "compact_session", compact)
+    app = PyApp(runtime, PySettings(workspace=tmp_path))
+    async with app.run_test() as pilot:
+        app.query_one(Composer).load_text("/compact")
+        await pilot.press("enter")
+        await pilot.pause()
+        notices = [str(card.render()) for card in app.query(SystemNoticeCard)]
+        assert "Context compacted. Kept 16 messages." in notices
