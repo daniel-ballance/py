@@ -33,7 +33,7 @@ from py_agent.interfaces.tui.model_modal import (
     cycle_scoped_model,
 )
 from py_agent.interfaces.tui.plugin_view import reload_notice
-from py_agent.interfaces.tui.session_modal import SessionPickerModal
+from py_agent.interfaces.tui.session_modal import session_picker
 from py_agent.interfaces.tui.session_ops import (
     CompletionCatalog,
     build_reload_continuation_prompt,
@@ -223,12 +223,7 @@ class TuiModalController:
         if len(sessions) == 0:
             self._host.append_notice("No persisted sessions yet.")
             return
-        modal = SessionPickerModal(
-            sessions,
-            self._host.state.turn_state.session_id,
-            on_rename=self._host.runtime.catalog.rename_session,
-            on_delete=self._host.runtime.catalog.delete_session,
-        )
+        modal = session_picker(sessions, self._host.state.turn_state.session_id, self._host.runtime)
         self._host.app.push_screen(modal, self._host.on_session_selected)
 
     async def perform_reload(self) -> ReloadSummary | None:

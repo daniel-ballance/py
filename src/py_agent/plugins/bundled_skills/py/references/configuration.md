@@ -67,13 +67,13 @@ Py uses the following Pi action names. The editor, transcript and app shortcuts 
 
 | Group | Configurable actions |
 | --- | --- |
-| `app` | `app.interrupt`, `app.clear`, `app.exit` |
+| `app` | `app.interrupt`, `app.clear`, `app.exit`, `app.suspend` |
 | `app.clipboard` | `app.clipboard.pasteImage` |
 | `app.editor` | `app.editor.external` |
 | `app.message` | `app.message.followUp`, `app.message.dequeue`, `app.message.copy` |
 | `app.model` | `app.model.select`, `app.model.cycleForward`, `app.model.cycleBackward` |
 | `app.models` | `app.models.save`, `app.models.enableAll`, `app.models.clearAll`, `app.models.toggleProvider`, `app.models.reorderUp`, `app.models.reorderDown` |
-| `app.session` | `app.session.new`, `app.session.tree`, `app.session.fork`, `app.session.resume`, `app.session.toggleSort`, `app.session.toggleNamedFilter`, `app.session.rename`, `app.session.delete` |
+| `app.session` | `app.session.new`, `app.session.tree`, `app.session.fork`, `app.session.resume`, `app.session.toggleSort`, `app.session.toggleNamedFilter`, `app.session.rename`, `app.session.delete`, `app.session.togglePath`, `app.session.deleteNoninvasive` |
 | `app.thinking` | `app.thinking.cycle`, `app.thinking.toggle`, `app.thinking.save` |
 | `app.tools` | `app.tools.expand` |
 | `tui.altScreen` | `tui.altScreen.pageUp`, `tui.altScreen.pageDown`, `tui.altScreen.top`, `tui.altScreen.bottom`, `tui.altScreen.lineUp`, `tui.altScreen.lineDown` |

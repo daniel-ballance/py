@@ -70,6 +70,7 @@ _HOTKEY_SECTIONS = (
         (
             (INTERRUPT, "Interrupt the running turn"),
             ("app.clear", "Clear the editor (twice quickly to quit)"),
+            ("app.suspend", "Suspend to shell (fg to resume)"),
             ("app.exit", "Quit when the editor is empty"),
             ("app.thinking.cycle", "Cycle thinking level"),
             ("F1", "Open command palette"),
@@ -146,6 +147,8 @@ _HOTKEY_SECTIONS = (
     (
         "Session Picker",
         (
+            ("app.session.togglePath", "Toggle workspace paths"),
+            ("app.session.deleteNoninvasive", "Delete only with empty search"),
             ("app.session.rename", "Inline rename highlighted session"),
             ("app.session.delete", "Delete highlighted session (inactive only)"),
             ("app.session.toggleSort", "Cycle sort order (recent / runs / name)"),

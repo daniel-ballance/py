@@ -17,6 +17,7 @@ from verification.live.env import (
     wait_for_pane_text,
     wait_for_tmux_exit,
 )
+from verification.live.job_control import check_suspend, configure_shortcuts
 from verification.live.queue_flows import check_queue, check_remapped_queue
 
 
@@ -270,6 +271,12 @@ def _check_latest_prompt(session: str, captures: list[str]) -> None:
     wait_for_pane_text(session, "ECHO_OK: turn 3")
     send_tmux_line(session, "/resume")
     wait_for_pane_text(session, "Sessions · sort")
+    subprocess.run(["tmux", "send-keys", "-t", session, "C-p"], check=True)
+    paths = wait_for_pane_text(session, "srv-modals/workspace", occurrences=3)
+    assert any("│" in row and "srv-modals/workspace" in row for row in paths.splitlines())
+    captures.append(paths)
+    subprocess.run(["tmux", "send-keys", "-t", session, "F7"], check=True)
+    captures.append(wait_for_pane_text(session, "Cannot delete the active session"))
     subprocess.run(["tmux", "send-keys", "-t", session, "-l", "alignment"], check=True)
     latest = wait_for_pane_text(session, "· Resolve alignment")
     assert "Seed session for modals" in latest, latest
@@ -283,15 +290,18 @@ def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -
     client_ws = env.tmp_dir / "tmux-modals-ws"
     client_ws.mkdir(parents=True, exist_ok=True)
     captures: list[str] = []
+    configure_shortcuts(env)
     with (
         loopback_server(env, "modals") as srv,
         tmux_py_session(
             env,
             "modals",
             ["--connect", srv.url, "-w", str(client_ws), "-s", "modal-seed-1"],
+            job_control=True,
         ) as session,
     ):
         wait_for_pane_text(session, "esc interrupt")
+        check_suspend(session, captures)
         send_tmux_line(session, "Seed session for modals")
         wait_for_pane_text(session, "ECHO_OK:")
 
@@ -334,5 +344,7 @@ def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -
         time.sleep(0.2)
 
         send_tmux_line(session, "/quit")
+        wait_for_pane_text(session, "job-shell")
+        send_tmux_line(session, "exit")
         wait_for_tmux_exit(session)
     return _save_capture(artifact_dir, "tmux_modals.txt", captures)
