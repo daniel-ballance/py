@@ -149,9 +149,6 @@ class SessionPickerModal(ModalScreen[str | None]):
         self.query_one("#session-search", Input).focus()
 
     def on_resize(self, _event: Resize) -> None:
-        self._refresh_highlight()
-
-    def _refresh_highlight(self) -> None:
         current = self._highlighted_session()
         if current is not None:
             query = (
@@ -164,6 +161,8 @@ class SessionPickerModal(ModalScreen[str | None]):
     def _title_text(self) -> str:
         mode = _SORT_MODES[self._sort_idx]
         suffix = " · named only" if self._named_only else ""
+        if self._show_path and self._workspace:
+            suffix += f"\nRuntime workspace: {self._workspace}"
         return f"Sessions · sort: {mode}{suffix}"
 
     def _set_status(self, text: str) -> None:
@@ -192,8 +191,6 @@ class SessionPickerModal(ModalScreen[str | None]):
                 opt_list.content_size.width - 4,
                 repeated=prefixes[session_title(session)[:18].casefold()] > 1,
             )
-            if self._show_path and self._workspace:
-                label += Content(f"\n  {self._workspace}").stylize("dim")
             opt_list.add_option(Option(label, id=session.thread_id))
             if highlight_id is not None and session.thread_id == highlight_id:
                 highlight_idx = idx
@@ -259,7 +256,7 @@ class SessionPickerModal(ModalScreen[str | None]):
     def action_toggle_path(self) -> None:
         """All summaries in this catalog share the runtime workspace."""
         self._show_path = not self._show_path
-        self._refresh_highlight()
+        self.query_one("#session-title", Static).update(self._title_text())
 
     def action_cycle_sort(self) -> None:
         """Cycle session sort order between recent, runs, and name."""

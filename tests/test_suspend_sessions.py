@@ -11,6 +11,7 @@ from py_agent.config.keybindings import DEFAULTS
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.composer import Composer
+from py_agent.interfaces.tui.widgets import SystemNoticeCard
 from py_agent.protocol import ConcurrentRunError, SessionSummary
 
 
@@ -19,6 +20,18 @@ def _app(tmp_path, keys):
         {"workspace": tmp_path, "enabled_plugins": (), "keybindings": keys}
     )
     return PyApp(LocalRuntime(settings, model=LocalModel()), settings)
+
+
+@pytest.mark.tui
+async def test_optional_suspend_help(tmp_path):
+    app = _app(tmp_path, {})
+    async with app.run_test() as pilot:
+        app.query_one(Composer).load_text("/hotkeys")
+        await pilot.press("enter")
+        help_text = str(app.query(SystemNoticeCard).last().render())
+        assert "Unbound (optional)" in help_text
+        assert '"app.suspend" = "f8" under [keybindings]' in help_text
+        assert "requires shell job control" in help_text
 
 
 @pytest.mark.tui
@@ -67,7 +80,7 @@ async def test_session_shortcuts(tmp_path, monkeypatch, toggle, delete):
     async def list_sessions():
         return sessions
 
-    async with app.run_test(size=(120, 40)) as pilot:
+    async with app.run_test(size=(60, 18)) as pilot:
         monkeypatch.setattr(app.runtime, "list_sessions", list_sessions)
         monkeypatch.setattr(app.runtime.catalog, "delete_session", remove)
         await pilot.press("f3", "down")
@@ -76,12 +89,16 @@ async def test_session_shortcuts(tmp_path, monkeypatch, toggle, delete):
         if toggle == "f6":
             await pilot.press("ctrl+p", "ctrl+backspace")
             assert "F6 path" in str(app.screen.query_one(".modal-hint", Static).content)
-        assert str(tmp_path) not in str(options.get_option_at_index(0).prompt)
+        title = app.screen.query_one("#session-title", Static)
+        assert "Runtime workspace" not in str(title.content)
         await pilot.press(toggle)
         assert options.highlighted == 1
+        assert str(title.content).count(f"Runtime workspace: {tmp_path}") == 1
+        assert options.size.height >= 2
         for index in range(2):
-            assert str(tmp_path) in str(options.get_option_at_index(index).prompt)
+            assert str(tmp_path) not in str(options.get_option_at_index(index).prompt)
         await pilot.press(toggle, "b", delete)
+        assert "Runtime workspace" not in str(title.content)
         assert not search.value
         assert not deleted
         await pilot.press("down", delete)

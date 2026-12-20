@@ -167,7 +167,7 @@ Press Ctrl+Shift+F to search the transcript, including expandable tool output. E
 
 Each entry replaces its defaults with a key or list of keys. Use `[]` to disable an optional action. Submit, interrupt, confirm and cancel each need a key. Py checks for conflicts within each context, so the same key can open the model picker and save a model there. See [all supported actions](src/py_agent/plugins/bundled_skills/py/references/configuration.md#composer-shortcuts) or use `/hotkeys` for your active shortcuts.
 
-In `/resume`, **Ctrl+P** shows the runtime workspace under each session. **Ctrl+Backspace** deletes an inactive session only when search is empty. To suspend Py in a job-control shell, set `"app.suspend" = "f8"` under `[keybindings]` and resume with `fg`. Suspend starts unbound because **Ctrl+Z** already undoes edits.
+In `/resume`, **Ctrl+P** shows the shared runtime workspace once in the picker header. **Ctrl+Backspace** deletes an inactive session only when search is empty. To suspend Py in a job-control shell, set `"app.suspend" = "f8"` under `[keybindings]` and resume with `fg`. Suspend starts unbound because **Ctrl+Z** already undoes edits.
 
 Py accepts CSI-u and the older Esc followed by carriage return for **Alt+Enter**. If a terminal strips Alt, use **Ctrl+Q**. A very fast Esc then Enter can send the same bytes as legacy Alt+Enter, even across separate terminal reads. Wait for the interrupt to register before pressing Enter. To queue unambiguously, use Ctrl+Q. For tmux 3.2 or later, enable `set -g extended-keys on` in `~/.tmux.conf`. On tmux 3.5 or later also add `set -g extended-keys-format csi-u`.
 
