@@ -55,7 +55,7 @@ async def test_connected_prompt_and_client_shell_have_independent_workspaces(
             assert "unique-client.txt" not in app._state.workspace_files
             await app._handle_slash_command("/session")
             await pilot.pause()
-            stats = str(app.query(SystemNoticeCard).last().render())
+            stats = "".join(str(app.query(SystemNoticeCard).last().render()).split())
             assert str(server.resolved_session_db) in stats
             assert str(client.resolved_session_db) not in stats
             composer = app.query_one(Composer)

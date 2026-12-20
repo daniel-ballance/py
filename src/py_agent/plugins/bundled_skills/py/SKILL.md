@@ -21,7 +21,7 @@ Project settings, plugins, skills, YAML agents and MCP servers require [project 
 | `~/.py/agents/*.yaml` -> `.py/agents/*.yaml` | Global -> Project | Declarative YAML specialist agents & deferred `SubAgents` |
 | `~/.py/AGENTS.md` -> `AGENTS.md` | Global -> Project | Global and trusted workspace instructions via `RepoContext` |
 | `~/.py/auth/` | Global | Owner-only (`0600`) subscription credential fallback |
-| `.py/sessions.db` | Project | SQLite `StepPersistence` conversation & branch history |
+| `~/.py/sessions/<path>-<hash>/` | Per workspace | `sessions.db` conversation & branch history, `plans.db` and subagent transcripts, kept outside the project |
 
 Override the global root directory with `PY_HOME=/custom/path`.
 

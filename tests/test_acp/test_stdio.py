@@ -3,6 +3,7 @@
 import pytest
 
 from py_agent.bootstrap.cli import main
+from py_agent.config import PySettings
 
 
 def test_invalid_cli_combinations(capsys):
@@ -74,7 +75,8 @@ async def test_t3_setup_prompt_controls_restart_and_replay(tmp_path, agent):
             )
             == "b answer"
         )
-        assert (root / ".py/sessions.db").is_file()
+        assert PySettings(workspace=root).resolved_session_db.is_file()
+        assert sorted(path.name for path in (root / ".py").iterdir()) == ["config.toml"]
         assert not (tmp_path / ".py").exists()
     async with agent(tmp_path) as wire:
         listed = await wire.rpc("session/list", cwd=str(root))

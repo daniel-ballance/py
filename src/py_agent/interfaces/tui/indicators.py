@@ -189,8 +189,9 @@ def render_unified_diff(
 ) -> tuple[Content, int]:
     """Compute a Tokyo Night colored unified diff and return (content, total_diff_lines)."""
     label = path if len(path) > 0 else "file"
+    sides = (label, label) if label.startswith("/") else (f"a/{label}", f"b/{label}")
     old_lines, new_lines = old_text.splitlines(), new_text.splitlines()
-    raw = list(difflib.unified_diff(old_lines, new_lines, f"a/{label}", f"b/{label}", lineterm=""))
+    raw = list(difflib.unified_diff(old_lines, new_lines, *sides, lineterm=""))
     total = len(raw)
     if total == 0:
         return Content(""), 0

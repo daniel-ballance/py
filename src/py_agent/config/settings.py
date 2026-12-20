@@ -16,10 +16,11 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from py_agent.config.keybindings import DEFAULTS, Keybindings
-from py_agent.config.paths import bundled_skills_dir, resolve_py_home
+from py_agent.config.paths import bundled_skills_dir, resolve_py_home, workspace_state_dir
 from py_agent.config.providers import (
     ChatGPTOverride,
     ClaudeOverride,
+    CodexBaseUrl,
     ModelOverrides,
     canonical_model_spec,
     canonical_overrides,
@@ -120,6 +121,7 @@ class PySettings(BaseSettings):
     x_auth_url: str = "https://auth.x.ai"
     x_client_id: str = "b1a00492-073a-47ea-816f-4c329264a828"
     x_base_url: str = "https://api.x.ai/v1"
+    openai_codex_base_url: CodexBaseUrl = None
     x_scope: str = "openid profile email offline_access grok-cli:access api:access"
     claude_cli_path: Path | None = None
     google_ai_cli_path: Path | None = None
@@ -164,17 +166,17 @@ class PySettings(BaseSettings):
 
     @property
     def resolved_session_db(self) -> Path:
-        """Return the SQLite path for StepPersistence."""
+        """Return the SQLite path for StepPersistence, by default outside the project."""
         if self.session_db is not None:
             return self.session_db.expanduser().resolve()
-        return self.resolved_workspace / ".py" / "sessions.db"
+        return workspace_state_dir(self.resolved_workspace) / "sessions.db"
 
     @property
     def resolved_plan_db(self) -> Path:
-        """Return the SQLite path for the plan plugin store."""
+        """Return the SQLite path for the plan plugin store, by default outside the project."""
         if self.plan_db is not None:
             return self.plan_db.expanduser().resolve()
-        return self.resolved_workspace / ".py" / "plans.db"
+        return workspace_state_dir(self.resolved_workspace) / "plans.db"
 
     def _resource_dirs(self, paths: Sequence[Path]) -> tuple[Path, ...]:
         """Deduplicate roots, including plugin contributions, without reintroducing local paths."""

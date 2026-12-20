@@ -50,6 +50,13 @@ Declining skips project TOML (including MCP), drop-in plugins, YAML agents and b
 | `logfire_service_name` | `str` | `"py"` | Service name reported to Logfire when telemetry is enabled |
 | `claude_cli_path` | `str \| null` | `null` | Optional explicit path to the `claude` CLI binary |
 | `google_ai_cli_path` | `str \| null` | `null` | Optional explicit path to the `agy` CLI binary |
+| `openai_codex_base_url` | `str \| null` | `null` | Codex backend URL for a ChatGPT proxy or gateway, e.g. `https://gateway.example/backend-api/codex`. `https://`, or `http://` only on a loopback host. Env: `PY_OPENAI_CODEX_BASE_URL`. |
+| `session_db` | `path \| null` | `null` | Exact session database path. Default: `$PY_HOME/sessions/<path>-<hash>/sessions.db`. Env: `PY_SESSION_DB`. |
+| `plan_db` | `path \| null` | `null` | Exact plan database path. Default: `plans.db` beside the default session database. Env: `PY_PLAN_DB`. |
+
+Sessions and plans stay outside the project in one folder per workspace, so `/resume` lists only that workspace's sessions. The runtime host resolves the folder, so `--connect` clients keep none. When an older Py left `<workspace>/.py/sessions.db` or `plans.db`, Py copies each once with SQLite's backup, logs the new location and leaves the old file in place.
+
+Py reads the ChatGPT sign-in from `$CODEX_HOME/auth.json`, by default `~/.codex/auth.json`. With `openai_codex_base_url` set, turns and model discovery go to that URL with the sign-in, and a ChatGPT model without a sign-in fails instead of bypassing it. `SSL_CERT_FILE` names a private certificate bundle.
 
 ## Composer shortcuts
 
@@ -127,6 +134,8 @@ verdict = "deny"
 command = "git push --force"
 reason = "Force pushes are disabled."
 ```
+
+File tools accept any host path, like the shell. Relative paths resolve from the workspace, and these controls apply to paths outside it. No file is read-only by default, so add `.env`, `.git` or key paths to `protected_paths` if they need approval.
 
 These controls apply at tool invocation. They do not sandbox Python plugins, shell programs or server processes.
 

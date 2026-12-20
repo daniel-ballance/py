@@ -17,7 +17,6 @@ from pydantic_ai_harness import (
     FOLD_INTO_CODE_MODE,
     CodeMode,
     DetectLoops,
-    FileSystem,
     LabelCrossModelHistory,
     RepoContext,
     ReportStaleFiles,
@@ -53,7 +52,7 @@ from py_agent.plugins.builtin.skills import skills_enabled
 from py_agent.plugins.contracts import AgentServices, ReloadHandler
 from py_agent.plugins.session import SessionExtension
 from py_agent.plugins.specs import READ_ONLY_FILESYSTEM_TOOLS, resolve_agent_spec
-from py_agent.plugins.workspace import local_workspace
+from py_agent.plugins.workspace import host_file_system, local_workspace
 
 
 async def _mark_fold_into_code_mode(
@@ -238,7 +237,7 @@ def build_capabilities(
             if skills_enabled(registry)
             else (),
         ),
-        FileSystem(tools=settings.filesystem_tools),
+        host_file_system(settings.filesystem_tools),
         RepoContext(extra_sources=settings.resolved_global_context_files),
         _code_mode(settings, registry, observer, policies, host),
         ToolOutputLimits(

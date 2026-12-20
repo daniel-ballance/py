@@ -1,8 +1,10 @@
 """Shared provider spelling for configuration, display and scoped model matching."""
 
+import ipaddress
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 
 class ModelOverride(BaseModel):
@@ -20,6 +22,30 @@ class ClaudeOverride(ModelOverride):
     fast_mode: bool
 
 
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def checked_codex_base_url(value: str | None) -> str | None:
+    """Accept HTTPS on any host and plain HTTP only on this machine's loopback interface."""
+    url = (value or "").strip()
+    if not url:
+        return None
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    _ = parts.port
+    if host and (parts.scheme == "https" or (parts.scheme == "http" and _is_loopback(host))):
+        return url
+    msg = "Use an https:// URL, or http:// only for a loopback host such as 127.0.0.1."
+    raise ValueError(msg)
+
+
+type CodexBaseUrl = Annotated[str | None, AfterValidator(checked_codex_base_url)]
 type ModelSpec = Annotated[str, StringConstraints(pattern=r"^[^\s:*?\[\]]+:[^\s*?\[\]]+$")]
 type ModelOverrides = dict[ModelSpec, ModelOverride | ChatGPTOverride | ClaudeOverride]
 

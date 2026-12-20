@@ -12,7 +12,10 @@ def test_default_settings_resolve_workspace_and_session_db(tmp_path: Path) -> No
     assert settings.model == "openai-codex:gpt-6.3-astra"
     assert settings.reasoning_effort == "low"
     assert settings.resolved_workspace == tmp_path.resolve()
-    assert settings.resolved_session_db == tmp_path.resolve() / ".py" / "sessions.db"
+    state = settings.resolved_session_db.parent
+    assert state.parent == (tmp_path / "py-home" / "sessions").resolve()
+    assert settings.resolved_session_db.name == "sessions.db"
+    assert settings.resolved_plan_db == state / "plans.db"
     assert settings.telemetry_enabled is False
 
 

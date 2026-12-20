@@ -19,7 +19,7 @@ from pydantic_ai_harness.step_persistence import (
 )
 
 from py_agent.config import PySettings
-from py_agent.config.paths import ensure_database_directory
+from py_agent.config.state import saved_session_database, session_database
 from py_agent.core.agent.context import (
     COMPACTED_TOOL_PLACEHOLDER,
     SessionCompaction,
@@ -33,10 +33,8 @@ from py_agent.protocol import CompactionSummary, ForkResult, SessionSummary
 
 
 def create_step_store(settings: PySettings) -> SqliteStepStore:
-    """Create the SQLite StepPersistence store, ensuring .py/.gitignore ignores DB files."""
-    db_path = settings.resolved_session_db
-    ensure_database_directory(db_path)
-    return SqliteStepStore(database=db_path)
+    """Create the SQLite StepPersistence store, adopting an older Py's `.py/sessions.db` once."""
+    return SqliteStepStore(database=session_database(settings))
 
 
 async def load_thread_history(
@@ -339,9 +337,9 @@ async def summarize_sessions(
 
 
 async def list_persisted_sessions_readonly(settings: PySettings) -> list[SessionSummary]:
-    """List persisted sessions without creating .py/ or initializing a new SQLite file."""
-    db_path = settings.resolved_session_db
-    if not db_path.is_file():
+    """List persisted sessions without initializing a new SQLite file."""
+    db_path = saved_session_database(settings)
+    if db_path is None:
         return []
     store = SqliteStepStore(database=db_path)
     return await summarize_sessions(store, persist=False)

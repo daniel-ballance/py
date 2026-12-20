@@ -1,7 +1,6 @@
 """Registry, lazy resolution, status inspection, and login for Py subscription providers."""
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.models import Model
@@ -23,6 +22,7 @@ lazy from py_agent.providers.claude import (
     resolve_claude_binary,
 )
 lazy from py_agent.providers.claude import login_interactive as claude_login
+lazy from py_agent.providers.codex import codex_auth_file, codex_provider
 lazy from py_agent.providers.google_ai import build_model as build_google_ai_model
 lazy from py_agent.providers.google_ai import (
     has_antigravity_credentials,
@@ -111,21 +111,23 @@ def _codex_model(
     """Build Codex eagerly only when it needs options the lazy `openai-codex:` spec cannot carry.
 
     Without credentials it cannot be built, and the lazy spec reports the missing sign-in when
-    a turn runs.
+    a turn runs. A configured backend URL always builds eagerly, so a turn never bypasses it.
     """
     option = py_settings.model_overrides.get(f"openai-codex:{name}")
     profile = codex_max_effort_profile(name)
+    base_url = py_settings.openai_codex_base_url
     if isinstance(option, ChatGPTOverride) and option.service_tier == "fast":
         fast = OpenAIResponsesModelSettings(openai_service_tier="priority")
-        return OpenAICodexModel(
-            name, profile=profile, settings=merge_model_settings(fast, settings)
-        )
-    if profile.get("openai_responses_supports_max_reasoning_effort") is not True:
-        return None
-    try:
-        return OpenAICodexModel(name, profile=profile, settings=settings)
-    except UserError:
-        return None
+        settings = merge_model_settings(fast, settings)
+    elif base_url is None:
+        if profile.get("openai_responses_supports_max_reasoning_effort") is not True:
+            return None
+        try:
+            return OpenAICodexModel(name, profile=profile, settings=settings)
+        except UserError:
+            return None
+    provider = codex_provider(base_url)
+    return OpenAICodexModel(name, provider=provider, profile=profile, settings=settings)
 
 
 def resolve_model(
@@ -174,7 +176,7 @@ def resolve_model(
 
 
 def _check_codex_status() -> ProviderStatus:
-    auth_file = Path.home() / ".codex" / "auth.json"
+    auth_file = codex_auth_file()
     signed_in = auth_file.is_file()
     return ProviderStatus(
         prefix="openai-codex",
