@@ -27,6 +27,7 @@ from py_agent.interfaces.tui.tool_display import (
     ERROR_OUTCOMES,
     QUESTION_TOOLS,
     clean_tool_result,
+    humanize_activity,
 )
 from py_agent.interfaces.tui.tool_format import (
     build_header_content,
@@ -34,7 +35,6 @@ from py_agent.interfaces.tui.tool_format import (
     render_edit_or_write,
     render_result_body,
     str_arg,
-    with_hint,
 )
 from py_agent.plugins import ToolHeaderRenderer, ToolRenderer
 from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, ACTIVITY_PANEL_CHANGE, PanelChange
@@ -46,8 +46,6 @@ MAX_ACTIVITY_LINES, MAX_COLLAPSED_ACTIVITIES, ELAPSED_TICK_SECONDS = 8, 4, 1.0
 class _NestedActivity:
     summary: str
     status: str
-    started_at: float
-    elapsed_ms: int | None = None
 
 
 class ToolCallCard(Vertical):
@@ -116,7 +114,8 @@ class ToolCallCard(Vertical):
             self._stop_elapsed_timer()
             return
         elapsed = format_elapsed(time.monotonic() - self._started_at)
-        self._footer_view.update(styled(f"Elapsed {elapsed}", "#565f89"))
+        label = f"codemode · {elapsed}" if self.tool_name == "run_code" else f"Elapsed {elapsed}"
+        self._footer_view.update(styled(label, "#565f89"))
 
     def append_args(self, delta: str) -> None:
         self._args_chunks.append(delta)
@@ -128,6 +127,10 @@ class ToolCallCard(Vertical):
                 self._header_view.update(styled(custom, "bold #7aa2f7"))
                 return
         code_is_the_only_detail = len(self._activities) == 0
+        # Nested calls already say what the code did; the code itself waits behind ctrl+o.
+        nested_only = self.tool_name == "run_code" and not code_is_the_only_detail
+        self.set_class(nested_only and not self._expanded, "nested-only")
+        self._header_view.display = not (nested_only and not self._expanded)
         self._header_view.update(
             build_header_content(
                 self.tool_name,
@@ -146,22 +149,21 @@ class ToolCallCard(Vertical):
             self._render_body()
 
     def record_nested_activity(self, summary: str, status: str) -> None:
-        """Append or update a nested CodeMode tool activity line in-place with timing."""
-        now = time.monotonic()
+        """Append or update a nested CodeMode tool activity line in place."""
         if status == "finished":
             for entry in reversed(self._activities):
                 if entry.summary == summary and entry.status == "started":
                     entry.status = "finished"
-                    entry.elapsed_ms = max(0, round((now - entry.started_at) * 1000))
                     break
             else:
-                self._activities.append(_NestedActivity(summary, "finished", now, 0))
+                self._activities.append(_NestedActivity(summary, "finished"))
         else:
-            self._activities.append(_NestedActivity(summary, "started", now))
+            self._activities.append(_NestedActivity(summary, "started"))
         if len(self._activities) == 1 and self._raw_args:
             self._render_header()
         self._activity_lines = [
-            f"{'✓' if i.status == 'finished' else '◐'} {i.summary}" for i in self._activities
+            f"{'✓' if i.status == 'finished' else '▸'} {humanize_activity(i.summary)}"
+            for i in self._activities
         ]
         self._render_activities()
 
@@ -175,11 +177,14 @@ class ToolCallCard(Vertical):
         if omitted > 0:
             rows.append(styled(f"… +{omitted} earlier calls", "#565f89"))
         for item in shown:
-            done = item.status == "finished"
-            lead = styled("✓ ", "#9ece6a") if done else styled("◐ ", "#e0af68")
-            row = Content.assemble(lead, styled(item.summary, "#a9b1d6" if done else "#c0caf5"))
-            ms = item.elapsed_ms
-            rows.append(with_hint(row, f" {ms}ms") if done and ms is not None else row)
+            label = humanize_activity(item.summary)
+            if item.status == "finished":
+                lead, colour = styled("✓ ", "#9ece6a"), "#c0caf5"
+            elif self._done:
+                lead, colour = styled("✗ ", "#565f89"), "#565f89"
+            else:
+                lead, colour = styled("▸ ", "#e0af68"), "#c0caf5"
+            rows.append(Content.assemble(lead, styled(label, colour)))
         self._activity_view.display = True
         self._activity_view.update(Content("\n").join(rows))
 
@@ -206,7 +211,11 @@ class ToolCallCard(Vertical):
         self._has_error = is_error or shell_err or non_shell_err or outcome in ERROR_OUTCOMES
         self._render_header()
         self._render_body()
-        self.add_class("tool-error" if self._has_error else "tool-done")
+        self._render_activities()
+        if outcome == "interrupted" and not self._has_error:
+            self.add_class("tool-interrupted")
+        else:
+            self.add_class("tool-error" if self._has_error else "tool-done")
         footer = self._footer_text(exit_code if shell_err else None, replayed=replayed)
         self._footer_view.update(footer)
         self._footer_view.display = len(footer) > 0
@@ -227,6 +236,8 @@ class ToolCallCard(Vertical):
             return styled(f"{status} · Took {elapsed}", "#f7768e")
         if self.tool_name in QUESTION_TOOLS:
             return styled("Answered", "#565f89")
+        if self.tool_name == "run_code":
+            return styled(f"codemode · {elapsed}", "#565f89")
         return styled(f"Took {elapsed}", "#565f89")
 
     def _compact_result(self) -> None:
@@ -262,6 +273,8 @@ class ToolCallCard(Vertical):
         compact = change.compact and not self._has_error
         self.set_class(compact, "tool-compact")
         if compact:
+            self.remove_class("nested-only")
+            self._header_view.display = True
             marker = "▾" if self._expanded else "▸"
             self._header_view.update(styled(f"{marker} {change.summary}", "bold #7aa2f7"))
             self._footer_view.display = self._activity_view.display = False

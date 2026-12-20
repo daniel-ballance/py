@@ -13,11 +13,36 @@ _FRAMEWORK_TAGS = re.compile(
     r"<(plan_reminder|system-reminder)>.*?</\1>\s*", flags=re.DOTALL | re.IGNORECASE
 )
 _EXCESS_BLANKS = re.compile(r"\n{3,}")
+# Content hashes let the model edit safely; people only need the file name and size.
+_READ_BANNER = re.compile(r"^\[(?P<path>[^|\]]+) \| (?P<size>\d+ lines?) \| hash:[0-9a-f]+\]$")
+_HASH_SUFFIX = re.compile(r"\s*\[hash:[0-9a-f]+\]")
+_ACTIVITY_CALL = re.compile(r"^(?P<name>[a-z_]+)\((?P<arg>.*)\)$", flags=re.DOTALL)
+_ACTIVITY_VERBS = {
+    "read_file": "read",
+    "edit_file": "edit",
+    "write_file": "write",
+    "list_files": "list",
+    "grep": "grep",
+}
 
 
 def tool_phase_label(name: str) -> str:
     """Name the working phase after what the tool does, not its internal identifier."""
     return _PHASE_NAMES.get(name, f"Running {name}")
+
+
+def humanize_activity(summary: str) -> str:
+    """Show a nested call as `read src/app.py` or `$ make test`, like a direct tool header."""
+    match = _ACTIVITY_CALL.match(summary)
+    if match is None:
+        return summary
+    name, arg = match["name"], match["arg"]
+    if name == "shell" and arg:
+        return f"$ {arg}"
+    verb = _ACTIVITY_VERBS.get(name)
+    if verb is None or not arg:
+        return summary
+    return f"{verb} {arg}"
 
 
 def _is_supervisor_line(stripped: str) -> bool:
@@ -31,7 +56,11 @@ def _is_supervisor_line(stripped: str) -> bool:
 def strip_framework_text(text: str) -> str:
     """Drop plan reminders and shell supervisor bookkeeping that only the model needs."""
     without_tags = _FRAMEWORK_TAGS.sub("", text)
-    kept = [line for line in without_tags.splitlines() if not _is_supervisor_line(line.strip())]
+    kept = [
+        _HASH_SUFFIX.sub("", line)
+        for line in without_tags.splitlines()
+        if not _is_supervisor_line(line.strip()) and _READ_BANNER.match(line.strip()) is None
+    ]
     return _EXCESS_BLANKS.sub("\n\n", "\n".join(kept)).strip()
 
 
@@ -51,10 +80,25 @@ def format_question_answers(text: str) -> str:
     return "\n".join(f"{header} → {_answer_text(value)}" for header, value in parsed.items())
 
 
+def _join_text_list(text: str) -> str:
+    """Code that returns several tool results yields a JSON list; show them as text blocks."""
+    if not text.startswith("["):
+        return text
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return text
+    if isinstance(parsed, list) and parsed and all(isinstance(item, str) for item in parsed):
+        return "\n\n".join(item.strip() for item in parsed)
+    return text
+
+
 def clean_tool_result(tool_name: str, text: str) -> str:
     """Return the result text a person should see for `tool_name`."""
     if tool_name in QUESTION_TOOLS:
         return format_question_answers(text)
+    if tool_name == "run_code":
+        text = _join_text_list(text)
     return strip_framework_text(text)
 
 
@@ -64,6 +108,7 @@ __all__ = [
     "TOOL_OUTCOME_KEY",
     "clean_tool_result",
     "format_question_answers",
+    "humanize_activity",
     "strip_framework_text",
     "tool_phase_label",
 ]

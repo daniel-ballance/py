@@ -21,6 +21,11 @@ from py_agent.interfaces.tui.indicators import (
     render_unified_diff,
 )
 from py_agent.interfaces.tui.tool_card import ToolCallCard
+from py_agent.interfaces.tui.tool_display import (
+    clean_tool_result,
+    humanize_activity,
+    strip_framework_text,
+)
 
 
 class _IndicatorHarnessApp(App[None]):
@@ -269,6 +274,44 @@ async def test_tool_card_live_elapsed_ticker_runs_and_stops_on_result() -> None:
         await pilot.pause()
         assert card._elapsed_timer is None
         assert str(card._footer_view.render()).startswith("Took ")
+
+
+def test_nested_activity_labels_read_like_direct_tool_headers() -> None:
+    assert humanize_activity("read_file(src/calc.py)") == "read src/calc.py"
+    assert humanize_activity("edit_file(src/calc.py)") == "edit src/calc.py"
+    assert humanize_activity("shell(make test)") == "$ make test"
+    assert humanize_activity("write_plan(2 items)") == "write_plan(2 items)"
+    assert humanize_activity("Plan created · 2/4 resolved") == "Plan created · 2/4 resolved"
+
+
+def test_content_hashes_stay_out_of_displayed_tool_results() -> None:
+    raw = "[src/calc.py | 10 lines | hash:d6c2bfecd6ab]\n1  x = 1\nEdited src/calc.py. [hash:31466]"
+    assert strip_framework_text(raw) == "1  x = 1\nEdited src/calc.py."
+
+
+def test_code_mode_list_results_render_as_text_blocks_not_json() -> None:
+    raw = json.dumps(
+        ["[a.py | 1 line | hash:abc123]\n1\tx = 1", "[b.py | 1 line | hash:def456]\n1\ty"]
+    )
+    assert clean_tool_result("run_code", raw) == "1\tx = 1\n\n1\ty"
+    assert clean_tool_result("run_code", "[1, 2]") == "[1, 2]"
+
+
+@pytest.mark.tui
+async def test_interrupted_code_mode_card_is_neutral_and_marks_unfinished_calls() -> None:
+    card = ToolCallCard("run_code", "tc-int-1", collapsed=True)
+    app = _IndicatorHarnessApp(card)
+    async with app.run_test(size=(80, 12)) as pilot:
+        card.append_args(json.dumps({"code": "await shell(command='sleep 9')"}))
+        await card.finalize_args()
+        card.record_nested_activity("shell(sleep 9)", "started")
+        assert "▸ $ sleep 9" in str(card._activity_view.render())
+        card.set_result("interrupted", outcome="interrupted")
+        await pilot.pause()
+        assert card.has_class("tool-interrupted")
+        assert not card.has_class("tool-done")
+        assert "✗ $ sleep 9" in str(card._activity_view.render())
+        assert "interrupted" in str(card._footer_view.render())
 
 
 def test_footer_session_label_progressive_narrowing_and_thinking_off() -> None:

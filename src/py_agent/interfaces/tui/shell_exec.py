@@ -87,7 +87,7 @@ async def run_bang_command(
     card = ToolCallCard(
         "shell",
         f"bang-{uuid4().hex[:10]}",
-        custom_renderer=lambda _name, _args: f"client shell · {command}",
+        custom_renderer=lambda _name, _args: f"$ {command}",
     )
     card.append_args(json.dumps({"command": command}))
     try:

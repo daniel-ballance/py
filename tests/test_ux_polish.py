@@ -203,9 +203,10 @@ async def test_pi_style_flat_tool_card_renders_codemode_without_inner_fence(
         cards = list(app.query(ToolCallCard))
         assert len(cards) == 1
         assert cards[0].has_class("tool-done")
-        assert "codemode" in str(cards[0]._header_view.render())
-        assert "✓" in str(cards[0]._activity_view.render())
-        assert "Took " in str(cards[0]._footer_view.render())
+        # The nested call is the headline; the code itself waits behind ctrl+o.
+        assert cards[0]._header_view.display is False
+        assert "✓ read demo.py" in str(cards[0]._activity_view.render())
+        assert str(cards[0]._footer_view.render()).startswith("codemode · ")
         assert len(list(cards[0].query(Markdown))) == 0
 
 

@@ -74,7 +74,7 @@ async def test_connected_prompt_and_client_shell_have_independent_workspaces(
                 composer.load_text(command)
                 await pilot.press("enter")
                 await app._bang.wait_all()
-            assert "client shell" in str(app.query(ToolCallCard).last()._header_view.render())
+            assert "$ " in str(app.query(ToolCallCard).last()._header_view.render())
             composer.load_text("Read @guide.md and @unique-client.txt please")
             await pilot.press("enter")
             assert app._active_task is not None

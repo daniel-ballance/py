@@ -191,6 +191,16 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
     border-bottom: block #2d1b24;
 }
 
+.tool-card.tool-interrupted {
+    background: $surface;
+    border-top: block $surface;
+    border-bottom: block $surface;
+}
+
+.tool-card.nested-only .tool-activity {
+    margin: 0;
+}
+
 .tool-card.tool-compact {
     border: none;
 }

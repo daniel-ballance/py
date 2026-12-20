@@ -243,7 +243,7 @@ async def test_tui_streams_code_mode_nested_activity_and_context_gauge(tmp_path:
         assert len(tool_cards) == 1
         assert tool_cards[0].tool_name == "run_code"
         assert "(done)" in str(tool_cards[0].title)
-        assert any("read_file(note.txt)" in line for line in tool_cards[0]._activity_lines)
+        assert any("read note.txt" in line for line in tool_cards[0]._activity_lines)
         assert len(assistant_views) == 1
         assert assistant_views[0].full_text == "Found note: textual pilot ok."
         assert "plugin:active" in status_text
