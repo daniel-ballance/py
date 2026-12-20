@@ -1,5 +1,7 @@
 """Lifetime parent spend per thread, priced once per response across its run snapshots."""
 
+import logging
+import sqlite3
 from dataclasses import dataclass, field
 
 from pydantic_ai.messages import ModelResponse
@@ -8,6 +10,7 @@ from pydantic_ai_harness.step_persistence import StepStore
 from py_agent.plugins.pricing import response_cost
 
 type _ResponseKey = tuple[object, ...]
+_log = logging.getLogger(__name__)
 
 
 def _key(response: ModelResponse) -> _ResponseKey:
@@ -45,8 +48,18 @@ class SessionCosts:
         self._threads.pop(thread_id, None)
 
     async def refresh(self, store: StepStore, thread_id: str) -> float:
-        """Price responses from runs not yet settled here; cancelled and failed runs still cost."""
+        """Price responses from runs not yet settled here; cancelled and failed runs still cost.
+
+        A busy or locked database keeps the last total: the footer must never fail a turn.
+        """
         entry = self._threads.setdefault(thread_id, _ThreadCost())
+        try:
+            await self._scan(store, thread_id, entry)
+        except sqlite3.Error:
+            _log.warning("Session cost refresh skipped for %s", thread_id, exc_info=True)
+        return entry.total
+
+    async def _scan(self, store: StepStore, thread_id: str, entry: _ThreadCost) -> None:
         for record in await store.list_runs(conversation_id=thread_id):
             if record.run_id in entry.settled_runs:
                 continue
@@ -62,4 +75,3 @@ class SessionCosts:
                 ):
                     entry.priced.add(key)
                     entry.total += response_cost(message)
-        return entry.total

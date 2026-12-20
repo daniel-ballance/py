@@ -1,11 +1,14 @@
 """Footer spend: API-rate pricing, lifetime parent cost across compaction, and resume."""
 
+import asyncio
+import sqlite3
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from ag_ui.core import RunFinishedEvent, TextMessageContentEvent
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -22,6 +25,7 @@ from py_agent.config import PySettings
 from py_agent.config.providers import price_provider
 from py_agent.core.session import LocalRuntime
 from py_agent.core.session.costs import SessionCosts
+from py_agent.core.session.interrupted import PartialTurn
 from py_agent.interfaces.tui.chrome import FooterRenderData, build_footer_content
 from py_agent.interfaces.tui.widgets import StatusBar, StatusSnapshot
 from py_agent.plugins.pricing import messages_cost, response_cost
@@ -155,3 +159,42 @@ async def test_status_bar_adds_plugin_spend_to_the_session_total() -> None:
         top, bottom = str(bar.render()).splitlines()
         assert top.endswith("subagents ✓ 1 · $0.100 · idle · t-1")
         assert "$0.350 (sub)" in bottom
+
+
+async def test_storage_errors_after_a_turn_never_strand_the_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = asyncio.Event()
+
+    async def stream(messages, info) -> AsyncIterator[str]:
+        yield "partial"
+        await gate.wait()
+        yield " done"
+
+    async def locked(*_args: object, **_kwargs: object) -> None:
+        msg = "database is locked"
+        raise sqlite3.OperationalError(msg)
+
+    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    model = FunctionModel(stream_function=stream, model_name=_MODEL)
+    async with LocalRuntime(settings, model=model) as runtime:
+        monkeypatch.setattr(SessionCosts, "_scan", locked)
+        gate.set()
+        events = [e async for e in runtime.run_stream(RunRequest(thread_id="t", prompt="one"))]
+        assert isinstance(events[-1], RunFinishedEvent)
+        assert runtime.session_info("t").session_cost_usd == 0.0
+
+        gate.clear()
+        monkeypatch.setattr(PartialTurn, "save", locked)
+        turn = runtime.run_stream(RunRequest(thread_id="t", prompt="two"))
+
+        async def cancel_midway() -> None:
+            async for event in turn:
+                if isinstance(event, TextMessageContentEvent):
+                    runtime.cancel("t")
+
+        with pytest.raises(sqlite3.OperationalError):
+            await cancel_midway()
+        gate.set()
+        last = [e async for e in runtime.run_stream(RunRequest(thread_id="t", prompt="three"))]
+        assert isinstance(last[-1], RunFinishedEvent)

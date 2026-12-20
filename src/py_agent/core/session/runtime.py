@@ -177,8 +177,7 @@ class LocalRuntime(LocalTurnControl):
             workspace=self._settings.resolved_workspace,
         )
         self._turns[request.thread_id] = steering
-        finished = False
-        partial = PartialTurn()
+        finished, partial = False, PartialTurn()
         try:
             history = await load_thread_history(self._step_store, request.thread_id)
             thread = request.thread_id
@@ -193,13 +192,12 @@ class LocalRuntime(LocalTurnControl):
                     p.events for p in panel_specs(self._plugins).values() if p.events
                 ),
             )
-            model = self._override_models.for_turn(request)
             capabilities = turn.capabilities(self._plugins, self._settings) if turn else []
             capabilities.append(steering)
             raw_stream = adapter.run_stream(
                 conversation_id=request.thread_id,
                 message_history=history,
-                model=model,
+                model=self._override_models.for_turn(request),
                 model_settings=turn_settings(request),
                 usage_limits=UsageLimits(request_limit=self._settings.request_limit),
                 cancellation_token=steering.token,
@@ -217,14 +215,16 @@ class LocalRuntime(LocalTurnControl):
                     await index_steer(self._step_store, thread, steering.delivered)
                 yield steering.project(event)
         finally:
-            if steering.token.cancelled:
-                await partial.save(self._step_store, request.thread_id, request.prompt)
-            await self._costs.refresh(self._step_store, request.thread_id)
-            if not finished:
-                self._bindings.discard_compaction(request.thread_id)
-            self._catalog.end_interaction(request.thread_id)
-            self._reload_queue.discard(request.thread_id)
-            del self._turns[request.thread_id]
+            try:
+                if steering.token.cancelled:
+                    await partial.save(self._step_store, request.thread_id, request.prompt)
+            finally:
+                if not finished:
+                    self._bindings.discard_compaction(request.thread_id)
+                self._catalog.end_interaction(request.thread_id)
+                self._reload_queue.discard(request.thread_id)
+                del self._turns[request.thread_id]
+                await self._costs.refresh(self._step_store, request.thread_id)
 
     async def list_sessions(self) -> list[SessionSummary]:
         sessions = await summarize_sessions(self._step_store, previews=self._previews)
