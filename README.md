@@ -163,7 +163,9 @@ follow_up_mode = "one-at-a-time"
 "app.editor.external" = "ctrl+g"
 ```
 
-Press Ctrl+Shift+F to search the transcript, including expandable tool output. Enter and Shift+Enter cycle through matches. Esc returns to your draft.
+Stock Ghostty intercepts Pi’s Ctrl+Shift+F, Ctrl+Shift+Up/Down and Ctrl+Shift+O. Py keeps those shortcuts and lists alternatives first: **Alt+G** for search, **Alt+K** / **Alt+J** for the previous / next prompt and **Alt+I** for the previous `/tree` filter.
+
+Press Alt+G to search the transcript, including expandable tool output. Enter and Shift+Enter cycle through matches. Esc returns to your draft.
 
 Each entry replaces its defaults with a key or list of keys. Use `[]` to disable an optional action. Submit, interrupt, confirm and cancel each need a key. Py checks for conflicts within each context, so the same key can open the model picker and save a model there. See [all supported actions](src/py_agent/plugins/bundled_skills/py/references/configuration.md#composer-shortcuts) or use `/hotkeys` for your active shortcuts.
 

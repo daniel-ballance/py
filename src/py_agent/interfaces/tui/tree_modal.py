@@ -172,7 +172,8 @@ class SessionTreeModal(ModalScreen[str | None]):
         self._prefixes = Counter(session_title(s)[:18].casefold() for s in self._sessions)
         note = " · same as default in Py" if self._mode in {"noTools", "all"} else ""
         self.query_one("#tree-filter", Static).update(
-            f"Filter: {self._mode}{note} · {shortcut('app.tree.filter.cycleForward')} next · "
+            f"Filter: {self._mode}{note} · {shortcut('app.tree.filter.cycleForward')} next "
+            f"{shortcut('app.tree.filter.cycleBackward')} prev · "
             f"{shortcut('app.tree.editLabel')} rename"
         )
         by_id = {item.thread_id: item for item in self._sessions}

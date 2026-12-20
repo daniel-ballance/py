@@ -9,11 +9,14 @@ from textual.widgets import Static
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
-from py_agent.interfaces.tui import PyApp
+from py_agent.interfaces.tui import PyApp, SessionTreeModal
 from py_agent.interfaces.tui.composer import Composer
+from py_agent.interfaces.tui.hotkeys import format_hotkeys_reference, shortcut
 from py_agent.interfaces.tui.lifecycle import TranscriptScroll
 from py_agent.interfaces.tui.session_ops import hydrate_snapshot_messages
+from py_agent.interfaces.tui.transcript_search import SearchInput
 from py_agent.interfaces.tui.widgets import UserMessageCard
+from py_agent.protocol import SessionSummary
 
 
 @pytest.mark.tui
@@ -70,3 +73,39 @@ async def test_prompt_jumps_and_half_pages(tmp_path: Path, *, replay: bool):
             await pilot.press("f9")
             assert transcript.scroll_y == second.virtual_region.y
         assert composer.text == "keep this draft"
+
+
+@pytest.mark.tui
+async def test_terminal_fallbacks(tmp_path: Path):
+    settings = PySettings.model_validate(
+        {"workspace": tmp_path, "enabled_plugins": (), "keybindings": {}}
+    )
+    app = PyApp(LocalRuntime(settings, model=LocalModel()), settings)
+    async with app.run_test(size=(60, 18)) as pilot:
+        hotkeys = format_hotkeys_reference(settings.keybindings)
+        for action, fallback, pi in (
+            ("tui.altScreen.search", "Alt+G", "Ctrl+Shift+F"),
+            ("tui.altScreen.previousPrompt", "Alt+K", "Ctrl+Shift+Up"),
+            ("tui.altScreen.nextPrompt", "Alt+J", "Ctrl+Shift+Down"),
+            ("app.tree.filter.cycleBackward", "Alt+I", "Ctrl+Shift+O"),
+        ):
+            assert shortcut(action) == fallback
+            assert f"{fallback} / {pi}" in hotkeys
+        transcript = app.query_one(TranscriptScroll)
+        first, second = UserMessageCard("first"), UserMessageCard("second")
+        await transcript.mount(first, Static("reply\n" * 30), second, Static("end\n" * 30))
+        await pilot.pause()
+        await pilot.press("alt+k", "alt+k")
+        assert transcript.scroll_y == first.virtual_region.y
+        await pilot.press("alt+j")
+        assert transcript.scroll_y == second.virtual_region.y
+        await pilot.press("alt+g")
+        assert isinstance(app.focused, SearchInput)
+        await pilot.press("escape")
+        modal = SessionTreeModal([SessionSummary(thread_id="root", run_count=1)], "root")
+        app.push_screen(modal)
+        await pilot.pause()
+        await pilot.press("alt+i")
+        status = str(modal.query_one("#tree-filter", Static).content)
+        assert "Filter: all" in status
+        assert "Alt+I prev" in status
