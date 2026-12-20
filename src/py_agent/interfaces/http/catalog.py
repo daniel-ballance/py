@@ -129,6 +129,8 @@ class RemoteRuntimeCatalog:
         """Hide/delete a remote persisted session thread."""
         client = self._require_client()
         resp = await client.delete(f"/sessions/{quote_segment(thread_id)}")
+        if resp.status_code == HTTP_CONFLICT:
+            raise ConcurrentRunError(error_detail(resp, "Session busy."))
         resp.raise_for_status()
         return bool(resp.json().get("deleted", False))
 

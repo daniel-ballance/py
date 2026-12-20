@@ -14,7 +14,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from py_agent.protocol import SessionSummary
+from py_agent.protocol import ConcurrentRunError, SessionSummary
 
 _SHORT_TIME_WIDTH, _TWO_PROMPT_WIDTH = 56, 30
 _SORT_MODES: tuple[str, ...] = ("recent", "runs", "name")
@@ -306,7 +306,11 @@ class SessionPickerModal(ModalScreen[str | None]):
         if self._on_delete is None:
             self._set_status("Delete is unavailable.")
             return
-        deleted = await self._on_delete(session.thread_id)
+        try:
+            deleted = await self._on_delete(session.thread_id)
+        except ConcurrentRunError:
+            self._set_status("That session is busy. Try again when its turn finishes.")
+            return
         if deleted:
             self._sessions = [s for s in self._sessions if s.thread_id != session.thread_id]
             self._refresh_list(self.query_one("#session-search", Input).value)

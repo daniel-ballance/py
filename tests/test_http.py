@@ -22,6 +22,7 @@ from ag_ui.core import (
 from ag_ui.encoder import EventEncoder
 from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+from pydantic_ai.models.test import TestModel
 
 from py_agent.config import PySettings
 from py_agent.core.session import COMPACTED_TOOL_PLACEHOLDER, LocalRuntime
@@ -408,3 +409,13 @@ async def test_remote_steering_receipts_and_validation(tmp_path: Path) -> None:
         invalid = item.model_copy(update={"prompt": ""})
         with pytest.raises(RuntimeError, match="Could not steer"):
             await remote.steer("thread", invalid)
+
+
+async def test_rename_rejects_a_body_without_a_label(tmp_path: Path) -> None:
+    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    async with LocalRuntime(settings, model=TestModel()) as local:
+        transport = httpx2.ASGITransport(app=create_http_app(local))
+        async with httpx2.AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.patch("/sessions/t", json={"name": "wrong field"})
+    assert resp.status_code == httpx2.codes.BAD_REQUEST
+    assert "label" in resp.json()["error"]

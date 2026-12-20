@@ -13,6 +13,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from py_agent.interfaces.http.events import encode_events, reply_routes
+from py_agent.interfaces.http.session_routes import session_mutation_routes
 from py_agent.protocol import (
     AgentRuntime,
     ConcurrentRunError,
@@ -41,10 +42,6 @@ _COMPACT_OPTIONS = TypeAdapter(CompactionOptions)
 class _ForkBody(BaseModel):
     run_id: str | None = None
     label: str | None = None
-
-
-class _RenameBody(BaseModel):
-    label: str
 
 
 def _extract_user_content(content: str | Sequence[ContentPart]) -> str:
@@ -279,27 +276,6 @@ def _build_interaction_routes(runtime: AgentRuntime) -> list[Route]:
     ]
 
 
-def _build_session_mutation_routes(runtime: AgentRuntime) -> list[Route]:
-    async def rename_session(request: Request) -> JSONResponse:
-        thread_id = request.path_params["thread_id"]
-        raw = await request.body()
-        try:
-            body = _RenameBody.model_validate_json(raw)
-            summary = await runtime.catalog.rename_session(thread_id, body.label)
-        except (ValidationError, ValueError) as exc:
-            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
-        return JSONResponse(summary.model_dump(mode="json"))
-
-    async def delete_session(request: Request) -> JSONResponse:
-        thread_id = request.path_params["thread_id"]
-        return JSONResponse({"deleted": await runtime.catalog.delete_session(thread_id)})
-
-    return [
-        Route("/sessions/{thread_id}", rename_session, methods=["PATCH"]),
-        Route("/sessions/{thread_id}", delete_session, methods=["DELETE"]),
-    ]
-
-
 def _build_skill_routes(runtime: AgentRuntime) -> list[Route]:
     async def list_skills(_request: Request) -> JSONResponse:
         summaries = await runtime.list_skill_summaries()
@@ -342,7 +318,7 @@ def create_http_app(runtime: AgentRuntime) -> Starlette:
         *_build_agent_routes(runtime),
         *_build_model_routes(runtime),
         *_build_session_routes(runtime),
-        *_build_session_mutation_routes(runtime),
+        *session_mutation_routes(runtime),
         *_build_interaction_routes(runtime),
         *_build_skill_routes(runtime),
     ]

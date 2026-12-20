@@ -37,11 +37,14 @@ from pydantic_ai_harness.step_persistence import (
     StepStore,
 )
 from pydantic_ai_harness.work_log import InMemoryWorkLogStore
+from textual.app import App
+from textual.widgets import OptionList, Static
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime, create_step_store, load_thread_history
 from py_agent.interfaces.acp.events import Projection
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
+from py_agent.interfaces.tui.session_modal import SessionPickerModal
 from py_agent.plugins.builtin.recall import (
     PublicHistory,
     PublicSnapshots,
@@ -51,7 +54,7 @@ from py_agent.plugins.builtin.recall import (
 from py_agent.plugins.builtin.recall_store import SqliteWorkLog
 from py_agent.plugins.recall_view import RECALL_TOOLS
 from py_agent.plugins.tool_activity import CODE_GROUP, CodeGroup
-from py_agent.protocol import AgentRuntime, ConcurrentRunError, RunRequest
+from py_agent.protocol import AgentRuntime, ConcurrentRunError, RunRequest, SessionSummary
 
 _HISTORY = 'await search_conversation_history(query="codename")'
 _LOG = 'await search_work_log(query="pollen")'
@@ -285,9 +288,35 @@ async def test_cannot_delete_while_a_turn_is_recording(tmp_path: Path) -> None:
                     await runtime.catalog.delete_session("busy")
                 with pytest.raises(ConcurrentRunError, match="busy"):
                     await runtime.compact_session("busy")
+                transport = httpx2.ASGITransport(app=create_http_app(runtime))
+                async with RemoteHttpRuntime("http://testserver", transport=transport) as remote:
+                    with pytest.raises(ConcurrentRunError, match="busy"):
+                        await remote.catalog.delete_session("busy")
             events.append(event)
         assert isinstance(events[-1], RunFinishedEvent)
         assert any(
             isinstance(e, ToolCallResultEvent) and "PERIWINKLE" in str(e.content) for e in events
         )
         assert await runtime.catalog.delete_session("busy")
+
+
+@pytest.mark.tui
+async def test_session_picker_reports_a_busy_session_instead_of_crashing() -> None:
+    async def on_delete(thread_id: str) -> bool:
+        msg = f"Thread '{thread_id}' is busy."
+        raise ConcurrentRunError(msg)
+
+    sessions = [SessionSummary(thread_id=t, run_count=1) for t in ("active", "other")]
+    app: App[None] = App()
+    async with app.run_test() as pilot:
+        modal = SessionPickerModal(sessions, "active", on_delete=on_delete)
+        app.push_screen(modal)
+        await pilot.pause()
+        options = modal.query_one("#session-list", OptionList)
+        options.highlighted = next(
+            i for i in range(options.option_count) if options.get_option_at_index(i).id == "other"
+        )
+        await pilot.press("ctrl+d")
+        await pilot.pause()
+        assert "busy" in str(modal.query_one("#session-status", Static).render())
+        assert options.option_count == len(sessions)
