@@ -48,27 +48,27 @@ def controls(tmp_path):
     return Controls(info, {model.spec: model, other.spec: other}, model.spec, "low")
 
 
-@pytest.mark.parametrize(
-    ("spec", "scoped", "unscoped"),
-    [
-        ("chatgpt:gpt-5.3-codex-spark", "GPT-5.3 Codex Spark", "ChatGPT · GPT-5.3 Codex Spark"),
-        ("claude:claude-haiku-4-5-20251001", "Claude Haiku 4.5", "Claude · Claude Haiku 4.5"),
-        ("google-ai:claude-opus-5-5", "Claude Opus 5.5", "Google AI · Claude Opus 5.5"),
-        ("google-ai:gemini-3.8-flash", "Gemini 3.8 Flash", "Google AI · Gemini 3.8 Flash"),
-        ("google-ai:gpt-oss-120b", "GPT-OSS 120B", "Google AI · GPT-OSS 120B"),
-        ("x@work:grok-4.6", "Grok 4.6 (work)", "X · Grok 4.6 (work)"),
-        (
-            "x:grok-4.20-0309-non-reasoning",
-            "Grok 4.20 Non-Reasoning",
-            "X · Grok 4.20 Non-Reasoning",
-        ),
-        ("anthropic:claude-sonnet-5-5", "Claude Sonnet 5.5", "Anthropic API · Claude Sonnet 5.5"),
-        ("test", "test", "test"),
-    ],
+_NATIVE_MODEL_NAMES = (
+    ("chatgpt:gpt-5.3-codex-spark", "GPT-5.3 Codex Spark", "ChatGPT · GPT-5.3 Codex Spark"),
+    ("claude:claude-haiku-4-5-20251001", "Claude Haiku 4.5", "Claude · Claude Haiku 4.5"),
+    ("google-ai:claude-opus-5-5", "Claude Opus 5.5", "Google AI · Claude Opus 5.5"),
+    ("google-ai:gemini-3.8-flash", "Gemini 3.8 Flash", "Google AI · Gemini 3.8 Flash"),
+    ("google-ai:gpt-oss-120b", "GPT-OSS 120B", "Google AI · GPT-OSS 120B"),
+    ("x@work:grok-4.6", "Grok 4.6 (work)", "X · Grok 4.6 (work)"),
+    (
+        "x:grok-4.20-0309-non-reasoning",
+        "Grok 4.20 Non-Reasoning",
+        "X · Grok 4.20 Non-Reasoning",
+    ),
+    ("anthropic:claude-sonnet-5-5", "Claude Sonnet 5.5", "Anthropic API · Claude Sonnet 5.5"),
+    ("test", "test", "test"),
 )
-def test_model_names_read_like_native_providers(spec, scoped, unscoped):
-    assert model_name(spec, scoped=True) == scoped
-    assert model_name(spec, scoped=False) == unscoped
+
+
+def test_model_names_read_like_native_providers():
+    for spec, scoped, unscoped in _NATIVE_MODEL_NAMES:
+        assert model_name(spec, scoped=True) == scoped, spec
+        assert model_name(spec, scoped=False) == unscoped, spec
 
 
 def test_picker_labels_preserve_model_and_reasoning_ids(controls):
