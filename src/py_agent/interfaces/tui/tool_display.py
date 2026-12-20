@@ -1,5 +1,6 @@
 """Display-only cleanup of tool results: hide framework plumbing, humanise answers."""
 
+import ast
 import json
 import re
 
@@ -14,6 +15,10 @@ _FRAMEWORK_TAGS = re.compile(
 )
 _EXCESS_BLANKS = re.compile(r"\n{3,}")
 _DECLINED_PREFIX = "The user declined to answer."
+_HTTP_ERROR = re.compile(
+    r"status_code: (?P<status>\d+), model_name: [^,]+, body: (?P<body>\{.*\})$"
+)
+_MODEL_CODES = frozenset({"model_not_found", "model_not_supported"})
 # Content hashes let the model edit safely; people only need the file name and size.
 _READ_BANNER = re.compile(r"^\[(?P<path>[^|\]]+) \| (?P<size>\d+ lines?) \| hash:[0-9a-f]+\]$")
 _HASH_SUFFIX = re.compile(r"\s*\[hash:[0-9a-f]+\]")
@@ -44,6 +49,25 @@ def humanize_activity(summary: str) -> str:
     if verb is None or not arg:
         return summary
     return f"{verb} {arg}"
+
+
+def humanize_run_error(message: str) -> str:
+    """Lead provider HTTP errors with their own message instead of a raw response dict."""
+    match = _HTTP_ERROR.search(message.strip())
+    if match is None:
+        return message
+    try:
+        body = ast.literal_eval(match["body"])
+    except ValueError, SyntaxError:
+        return message
+    error = body.get("error", body) if isinstance(body, dict) else None
+    text = error.get("message") if isinstance(error, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return message
+    code = error.get("code") if isinstance(error, dict) else None
+    detail = f"{match['status']} {code}" if isinstance(code, str) else match["status"]
+    hint = " · ctrl+l to pick another model" if code in _MODEL_CODES else ""
+    return f"{text.strip()} ({detail}){hint}"
 
 
 def _is_supervisor_line(stripped: str) -> bool:
@@ -118,6 +142,7 @@ __all__ = [
     "clean_tool_result",
     "format_question_answers",
     "humanize_activity",
+    "humanize_run_error",
     "is_declined_answer",
     "strip_framework_text",
     "tool_phase_label",

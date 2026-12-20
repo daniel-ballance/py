@@ -28,7 +28,11 @@ from py_agent.interfaces.tui.questions import interactive_events
 from py_agent.interfaces.tui.session_ops import extract_context_usage, hydrate_snapshot_messages
 from py_agent.interfaces.tui.sources import mount_sources
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
-from py_agent.interfaces.tui.tool_display import TOOL_OUTCOME_KEY, tool_phase_label
+from py_agent.interfaces.tui.tool_display import (
+    TOOL_OUTCOME_KEY,
+    humanize_run_error,
+    tool_phase_label,
+)
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
     StatusSnapshot,
@@ -207,7 +211,8 @@ class TranscriptStreamController:
                 self._record_usage(event)
                 return True
             case RunErrorEvent(message=message):
-                await transcript.mount(SystemNoticeCard(f"Error: {message}", is_error=True))
+                text = f"Error: {humanize_run_error(message)}"
+                await transcript.mount(SystemNoticeCard(text, is_error=True))
                 return True
             case _:
                 return False

@@ -1,5 +1,6 @@
 """Pi-style startup banner: the Py pixel emblem beside width-aware session hints."""
 
+import textwrap
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -104,7 +105,7 @@ def _title_row(workspace: str, width: int) -> Content:
 
 
 def _resource_lines(
-    files: Sequence[str], skills: Sequence[str], plugins: Sequence[str]
+    files: Sequence[str], skills: Sequence[str], plugins: Sequence[str], width: int
 ) -> list[Content]:
     lines: list[Content] = []
     sections: list[tuple[str, Sequence[str]]] = [
@@ -115,7 +116,16 @@ def _resource_lines(
     for title, items in sections:
         if len(items) == 0:
             continue
-        header, body = f"[{title}]", f"  {', '.join(items)}"
+        header = f"[{title}]"
+        # Wrap here so continuation rows keep the two-space indent under the header.
+        body = textwrap.fill(
+            ", ".join(items),
+            width=max(width, 12),
+            initial_indent="  ",
+            subsequent_indent="  ",
+            break_long_words=False,
+            break_on_hyphens=False,
+        )
         lines.extend(
             [
                 Content(""),
@@ -150,7 +160,7 @@ def build_welcome_content(
             left = logo[idx] if idx < len(logo) else blank
             right = text_rows[idx] if idx < len(text_rows) else Content("")
             lines.append(Content.assemble(left, Content(" " * LOGO_GAP), right))
-    lines.extend(_resource_lines(files, skills, plugins))
+    lines.extend(_resource_lines(files, skills, plugins, total))
     return Content("\n").join(lines)
 
 

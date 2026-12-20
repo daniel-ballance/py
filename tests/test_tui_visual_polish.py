@@ -25,6 +25,7 @@ from py_agent.interfaces.tui.tool_card import ToolCallCard
 from py_agent.interfaces.tui.tool_display import (
     clean_tool_result,
     humanize_activity,
+    humanize_run_error,
     strip_framework_text,
 )
 
@@ -417,3 +418,23 @@ async def test_abandoned_card_stops_its_clock_and_reads_interrupted() -> None:
         card.abandon()  # idempotent once settled
         card.set_result("late result")
         assert card.has_class("tool-neutral")
+
+
+def test_provider_http_errors_lead_with_their_message() -> None:
+    raw = (
+        "status_code: 400, model_name: gpt-nope, body: {'type': 'invalid_request_error', "
+        "'code': 'model_not_found', 'message': \"The 'gpt-nope' model is not supported.\"}"
+    )
+    assert humanize_run_error(raw) == (
+        "The 'gpt-nope' model is not supported. (400 model_not_found)"
+        " · ctrl+l to pick another model"
+    )
+    assert humanize_run_error("Synthetic failure [code]") == "Synthetic failure [code]"
+
+
+def test_welcome_resource_lists_wrap_with_a_hanging_indent() -> None:
+    plugins = [f"plugin_{idx}" for idx in range(12)]
+    rows = build_welcome_content(workspace="/w", skills=(), plugins=plugins, width=40).plain
+    body = rows.split("[Plugins]\n", 1)[1].splitlines()
+    assert len(body) > 1
+    assert all(line.startswith("  ") and len(line) <= 40 for line in body)
