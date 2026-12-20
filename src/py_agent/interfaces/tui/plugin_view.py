@@ -9,14 +9,14 @@ from py_agent.protocol.runtime import CachedSessionInfo
 
 def _section(title: str, rows: Sequence[PluginInfo]) -> list[str]:
     active = [row for row in rows if row.state == "enabled"]
-    lines = [f"{title} ∙ {len(active)} active"]
+    lines = [f"{title} · {len(active)} active"]
     for row in active:
         label = f"  {row.name}  ({row.location})"
         lines.append(f"{label}  {row.description}".rstrip())
         if row.detail:
             lines.append(f"    {row.detail}")
     lines.extend(
-        f"  {row.state} ∙ {row.name} ({row.location})  {row.detail}".rstrip()
+        f"  {row.state} · {row.name} ({row.location})  {row.detail}".rstrip()
         for row in rows
         if row.state != "enabled"
     )
@@ -47,7 +47,7 @@ def _changes(changes: PluginChanges) -> str:
         )
         if names
     ]
-    return " ∙ ".join(sections) or "inventory unchanged"
+    return " · ".join(sections) or "inventory unchanged"
 
 
 def reload_notice(
@@ -57,7 +57,7 @@ def reload_notice(
     rows: Sequence[PluginInfo],
 ) -> str:
     scope = "Server plugins" if after is not None else "Plugins"
-    counts = "Reloaded: " + " ∙ ".join(
+    counts = "Reloaded: " + " · ".join(
         f"{count} {label}" if count == 1 else f"{count} {label}s"
         for count, label in (
             (summary.skills_count, "skill"),
@@ -67,12 +67,12 @@ def reload_notice(
     )
     lines = [
         counts,
-        f"{scope} ∙ {len(summary.plugins)} active ∙ {_changes(summary.plugin_changes)}",
+        f"{scope} · {len(summary.plugins)} active · {_changes(summary.plugin_changes)}",
     ]
     if before is not None and after is not None:
-        lines.append(f"Local client plugins ∙ {_changes(after.changes_from(before))}")
+        lines.append(f"Local client plugins · {_changes(after.changes_from(before))}")
     for label, entries in ((scope, rows), ("Local client plugins", after.rows if after else [])):
         missing = [row.name for row in entries if row.state == "missing"]
         if missing:
-            lines.append(f"{label} missing ∙ {', '.join(missing)}. See /plugins.")
+            lines.append(f"{label} missing · {', '.join(missing)}. See /plugins.")
     return "\n".join(lines)

@@ -199,7 +199,7 @@ class ReasoningCard(Collapsible):
         title = (
             f"Reasoning ({len(initial_text)} chars)"
             if len(initial_text) > 0
-            else "Reasoning (streaming⋯)"
+            else "Reasoning (streaming…)"
         )
         super().__init__(
             self._body,

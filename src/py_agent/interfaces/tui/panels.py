@@ -33,7 +33,7 @@ def panel_lines(view: PanelView, width: int) -> list[Content]:
         style = _STYLES.get(role)
         row = styled(line, style) if style is not None else Content(line)
         if view.row_styles and width > 0 and row.cell_length > width:
-            row = row.truncate(width - 1) + Content("⋯")
+            row = row.truncate(width - 1) + Content("…")
         rows.append(row)
     return rows
 
@@ -53,7 +53,7 @@ class DiffNotice(SystemNoticeCard):
         marker, action = ("▾", "collapse") if expanded else ("▸", "expand")
         body = Content.assemble(
             styled(f"{marker} {title}", "bold #7aa2f7"),
-            styled(f"  ∙  Click to {action}  ∙  Ctrl+O toggles all", _STYLES["muted"]),
+            styled(f"  ·  Click to {action}  ·  Ctrl+O toggles all", _STYLES["muted"]),
             Content(f"\n{stats}"),
         )
         if expanded:
@@ -71,7 +71,7 @@ class PanelDetail(ModalScreen[None]):
 
     def __init__(self, command: str, text: str) -> None:
         super().__init__()
-        self._heading = f"{command.capitalize()}  ∙  Esc to close"
+        self._heading = f"{command.capitalize()}  ·  Esc to close"
         self._text = text
 
     def compose(self) -> ComposeResult:
@@ -138,10 +138,10 @@ class PluginPanels(Static):
         if maximum is not None:
             height = int(maximum.resolve(self.app.size, self.app.size))
             if 1 < height < len(rows):
-                commands = " ∙ ".join(
+                commands = " · ".join(
                     f"/{self._specs[key].command}" for key, view in self._views.items() if view.text
                 )
-                hint = styled(f"  ⋯ {commands}", _STYLES["muted"])
+                hint = styled(f"  … {commands}", _STYLES["muted"])
                 rows[height - 1] = hint.truncate(width, ellipsis=True)
         self.update(Content("\n").join(rows))
 

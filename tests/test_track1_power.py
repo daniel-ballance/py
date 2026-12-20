@@ -212,7 +212,7 @@ async def test_bang_vs_double_bang_context_history_shift_tab_and_theme(tmp_path:
 
         await pilot.press("shift+tab")
         await pilot.pause()
-        assert "∙ medium" in str(status_bar.render())
+        assert "• medium" in str(status_bar.render())
 
         composer.load_text("/reasoning off")
         await pilot.press("enter")
@@ -312,7 +312,7 @@ async def test_client_shell_timeout_and_output_limit(tmp_path: Path, monkeypatch
     monkeypatch.setattr(shell_exec, "MAX_SHELL_BYTES", 8)
     result, status = await shell_exec.execute_direct_shell("printf abcdefghijkl", tmp_path)
     assert status == 0
-    assert result == "abcdefgh\n⋯ (truncated)"
+    assert result == "abcdefgh\n… (truncated)"
 
 
 @pytest.mark.tui

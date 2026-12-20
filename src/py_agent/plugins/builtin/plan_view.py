@@ -50,19 +50,19 @@ def render_tasks(items: list[PlanItem]) -> PanelView:
     ordered = list(enumerate(items, 1))
     details = [_row(i, item, width, live=False) for i, item in ordered]
     details.append(
-        f"{progress} resolved ∙ {counts['completed']} completed ∙ {counts['cancelled']} cancelled"
+        f"{progress} resolved · {counts['completed']} completed · {counts['cancelled']} cancelled"
     )
     view = PanelView(notice="\n".join(details))
     if resolved == len(items):
         return view
     filled = BAR_WIDTH * resolved // len(items)
-    bar = "╍" * filled + "╌" * (BAR_WIDTH - filled)
+    bar = "━" * filled + "─" * (BAR_WIDTH - filled)
     active = counts["in_progress"]
-    rows = [f"To do  {bar}  {progress}" + (f" ∙ {active} in progress" if active else "")]
+    rows = [f"To do  {bar}  {progress}" + (f" · {active} in progress" if active else "")]
     view.row_styles.append("heading")
     start = _window_start(items)
     if start > 0:
-        rows.append(f"  ⋯ {start} earlier step{'s' if start > 1 else ''} ∙ /plan")
+        rows.append(f"  … {start} earlier step{'s' if start > 1 else ''} · /plan")
         view.row_styles.append("muted")
     for i, item in ordered[start : start + MAX_VISIBLE_TASKS]:
         rows.append(_row(i, item, width, live=True))
@@ -70,7 +70,7 @@ def render_tasks(items: list[PlanItem]) -> PanelView:
     hidden = Counter(item.status.value for _, item in ordered[start + MAX_VISIBLE_TASKS :])
     if hidden:
         more = ", ".join(f"{n} {status.replace('_', ' ')}" for status, n in hidden.items())
-        rows.append(f"  ⋯ {more} ∙ /plan")
+        rows.append(f"  … {more} · /plan")
         view.row_styles.append("muted")
     view.text = "\n".join(rows)
     view.badge = f"plan:{progress}"
@@ -101,7 +101,7 @@ def describe_change(before: list[PlanItem], items: list[PlanItem], *, compact: b
     label = _describe_change(before, items)
     if items:
         resolved = _resolved(Counter(item.status.value for item in items))
-        label += f" ∙ {resolved}/{len(items)} resolved"
+        label += f" · {resolved}/{len(items)} resolved"
     return PanelChange(
         summary=label,
         detail=render_tasks(items).notice,

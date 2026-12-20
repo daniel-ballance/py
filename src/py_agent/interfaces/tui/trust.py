@@ -64,7 +64,7 @@ class TrustModal(ModalScreen[TrustChoice | None]):
             )
             cancel = "skip this session" if self._startup else "cancel"
             yield Static(
-                f"▴ ▾ choose ∙ Enter confirm ∙ Esc {cancel}", classes="trust-hint", markup=False
+                f"↑ ↓ choose · Enter confirm · Esc {cancel}", classes="trust-hint", markup=False
             )
 
     def on_mount(self) -> None:

@@ -62,7 +62,7 @@ def test_resolved_progress_and_original_numbering() -> None:
     view = render_tasks(items)
     assert view.badge == "plan:2/4"
     header, *rows = view.text.splitlines()
-    assert "╍╍╍╍╍╍╌╌╌╌╌╌  2/4 ∙ 1 in progress" in header
+    assert "━━━━━━──────  2/4 · 1 in progress" in header
     assert rows == [
         "  ✓ 1. Read the design",
         "  ∘ 2. Run tests",
@@ -71,7 +71,7 @@ def test_resolved_progress_and_original_numbering() -> None:
     ]
     assert view.row_styles == ["heading", "done", "normal", "active", "cancelled"]
     assert view.notice.index("Read the design") < view.notice.index("Fix renderer")
-    assert view.notice.endswith("2/4 resolved ∙ 1 completed ∙ 1 cancelled")
+    assert view.notice.endswith("2/4 resolved · 1 completed · 1 cancelled")
     items[1].status = TaskStatus.cancelled
     items[2].status = TaskStatus.completed
     finished = render_tasks(items)
@@ -86,12 +86,12 @@ def test_long_list_keeps_plan_order_and_fits_terminal_cells() -> None:
     items.extend(PlanItem(content="[b]字🪐" * 10 + "\ncheck") for _ in range(9))
     view = render_tasks(items)
     assert view.text.count("\n") == 11
-    assert view.text.endswith("⋯ 3 pending ∙ /plan")
+    assert view.text.endswith("… 3 pending · /plan")
     assert "Publish" in view.text
     rows = panel_lines(view, 23)
     assert all(row.cell_length <= 23 for row in rows)
     assert "[b]字" in str(rows[5])
-    assert str(rows[5]).endswith("⋯")
+    assert str(rows[5]).endswith("…")
     assert all("\n" not in str(row) for row in rows)
 
 
@@ -100,7 +100,7 @@ def test_long_list_scrolls_to_first_open_step() -> None:
     items[9].status = TaskStatus.in_progress
     items[10].status = items[11].status = TaskStatus.pending
     rows = render_tasks(items).text.splitlines()[1:]
-    assert rows[0] == "  ⋯ 2 earlier steps ∙ /plan"
+    assert rows[0] == "  … 2 earlier steps · /plan"
     assert rows[1] == "  ✓  3. Step 3"
     assert rows[8] == "  ▸ 10. Step 10"
     assert rows[-1] == "  ∘ 12. Step 12"
@@ -267,13 +267,13 @@ async def test_http_snapshots_keep_each_change_and_mixed_calls(settings: PySetti
             ]
             assert len(changes) == 3
             assert changes[0]["compact"]
-            assert changes[0]["summary"] == "Plan created ∙ 2/4 resolved"
+            assert changes[0]["summary"] == "Plan created · 2/4 resolved"
             assert "▸ 3. Fix renderer" in changes[0]["detail"]
             assert not changes[1]["compact"]
-            assert changes[1]["summary"] == "Step 3 completed ∙ 3/4 resolved"
+            assert changes[1]["summary"] == "Step 3 completed · 3/4 resolved"
             assert "✓ 3. Fix renderer" in changes[1]["detail"]
             assert not changes[2]["compact"]
-            assert changes[2]["summary"] == "Step 2 completed ∙ 4/4 resolved"
+            assert changes[2]["summary"] == "Step 2 completed · 4/4 resolved"
             assert not (await remote.catalog.session_panel("plan", "main")).text
 
 
@@ -296,7 +296,7 @@ async def test_first_change_after_manual_compaction_keeps_step_number(
             for ev in events
             if isinstance(ev, ActivitySnapshotEvent) and ev.activity_type == "py.panel_change"
         ]
-        assert [change["summary"] for change in changes] == ["Step 2 completed ∙ 3/4 resolved"]
+        assert [change["summary"] for change in changes] == ["Step 2 completed · 3/4 resolved"]
 
 
 async def test_recreate_same_plan_after_clear_records_a_new_change(settings: PySettings) -> None:
@@ -308,7 +308,7 @@ async def test_recreate_same_plan_after_clear_records_a_new_change(settings: PyS
         assert any(
             isinstance(ev, ActivitySnapshotEvent)
             and ev.activity_type == "py.panel_change"
-            and ev.content["change"]["summary"] == "Plan created ∙ 2/4 resolved"
+            and ev.content["change"]["summary"] == "Plan created · 2/4 resolved"
             for ev in events
         )
 
@@ -331,10 +331,10 @@ async def test_live_and_resumed_tool_cards_expand_in_original_order(settings: Py
             assert panel.badges() == "plan:2/4"
             assert "▸ 3. Fixing renderer" in str(panel.render())
             group, card = app.query(ToolCallCard)
-            assert "codemode ∙ 1 call" in str(group._header_view.render())
+            assert "codemode · 1 call" in str(group._header_view.render())
             assert not group._result_view.display
             assert "✓" in str(card._header_view.render())
-            assert "Plan created ∙ 2/4 resolved" in str(card._header_view.render())
+            assert "Plan created · 2/4 resolved" in str(card._header_view.render())
             assert card.size.height == 1
             assert not card._result_view.display
             assert not card._footer_view.display
@@ -346,14 +346,14 @@ async def test_live_and_resumed_tool_cards_expand_in_original_order(settings: Py
             assert not card._result_view.display
             await pilot.resize_terminal(94, 11)
             await pilot.pause()
-            assert "⋯ /plan" in str(panel.render())
+            assert "… /plan" in str(panel.render())
             await pilot.resize_terminal(94, 32)
             await pilot.pause()
-            assert "⋯ /plan" not in str(panel.render())
+            assert "… /plan" not in str(panel.render())
             assert "⊘ 4. Publish" in str(panel.render())
             await pilot.resize_terminal(36, 30)
             await pilot.pause()
-            assert "⋯" in str(panel.render())
+            assert "…" in str(panel.render())
             await pilot.resize_terminal(94, 32)
             await pilot.pause()
             assert "1 in progress" in str(panel.render())

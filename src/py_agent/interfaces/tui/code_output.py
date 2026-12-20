@@ -39,7 +39,7 @@ def numbered_diff(diff: str, *, expanded: bool) -> Content:
         noun = "line" if omitted == 1 else "lines"
         return with_hint(
             Content("\n").join(rows[:DIFF_COLLAPSED_LINES]),
-            f"\n⋯ {omitted} more {noun} ∙ ctrl+o",
+            f"\n… {omitted} more {noun} · ctrl+o",
         )
     return Content("\n").join(rows)
 

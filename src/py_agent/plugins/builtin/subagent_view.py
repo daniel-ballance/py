@@ -18,21 +18,21 @@ def _transcript(messages: list[ModelMessage]) -> str:
             elif isinstance(part, TextPart):
                 lines.append(f"Assistant  {part.content}")
             elif isinstance(part, ToolCallPart) and part.ui_visibility in (None, "public"):
-                lines.append(f"⟶ {part.tool_name}  {part.args_as_json_str()[:1500]}")
+                lines.append(f"→ {part.tool_name}  {part.args_as_json_str()[:1500]}")
             elif isinstance(part, ToolReturnPart) and part.ui_visibility in (None, "public"):
-                lines.append(f"⟵ {part.tool_name}  {str(part.content)[:1500]}")
+                lines.append(f"← {part.tool_name}  {str(part.content)[:1500]}")
     return "\n\n".join(lines)
 
 
 def _summary(task: DelegationTask) -> str:
-    name = task.agent_name + (f" ∙ {task.model}" if task.model is not None else "")
+    name = task.agent_name + (f" · {task.model}" if task.model is not None else "")
     return f"{task.id[:8]}  {name}  {' '.join(task.prompt.split())[:100]}"
 
 
 def _activity(owner: DelegationTasks, task: DelegationTask) -> str:
     snapshot = owner.snapshot(task.id)
     if snapshot.pending_question is not None:
-        return f"Asked parent ∙ {' '.join(snapshot.pending_question.split())[:120]}"
+        return f"Asked parent · {' '.join(snapshot.pending_question.split())[:120]}"
     if snapshot.recent_tool_calls:
         return snapshot.recent_tool_calls[-1].tool_name
     return "Working"
@@ -41,13 +41,13 @@ def _activity(owner: DelegationTasks, task: DelegationTask) -> str:
 def _heading(owner: DelegationTasks, task: DelegationTask) -> str:
     snapshot = owner.snapshot(task.id)
     usage = snapshot.usage or task.usage
-    lines = [f"{task.agent_name} ∙ {task.id}"]
+    lines = [f"{task.agent_name} · {task.id}"]
     stats = [task.outcome or task.status, f"{snapshot.elapsed_seconds:.1f}s"]
     if task.model is not None:
         stats.append(task.model)
     if usage is not None:
         stats.append(f"{usage.total_tokens:,} tokens")
-    lines.append(" ∙ ".join(stats))
+    lines.append(" · ".join(stats))
     return "\n".join(lines)
 
 
@@ -89,10 +89,10 @@ async def task_panel(owner: DelegationTasks, thread: str, argument: str) -> Pane
     if running:
         view.refresh = True
         view.badge = f"subagents:{len(running)}"
-        rows = [f"Subagents   {len(running)} running ∙ {len(tasks) - len(running)} finished"]
+        rows = [f"Subagents   {len(running)} running · {len(tasks) - len(running)} finished"]
         view.row_styles.append("heading")
         for task in running[:4]:
-            rows.extend([f"  ▸ {_summary(task)}", f"      {_activity(owner, task)}"])
+            rows.extend([f"  ▸ {_summary(task)}", f"    └ {_activity(owner, task)}"])
             view.row_styles.extend(["active", "muted"])
         view.text = "\n".join(rows)
     return view

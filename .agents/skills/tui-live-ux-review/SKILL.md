@@ -191,7 +191,7 @@ python3 "$U" launch py --timings --size normal --env PY_HOME="$home" -- -m opena
 | Hierarchy | Is the one thing that matters brightest? Labels muted, values plain, chrome quiet. |
 | Spacing | One blank row between blocks, no double gaps, no cramped stacks, aligned columns. |
 | Colour restraint | Colour carries state (ok/error/running/neutral) only. No full-width red blocks. |
-| Glyphs | Use N or Na markers. Check the primary font with fc-match and fc-query. Compare ▸ ∘ ✓ ⊘ in a scratch file via !cat at normal and 60×18. Check /session hanging indents, running footer, model picker and child tasks. The banner uses terminal block art. |
+| Glyphs | Status marks (plan, picker, running) must be N or Na, e.g. ▸ ∘ ✓ ⊘. Keep Pi's typography (· … • — ↑ ↓ ← → ★ ─ ━ └): it's on the allowlist in `tests/test_tui_glyphs.py`. Geometric shapes such as ◐ ○ ● fall back to another font and are banned. Don't swap typography for look-alikes such as ∙ ⋯ ▴ ⟶ ╍. Check the primary font with fc-match and fc-query. Compare ▸ ∘ ✓ ⊘ in a scratch file via !cat at normal and 60×18. Check /session hanging indents, running footer, model picker and child tasks. The banner uses terminal block art. |
 | Jank | No flicker, frozen spinners, ticking clocks after a turn ends, stale frames after resize. |
 | Focus | Composer focused after every modal; Esc always backs out; modals size to content. |
 | Discoverability | Hints accurate and short; errors say what to do next. |

@@ -102,7 +102,7 @@ class _PickerBase[T](ModalScreen[T | None]):
         if rows:
             opt_list.highlighted = hi
         else:
-            opt_list.add_option(Option(Content("No matches ∙ keep typing or Esc"), disabled=True))
+            opt_list.add_option(Option(Content("No matches · keep typing or Esc"), disabled=True))
 
     def _refresh(self, query: str, *, initial: bool = False) -> None:
         _ = (query, initial)
@@ -138,7 +138,7 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
 
     _prefix: ClassVar[str] = "model"
     _placeholder: ClassVar[str] = "Search models (e.g. opus, grok, gemini, astra)..."
-    _hint: str = "Enter use ∙ Ctrl+S save ∙ Tab scoped/all ∙ ▸ current * scoped ∙ Esc close"
+    _hint: str = "Enter use · Ctrl+S save · Tab scoped/all · ▸ current ★ scoped · Esc close"
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+f", "toggle_fast", "Toggle Fast", priority=True),
         Binding("ctrl+s", "activate('save')", "Save default", priority=True),
@@ -162,7 +162,7 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
         scoped = resolve_scoped(self._models, self._scoped) if self._scoped else []
         self._scoped_specs = {m.spec for m in scoped}
         if not scoped:
-            self._hint = "Enter use ∙ Ctrl+S save default ∙ Esc close"
+            self._hint = "Enter use · Ctrl+S save default · Esc close"
         self._scoped_only, self._initial_query = False, initial_query
         self._title_text = "Select Model (All)" if self._scoped else "Select Model"
         self._visible: list[ModelCatalogEntry] = []
@@ -175,13 +175,13 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
         name_w = max((len(m.model_id) for m in self._visible), default=0)
         prov_w = max((len(provider_label(m.provider)) + 2 for m in self._visible), default=0)
         for m in self._visible:
-            mark = "▸" if m.spec == self._current else ("*" if m.spec in specs else " ")
+            mark = "▸" if m.spec == self._current else ("★" if m.spec in specs else " ")
             cw = m.context_window
             tail = f"{format_token_count(cw):>5}" if cw is not None and cw > 0 else "     "
             if m.reasoning_levels:
                 tail += " think"
             if self._fast(m):
-                tail += " ∙ Fast*"
+                tail += " · Fast*"
             provider = f"[{provider_label(m.provider)}]"
             rows.append(
                 (
@@ -250,8 +250,8 @@ class ScopedModelsModal(_PickerBase[list[str]]):
     _placeholder: ClassVar[str] = "Filter models..."
     _search_cls: ClassVar[type[Input]] = _ScopeSearchInput
     _hint: str = (
-        "Enter toggle ∙ Ctrl+S save ∙ Esc close\n"
-        "Ctrl+A all ∙ Ctrl+X clear ∙ Ctrl+P provider\nAlt+Up/Down move"
+        "Enter toggle · Ctrl+S save · Esc close\n"
+        "Ctrl+A all · Ctrl+X clear · Ctrl+P provider\nAlt+Up/Down move"
     )
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+s", "activate('save')", "Save", priority=True),
@@ -331,7 +331,7 @@ class ThinkingPickerModal(_PickerBase[ThinkingSelectionResult]):
     """Interactive modal for choosing or saving the active reasoning effort level."""
 
     _prefix: ClassVar[str] = "thinking"
-    _hint: str = "Enter select ∙ Ctrl+S save default ∙ Esc close"
+    _hint: str = "Enter select · Ctrl+S save default · Esc close"
     BINDINGS: ClassVar[list[BindingType]] = [Binding("ctrl+s", "activate('save')", priority=True)]
 
     def __init__(self, levels: _StrSeq, current_level: str, *, model: str) -> None:

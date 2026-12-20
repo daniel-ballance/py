@@ -68,7 +68,7 @@ class ThinkingBlock(Static):
     def _refresh_view(self) -> None:
         text = self.full_text.strip()
         if self._hidden:
-            label = "Thought" if self._done else "Thinking⋯"
+            label = "Thought" if self._done else "Thinking…"
             self.update(
                 Content.assemble(
                     styled(label, "italic #6e779c"),
@@ -77,7 +77,7 @@ class ThinkingBlock(Static):
             )
             return
         if len(text) == 0:
-            self.update(styled("Thinking⋯", "italic #6e779c"))
+            self.update(styled("Thinking…", "italic #6e779c"))
             return
         self.update(styled(_HEADING.sub(r"\1", text), "italic #7a84a8"))
 

@@ -314,7 +314,7 @@ async def test_native_card_and_sources_round_trip_over_http(
                 card.on_click()
                 assert "completed" in str(card._result_view.render())
                 view = app.query_one(SourceList)
-                assert "Sources ∙ 1" in str(view.render())
+                assert "Sources · 1" in str(view.render())
                 view.on_click()
                 assert "[blue]Guide Here" in str(view.render())
                 assert "https://example.org/doc" in str(view.render())

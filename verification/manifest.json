@@ -11,9 +11,9 @@
         "uv run --locked --group formal pytest tests/properties/test_lifecycle_properties.py -k usage --hypothesis-profile=crosshair"
       ],
       "covered_sha256": {
-        "src/py_agent/interfaces/tui/widgets.py": "3abcf2fc50eed8b88e56237ed1237dbb3832395fdf006f5c43d2122ece6e1a12",
+        "src/py_agent/interfaces/tui/widgets.py": "a5eaa80cb70634e6a48698212a2dbf44dfd4d19b55d78c4cdca2ed402fa4fcb3",
         "src/py_agent/protocol/lifecycle.py": "756be83d94e2deb5007569ec834ad52e412af298bc05ee4d4ae59e2de39e031f",
-        "src/py_agent/interfaces/tui/indicators.py": "6cae3153bf539e77b8b12f9b9c5f74d1cb93cdaebf57f19023408e9efaedf17b",
+        "src/py_agent/interfaces/tui/indicators.py": "e214ea9b5813430b1f04c3134fe31fb5dabdef6fe8120d5c0b207b2425f912cc",
         "scripts/check.py": "a206e4fa440617e8b2f33da7f31a6cd99366497f8089edc3eb8d903c7a547dbf",
         "scripts/guard.py": "f6bba5c433067554fe14b252821204afa4c63ce2dcba63680724fcd1e85eed34",
         "verification/run_tla.py": "259ee1b561dbeed0d1eaa0d2e78c04665581c9811eeda3749b125ae4b56bf9fa",

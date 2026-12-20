@@ -88,8 +88,8 @@ def _truncate_content(content: Content, max_len: int) -> Content:
     if len(content) <= max_len:
         return content
     if max_len == 1:
-        return Content("⋯", [Span(0, 1, "#565f89")])
-    return Content.assemble(content[: max_len - 1], Content("⋯", [Span(0, 1, "#565f89")]))
+        return Content("…", [Span(0, 1, "#565f89")])
+    return Content.assemble(content[: max_len - 1], Content("…", [Span(0, 1, "#565f89")]))
 
 
 def _align_row(left: Content, right: Content, width: int) -> Content:
@@ -139,10 +139,10 @@ def _format_model_right(model: str, reasoning: str, *, include_provider: bool = 
     else:
         pieces = [Content(model, [Span(0, len(model), "#7aa2f7")])]
     if reasoning == "off":
-        suffix = " ∙ thinking off"
+        suffix = " • thinking off"
         pieces.append(Content(suffix, [Span(0, len(suffix), "#565f89")]))
     elif len(reasoning) > 0:
-        suffix = f" ∙ {reasoning}"
+        suffix = f" • {reasoning}"
         pieces.append(Content(suffix, [Span(0, len(suffix), "#565f89")]))
     return Content.assemble(*pieces)
 
@@ -177,7 +177,7 @@ def _build_top_left(ws: str, label: str, extras: Sequence[str]) -> Content:
     if len(label) > 0:
         lbl = Content(label, [Span(0, len(label), "#7aa2f7")])
         primary = (
-            Content.assemble(primary, Content(" ∙ ", [Span(0, 3, "#414868")]), lbl)
+            Content.assemble(primary, Content(" • ", [Span(0, 3, "#414868")]), lbl)
             if primary is not None
             else lbl
         )
@@ -185,7 +185,7 @@ def _build_top_left(ws: str, label: str, extras: Sequence[str]) -> Content:
 
 
 def _format_footer_top_row(data: FooterRenderData, *, width: int) -> Content:
-    state_text = "▸ running⋯" if data.running else "idle"
+    state_text = "▸ running…" if data.running else "idle"
     right_parts = [
         Content(state_text, [Span(0, len(state_text), "#e0af68" if data.running else "#565f89")])
     ]
@@ -194,7 +194,7 @@ def _format_footer_top_row(data: FooterRenderData, *, width: int) -> Content:
         right_parts.append(Content(q_text, [Span(0, len(q_text), "#bb9af7")]))
     if len(data.thread_id) > 0:
         right_parts.append(Content(data.thread_id, [Span(0, len(data.thread_id), "#565f89")]))
-    top_right = _join_spans(right_parts, Content(" ∙ ", [Span(0, 3, "#414868")]))
+    top_right = _join_spans(right_parts, Content(" · ", [Span(0, 3, "#414868")]))
     short_ws = shorten_workspace_path(data.workspace) if len(data.workspace) > 0 else ""
     label = data.session_label.strip() if data.session_label is not None else ""
     top_left = _build_top_left(short_ws, label, data.plugin_badges)
@@ -202,7 +202,7 @@ def _format_footer_top_row(data: FooterRenderData, *, width: int) -> Content:
         overflow = len(top_left) + MIN_FOOTER_GAP + len(top_right) - width
         if overflow > 0:
             budget = max(MIN_LEFT_COLUMN, len(short_ws) - overflow)
-            short_ws = f"⋯{short_ws[-(budget - 1) :]}"
+            short_ws = f"…{short_ws[-(budget - 1) :]}"
             top_left = _build_top_left(short_ws, label, data.plugin_badges)
     return _align_row(top_left, top_right, width)
 
@@ -212,7 +212,7 @@ def build_footer_content(data: FooterRenderData, *, width: int) -> Content:
     line_one = _format_footer_top_row(data, width=width)
     bot_left_parts: list[Content] = []
     if data.input_tokens > 0 or data.output_tokens > 0:
-        tok = f"▴{format_token_count(data.input_tokens)} ▾{format_token_count(data.output_tokens)}"
+        tok = f"↑{format_token_count(data.input_tokens)} ↓{format_token_count(data.output_tokens)}"
         bot_left_parts.append(Content(tok, [Span(0, len(tok), "#565f89")]))
     if data.cached_input_tokens > 0:
         read_str = f"R{format_token_count(data.cached_input_tokens)}"

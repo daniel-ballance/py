@@ -94,7 +94,7 @@ def _clip_code_block(text: str, *, expanded: bool, is_python: bool) -> Content:
     )
     rendered = highlight_python_code(clipped) if is_python else styled(clipped, "#a9b1d6")
     if omitted > 0:
-        return with_hint(rendered, f"\n⋯ (+{omitted} lines ∙ ctrl+o to expand)")
+        return with_hint(rendered, f"\n… (+{omitted} lines · ctrl+o to expand)")
     if wide:
         return with_hint(rendered, " (ctrl+o to expand)")
     return rendered
@@ -106,7 +106,7 @@ def _code_or_shell_header(
     if tool_name == "run_code":
         title, code = styled("codemode", "bold #c0caf5"), parsed.get("code")
         if not code_preview:
-            return with_hint(title, "  (code hidden ∙ ctrl+o to show)")
+            return with_hint(title, "  (code hidden · ctrl+o to show)")
         if isinstance(code, str) and len(code.strip()) > 0:
             body = _clip_code_block(code, expanded=expanded, is_python=True)
             return Content.assemble(title, Content("\n"), body)
@@ -133,7 +133,7 @@ def build_header_content(
         return styled(tool_name, "bold #c0caf5")
     items = [f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in list(parsed.items())[:4]]
     joined = " ".join(items)
-    clipped = joined if len(joined) <= MAX_INLINE_ARGS_CHARS else f"{joined[:99]}⋯"
+    clipped = joined if len(joined) <= MAX_INLINE_ARGS_CHARS else f"{joined[:99]}…"
     return Content.assemble(styled(tool_name, "bold #c0caf5"), styled(f" {clipped}", "#a9b1d6"))
 
 
@@ -166,7 +166,7 @@ def nested_edit_body(lines: list[str], *, expanded: bool) -> Content:
         return with_hint(highlight_diff(lines), "\nLine numbers unavailable")
     return with_hint(
         highlight_diff(lines[:DIFF_COLLAPSED_LINES]),
-        f"\n(+{len(lines) - DIFF_COLLAPSED_LINES} more lines ∙ ctrl+o to expand)"
+        f"\n(+{len(lines) - DIFF_COLLAPSED_LINES} more lines · ctrl+o to expand)"
         "\nLine numbers unavailable",
     )
 
@@ -192,7 +192,7 @@ def render_edit_or_write(
                 limit = None if expanded else DIFF_COLLAPSED_LINES
                 diff, total = render_unified_diff(old_v, new_v, path=path, max_lines=limit)
                 if total > 0:
-                    hint = f"\n({total} lines ∙ ctrl+o to collapse)"
+                    hint = f"\n({total} lines · ctrl+o to collapse)"
                     show_hint = expanded and total > DIFF_COLLAPSED_LINES
                     result = with_hint(diff, hint) if show_hint else diff
                 break
@@ -205,10 +205,10 @@ def render_edit_or_write(
                 lines, WRITE_PREVIEW_LINES, max_chars=MAX_COLLAPSED_LINE_CHARS
             )
             code = highlight_code_by_path(clipped, path)
-            result = with_hint(code, f"\n(+{omitted} more lines, {total} total ∙ ctrl+o to expand)")
+            result = with_hint(code, f"\n(+{omitted} more lines, {total} total · ctrl+o to expand)")
         else:
             code = highlight_code_by_path(truncate_preview(raw, MAX_RESULT_PREVIEW_CHARS), path)
-            hint = f"\n({total} lines ∙ ctrl+o to collapse)"
+            hint = f"\n({total} lines · ctrl+o to collapse)"
             result = with_hint(code, hint) if total > WRITE_PREVIEW_LINES else code
     return result
 
@@ -217,15 +217,15 @@ def _render_shell_result(lines: list[str], preview: str, *, expanded: bool) -> C
     total = len(lines)
     if expanded:
         out = Content(preview)
-        hint = f"\n({total} lines ∙ ctrl+o to collapse)"
+        hint = f"\n({total} lines · ctrl+o to collapse)"
         return with_hint(out, hint) if total > SHELL_TAIL_LINES else out
     clipped, omitted, wide = clip_preview_lines(
         lines, SHELL_TAIL_LINES, max_chars=MAX_COLLAPSED_LINE_CHARS, tail=True
     )
     if omitted > 0:
-        head = styled(f"⋯ {omitted} earlier lines ∙ ctrl+o to expand\n", "#565f89")
+        head = styled(f"… {omitted} earlier lines · ctrl+o to expand\n", "#565f89")
         return Content.assemble(head, Content(clipped))
-    return with_hint(Content(clipped), "\n⋯ (ctrl+o to expand)") if wide else Content(clipped)
+    return with_hint(Content(clipped), "\n… (ctrl+o to expand)") if wide else Content(clipped)
 
 
 def _render_read_result(lines: list[str], preview: str, path: str, *, expanded: bool) -> Content:
@@ -234,13 +234,13 @@ def _render_read_result(lines: list[str], preview: str, path: str, *, expanded: 
     if expanded:
         return with_hint(
             highlight_code_by_path(preview, path),
-            f"\n({total} {unit} ∙ ctrl+o to collapse)",
+            f"\n({total} {unit} · ctrl+o to collapse)",
         )
     clipped, omitted, _ = clip_preview_lines(
         lines, READ_PREVIEW_LINES, max_chars=MAX_COLLAPSED_LINE_CHARS
     )
-    pfx = "⋯ " if omitted > 0 else ""
-    return with_hint(Content(clipped), f"\n{pfx}({total} {unit} ∙ ctrl+o to expand)")
+    pfx = "… " if omitted > 0 else ""
+    return with_hint(Content(clipped), f"\n{pfx}({total} {unit} · ctrl+o to expand)")
 
 
 def render_result_body(
@@ -263,11 +263,11 @@ def render_result_body(
     if expanded:
         p_lines = preview.splitlines()
         out = Content(preview)
-        hint = f"\n({len(p_lines)} lines ∙ ctrl+o to collapse)"
+        hint = f"\n({len(p_lines)} lines · ctrl+o to collapse)"
         return with_hint(out, hint) if len(p_lines) > MAX_RESULT_PREVIEW_LINES else out
     clipped, omitted, wide = clip_preview_lines(
         lines, MAX_RESULT_PREVIEW_LINES, max_chars=MAX_COLLAPSED_LINE_CHARS
     )
     if omitted > 0:
-        return with_hint(Content(clipped), f"\n⋯ ({omitted} more lines ∙ ctrl+o to expand)")
-    return with_hint(Content(clipped), "\n⋯ (ctrl+o to expand)") if wide else Content(clipped)
+        return with_hint(Content(clipped), f"\n… ({omitted} more lines · ctrl+o to expand)")
+    return with_hint(Content(clipped), "\n… (ctrl+o to expand)") if wide else Content(clipped)

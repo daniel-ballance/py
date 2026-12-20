@@ -83,7 +83,7 @@ async def queue_notice(runtime: AgentRuntime, state: TuiSessionState, *, clear: 
             removed = await withdraw(runtime, state)
             prefix = f"Withdrew {len(removed)} pending steering message(s).\n"
         else:
-            prefix = "".join(f"Steering ∙ {text}\n" for _, text in state.steering.values())
+            prefix = "".join(f"Steering · {text}\n" for _, text in state.steering.values())
     return prefix + apply_queue_command(state.queued_prompts, clear=clear)
 
 

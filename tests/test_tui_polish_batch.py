@@ -184,7 +184,7 @@ def test_unwrap_code_mode_output_and_clip_preview_lines() -> None:
     clipped, omitted, wide = clip_preview_lines(["a" * 150, "b", "c", "d", "e"], 3, max_chars=20)
     assert omitted == 2
     assert wide is True
-    assert clipped.splitlines()[0] == "a" * 19 + "⋯"
+    assert clipped.splitlines()[0] == "a" * 19 + "…"
     assert len(clipped.splitlines()) == 3
 
     tail_text, tail_omitted, _ = clip_preview_lines(["l1", "l2", "l3", "l4", "l5"], 2, tail=True)
@@ -215,7 +215,7 @@ async def test_run_code_and_shell_collapsed_vs_expanded_formatting() -> None:
     assert '{"output"' not in body_collapsed
     assert "out 3" in body_collapsed
     assert "out 4" not in body_collapsed
-    assert "6 more lines ∙ ctrl+o to expand" in body_collapsed
+    assert "6 more lines · ctrl+o to expand" in body_collapsed
 
     card.set_expanded(expanded=True)
     assert "x_7 = 7" in str(card._header_view.render())

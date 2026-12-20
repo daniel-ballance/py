@@ -120,7 +120,7 @@ async def run() -> None:
                                          "py.panel_change": change})
         child = group.query_one(NestedCard)
         assert "Plan created" in str(child._header_view.render())
-        assert "codemode ∙ 1 call" in str(group._header_view.render())
+        assert "codemode · 1 call" in str(group._header_view.render())
         child.on_click()
         assert "Check the arithmetic" in str(child._result_view.render())
         assert child._result_view.display

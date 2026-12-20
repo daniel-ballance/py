@@ -166,7 +166,7 @@ class TuiModalController:
             return
         state = self._host.state
         state.select(result.spec, self._host.stream, fast_mode=result.fast_mode)
-        suffix = " ∙ Fast requested (premium usage)" if state.fast_requested else ""
+        suffix = " · Fast requested (premium usage)" if state.fast_requested else ""
         if result.save_default:
             target = resolve_config_target(
                 self._host.settings.resolved_workspace, global_scope=True

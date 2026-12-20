@@ -73,7 +73,7 @@ class QuestionDialog(ModalScreen[QuestionReply]):
         question = self.question
         self._selected.clear()
         position = f"{len(self._answers) + 1}/{len(self._request.questions)}"
-        title = f"Agent question  ∙  {position}  ∙  {question.header}"
+        title = f"Agent question  ·  {position}  ·  {question.header}"
         self.query_one(".modal-title", Static).update(title)
         self.query_one("#question-text", Static).update(question.question)
         self.query_one("#question-prompt", VerticalScroll).scroll_home(animate=False)
@@ -82,8 +82,8 @@ class QuestionDialog(ModalScreen[QuestionReply]):
         options.add_options(self._option(i) for i in range(len(question.options)))
         options.highlighted = 0
         self.query_one(Input).value = ""
-        toggle = "Space toggle ∙ " if question.multi_select else ""
-        hint = f"{toggle}Enter submit ∙ Tab type ∙ Esc decline"
+        toggle = "Space toggle · " if question.multi_select else ""
+        hint = f"{toggle}Enter submit · Tab type · Esc decline"
         self.query_one(".modal-hint", Static).update(hint)
         options.focus()
 

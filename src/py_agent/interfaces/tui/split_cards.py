@@ -70,7 +70,7 @@ class NestedCard(ToolCallCard):
             marker = styled("✗ ", "#7a83a9")
             first, separator, remainder = str(title).partition("\n")
             title = Content.assemble(
-                first, styled(" ∙ interrupted", "#a9b1d6"), separator + remainder
+                first, styled(" · interrupted", "#a9b1d6"), separator + remainder
             )
         elif self._has_error:
             marker = styled("✗ ", "#f7768e")
@@ -81,7 +81,7 @@ class NestedCard(ToolCallCard):
         if elapsed is not None and (elapsed >= _VISIBLE_DURATION or self._expanded):
             duration = format_elapsed(elapsed) if elapsed >= _VISIBLE_DURATION else "<0.1s"
             lines = heading.split()
-            lines[0] += styled(f" ∙ {duration}", "#7a83a9")
+            lines[0] += styled(f" · {duration}", "#7a83a9")
             heading = Content("\n").join(lines)
         self._header_view.update(Content.assemble(marker, heading))
 
@@ -182,8 +182,8 @@ class CodeModeCard(ToolCallCard):
         if extra:
             hidden = ordered[len(shown) :]
             failed = sum(row.status == "failed" or row.missing for row in hidden)
-            note = f" ∙ {failed} failed" if failed else ""
-            self._activity_view.update(styled(f"⋯ +{extra} more calls{note} ∙ ctrl+o", "#7a83a9"))
+            note = f" · {failed} failed" if failed else ""
+            self._activity_view.update(styled(f"… +{extra} more calls{note} · ctrl+o", "#7a83a9"))
 
     def _render_header(self) -> None:
         if not self._rows:
@@ -198,7 +198,7 @@ class CodeModeCard(ToolCallCard):
             self._elapsed if self._elapsed is not None else time.monotonic() - self._started_at
         )
         action = "collapse" if self._expanded else "for code"
-        heading = f"codemode ∙ {count} {noun} ∙ {format_elapsed(elapsed)} ∙ ctrl+o {action}"
+        heading = f"codemode · {count} {noun} · {format_elapsed(elapsed)} · ctrl+o {action}"
         content = styled(heading, "#7a83a9")
         code = self._parsed_args.get("code")
         if self._expanded and isinstance(code, str):
@@ -217,7 +217,7 @@ class CodeModeCard(ToolCallCard):
 
     def _footer_text(self, exit_code: int | None, *, replayed: bool) -> Content:
         if not self._rows and self._elapsed is not None and not self._has_error:
-            return styled(f"codemode ∙ {format_elapsed(self._elapsed)}", "#565f89")
+            return styled(f"codemode · {format_elapsed(self._elapsed)}", "#565f89")
         return super()._footer_text(exit_code, replayed=replayed)
 
     def _tick_elapsed(self) -> None:

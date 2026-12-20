@@ -103,7 +103,7 @@ class PyCommandProvider(Provider):
         )
         for score, session in nlargest(10, ranked, key=itemgetter(0)):
             label = f"Resume session: {session_title(session)}"
-            help_text = f"{session.thread_id} ∙ {session.run_count} " + (
+            help_text = f"{session.thread_id} · {session.run_count} " + (
                 "run" if session.run_count == 1 else "runs"
             )
             callback = partial(host.run_palette_command, f"/resume {session.thread_id}")

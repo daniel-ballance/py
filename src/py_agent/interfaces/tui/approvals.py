@@ -47,19 +47,19 @@ class ApprovalDialog(ModalScreen[ApprovalReply]):
         request = self.request
         agent = request.agent
         if request.child_id is not None:
-            agent = f"{agent} ∙ child {request.child_id[:8]}"
+            agent = f"{agent} · child {request.child_id[:8]}"
         choices = ["Deny", "Allow once"]
         if request.remember_subject is not None:
             scope = "command" if "command" in request.arguments else "tool on this path"
             choices.append(f"Allow this {scope} for this conversation")
         with Vertical(id="approval-dialog"):
             yield Static(
-                f"Approve {request.tool}?  ∙  {agent}", classes="modal-title", markup=False
+                f"Approve {request.tool}?  ·  {agent}", classes="modal-title", markup=False
             )
             with VerticalScroll():
                 yield Static(request.reason, markup=False)
                 if request.remember_subject is not None:
-                    yield Static(f"Remember for ∙ {request.remember_subject!r}", markup=False)
+                    yield Static(f"Remember for · {request.remember_subject!r}", markup=False)
                 yield Static(
                     approval_body(request.tool, request.arguments),
                     id="approval-args",
@@ -68,7 +68,7 @@ class ApprovalDialog(ModalScreen[ApprovalReply]):
             yield OptionList(*choices)
             yield Input(placeholder="Deny with feedback", max_length=4096)
             yield Static(
-                "Enter choose ∙ Tab feedback ∙ Esc deny", classes="modal-hint", markup=False
+                "Enter choose · Tab feedback · Esc deny", classes="modal-hint", markup=False
             )
 
     def on_mount(self) -> None:
