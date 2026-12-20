@@ -19,6 +19,12 @@ flows:
     description: "Drive !, !! and @file against conflicting files. Check the actual model input and reopen the runtime SQLite store after server shutdown."
     proof: "Check client shell inclusion, double-bang exclusion, server attachments, no client-only content or client DB, and the persisted response."
 
+  - id: session_recall
+    kind: integration
+    entrypoint: "Installed wheel with ACP extra, scripted model, RemoteHttpRuntime over in-process HTTP/SSE and ACP v2 session handlers"
+    description: "Check a fork's inherited conversation and nested file result over HTTP, excluding later parent and sibling changes. Check an unrelated session has no hits. Use ACP to replay the HTTP lookup, search history and read a matching work log result. Delete the fork and check that only its SQLite recall counts drop to zero."
+    proof: "report.json records the HTTP recall header, fork excerpt, tool excerpt and unrelated hit counts, ACP replay, search and read titles and SQLite row counts before and after deletion."
+
   - id: tui_pty_boot_resize_quit
     kind: tmux
     entrypoint: "py interactive Textual TUI inside ephemeral tmux PTY (120x40 -> 44x30 -> 90x30 -> 60x18)"
@@ -53,7 +59,7 @@ flows:
     kind: tui
     entrypoint: "Built-wheel PyApp Pilot SVG exports for idle (80x24), stream+tools (120x40), /model modal, and compact (60x18), plus compaction_driver.py with separate background-compaction and recall sessions"
     description: "Run a priced turn and require the footer to show the session's API-rate spend marked (sub). After a scripted summary omits OSPREY, look it up from a restarted fork at 60x18. Check the collapsed recall header and Ctrl+O excerpt live and on replay. Verify foreground progress with a blocked background worker, summary adoption, one quiet notice, BLUEBIRD recall from the summary and full restart replay. Check /session database wrapping and single-cell plan markers. Verify composer viewport bounds, check thinking headings, Ctrl+T show/hide and equal-count /compact feedback, and render visual proof SVGs for idle, active tool stream, open modal, and compact 60x18 TUI states."
-    proof: "tui_idle_compact.svg, tui_stream_tools_wide.svg, tui_modal_model.svg, and tui_compact_60x18.svg verified with expected markers; footer_session_cost and the compaction driver's worker_pending, adopted recall, searched_after_loss and recall_cards results recorded in report.json"
+    proof: "tui_idle_compact.svg, tui_stream_tools_wide.svg, tui_modal_model.svg, and tui_compact_60x18.svg verified with expected markers; footer_session_cost and the compaction driver's worker_pending, adopted, recall, searched_after_loss and recall_cards results recorded in report.json"
 
   - id: live_tachyon_profile
     kind: profile

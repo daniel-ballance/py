@@ -20,6 +20,7 @@ from verification.live.cli_flows import (
     run_cli_smoke,
     run_connected_workspaces,
     run_headless_cli_print_and_json,
+    run_session_recall,
     run_tachyon_profile,
 )
 from verification.live.env import (
@@ -52,6 +53,7 @@ FLOW_REGISTRY: dict[str, FlowFn] = {
     "built_wheel_cli_smoke": run_cli_smoke,
     "headless_cli_print_and_json": run_headless_cli_print_and_json,
     "connected_workspaces": run_connected_workspaces,
+    "session_recall": run_session_recall,
     "tui_pty_boot_resize_quit": run_tmux_boot_resize_quit,
     "tui_pty_turn_stream_and_tools": run_tmux_turn_stream_and_tools,
     "tui_pty_composer_slash_and_at_files": run_tmux_composer_slash_and_at_files,

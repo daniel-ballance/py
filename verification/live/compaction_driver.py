@@ -88,7 +88,8 @@ class RecallModel(GatedModel):
             yield "ack"
 
 
-async def recall_after_loss() -> str:
+async def recall_after_loss() -> dict[str, dict[str, str]]:
+    cards = {}
     settings = PySettings(workspace=Path.cwd())
     async with LocalRuntime(settings, model=RecallModel()) as runtime:
         request = RunRequest(thread_id="original", prompt="The codename is OSPREY")
@@ -108,16 +109,25 @@ async def recall_after_loss() -> str:
                 while not app.query(NestedCard) or app.query_one(Composer).has_class("running"):
                     await pilot.pause()
                 await pilot.pause()
-                row = app.query_one(NestedCard).row
+                card = app.query_one(NestedCard)
+                row = card.row
+                header = str(card.query_one(".tool-header", Static).content)
+                view = card.query_one(".tool-result", Static)
+                assert not view.display
+                assert header.startswith(f"✓ {row.summary}"), header
                 assert row.summary == 'recall "codename" · 1 match', row
                 assert app.query(AssistantMessageView).last().full_text == "OSPREY"
                 await pilot.press("ctrl+o")
                 await pilot.pause()
-                card = app.query_one(NestedCard)
-                view = card.query_one(".tool-result", Static)
                 assert view.display
+                assert "[run:" not in str(view.content)
+                assert '"tool_call_id"' not in str(view.content)
                 assert "User: The codename is OSPREY" in str(view.content), view.content
-    return "OSPREY"
+                cards["replay" if replay else "live"] = {
+                    "collapsed": header,
+                    "expanded": str(view.content).splitlines()[0],
+                }
+    return cards
 
 
 async def run() -> None:
@@ -159,13 +169,15 @@ async def run() -> None:
         snapshot = await reopened.load_messages_snapshot(thread)
         prompts = [m.content for m in snapshot.messages if m.role == "user"]
         assert prompts == ["BLUEBIRD", "Continue during preparation", "Recall"], prompts
+    recall_cards = await recall_after_loss()
     print(
         json.dumps(
             {
                 "worker_pending": True,
                 "adopted": True,
                 "recall": "BLUEBIRD",
-                "searched_after_loss": await recall_after_loss(),
+                "searched_after_loss": "OSPREY",
+                "recall_cards": recall_cards,
             }
         )
     )

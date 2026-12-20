@@ -273,3 +273,47 @@ def run_tachyon_profile(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any
         "bytes": len(html.encode("utf-8")),
         "sha256": sha256_file(flamegraph_path),
     }
+
+
+def run_session_recall(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
+    """Keep ACP dependencies separate from the base wheel smoke test."""
+    _ = artifact_dir
+    workspace = env.tmp_dir / "recall-ws"
+    workspace.mkdir()
+    python = env.tmp_dir / "recall-venv" / "bin" / "python"
+    requirements = env.tmp_dir / "recall-locked.txt"
+    subprocess.run(
+        [
+            "uv",
+            "export",
+            "--locked",
+            "--no-dev",
+            "--extra",
+            "acp",
+            "--no-emit-project",
+            "--format",
+            "requirements.txt",
+            "--output-file",
+            str(requirements),
+        ],
+        cwd=ROOT,
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    install = ["uv", "pip", "install", "--python", str(python)]
+    for cmd in (
+        ["uv", "venv", "--python", "3.15", str(python.parent.parent)],
+        [*install, "--require-hashes", "-r", str(requirements)],
+        [*install, "--no-deps", str(env.wheel_path)],
+    ):
+        subprocess.run(cmd, cwd=env.tmp_dir, check=True, capture_output=True)
+    proof = subprocess.run(
+        [str(python), "-I", str(Path(__file__).with_name("recall_driver.py").resolve())],
+        cwd=workspace,
+        env=clean_env({"PY_HOME": str(env.tmp_dir / "recall-home")}),
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+        timeout=60,
+    )
+    return json.loads(proof.stdout)
