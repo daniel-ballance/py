@@ -41,9 +41,11 @@ from py_agent.protocol import (
     ACTIVITY_CONTEXT_USAGE,
     EVENT_APPROVAL,
     EVENT_QUESTION,
+    EVENT_STEERED,
     ApprovalReply,
     QuestionReply,
     RunRequest,
+    SteerRequest,
 )
 
 
@@ -361,3 +363,48 @@ async def test_remote_tool_approval(tmp_path: Path) -> None:
                     )
                 await remote.catalog.answer_approval("ui", ApprovalReply(id=key, decision="allow"))
     assert (tmp_path / "note").read_text() == "yes"
+
+
+@pytest.mark.integration
+async def test_remote_steering_receipts_and_validation(tmp_path: Path) -> None:
+    ready, resume = asyncio.Event(), asyncio.Event()
+
+    async def generate(messages, info) -> AsyncIterator[str]:
+        if len(messages) == 1:
+            ready.set()
+            await resume.wait()
+            yield "initial"
+        else:
+            yield messages[-1].parts[-1].content
+
+    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    local = LocalRuntime(settings, model=FunctionModel(stream_function=generate))
+    async with _tcp_runtime(local) as remote:
+
+        async def collect():
+            return [
+                ev
+                async for ev in remote.run_stream(
+                    RunRequest(thread_id="thread", run_id="r", prompt="wait")
+                )
+            ]
+
+        task = asyncio.create_task(collect())
+        await asyncio.wait_for(ready.wait(), 5)
+        item = SteerRequest(id="s1", run_id="r", prompt="changed")
+        assert await remote.steer("thread", item)
+        resume.set()
+        events = await task
+        assert [
+            ev.value["id"]
+            for ev in events
+            if isinstance(ev, CustomEvent) and ev.name == EVENT_STEERED
+        ] == ["s1"]
+        assert (
+            "".join(ev.delta for ev in events if isinstance(ev, TextMessageContentEvent))
+            == "initialchanged"
+        )
+        assert not await remote.steer("thread", item)
+        invalid = item.model_copy(update={"prompt": ""})
+        with pytest.raises(RuntimeError, match="Could not steer"):
+            await remote.steer("thread", invalid)

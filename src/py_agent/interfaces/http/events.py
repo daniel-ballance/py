@@ -19,6 +19,7 @@ from py_agent.protocol import (
     QuestionReply,
     SessionApprovals,
     SessionQuestions,
+    SteerRequest,
 )
 
 KEEPALIVE_SECONDS = 15.0
@@ -68,7 +69,16 @@ def reply_routes(runtime: AgentRuntime) -> list[Route]:
             return JSONResponse({"error": str(exc)}, status_code=HTTPStatus.BAD_REQUEST)
         return JSONResponse({"ok": True})
 
+    async def steer(request: Request) -> JSONResponse:
+        try:
+            body = SteerRequest.model_validate_json(await request.body())
+            accepted = await runtime.steer(request.path_params["thread_id"], body)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTPStatus.BAD_REQUEST)
+        return JSONResponse({"accepted": accepted})
+
     return [
+        Route("/sessions/{thread_id}/steer", steer, methods=["POST"]),
         Route("/sessions/{thread_id}/answers", partial(reply, approval=False), methods=["POST"]),
         Route("/sessions/{thread_id}/approvals", partial(reply, approval=True), methods=["POST"]),
     ]

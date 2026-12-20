@@ -21,6 +21,7 @@ from py_agent.protocol.models import (
     EVENT_APPROVAL,
     EVENT_QUESTION,
     EVENT_RELOAD_REQUESTED,
+    EVENT_STEERED,
     ApprovalReply,
     ApprovalRequest,
     BackgroundCompactionStats,
@@ -42,6 +43,7 @@ from py_agent.protocol.models import (
     SessionInfo,
     SessionSummary,
     SkillSummary,
+    SteerRequest,
     parse_reasoning_level,
 )
 from py_agent.protocol.runtime import (
@@ -60,6 +62,7 @@ __all__ = [
     "EVENT_APPROVAL",
     "EVENT_QUESTION",
     "EVENT_RELOAD_REQUESTED",
+    "EVENT_STEERED",
     "AgentRuntime",
     "ApprovalReply",
     "ApprovalRequest",
@@ -89,6 +92,7 @@ __all__ = [
     "SessionSummary",
     "SessionWorkspace",
     "SkillSummary",
+    "SteerRequest",
     "TokenTotals",
     "TurnPhase",
     "TurnState",

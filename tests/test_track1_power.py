@@ -103,6 +103,10 @@ class _RecordingRuntime:
         yield RunStartedEvent(thread_id=request.thread_id, run_id="r1")
         yield RunFinishedEvent(thread_id=request.thread_id, run_id="r1")
 
+    async def steer(self, thread_id: str, request: object) -> bool:
+        _ = thread_id, request
+        return False
+
     def cancel(self, thread_id: str) -> bool:
         _ = thread_id
         return False

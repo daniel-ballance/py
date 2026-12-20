@@ -1,10 +1,18 @@
 """Resolve turn and manual compaction overrides without sharing premium and standard clients."""
 
+from pydantic_ai import ModelSettings
 from pydantic_ai.models import Model, infer_model
 
 from py_agent.config.providers import canonical_model_spec
 from py_agent.core.agent.builder import AgentBindings
 from py_agent.protocol import RunRequest
+
+
+def turn_settings(request: RunRequest) -> ModelSettings | None:
+    effort = request.reasoning_effort
+    if effort is None:
+        return None
+    return ModelSettings(thinking=effort, thinking_summary=effort is not False)
 
 
 class TurnModels:

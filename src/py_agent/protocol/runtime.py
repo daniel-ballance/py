@@ -19,6 +19,7 @@ from py_agent.protocol.models import (
     SessionInfo,
     SessionSummary,
     SkillSummary,
+    SteerRequest,
 )
 
 
@@ -86,7 +87,19 @@ class CompactionOptions(TypedDict, total=False):
     fast_mode: StrictBool | None
 
 
-class AgentRuntime(Protocol):
+class TurnControl(Protocol):
+    """Operations addressing an existing turn, including over HTTP."""
+
+    async def steer(self, thread_id: str, request: SteerRequest) -> bool:
+        """Accept or withdraw a steer. Submit declined input as a separate turn once idle."""
+        ...
+
+    def cancel(self, thread_id: str) -> bool:
+        """Cancel an in-flight run for the given thread, if active."""
+        ...
+
+
+class AgentRuntime(TurnControl, Protocol):
     """Abstract runtime boundary producing AG-UI 1.0 events for any interface."""
 
     async def __aenter__(self) -> Self:
@@ -109,10 +122,6 @@ class AgentRuntime(Protocol):
 
     def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
         """Execute a turn and stream AG-UI 1.0 events."""
-        ...
-
-    def cancel(self, thread_id: str) -> bool:
-        """Cancel an in-flight run for the given thread, if active."""
         ...
 
     async def list_sessions(self) -> list[SessionSummary]:

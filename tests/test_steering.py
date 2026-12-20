@@ -1,0 +1,125 @@
+"""Active steering crosses the next model boundary without starting another run."""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import pytest
+from ag_ui.core import ActivitySnapshotEvent, CustomEvent, RunFinishedEvent, UserMessage
+from pydantic_ai.messages import ModelMessage, UserPromptPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+
+from py_agent.config import PySettings
+from py_agent.core.session import LocalRuntime
+from py_agent.protocol import EVENT_STEERED, RunRequest, SteerRequest
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("tool", [True, False])
+async def test_steering_at_request_boundary(tmp_path: Path, *, tool: bool) -> None:
+    ready, release = asyncio.Event(), asyncio.Event()
+    inputs = []
+    (tmp_path / "note").write_text("right workspace")
+
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        inputs.append(
+            [p.content for m in messages for p in m.parts if isinstance(p, UserPromptPart)]
+        )
+        if len(inputs) > 1:
+            yield "changed"
+        elif tool:
+            code = "await shell(command='sleep 0.3')"
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": code}))}
+        else:
+            yield "first"
+            ready.set()
+            await release.wait()
+            yield " response"
+
+    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    model = FunctionModel(stream_function=stream)
+    change = SteerRequest(id="a", prompt="change")
+    async with LocalRuntime(settings, model=model) as runtime:
+
+        async def drive():
+            events = []
+            async for event in runtime.run_stream(
+                RunRequest(thread_id="t", prompt="initial", run_id="r")
+            ):
+                if (
+                    isinstance(event, ActivitySnapshotEvent)
+                    and event.content.get("toolName") == "shell"
+                ):
+                    ready.set()
+                events.append(event)
+            return events
+
+        task = asyncio.create_task(drive())
+        await asyncio.wait_for(ready.wait(), 5)
+        assert not await runtime.steer("other", change)
+        assert not await runtime.steer("t", change.model_copy(update={"run_id": "old"}))
+        assert await runtime.steer("t", change)
+        assert await runtime.steer("t", change)
+        assert await runtime.steer("t", SteerRequest(id="b", prompt="withdraw"))
+        assert await runtime.steer("t", SteerRequest(id="b", prompt=None))
+        assert not await runtime.steer("t", SteerRequest(id="b", prompt=None))
+        assert await runtime.steer(
+            "t", SteerRequest(id="c", prompt="read @note", file_references=("note",))
+        )
+        release.set()
+        events = await task
+        assert len(inputs) == 2, (inputs, events)
+        assert inputs[1][:2] == ["initial", "change"]
+        assert "right workspace" in inputs[1][-1]
+        assert [
+            e.value["id"] for e in events if isinstance(e, CustomEvent) and e.name == EVENT_STEERED
+        ] == ["a", "c"], events
+        assert sum(isinstance(e, RunFinishedEvent) for e in events) == 1
+        assert not await runtime.steer("t", change)
+        assert (await runtime.list_sessions())[0].run_count == 1
+        fork = await runtime.fork_session("t")
+    async with LocalRuntime(settings, model=model) as runtime:
+        for key in ("t", fork.thread_id):
+            history = await runtime.load_messages_snapshot(key)
+            assert [m.content for m in history.messages if isinstance(m, UserMessage)] == inputs[1]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("provider", ["claude", "google-ai"])
+async def test_bridge_interrupts_for_same_session_followup(tmp_path: Path, provider: str) -> None:
+    started = asyncio.Event()
+
+    async def stream(messages, info) -> AsyncIterator[str]:
+        if messages[-1].parts[-1].content == "redirect":
+            yield "continued"
+        else:
+            started.set()
+            await asyncio.sleep(10)
+            yield "should not finish"
+
+    settings = PySettings(workspace=tmp_path, model=f"{provider}:fixture", enabled_plugins=())
+    async with LocalRuntime(settings, model=FunctionModel(stream_function=stream)) as runtime:
+
+        async def run(prompt: str):
+            return [ev async for ev in runtime.run_stream(RunRequest(thread_id="t", prompt=prompt))]
+
+        task = asyncio.create_task(run("start"))
+        await asyncio.wait_for(started.wait(), 3)
+        assert not await runtime.steer("t", SteerRequest(id="one", prompt="redirect"))
+        await asyncio.wait_for(task, 3)
+        assert "continued" in str(await run("redirect"))
+
+
+@pytest.mark.integration
+async def test_late_steering_declined_after_final_response(tmp_path: Path) -> None:
+    async def stream(messages, info) -> AsyncIterator[str]:
+        yield "done"
+
+    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    async with LocalRuntime(settings, model=FunctionModel(stream_function=stream)) as runtime:
+        async for ev in runtime.run_stream(RunRequest(thread_id="t", prompt="go")):
+            if isinstance(ev, RunFinishedEvent):
+                assert not await runtime.steer("t", SteerRequest(id="late", prompt="next"))

@@ -6,7 +6,7 @@ from typing import Self
 from uuid import uuid4
 
 from ag_ui.core import BaseEvent, EventType, MessagesSnapshotEvent
-from pydantic_ai import Agent, CancellationToken, ModelMessage, ModelSettings, UsageLimits
+from pydantic_ai import Agent, ModelMessage, UsageLimits
 from pydantic_ai.models import Model
 from pydantic_ai_harness.step_persistence import StepStore
 
@@ -30,6 +30,7 @@ from py_agent.core.session.reload import (
     rebuild_settings_and_plugins,
     reload_summary,
 )
+from py_agent.core.session.steering import LocalTurnControl, Steering
 from py_agent.core.session.store import (
     compact_thread_history,
     create_step_store,
@@ -39,7 +40,7 @@ from py_agent.core.session.store import (
     rename_thread,
     summarize_sessions,
 )
-from py_agent.core.session.turn_models import TurnModels
+from py_agent.core.session.turn_models import TurnModels, turn_settings
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.builtin import resolve_registry
 from py_agent.plugins.builtin.skills import SkillIndex
@@ -56,14 +57,7 @@ from py_agent.protocol import (
 )
 
 
-def _turn_settings(request: RunRequest) -> ModelSettings | None:
-    effort = request.reasoning_effort
-    if effort is None:
-        return None
-    return ModelSettings(thinking=effort, thinking_summary=effort is not False)
-
-
-class LocalRuntime:
+class LocalRuntime(LocalTurnControl):
     """Runs the Pydantic AI agent in-process and streams AG-UI 1.0 events."""
 
     def __init__(
@@ -75,6 +69,7 @@ class LocalRuntime:
         step_store: StepStore | None = None,
         allow_self_reload: bool = True,
     ) -> None:
+        super().__init__()
         self._settings = settings
         self._plugins = resolve_registry(settings, plugins)
         self._explicit_model = model
@@ -86,12 +81,11 @@ class LocalRuntime:
         self._bindings, self._agent = self._construct_agent(settings, self._plugins)
         self._compacting: set[str] = set()
         self._skills = SkillIndex(settings, self._plugins)
-        self._active_tokens: dict[str, CancellationToken] = {}
         self._override_models = TurnModels(self._bindings, explicit=model is not None)
         self._thread_labels: dict[str, str] = {}
         self._previews: dict[str, str] = {}
         self._catalog = LocalRuntimeCatalog(
-            is_busy=lambda thread: thread in self._active_tokens or thread in self._compacting,
+            is_busy=lambda thread: thread in self._turns or thread in self._compacting,
             get_bindings=lambda: self._bindings,
             rename_fn=self._rename_session_impl,
             delete_fn=self._delete_session_impl,
@@ -168,18 +162,21 @@ class LocalRuntime:
 
     async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
         """Run one agent turn on the thread and yield AG-UI 1.0 events."""
-        if request.thread_id in self._active_tokens or request.thread_id in self._compacting:
+        if request.thread_id in self._turns or request.thread_id in self._compacting:
             msg = f"Thread '{request.thread_id}' already has an active run."
             raise ConcurrentRunError(msg)
-        token = CancellationToken()
-        self._active_tokens[request.thread_id] = token
+        steering = Steering(
+            model=request.model_override or self._settings.model,
+            run_id=request.run_id,
+            workspace=self._settings.resolved_workspace,
+        )
+        self._turns[request.thread_id] = steering
         finished = False
         partial = PartialTurn()
         try:
             history = await load_thread_history(self._step_store, request.thread_id)
-            turn = (
-                self._catalog.start_interaction(request.thread_id) if request.interactive else None
-            )
+            thread = request.thread_id
+            turn = self._catalog.start_interaction(thread) if request.interactive else None
             adapter = PyAGUIAdapter(
                 interaction=turn,
                 agent=self._agent,
@@ -191,41 +188,34 @@ class LocalRuntime:
                 ),
             )
             model = self._override_models.for_turn(request)
+            capabilities = turn.capabilities(self._plugins, self._settings) if turn else []
+            capabilities.append(steering)
             raw_stream = adapter.run_stream(
                 conversation_id=request.thread_id,
                 message_history=history,
                 model=model,
-                model_settings=_turn_settings(request),
+                model_settings=turn_settings(request),
                 usage_limits=UsageLimits(request_limit=self._settings.request_limit),
-                cancellation_token=token,
-                capabilities=turn.capabilities(self._plugins, self._settings) if turn else None,
+                cancellation_token=steering.token,
+                capabilities=capabilities,
             )
             if turn is not None and self._bindings.interactive_approvals:
                 raw_stream = turn.with_approvals(raw_stream)
             async for event in self._reload_queue.iter_bound(request.thread_id, raw_stream):
                 partial.observe(event)
-                finished = event.type == EventType.RUN_FINISHED and not token.cancelled
-                reload_ev = self._reload_queue.event_for(request.thread_id, event, token)
+                finished = event.type == EventType.RUN_FINISHED and not steering.token.cancelled
+                reload_ev = self._reload_queue.event_for(thread, event, steering.token)
                 if reload_ev is not None:
                     yield reload_ev
-                yield event
+                yield steering.project(event)
         finally:
-            if token.cancelled:
+            if steering.token.cancelled:
                 await partial.save(self._step_store, request.thread_id, request.prompt)
             if not finished:
                 self._bindings.discard_compaction(request.thread_id)
             self._catalog.end_interaction(request.thread_id)
             self._reload_queue.discard(request.thread_id)
-            if self._active_tokens.get(request.thread_id) is token:
-                self._active_tokens.pop(request.thread_id, None)
-
-    def cancel(self, thread_id: str) -> bool:
-        """Cancel the active run on the thread if one is running."""
-        if (token := self._active_tokens.get(thread_id)) is None:
-            return False
-        token.cancel()
-        self._catalog.end_interaction(thread_id)
-        return True
+            del self._turns[request.thread_id]
 
     async def list_sessions(self) -> list[SessionSummary]:
         sessions = await summarize_sessions(self._step_store, previews=self._previews)
@@ -253,7 +243,7 @@ class LocalRuntime:
         fast_mode: bool | None = None,
     ) -> CompactionSummary:
         """Exclusive with turns and reloads, including over HTTP."""
-        if thread_id in self._active_tokens or thread_id in self._compacting:
+        if thread_id in self._turns or thread_id in self._compacting:
             msg = f"Thread '{thread_id}' is busy."
             raise ConcurrentRunError(msg)
         self._compacting.add(thread_id)
@@ -286,7 +276,7 @@ class LocalRuntime:
         """Fork a persisted session checkpoint into a new child branch thread."""
 
         async def initialize(target: str, messages: list[ModelMessage]) -> None:
-            current = run_id is None and thread_id not in self._active_tokens
+            current = run_id is None and thread_id not in self._turns
             for extension in self._bindings.sessions:
                 await extension.fork_session(thread_id, target, messages, current=current)
 
@@ -321,7 +311,7 @@ class LocalRuntime:
         return deleted
 
     async def _reload_impl(self) -> ReloadSummary:
-        if self._active_tokens or self._compacting:
+        if self._turns or self._compacting:
             msg = "Cannot reload while an agent run is active."
             raise ConcurrentRunError(msg)
         new_settings, new_plugins = rebuild_settings_and_plugins(self._settings, self._plugins)

@@ -31,6 +31,7 @@ from py_agent.protocol import (
     SessionInfo,
     SessionSummary,
     SkillSummary,
+    SteerRequest,
 )
 from py_agent.protocol.runtime import CompactionOptions
 
@@ -56,7 +57,53 @@ def _forwarded_props(request: RunRequest) -> dict[str, str | bool | list[str]]:
     return forwarded
 
 
-class RemoteHttpRuntime:
+class RemoteTurnControl:
+    """Address a running HTTP stream without replacing the request or its connection."""
+
+    def __init__(self) -> None:
+        self._client: httpx2.AsyncClient | None = None
+        self._cancel_flags: dict[str, asyncio.Event] = {}
+        self._background_tasks: set[asyncio.Task[None]] = set()
+
+    def _require_client(self) -> httpx2.AsyncClient:
+        if self._client is None:
+            msg = "RemoteHttpRuntime must be entered with `async with` before use."
+            raise RuntimeError(msg)
+        return self._client
+
+    async def steer(self, thread_id: str, request: SteerRequest) -> bool:
+        try:
+            response = await self._require_client().post(
+                f"/sessions/{quote_segment(thread_id)}/steer", json=request.model_dump(mode="json")
+            )
+            response.raise_for_status()
+            return response.json()["accepted"] is True
+        except httpx2.HTTPError as exc:
+            msg = f"Could not steer the remote turn: {exc}"
+            raise RuntimeError(msg) from exc
+
+    def cancel(self, thread_id: str) -> bool:
+        """Signal local stream abort and fire a safe async cancel request to the server."""
+        flag = self._cancel_flags.get(thread_id)
+        if flag is None:
+            return False
+        flag.set()
+        if self._client is not None:
+            task = asyncio.create_task(self._post_cancel(thread_id))
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
+        return True
+
+    async def _post_cancel(self, thread_id: str) -> None:
+        if self._client is None:
+            return
+        try:
+            await self._client.post(f"/sessions/{quote_segment(thread_id)}/cancel")
+        except httpx2.HTTPError:
+            return
+
+
+class RemoteHttpRuntime(RemoteTurnControl):
     """AgentRuntime client talking to a remote Py AG-UI 1.0 HTTP/SSE server."""
 
     def __init__(
@@ -67,10 +114,10 @@ class RemoteHttpRuntime:
         transport: httpx2.AsyncBaseTransport | None = None,
         on_reload: Callable[[], None] | None = None,
     ) -> None:
+        super().__init__()
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
         self._transport = transport
-        self._client: httpx2.AsyncClient | None = None
         self._cached_info = SessionInfo(
             thread_id="",
             model="remote",
@@ -79,8 +126,6 @@ class RemoteHttpRuntime:
             tool_names=[],
         )
         self._cached_skills: list[str] = []
-        self._cancel_flags: dict[str, asyncio.Event] = {}
-        self._background_tasks: set[asyncio.Task[None]] = set()
         self._catalog = RemoteRuntimeCatalog(
             self._require_client, self._refresh_metadata, on_reload
         )
@@ -115,12 +160,6 @@ class RemoteHttpRuntime:
         if self._client is not None:
             await self._client.aclose()
             self._client = None
-
-    def _require_client(self) -> httpx2.AsyncClient:
-        if self._client is None:
-            msg = "RemoteHttpRuntime must be entered with `async with` before use."
-            raise RuntimeError(msg)
-        return self._client
 
     async def _refresh_metadata(self) -> None:
         client = self._require_client()
@@ -182,26 +221,6 @@ class RemoteHttpRuntime:
             raise RuntimeError(msg) from exc
         finally:
             self._cancel_flags.pop(request.thread_id, None)
-
-    def cancel(self, thread_id: str) -> bool:
-        """Signal local stream abort and fire a safe async cancel request to the server."""
-        flag = self._cancel_flags.get(thread_id)
-        if flag is None:
-            return False
-        flag.set()
-        if self._client is not None:
-            task = asyncio.create_task(self._post_cancel(thread_id))
-            self._background_tasks.add(task)
-            task.add_done_callback(self._background_tasks.discard)
-        return True
-
-    async def _post_cancel(self, thread_id: str) -> None:
-        if self._client is None:
-            return
-        try:
-            await self._client.post(f"/sessions/{quote_segment(thread_id)}/cancel")
-        except httpx2.HTTPError:
-            return
 
     async def list_sessions(self) -> list[SessionSummary]:
         """Fetch persisted session summaries from the remote server."""

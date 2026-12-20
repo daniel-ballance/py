@@ -107,6 +107,10 @@ class _ScriptedRuntime:
         for event in events:
             yield event
 
+    async def steer(self, thread_id: str, request: object) -> bool:
+        _ = thread_id, request
+        return False
+
     def cancel(self, thread_id: str) -> bool:
         _ = thread_id
         return False

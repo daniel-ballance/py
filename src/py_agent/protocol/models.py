@@ -35,6 +35,7 @@ ACTIVITY_CONTEXT_USAGE = "py.context_usage"
 ACTIVITY_CODE_MODE_TOOL = "py.code_mode_tool"
 ACTIVITY_PANEL_CHANGE = "py.panel_change"
 EVENT_APPROVAL = "py.approval"
+EVENT_STEERED = "py.steered"
 EVENT_QUESTION = "py.question"
 EVENT_RELOAD_REQUESTED = "py.reload_requested"
 
@@ -125,6 +126,18 @@ class QuestionReply(BaseModel):
 
 MAX_REFERENCE_PATH = 4096
 MAX_REFERENCES = 64
+
+
+class SteerRequest(BaseModel):
+    """Submit a user instruction to one run, or withdraw it by ID with a null prompt."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str = Field(min_length=1, max_length=128)
+    run_id: str | None = None
+    prompt: str | None = Field(min_length=1)
+    file_references: tuple[Annotated[str, Field(max_length=MAX_REFERENCE_PATH)], ...] = Field(
+        default=(), max_length=MAX_REFERENCES
+    )
 
 
 class RunRequest(BaseModel):

@@ -103,6 +103,10 @@ class _ToolEchoRuntime:
         yield TextMessageEndEvent(message_id="m-txt")
         yield RunFinishedEvent(thread_id=request.thread_id, run_id="r-sdk")
 
+    async def steer(self, thread_id: str, request: object) -> bool:
+        _ = thread_id, request
+        return False
+
     def cancel(self, thread_id: str) -> bool:
         _ = thread_id
         return False
