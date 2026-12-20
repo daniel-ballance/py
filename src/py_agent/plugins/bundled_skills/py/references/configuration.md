@@ -86,7 +86,7 @@ Py uses the following Pi action names. The editor, transcript and app shortcuts 
 | `tui.input` | `tui.input.submit`, `tui.input.newLine`, `tui.input.tab`, `tui.input.copy` |
 | `tui.select` | `tui.select.up`, `tui.select.down`, `tui.select.pageUp`, `tui.select.pageDown`, `tui.select.confirm`, `tui.select.cancel` |
 
-`/tree` shows sessions, not entries. `default`, `noTools` and `all` show the same rows because there are no tool-result rows. `userOnly` requires a stored prompt; `labeledOnly` requires a session name. Shift+L renames a session and Shift+T shows the last run time on named sessions, not a label edit time. Ctrl+O cycles filters. Ctrl+Left/Right or Alt+Left/Right fold or unfold branches and jump between branch segments.
+`/tree` shows sessions, not entries. `default`, `noTools` and `all` show the same rows because there are no tool-result rows. `userOnly` requires a stored prompt; `labeledOnly` requires a session name. Shift+L renames a session and Shift+T shows the last run time on named sessions, not a label edit time. Ctrl+O cycles distinct sets of sessions, skipping duplicate views in either direction. Ctrl+T and Ctrl+A still select `noTools` and `all` directly and explain that they match the default. Ctrl+Left/Right or Alt+Left/Right fold or unfold branches and jump between branch segments.
 
 The history, editor paging, transcript line scrolling and direct tree, fork and resume actions start unbound. Up and Down still browse history at the draft boundaries. Ctrl+C copies a selection or clears the editor. Ctrl+D deletes forward or quits from an empty editor. Py supports the text part of `app.clipboard.pasteImage`. Ctrl+X cuts selected text and otherwise copies the last reply by default.
 

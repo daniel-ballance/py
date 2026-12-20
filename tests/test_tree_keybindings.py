@@ -79,9 +79,9 @@ async def test_tree_shortcuts(tmp_path: Path, remap):
         for key, mode in [
             (tools, "noTools"),
             (tools, "default"),
-            (forward, "noTools"),
+            (forward, "userOnly"),
             (back, "default"),
-            (back, "all"),
+            (back, "labeledOnly"),
             (users, "userOnly"),
             (named, "labeledOnly"),
             (show, "all"),
@@ -89,6 +89,7 @@ async def test_tree_shortcuts(tmp_path: Path, remap):
         ]:
             await pilot.press(key)
             assert f"Filter: {mode}" in str(status.content)
+            assert ("same as default in Py" in str(status.content)) == (mode in {"noTools", "all"})
             assert tree.cursor_node is not None
             assert tree.cursor_node.parent is not None
             assert tree.cursor_node.data == "leaf"
@@ -100,6 +101,26 @@ async def test_tree_shortcuts(tmp_path: Path, remap):
                 assert tree.cursor_node.parent.data == "branch"
         await pilot.press("escape")
         assert app.screen is not modal
+
+
+@pytest.mark.tui
+async def test_tree_duplicate_views(tmp_path: Path):
+    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    app = PyApp(LocalRuntime(settings, model="test"), settings)
+    row = SessionSummary(thread_id="only", run_count=1, preview="prompt")
+    async with app.run_test() as pilot:
+        modal = SessionTreeModal([row], "only")
+        app.push_screen(modal)
+        await pilot.pause()
+        status = modal.query_one("#tree-filter", Static)
+        for key in ("ctrl+o", "ctrl+shift+o"):
+            await pilot.press("ctrl+t", key)
+            assert "Filter: labeledOnly" in str(status.content)
+            await pilot.press(key)
+            assert "Filter: default" in str(status.content)
+            await pilot.press("ctrl+u", key)
+            assert "Filter: labeledOnly" in str(status.content)
+            await pilot.press("ctrl+d")
 
 
 async def _navigate(pilot, modal, left, right, remap):

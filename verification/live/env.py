@@ -212,7 +212,7 @@ def loopback_server(
 def wait_for_pane_text(
     session: str,
     expected: str,
-    *,
+    *also: str,
     timeout: float = TMUX_POLL_TIMEOUT_SECONDS,
     absent: tuple[str, ...] = (),
     occurrences: int = 1,
@@ -230,6 +230,7 @@ def wait_for_pane_text(
             last_pane = cap.stdout
             if (
                 expected in last_pane
+                and all(item in last_pane for item in also)
                 and last_pane.count(expected) >= occurrences
                 and not any(item in last_pane for item in absent)
             ):
