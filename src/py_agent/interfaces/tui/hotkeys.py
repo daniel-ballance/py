@@ -201,6 +201,11 @@ def format_hotkeys_reference(keys: Keybindings = DEFAULTS) -> str:
     for title, bindings in _HOTKEY_SECTIONS:
         lines.extend(("", title))
         for actions, desc in bindings:
+            if actions == "tui.editor.yank" and not keys[actions]:
+                lines.append(
+                    '  Unbound                  Yank: set "tui.editor.yank" = "f9" in [keybindings]'
+                )
+                continue
             names = actions.split()
             if all(name in DEFAULTS and not DEFAULTS[name] and not keys[name] for name in names):
                 continue

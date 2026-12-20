@@ -63,7 +63,7 @@ In `config.toml` put the mode settings above any tables. Add a client-side `[key
 
 Quote the dotted action name. Each value replaces the action’s default keys. A trusted project can override individual actions. Use a single key, a list or `[]` to disable an optional action. Keep at least one key each for `tui.input.submit`, `app.interrupt`, `tui.select.confirm` and `tui.select.cancel`. Py rejects unknown names, invalid keys and conflicting assignments. Reuse a key in separate contexts, for example F6 to open a model picker and F6 to save a model there. Check `/hotkeys` after `/reload`.
 
-Ctrl+] and Ctrl+Alt+] jump forward or backward to the next character you type. Bind `"tui.editor.yank" = "f9"` to restore the last word or line deletion (unbound because Ctrl+Y is redo). Consecutive deletions accumulate. Press Alt+Y immediately after yanking to cycle older entries.
+Ctrl+] and Ctrl+Alt+] jump forward or backward to the next character you type. Bind `"tui.editor.yank" = "f9"` to restore the last word or line deletion (unbound because Ctrl+Y is redo). Consecutive deletions accumulate. Each composer keeps up to 32 entries and 1 MiB of UTF-8 text, retaining the newest entry intact even if it alone exceeds that limit. Press Alt+Y immediately after yanking to cycle older entries.
 
 Py uses the following Pi action names. The editor, transcript and app shortcuts apply when composing. Selection keys work in menus and pickers. The session list, scoped models and thinking pickers have their own shortcuts.
 
