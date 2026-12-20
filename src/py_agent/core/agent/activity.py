@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from time import monotonic
 
 from pydantic_ai import CallToolsNode, ModelRequestNode, RunContext
 from pydantic_ai.capabilities import AbstractCapability, WrapToolExecuteHandler, on_event
@@ -171,6 +172,7 @@ class CodeModeActivityCapability(AbstractCapability[None]):
         else:
             script.calls[key] = row
             await ctx.emit(CodeModeToolActivityEvent(row=row.model_copy(deep=True)))
+        started = monotonic()
         try:
             result = await handler(args)
         except (ModelRetry, ToolFailed, ToolRetryError, ToolFailedError) as exc:
@@ -180,5 +182,6 @@ class CodeModeActivityCapability(AbstractCapability[None]):
             script.finish(row, call, result, self._diffs.pop(key, ""))
             return result
         finally:
+            row.elapsed = round(monotonic() - started, 3)
             if not speculative and row.status != "started":
                 await ctx.emit(CodeModeToolActivityEvent(row=row))

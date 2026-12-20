@@ -261,3 +261,24 @@ def test_legacy_edit_excerpt_never_invents_coordinates() -> None:
     body = nested_edit_body(["+example"] * 50, expanded=False).plain
     assert "ctrl+o" in body
     assert "Line numbers unavailable" in body
+
+
+@pytest.mark.tui
+async def test_child_timing_preserves_command_and_skips_fast_calls() -> None:
+    app = App()
+    async with app.run_test(size=(60, 18)):
+        row = CodeCall(
+            tool_name="shell",
+            tool_call_id="code__1",
+            card_args={"command": "sleep 3"},
+            summary="shell(sleep 3)",
+            status="finished",
+            elapsed=3.125,
+        )
+        child = NestedCard(row, expanded=False, renderer=None)
+        await app.mount(child)
+        assert str(child._header_view.render()).splitlines() == ["✓ shell · 3.1s", "$ sleep 3"]
+        child.show_call(row.model_copy(update={"elapsed": 0.015}))
+        assert "0.1s" not in str(child._header_view.render())
+        child.set_expanded(expanded=True)
+        assert "<0.1s" in str(child._header_view.render())

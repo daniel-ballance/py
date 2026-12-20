@@ -139,6 +139,7 @@ def _steer_and_restore(session: str, captures: list[str]) -> None:
     captures.append("=== PENDING STEER ===\n" + pending)
     delivered = wait_for_pane_text(session, "STEER_RECEIVED_BEFORE_FINISH")
     assert delivered.count("USE_NEW_PLAN") == 1, delivered
+    assert "✓ shell · " in delivered, delivered
     assert "Steering ·" not in delivered, delivered
     assert delivered.index("$ sleep 3") < delivered.index("USE_NEW_PLAN"), delivered
     captures.append("=== STEER DELIVERED ===\n" + delivered)

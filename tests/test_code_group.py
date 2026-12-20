@@ -57,6 +57,7 @@ await write_file(path='note.txt', content='sample')
         result = next(m for m in saved.messages if isinstance(m, ToolMessage))
         assert (result.metadata or {})[CODE_GROUP] == group
     calls = CodeGroup.model_validate(group).calls
+    assert all(row.elapsed is not None and row.elapsed >= 0 for row in calls[:4])
     assert [row.order for row in calls] == list(range(1, 6))
     assert [row.status for row in calls] == [
         "finished",

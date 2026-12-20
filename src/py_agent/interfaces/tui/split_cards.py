@@ -22,6 +22,7 @@ from py_agent.plugins.tool_activity import CODE_GROUP, MAX_CALL_OUTPUT, CodeCall
 from py_agent.protocol import ACTIVITY_PANEL_CHANGE
 
 _VISIBLE_CALLS = 4
+_VISIBLE_DURATION = 0.1
 
 
 class NestedCard(ToolCallCard):
@@ -75,9 +76,14 @@ class NestedCard(ToolCallCard):
             marker = styled("✗ ", "#f7768e")
         else:
             marker = styled("✓ ", "#9ece6a")
-        self._header_view.update(
-            Content.assemble(marker, title if isinstance(title, Content) else str(title))
-        )
+        heading = title if isinstance(title, Content) else Content(str(title))
+        elapsed = self.row.elapsed
+        if elapsed is not None and (elapsed >= _VISIBLE_DURATION or self._expanded):
+            duration = format_elapsed(elapsed) if elapsed >= _VISIBLE_DURATION else "<0.1s"
+            lines = heading.split()
+            lines[0] += styled(f" · {duration}", "#7a83a9")
+            heading = Content("\n").join(lines)
+        self._header_view.update(Content.assemble(marker, heading))
 
     def _render_body(self) -> None:
         if self.row.status == "interrupted":
