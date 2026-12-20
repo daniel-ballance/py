@@ -291,9 +291,8 @@ class PyApp(App[str | None]):
 
     async def _start_prompt_turn(self, prompt: TurnPrompt, *, display_text: str) -> None:
         if self._state.turn_state.is_active:
+            # The pinned queue strip above the editor shows it; no transcript echo needed.
             self._state.queued_prompts.append((prompt, display_text))
-            idx = len(self._state.queued_prompts)
-            self._append_notice(f"Queued follow-up (#{idx}): {display_text}")
             self._refresh_status()
             return
         transcript = self.query_one("#transcript", TranscriptScroll)

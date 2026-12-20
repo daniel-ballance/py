@@ -234,12 +234,10 @@ MarkdownFence > Label, MarkdownFence:ansi > Label {
 .error-card {
     width: 100%;
     color: $error;
-    background: #2d1b24;
+    background: transparent;
     border: none;
-    border-top: block #2d1b24;
-    border-bottom: block #2d1b24;
     padding: 0 1;
-    margin: 0;
+    margin: 1 0;
 }
 
 #jump-to-end {

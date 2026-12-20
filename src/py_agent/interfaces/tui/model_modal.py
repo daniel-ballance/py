@@ -88,12 +88,15 @@ class _PickerBase[T](ModalScreen[T | None]):
         self._refresh(self._initial_query, initial=True)
         self.query_one(f"#{self._prefix}-{'search' if self._placeholder else 'list'}").focus()
 
-    def _populate(self, rows: Sequence[tuple[str, str]], highlight_id: str | None = None) -> None:
+    def _populate(
+        self, rows: Sequence[tuple[str, str | Content]], highlight_id: str | None = None
+    ) -> None:
         opt_list = self.query_one(f"#{self._prefix}-list", OptionList)
         opt_list.clear_options()
         hi = 0
         for idx, (opt_id, text) in enumerate(rows):
-            opt_list.add_option(Option(Content(text), id=opt_id))
+            prompt = text if isinstance(text, Content) else Content(text)
+            opt_list.add_option(Option(prompt, id=opt_id))
             if highlight_id is not None and opt_id == highlight_id:
                 hi = idx
         if rows:
@@ -168,17 +171,30 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
         scoped = self._scoped_only and bool(self._scoped)
         pool = resolve_scoped(self._models, self._scoped) if scoped else self._models
         self._visible = resolve_model_query(query, pool)[1]
-        rows: list[tuple[str, str]] = []
+        rows: list[tuple[str, str | Content]] = []
         specs = self._scoped_specs
+        # Align name, provider and capability columns; only the model name is bright.
+        name_w = max((len(m.model_id) for m in self._visible), default=0)
+        prov_w = max((len(provider_label(m.provider)) + 2 for m in self._visible), default=0)
         for m in self._visible:
             mark = "●" if m.spec == self._current else ("★" if m.spec in specs else " ")
             cw = m.context_window
-            tail = f" {format_token_count(cw)}" if cw is not None and cw > 0 else ""
+            tail = f"{format_token_count(cw):>5}" if cw is not None and cw > 0 else "     "
             if m.reasoning_levels:
                 tail += " think"
             if self._fast(m):
                 tail += " · Fast*"
-            rows.append((m.spec, f"{mark} {m.model_id} [{provider_label(m.provider)}]{tail}"))
+            provider = f"[{provider_label(m.provider)}]"
+            rows.append(
+                (
+                    m.spec,
+                    Content.assemble(
+                        f"{mark} ",
+                        (m.model_id.ljust(name_w), "bold"),
+                        (f"  {provider.ljust(prov_w)}  {tail}", "#7a84a8"),
+                    ),
+                )
+            )
         self._populate(rows, self._current if initial else None)
         self._show_details()
 
