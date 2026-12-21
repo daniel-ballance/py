@@ -14,7 +14,6 @@ from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model, ModelRequestContext
 from pydantic_ai_harness.compaction import (
     DEFAULT_CONTEXT_WINDOW,
-    ClampOversizedMessages,
     ClearToolResults,
     FallbackCompaction,
     ReportContextUsage,
@@ -25,6 +24,7 @@ from pydantic_ai_harness.compaction import (
 from pydantic_ai_harness.step_persistence import StepStore
 
 from py_agent.config import PySettings
+from py_agent.core.agent.clamp import ClampLongParts
 from py_agent.core.agent.native_history import (
     archive_prefix,
     restore_history,
@@ -189,7 +189,7 @@ def context_capabilities(
             for handler in handlers
         ]
     return [
-        ClampOversizedMessages(max_part_tokens=50_000),
+        ClampLongParts(max_part_tokens=50_000),
         *handlers,
         ReportContextUsage(measure_after_compaction=True),
     ]
