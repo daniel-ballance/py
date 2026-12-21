@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from ag_ui.core import ActivitySnapshotEvent
+from pydantic_ai import Agent, ModelAPIError
 from pydantic_ai.capabilities import CompactionResult
 from pydantic_ai.messages import (
     CompactionPart,
@@ -11,10 +12,12 @@ from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
     TextPart,
+    ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
 )
-from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.profiles import ModelProfile
 from pydantic_ai_harness.compaction import compact_now
 from pydantic_ai_harness.step_persistence import InMemoryStepStore
 from textual.containers import VerticalScroll
@@ -34,7 +37,7 @@ async def test_two_portable_summaries_restore_the_original_messages() -> None:
     def summary(messages, info):
         return ModelResponse(parts=[TextPart("short summary")])
 
-    model = FunctionModel(summary)
+    model = FunctionModel(summary, profile=ModelProfile(context_window=8_000))
     history = []
     expected = []
     for n in range(2):
@@ -47,6 +50,7 @@ async def test_two_portable_summaries_restore_the_original_messages() -> None:
             expected.extend(pair)
         history = await compact_now(strategy, history, model=model)
         assert len(history) < len(expected)
+        assert len(await store.list_runs()) == n + 1
         assert "0-0" in str(history[0])
         restored = await restore_transcript(store, history)
         assert [m.parts for m in restored] == [m.parts for m in expected]
@@ -116,3 +120,172 @@ async def test_steering_survives_successive_summaries_without_tool_output() -> N
         assert "tool data" not in part.content
         assert "large file" not in part.content
         assert await restore_transcript(store, history) == original
+
+
+def _assert_complete_tool_pairs(messages: list[ModelMessage]) -> None:
+    calls = [
+        part.tool_call_id
+        for message in messages
+        if isinstance(message, ModelResponse)
+        for part in message.parts
+        if isinstance(part, ToolCallPart)
+    ]
+    returns = [
+        part.tool_call_id
+        for message in messages
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, ToolReturnPart)
+    ]
+    assert calls == returns
+
+
+def _portable_model(handler: str) -> FunctionModel:
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        if handler == "sliding_window":
+            raise ModelAPIError(model_name="test", message="summary unavailable")
+        return ModelResponse(parts=[TextPart("short summary")])
+
+    return FunctionModel(respond, profile=ModelProfile(context_window=8_000))
+
+
+def _visible_opening_count(messages: list[ModelMessage], needle: str) -> int:
+    count = 0
+    for message in messages:
+        for part in message.parts:
+            if isinstance(part, CompactionPart) and isinstance(part.content, str):
+                count += part.content.count(needle)
+            elif isinstance(part, UserPromptPart) and needle in str(part.content):
+                count += 1
+    return count
+
+
+@pytest.mark.parametrize(
+    ("first_handler", "second_handler"),
+    [
+        ("summarizing", "summarizing"),
+        ("summarizing", "sliding_window"),
+        ("sliding_window", "summarizing"),
+        ("sliding_window", "sliding_window"),
+    ],
+)
+async def test_portable_chains_preserve_excerpts_tool_pairs_and_replay(
+    first_handler: str, second_handler: str
+) -> None:
+    store = InMemoryStepStore()
+    strategy = build_compaction_capability(store)
+    round_one: list[ModelMessage] = [
+        ModelRequest(
+            parts=[UserPromptPart("BLUEBIRD\n\n<referenced_file path=rules>opening body")],
+            run_id="r1",
+        ),
+        ModelResponse(
+            parts=[ToolCallPart("run_code", {"code": "1"}, tool_call_id="c0")], run_id="r1"
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart("run_code", "secret tool output", tool_call_id="c0"),
+                UserPromptPart("CANARY\n\n<referenced_file path=notes>steer body"),
+            ],
+            run_id="r1",
+        ),
+        ModelResponse(parts=[TextPart("ack " * 120)], run_id="r1"),
+    ]
+    for index in range(1, 8):
+        call_id = f"c1-{index}"
+        round_one.extend(
+            [
+                ModelRequest(parts=[UserPromptPart(f"step-1-{index}")], run_id=f"r1-{index}"),
+                ModelResponse(
+                    parts=[ToolCallPart("run_code", {"code": str(index)}, tool_call_id=call_id)],
+                    run_id=f"r1-{index}",
+                ),
+                ModelRequest(
+                    parts=[
+                        ToolReturnPart(
+                            "run_code", f"result {index} " + "data " * 80, tool_call_id=call_id
+                        )
+                    ],
+                    run_id=f"r1-{index}",
+                ),
+                ModelResponse(parts=[TextPart(f"reply-1-{index}")], run_id=f"r1-{index}"),
+            ]
+        )
+
+    expected = list(round_one)
+    res1 = await Agent(_portable_model(first_handler), capabilities=[strategy]).compact_history(
+        list(round_one), reason="threshold"
+    )
+    assert res1.compactions[-1].handler == first_handler
+    history = res1.all_messages()
+    part1 = res1.compactions[-1].part
+    assert part1.metadata is not None
+    assert part1.metadata["py_opening"] == "BLUEBIRD"
+    assert part1.metadata["py_steers"] == ["CANARY"]
+    assert _visible_opening_count(history, "BLUEBIRD") == 1
+    assert isinstance(part1.content, str)
+    assert "CANARY" in part1.content
+    assert "secret tool output" not in part1.content
+    assert "opening body" not in part1.content
+    assert "steer body" not in part1.content
+    _assert_complete_tool_pairs(history)
+    assert [m.parts for m in await restore_transcript(store, history)] == [
+        m.parts for m in expected
+    ]
+
+    round_two: list[ModelMessage] = [
+        ModelRequest(parts=[UserPromptPart("round-2-start")], run_id="r2"),
+        ModelResponse(
+            parts=[ToolCallPart("run_code", {"code": "2"}, tool_call_id="c2-0")], run_id="r2"
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart("run_code", "second secret output", tool_call_id="c2-0"),
+                UserPromptPart("SECOND_STEER\n\n<referenced_file path=more>more body"),
+            ],
+            run_id="r2",
+        ),
+        ModelResponse(parts=[TextPart("ack2 " * 120)], run_id="r2"),
+    ]
+    for index in range(1, 8):
+        call_id = f"c2-{index}"
+        round_two.extend(
+            [
+                ModelRequest(parts=[UserPromptPart(f"step-2-{index}")], run_id=f"r2-{index}"),
+                ModelResponse(
+                    parts=[ToolCallPart("run_code", {"code": str(index)}, tool_call_id=call_id)],
+                    run_id=f"r2-{index}",
+                ),
+                ModelRequest(
+                    parts=[
+                        ToolReturnPart(
+                            "run_code", f"result2 {index} " + "more " * 80, tool_call_id=call_id
+                        )
+                    ],
+                    run_id=f"r2-{index}",
+                ),
+                ModelResponse(parts=[TextPart(f"reply-2-{index}")], run_id=f"r2-{index}"),
+            ]
+        )
+
+    history.extend(round_two)
+    expected.extend(round_two)
+    res2 = await Agent(_portable_model(second_handler), capabilities=[strategy]).compact_history(
+        list(history), reason="threshold"
+    )
+    assert res2.compactions[-1].handler == second_handler
+    history2 = res2.all_messages()
+    part2 = res2.compactions[-1].part
+    assert part2.metadata is not None
+    assert part2.metadata["py_opening"] == "BLUEBIRD"
+    assert part2.metadata["py_steers"] == ["CANARY", "SECOND_STEER"]
+    assert _visible_opening_count(history2, "BLUEBIRD") == 1
+    assert isinstance(part2.content, str)
+    assert "CANARY" in part2.content
+    assert "SECOND_STEER" in part2.content
+    assert "second secret output" not in part2.content
+    assert "more body" not in part2.content
+    _assert_complete_tool_pairs(history2)
+    assert [m.parts for m in await restore_transcript(store, history2)] == [
+        m.parts for m in expected
+    ]

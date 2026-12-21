@@ -7,6 +7,7 @@ import httpx2
 import pytest
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.profiles import ModelProfile
 from pydantic_ai_harness.step_persistence import ContinuableSnapshot, RunRecord
 
 from py_agent.config import PySettings
@@ -145,7 +146,11 @@ async def test_remote_http_runtime_rejects_oversized_manual_compaction(tmp_path:
         )
     )
 
-    local = LocalRuntime(settings, model=FunctionModel(_oversized), step_store=store)
+    local = LocalRuntime(
+        settings,
+        model=FunctionModel(_oversized, profile=ModelProfile(context_window=260)),
+        step_store=store,
+    )
     app = create_http_app(local)
     async with local:
         transport = httpx2.ASGITransport(app=app)
