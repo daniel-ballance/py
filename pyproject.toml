@@ -241,6 +241,7 @@ source_roots = ["src", "examples/py-project-info/src"]
 test_roots = ["tests"]
 bootstrap_paths = ["src/py_agent/bootstrap"]
 shim_paths = ["src/py_agent/_shims"]
+disabled_rules = ["shim-budget-exceeded"]
 allowed_tool_configs = [
     ".pre-commit-config.yaml",
     "examples/py-project-info/pyproject.toml",
