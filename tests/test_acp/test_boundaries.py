@@ -12,6 +12,7 @@ from py_agent.bootstrap import acp as bootstrap
 from py_agent.bootstrap.cli import build_parser, build_settings_from_args, main
 from py_agent.interfaces import acp
 from py_agent.interfaces.acp.config import Controls
+from py_agent.plugins import PluginRegistry
 from py_agent.protocol import ModelCatalogEntry
 from py_agent.telemetry import TelemetryUnavailableError
 from py_agent.telemetry.setup import INSTALL_HINT
@@ -148,11 +149,13 @@ async def test_model_discovery_failure_keeps_configured_model(tmp_path):
         assert list(controls.models) == ["test"]
 
 
-def test_provider_flag_requires_acp_and_a_matching_model(capsys):
+def test_acp_only_flags_require_acp_and_a_matching_model(capsys):
     assert main(["--provider", "claude"]) == 2
+    assert main(["--plugins", "--without-plugin", "git"]) == 2
     assert main(["acp", "--provider", "claude", "--model", "x:grok-4.6"]) == 2
     errors = capsys.readouterr().err
     assert "--provider requires acp." in errors
+    assert "--without-plugin requires acp." in errors
     assert "--model must belong to --provider." in errors
 
 
@@ -196,6 +199,21 @@ async def test_provider_flag_offers_only_that_providers_models(tmp_path):
         names = {option.value: option.name for option in model.options}
         assert names["claude:claude-opus-5-5"] == "Claude Opus 5.5"
         assert all(spec.startswith("claude:") for spec in names)
+
+
+def test_without_plugin_shapes_every_acp_session_like_the_t3_launcher(tmp_path):
+    home = tmp_path / "py-home"
+    home.mkdir()
+    (home / "config.toml").write_text(
+        'enabled_plugins = ["permissions", "plan", "subagents", "git"]\n'
+        'disabled_plugins = ["git"]\n'
+    )
+    flags = [f"--without-plugin={name}" for name in ("subagents", "subagents", "permissions")]
+    host = bootstrap.AcpHost(build_parser().parse_args(["--acp", *flags]), build_settings_from_args)
+    plugins = PluginRegistry()
+    settings = host._settings(tmp_path, plugins)
+    assert settings.disabled_plugins == ("git", "subagents", "permissions")
+    assert plugins.names == ("plan", "permissions"), "a global permissions policy stays on"
 
 
 @pytest.mark.integration

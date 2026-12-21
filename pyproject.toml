@@ -560,6 +560,7 @@ scenarios = [
     "Run py --telemetry --sessions from a wheel installed without the telemetry extra and verify Logfire is absent, the install hint goes to stderr, stdout stays empty and the exit code is 1.",
     "Run py acp --provider claude in T3 Code and verify the picker offers only Claude models with readable names, while py --provider claude without acp fails with a clean error.",
     "Run py --sessions in a project with a legacy .py/sessions.db and verify it is copied once under PY_HOME/sessions/ with one notice, leaving the legacy file unchanged.",
+    "Start py acp --without-plugin subagents from T3 Code's launcher and verify sessions have no subagent tools while configured exclusions and a globally enabled permissions policy still apply, and that py --without-plugin subagents without acp fails with a clean error.",
 ]
 
 [[tool.slop-guard-verification.areas]]

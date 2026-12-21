@@ -310,6 +310,7 @@ def validate_args(args: argparse.Namespace) -> str | None:
             "ACP owns the transport, prompts and session selection.",
         ),
         (args.provider is not None and not args.acp, "--provider requires acp."),
+        (bool(args.without_plugin) and not args.acp, "--without-plugin requires acp."),
         (
             args.provider is not None
             and args.model is not None
