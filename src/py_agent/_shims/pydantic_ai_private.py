@@ -17,22 +17,23 @@ from collections.abc import Sequence
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, cast
 
-from pydantic_ai.exceptions import UserError
-from pydantic_ai.messages import ModelMessage, ModelResponse
-from pydantic_ai.models._history_digest import Hasher, continuation_digest, history_hasher
-from pydantic_ai.native_tools import (
+lazy from genai_prices.data_snapshot import get_snapshot
+lazy from pydantic_ai.exceptions import UserError
+lazy from pydantic_ai.messages import ModelMessage, ModelResponse
+lazy from pydantic_ai.models._history_digest import Hasher, continuation_digest, history_hasher
+lazy from pydantic_ai.native_tools import (
     AbstractNativeTool,
     CodeExecutionTool,
     WebSearchTool,
     XSearchTool,
 )
-from pydantic_ai.profiles import ModelProfile, merge_profile
-from pydantic_ai.profiles.grok import grok_model_profile
-from pydantic_ai.profiles.openai import (
+lazy from pydantic_ai.profiles import ModelProfile, merge_profile
+lazy from pydantic_ai.profiles.grok import grok_model_profile
+lazy from pydantic_ai.profiles.openai import (
     OpenAIJsonSchemaTransformer,
     OpenAIModelProfile,
 )
-from pydantic_ai.providers._oauth_provider import (
+lazy from pydantic_ai.providers._oauth_provider import (
     CredentialsRefreshError,
     OAuthCredentialSource,
     OAuthCredentialsProvider,
@@ -40,7 +41,6 @@ from pydantic_ai.providers._oauth_provider import (
     jwt_expires_at,
     post_token_request,
 )
-lazy from genai_prices.data_snapshot import get_snapshot
 
 if TYPE_CHECKING:
     from openai.types import responses

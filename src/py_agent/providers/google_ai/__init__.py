@@ -1,6 +1,6 @@
 """Google AI Ultra subscription provider via Antigravity ACP + FastMCP (`google-ai:<model>`)."""
 
-from pydantic_ai.settings import ModelSettings
+lazy from pydantic_ai.settings import ModelSettings
 
 from py_agent.config import PySettings
 from py_agent.providers.google_ai.auth import (
@@ -10,8 +10,8 @@ from py_agent.providers.google_ai.auth import (
     login_interactive,
     resolve_antigravity_binary,
 )
-from py_agent.providers.google_ai.model import DEFAULT_MODELS, GoogleAIModel
-from py_agent.providers.google_ai.provider import GoogleAIProvider
+lazy from py_agent.providers.google_ai.model import DEFAULT_MODELS, GoogleAIModel
+lazy from py_agent.providers.google_ai.provider import GoogleAIProvider
 
 
 def build_model(

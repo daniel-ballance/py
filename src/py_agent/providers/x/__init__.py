@@ -1,22 +1,21 @@
 """SpaceXSI / xAI Grok provider via The X Subscription (`x:<model>`)."""
 
-from pydantic_ai.settings import ModelSettings
+lazy from pydantic_ai.settings import ModelSettings
 
 from py_agent.config import PySettings
-from py_agent.providers.profiles import wire_reasoning_efforts
-from py_agent.providers.x.auth import (
-    PROVIDER_NAME,
+from py_agent.providers.x._account import PROVIDER_NAME, account_name
+lazy from py_agent.providers.profiles import wire_reasoning_efforts
+lazy from py_agent.providers.x.auth import (
     StoredXCredentialSource,
     XCredentials,
     XCredentialSource,
     XDeviceAuthorization,
     XOAuthFlow,
-    account_name,
     login_interactive,
     refresh_credentials,
 )
-from py_agent.providers.x.model import DEFAULT_MODELS, XModel
-from py_agent.providers.x.provider import XProvider
+lazy from py_agent.providers.x.model import DEFAULT_MODELS, XModel
+lazy from py_agent.providers.x.provider import XProvider
 
 
 def build_model(

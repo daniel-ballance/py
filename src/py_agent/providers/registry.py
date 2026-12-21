@@ -5,13 +5,10 @@ from dataclasses import dataclass
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings, merge_model_settings
-lazy import acp
-lazy import claude_agent_sdk
-lazy import fastmcp
-lazy import openai
 lazy from pydantic_ai.models.openai import OpenAIResponsesModelSettings
 lazy from pydantic_ai.models.openai_codex import OpenAICodexModel
 
+from py_agent._shims.optional_packages import has_top_level_package
 from py_agent.config import PySettings
 from py_agent.config.providers import ChatGPTOverride, canonical_model_spec, canonical_provider
 from py_agent.providers._storage import JsonCredentialStore
@@ -168,11 +165,7 @@ def resolve_model(
             )
         return build_google_ai_model(model_name, settings=settings, py_settings=py_settings)
     except ImportError as exc:
-        msg = (
-            f"Provider `{prefix}` requires optional dependencies. "
-            f"Install them with: uv sync --extra {spec.extra}"
-        )
-        raise UserError(msg) from exc
+        raise _provider_import_error(prefix, spec, exc) from exc
 
 
 def _check_codex_status() -> ProviderStatus:
@@ -186,39 +179,46 @@ def _check_codex_status() -> ProviderStatus:
     )
 
 
-def _has_x_extra() -> bool:
-    try:
-        _ = openai.__name__
-    except ImportError:
-        return False
-    return True
+_EXTRA_PACKAGES: dict[str, tuple[str, ...]] = {
+    "x": ("openai",),
+    "claude": ("claude_agent_sdk", "fastmcp"),
+    "google-ai": ("acp", "fastmcp"),
+}
 
 
-def _has_claude_extra() -> bool:
-    try:
-        _ = (claude_agent_sdk.__name__, fastmcp.__name__)
-    except ImportError:
-        return False
-    return True
+def _has_extra(prefix: str) -> bool:
+    packages = _EXTRA_PACKAGES.get(prefix)
+    return packages is not None and all(has_top_level_package(name) for name in packages)
 
 
-def _has_google_ai_extra() -> bool:
-    try:
-        _ = (acp.__name__, fastmcp.__name__)
-    except ImportError:
-        return False
-    return True
+def _provider_import_error(
+    prefix: str, spec: ProviderSpec, exc: ImportError, *, for_login: bool = False
+) -> UserError:
+    if _has_extra(prefix):
+        msg = (
+            f"Provider `{prefix}` failed to import ({exc}). "
+            f"Reinstall optional dependencies with: uv sync --extra {spec.extra}"
+        )
+        return UserError(msg)
+    if for_login:
+        msg = f"Missing `{spec.extra}` extra. Run `uv sync --extra {spec.extra}` first."
+        return UserError(msg)
+    msg = (
+        f"Provider `{prefix}` requires optional dependencies. "
+        f"Install them with: uv sync --extra {spec.extra}"
+    )
+    return UserError(msg)
 
 
 def _check_x_status(store: JsonCredentialStore) -> ProviderStatus:
-    if not _has_x_extra():
+    if not _has_extra("x"):
         return ProviderStatus(prefix="x", installed=False, signed_in=False)
     signed_in = store.has(x_account_name())
     return ProviderStatus(prefix="x", installed=True, signed_in=signed_in)
 
 
 def _check_claude_status(settings: PySettings | None) -> ProviderStatus:
-    if not _has_claude_extra():
+    if not _has_extra("claude"):
         return ProviderStatus(prefix="claude", installed=False, signed_in=False)
     try:
         binary = resolve_claude_binary(settings=settings)
@@ -231,7 +231,7 @@ def _check_claude_status(settings: PySettings | None) -> ProviderStatus:
 
 
 def _check_google_ai_status(settings: PySettings | None) -> ProviderStatus:
-    if not _has_google_ai_extra():
+    if not _has_extra("google-ai"):
         return ProviderStatus(prefix="google-ai", installed=False, signed_in=False)
     try:
         binary = resolve_antigravity_binary(settings=settings)
@@ -286,5 +286,4 @@ async def login_provider(
             return await claude_login(settings=settings)
         return await google_ai_login(settings=settings)
     except ImportError as exc:
-        msg = f"Missing `{spec.extra}` extra. Run `uv sync --extra {spec.extra}` first."
-        raise UserError(msg) from exc
+        raise _provider_import_error(key, spec, exc, for_login=True) from exc

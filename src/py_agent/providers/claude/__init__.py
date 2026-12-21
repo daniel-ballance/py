@@ -1,7 +1,7 @@
 """Anthropic Claude subscription provider via Claude Agent SDK + FastMCP (`claude:<model>`)."""
 
-from pydantic_ai.profiles import ModelProfile
-from pydantic_ai.settings import ModelSettings
+lazy from pydantic_ai.profiles import ModelProfile
+lazy from pydantic_ai.settings import ModelSettings
 
 from py_agent.config import PySettings
 from py_agent.providers.claude.auth import (
@@ -11,8 +11,8 @@ from py_agent.providers.claude.auth import (
     login_interactive,
     resolve_claude_binary,
 )
-from py_agent.providers.claude.model import DEFAULT_MODELS, ClaudeModel
-from py_agent.providers.claude.provider import ClaudeProvider
+lazy from py_agent.providers.claude.model import DEFAULT_MODELS, ClaudeModel
+lazy from py_agent.providers.claude.provider import ClaudeProvider
 
 
 def build_model(

@@ -14,8 +14,8 @@ from contextlib import AbstractAsyncContextManager, nullcontext
 from pathlib import Path
 from typing import Any, cast
 
-import uvicorn
 lazy import acp
+lazy import uvicorn
 lazy from fastmcp.tools import Tool, ToolResult
 lazy from mcp.types import ImageContent, TextContent
 

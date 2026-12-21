@@ -18,14 +18,9 @@ from py_agent._shims.pydantic_ai_private import (
 )
 from py_agent.config import PySettings
 from py_agent.providers._storage import JsonCredentialStore
+from py_agent.providers.x._account import PROVIDER_NAME, account_name
 
-PROVIDER_NAME = "x"
 DEFAULT_AUTH_SCHEME = "Bearer"
-
-
-def account_name(profile: str | None = None) -> str:
-    """Return credential storage key (`x` or `x@<profile>`)."""
-    return f"{PROVIDER_NAME}@{profile}" if profile is not None and len(profile) > 0 else "x"
 
 
 @dataclass(frozen=True, kw_only=True)
