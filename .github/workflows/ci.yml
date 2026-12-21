@@ -59,7 +59,7 @@ jobs:
           fi
       - name: Upload verification receipt
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e2b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: verification-receipt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/receipt.json
@@ -67,7 +67,7 @@ jobs:
           retention-days: 14
       - name: Upload live proof bundle
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e2b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: py-live-proof-${{ github.sha }}-${{ github.run_attempt }}
           path: candidate/artifacts/live/
@@ -88,7 +88,11 @@ jobs:
           distribution: temurin
           java-version: "21"
       - name: Run formal verification suite
-        run: uv run --locked --group formal python scripts/check.py --formal
+        env:
+          UV_PYTHON: "3.15"
+        run: |
+          uv python install 3.15
+          uv run --locked --group formal python scripts/check.py --formal
 
   evidence:
     runs-on: ubuntu-latest
