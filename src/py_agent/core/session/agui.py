@@ -4,7 +4,6 @@ import asyncio
 from collections import defaultdict, deque
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
-from itertools import groupby
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,6 +15,7 @@ from ag_ui.core import (
     MessagesSnapshotEvent,
     RunAgentInput,
     TextMessageEndEvent,
+    TextMessageStartEvent,
     ToolCallResultEvent,
     ToolMessage,
     UserMessage,
@@ -28,11 +28,10 @@ from pydantic_ai.messages import (
     FunctionToolResultEvent,
     ModelMessage,
     ModelRequest,
-    ModelResponse,
     PartEndEvent,
+    PartStartEvent,
     TextPart,
     ToolReturnPart,
-    WebCitationSource,
 )
 from pydantic_ai.ui import NativeEvent, UIEventStream
 from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
@@ -44,7 +43,13 @@ from py_agent.core.agent.activity import (
     REPLAY_SUMMARIES,
     summarize_tool_call,
 )
+from py_agent.core.agent.answer_policy import AnswerPolicyEvent
 from py_agent.core.agent.code_group import edit_pairs, missing_path
+from py_agent.core.session.answer_events import (
+    AnswerEventTracker,
+    collect_sources,
+    source_groups,
+)
 from py_agent.core.session.prompt_replay import project_user_prompt
 from py_agent.core.session.questions import InteractiveTurn
 from py_agent.plugins.session import PanelChangeEvent
@@ -58,38 +63,9 @@ from py_agent.protocol import (
     EVENT_QUESTION,
     RunRequest,
 )
-from py_agent.protocol.sources import SOURCES, WebSource, web_source
+from py_agent.protocol.sources import SOURCES, WebSource
 
 AG_UI_PROTOCOL_VERSION = "1.0.0"
-
-
-def _collect_sources(part: TextPart, sources: dict[str, WebSource]) -> None:
-    for citation in part.citations or ():
-        for ref in citation.sources:
-            if (
-                isinstance(ref, WebCitationSource)
-                and (source := web_source(ref.url, ref.title)) is not None
-            ):
-                sources.setdefault(source["url"], source)
-
-
-def _source_groups(history: list[ModelMessage]) -> dict[str, deque[list[WebSource]]]:
-    """Match adjacent text parts as AG-UI groups them, including repeated answers."""
-    groups: dict[str, deque[list[WebSource]]] = defaultdict(deque)
-    for response in history:
-        if not isinstance(response, ModelResponse):
-            continue
-        for is_text, group in groupby(response.parts, key=lambda p: isinstance(p, TextPart)):
-            if not is_text:
-                continue
-            sources: dict[str, WebSource] = {}
-            text = []
-            for part in group:
-                if isinstance(part, TextPart):
-                    _collect_sources(part, sources)
-                    text.append(part.content)
-            groups["".join(text)].append(list(sources.values()))
-    return groups
 
 
 def _file_activities(metadata: dict[str, object]) -> list[dict[str, object]]:
@@ -148,7 +124,7 @@ def dump_snapshot(history: list[ModelMessage] | None) -> MessagesSnapshotEvent:
     if history is None or len(history) == 0:
         return MessagesSnapshotEvent(messages=[])
     dumped = PyAGUIAdapter.dump_messages(history, ag_ui_version=AG_UI_PROTOCOL_VERSION)
-    groups = _source_groups(history)
+    groups = source_groups(history)
     changes: dict[str, deque[dict[str, object]]] = defaultdict(deque)
     for request in history:
         if isinstance(request, ModelRequest):
@@ -201,21 +177,36 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
     interaction: InteractiveTurn | None = None
 
     _sources: dict[str, WebSource] = field(default_factory=dict, init=False)
+    _answers: AnswerEventTracker = field(default_factory=AnswerEventTracker, init=False)
+
+    def _compaction_event(
+        self, event: CompactionStartEvent | CompactionEndEvent
+    ) -> ActivitySnapshotEvent:
+        content: dict[str, object] = {"status": "started"}
+        if isinstance(event, CompactionEndEvent):
+            content = {"status": "finished", "handler": event.record.handler}
+            if (event.record.metadata or {}).get("background"):
+                content["background"] = True
+        return ActivitySnapshotEvent(
+            message_id=self.new_message_id(),
+            activity_type="py.compaction",
+            content=content,
+            timestamp=self._get_timestamp(),
+        )
 
     async def handle_event(self, event: NativeEvent) -> AsyncIterator[BaseEvent]:
         if isinstance(event, (CompactionStartEvent, CompactionEndEvent)):
-            content: dict[str, object] = {"status": "started"}
-            if isinstance(event, CompactionEndEvent):
-                content = {"status": "finished", "handler": event.record.handler}
-                if (event.record.metadata or {}).get("background"):
-                    content["background"] = True
-            yield ActivitySnapshotEvent(
-                message_id=self.new_message_id(), activity_type="py.compaction", content=content
-            )
+            yield self._compaction_event(event)
             return
+        if (disposition := self._answers.before_event(event)) is not None:
+            disposition.timestamp = self._get_timestamp()
+            yield disposition
+        is_text_start = isinstance(event, PartStartEvent) and isinstance(event.part, TextPart)
         if isinstance(event, PartEndEvent) and isinstance(event.part, TextPart):
-            _collect_sources(event.part, self._sources)
+            collect_sources(event.part, self._sources)
         async for item in super().handle_event(event):
+            if is_text_start and isinstance(item, TextMessageStartEvent):
+                self._answers.on_text_start(item)
             if isinstance(item, TextMessageEndEvent) and self._sources:
                 item.metadata = {**(item.metadata or {}), SOURCES: list(self._sources.values())}
                 self._sources.clear()
@@ -269,6 +260,10 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
         event: CapabilityEvent,
     ) -> AsyncIterator[BaseEvent]:
         """Forward context usage and nested CodeMode tool activity as AG-UI activities."""
+        if isinstance(event, AnswerPolicyEvent):
+            if (disposition := self._answers.on_policy(provisional=event.provisional)) is not None:
+                yield disposition
+            return
         if self.interaction is not None and isinstance(event, AskUserRequestedEvent):
             self.interaction.register(event.request)
             value = TypeAdapter(AskUserRequest).dump_python(event.request, mode="json")
