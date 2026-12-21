@@ -43,7 +43,7 @@ from py_agent.core.session.store import (
     rename_thread,
     summarize_sessions,
 )
-from py_agent.core.session.turn_models import TurnModels, turn_settings
+from py_agent.core.session.turn_models import TurnModels
 from py_agent.core.session.writers import SessionWriters
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.builtin import resolve_registry
@@ -166,6 +166,9 @@ class LocalRuntime(LocalTurnControl):
         thread = request.thread_id
         async with AsyncExitStack() as resources:
             resources.enter_context(self._writers.claim(thread, run=True))
+            resolved = await self._override_models.for_turn(
+                request, default_model=self._agent.model, catalog=self._catalog.model_entries
+            )
             resources.enter_context(self._bindings.owners.turn(thread))
             finished, partial = False, PartialTurn()
             steering = self._open_turn(request, self._settings)
@@ -183,13 +186,13 @@ class LocalRuntime(LocalTurnControl):
                     include_usage=True,
                     panel_events=panels,
                 )
-                capabilities = turn.capabilities(self._plugins, self._settings) if turn else []
-                capabilities.append(steering)
+                turn_caps = turn.capabilities(self._plugins, self._settings) if turn else ()
+                capabilities = [*turn_caps, steering]
                 raw_stream = adapter.run_stream(
                     conversation_id=thread,
                     message_history=history,
-                    model=await self._override_models.for_turn(request),
-                    model_settings=turn_settings(request),
+                    model=resolved.model,
+                    model_settings=resolved.model_settings,
                     usage_limits=UsageLimits(request_limit=self._settings.request_limit),
                     cancellation_token=steering.token,
                     capabilities=capabilities,
@@ -207,12 +210,8 @@ class LocalRuntime(LocalTurnControl):
             finally:
                 try:
                     if steering.token.cancelled:
-                        await partial.save(
-                            self._step_store,
-                            thread,
-                            request.prompt,
-                            run_id=self._bindings.owners.run_id(thread),
-                        )
+                        run_id = self._bindings.owners.run_id(thread)
+                        await partial.save(self._step_store, thread, request.prompt, run_id=run_id)
                 finally:
                     if not finished:
                         self._bindings.discard_compaction(thread)

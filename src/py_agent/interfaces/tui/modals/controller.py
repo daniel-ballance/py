@@ -6,20 +6,13 @@ from dataclasses import dataclass
 from textual.app import App
 from textual.containers import VerticalScroll
 
-from py_agent.config import (
-    PySettings,
-    resolve_config_target,
-    update_default_model,
-    update_default_reasoning,
-    update_scoped_models,
-)
+from py_agent.config import PySettings, resolve_config_target, update_scoped_models
 from py_agent.config.trust import project_resources
 from py_agent.interfaces.tui.boot.startup import TuiStartupHydrator
 from py_agent.interfaces.tui.boot.trust import manage_trust
-from py_agent.interfaces.tui.chrome.chrome import cycle_reasoning_label
+from py_agent.interfaces.tui.chrome.chrome import model_display_name
 from py_agent.interfaces.tui.chrome.plugin_view import reload_notice
-from py_agent.interfaces.tui.input.file_index import runtime_paths
-from py_agent.interfaces.tui.input.slash_menu import SlashCommandMenu, build_slash_command_specs
+from py_agent.interfaces.tui.input.slash_menu import SlashCommandMenu
 from py_agent.interfaces.tui.keys.hotkeys import shortcut
 from py_agent.interfaces.tui.modals.model_modal import (
     ModelPickerModal,
@@ -34,13 +27,22 @@ from py_agent.interfaces.tui.modals.session_modal import session_picker
 from py_agent.interfaces.tui.modals.tree_modal import SessionTreeModal
 from py_agent.interfaces.tui.session.actions import CommandCallbacks
 from py_agent.interfaces.tui.session.ops import (
-    CompletionCatalog,
     build_reload_continuation_prompt,
     build_reload_failure_prompt,
     copy_text_to_clipboard,
     encode_restart_handoff,
-    refresh_slash_completions,
 )
+from py_agent.interfaces.tui.session.picker_apply import (
+    apply_model_selection,
+    apply_thinking_selection,
+)
+from py_agent.interfaces.tui.session.selection import (
+    clear_once,
+    cycle_reasoning,
+    levels_for_spec,
+    session_choice,
+)
+from py_agent.interfaces.tui.session.turn_choice import BoundPrompt, SubmittedPrompt
 from py_agent.interfaces.tui.transcript import thinking_view
 from py_agent.interfaces.tui.transcript.lifecycle import (
     TranscriptScroll,
@@ -71,7 +73,7 @@ class ModalHost:
     refresh_status: Callable[[], None]
     reset_session: Callable[[], None]
     on_session_selected: Callable[[str | None], None]
-    start_turn: Callable[[str, str], Awaitable[None]]
+    start_turn: Callable[[SubmittedPrompt, str], Awaitable[None]]
     reload_extensions: Callable[[], PySettings]
     client_inventory: Callable[[], PluginInventory | None]
     startup: TuiStartupHydrator
@@ -106,33 +108,41 @@ class TuiModalController:
         h.append_notice(f"Started new session: {h.state.turn_state.session_id}")
         h.refresh_status()
 
-    async def dispatch_shortcut(self, name: str, *, on_cancel: Callable[[], None]) -> None:
-        """Route a top-level TUI keyboard shortcut to the appropriate handler."""
+    def _dispatch_sync_shortcut(self, name: str, on_cancel: Callable[[], None]) -> bool:
         h = self._host
         if name == "cancel":
             on_cancel()
+        elif name == "clear_once":
+            if clear_once(h.state):
+                h.refresh_status()
         elif name == "reasoning":
-            if len(h.state.reasoning_levels) == 0:
-                h.append_error(f"Model '{h.state.model}' does not support reasoning effort.")
-                return
-            h.state.reasoning_label = cycle_reasoning_label(
-                h.state.reasoning_label, h.state.reasoning_levels
-            )
-            h.refresh_status()
-        elif name == "model":
+            ok, msg = cycle_reasoning(h.state)
+            if not ok:
+                h.append_error(msg)
+            else:
+                h.refresh_status()
+        elif name == "toggle_tools":
+            toggle_all_tools(h.app, h.state, h.stream)
+        elif name == "toggle_thinking":
+            thinking_view.toggle_all_thinking(h.app, h.state, h.stream, h.settings)
+        else:
+            return False
+        return True
+
+    async def dispatch_shortcut(self, name: str, *, on_cancel: Callable[[], None]) -> None:
+        """Route a top-level TUI keyboard shortcut to the appropriate handler."""
+        if self._dispatch_sync_shortcut(name, on_cancel):
+            return
+        if name == "model":
             await self.open_model_picker("")
         elif name == "cycle_model_next":
             await self.cycle_model(delta=1)
         elif name == "cycle_model_prev":
             await self.cycle_model(delta=-1)
-        elif name == "toggle_tools":
-            toggle_all_tools(h.app, h.state, h.stream)
-        elif name == "toggle_thinking":
-            thinking_view.toggle_all_thinking(h.app, h.state, h.stream, h.settings)
         elif name == "new_session":
             await self._start_new_session()
         else:
-            scroll_transcript(h.app.query_one("#transcript", TranscriptScroll), name)
+            scroll_transcript(self._host.app.query_one("#transcript", TranscriptScroll), name)
 
     async def cycle_model(self, *, delta: int) -> None:
         """Cycle forward or backward through configured scoped models."""
@@ -143,6 +153,7 @@ class TuiModalController:
         if target is None:
             self._host.append_error("No models available to cycle.")
             return
+        clear_once(st)
         st.select(target.spec, self._host.stream)
         self._host.append_notice(f"Switched model to: {target.spec}")
         self._host.refresh_status()
@@ -163,24 +174,17 @@ class TuiModalController:
     def on_model_picked(self, result: ModelSelectionResult | None) -> None:
         if result is None:
             return
-        state = self._host.state
-        state.select(result.spec, self._host.stream, fast_mode=result.fast_mode)
-        suffix = " · Fast requested (premium usage)" if state.fast_requested else ""
-        if result.save_default:
-            target = resolve_config_target(
-                self._host.settings.resolved_workspace, global_scope=True
-            )
-            update_default_model(target, result.spec)
-            suffix += f" (saved default model to {target})"
-        self._host.append_notice(f"Switched model to: {result.spec}{suffix}")
-        self._host.refresh_status()
+        h = self._host
+        h.append_notice(apply_model_selection(h.state, h.stream, h.settings, result))
+        h.refresh_status()
 
     async def open_scoped_models(self) -> None:
         """Open the `/scoped-models` multi-select cycle configurator."""
         st = self._host.state
         st.models_cache = await self._host.startup.refresh_models()
-        modal = ScopedModelsModal(st.models_cache, st.scoped_models)
-        self._host.app.push_screen(modal, self._on_scoped_saved)
+        self._host.app.push_screen(
+            ScopedModelsModal(st.models_cache, st.scoped_models), self._on_scoped_saved
+        )
 
     def _on_scoped_saved(self, selected: list[str] | None) -> None:
         if selected is None:
@@ -193,27 +197,27 @@ class TuiModalController:
         )
 
     def open_thinking_picker(self) -> None:
-        """Open the `/thinking` effort picker for the active model."""
+        """Open the `/thinking` effort picker for the pending once or active model."""
         st = self._host.state
-        if len(st.reasoning_levels) == 0:
-            self._host.append_error(f"Model '{st.model}' does not support reasoning effort.")
+        pending = st.pending_once
+        if pending is not None:
+            spec, current = pending.spec, pending.reasoning_label
+            levels = levels_for_spec(st, spec)
+            title: str | None = f"Once · {model_display_name(spec)}"
+        else:
+            spec, current, levels, title = st.model, st.reasoning_label, st.reasoning_levels, None
+        if len(levels) == 0:
+            self._host.append_error(f"Model '{spec}' does not support reasoning effort.")
             return
-        modal = ThinkingPickerModal(st.reasoning_levels, st.reasoning_label, model=st.model)
+        modal = ThinkingPickerModal(levels, current, model=spec, title=title)
         self._host.app.push_screen(modal, self._on_thinking_picked)
 
     def _on_thinking_picked(self, result: ThinkingSelectionResult | None) -> None:
         if result is None:
             return
-        self._host.state.reasoning_label = result.level
-        suffix = ""
-        if result.save_default:
-            target = resolve_config_target(
-                self._host.settings.resolved_workspace, global_scope=True
-            )
-            update_default_reasoning(target, result.level)
-            suffix = f" (saved default to {target})"
-        self._host.append_notice(f"Switched reasoning effort to: {result.level}{suffix}")
-        self._host.refresh_status()
+        h = self._host
+        h.append_notice(apply_thinking_selection(h.state, h.settings, result))
+        h.refresh_status()
 
     async def open_session_picker(self) -> None:
         """Open the searchable `/resume` session picker with rename and delete support."""
@@ -234,33 +238,7 @@ class TuiModalController:
             self._reload_error = str(exc)
             self._host.append_error(f"Reload failed: {exc}")
             return None
-        st = self._host.state
-        info = self._host.runtime.session_info(st.turn_state.session_id)
-        target = summary.model if st.model == st.base_model else st.model
-        st.base_model = summary.model
-        if st.reasoning_label == st.base_reasoning_label:
-            st.reasoning_label = info.reasoning_effort
-        st.base_reasoning_label = info.reasoning_effort
-        st.scoped_models = tuple(summary.scoped_models)
-        st.models_cache = await self._host.runtime.catalog.list_models()
-        st.select(target, self._host.stream, fast_mode=st.fast_mode if target == st.model else None)
-        st.workspace_files = await runtime_paths(self._host.runtime.catalog)
-        skills = await self._host.runtime.list_skill_summaries()
-        sessions = await self._host.runtime.list_sessions()
-        self._host.slash_menu.set_commands(
-            build_slash_command_specs(
-                self._host.contributions, skills, skills_enabled=info.skills_enabled
-            )
-        )
-        refresh_slash_completions(
-            self._host.slash_menu,
-            CompletionCatalog(
-                models=st.models_cache,
-                available_themes=list(self._host.app.available_themes),
-                sessions=sessions,
-                workspace_files=st.workspace_files,
-            ),
-        )
+        info = await self._host.startup.hydrate_reload(summary)
         if summary.theme in self._host.app.available_themes:
             self._host.app.theme = summary.theme
         self._host.append_notice(
@@ -292,7 +270,8 @@ class TuiModalController:
                 prompt = build_reload_continuation_prompt(request, summary)
         except (RuntimeError, OSError, ValueError) as exc:
             prompt = build_reload_failure_prompt(request, str(exc))
-        await self._host.start_turn(prompt, f"[self-reload] {request.continuation}")
+        bound = BoundPrompt(prompt, session_choice(self._host.state))
+        await self._host.start_turn(bound, f"[self-reload] {request.continuation}")
 
     def build_command_callbacks(self) -> CommandCallbacks:
         """Assemble CommandCallbacks bound to this modal/reload controller and host app."""

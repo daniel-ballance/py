@@ -6,6 +6,7 @@ from textual import active_app
 from textual.content import Content
 
 from py_agent.config.keybindings import (
+    CLEAR_ONCE,
     COMPLETE,
     DEFAULTS,
     DEQUEUE,
@@ -62,13 +63,18 @@ _PICKER_HINTS = {
     "Alt+Up": "app.models.reorderUp",
     "Alt+Down": "app.models.reorderDown",
 }
-_PICKER_KEYS = re.compile(r"\b(?:Enter|Esc|Ctrl\+[RDSNAXP]|Alt\+Up|Alt\+Down)\b")
+_PICKER_KEYS = re.compile(r"\b(?:Enter|Esc|Ctrl\+[RDSNAXPG]|Alt\+Up|Alt\+Down)\b")
 _SAVE = {"session": "app.session.toggleSort", "thinking": "app.thinking.save"}
+_ONCE = {"thinking": "app.thinking.useOnce"}
 
 
 def picker_hint(template: str, scope: str = "") -> str:
     """Substitute only keys in a Py-owned picker label, once even when keys swap."""
-    keys = {**_PICKER_HINTS, "Ctrl+S": _SAVE.get(scope, "app.models.save")}
+    keys = {
+        **_PICKER_HINTS,
+        "Ctrl+S": _SAVE.get(scope, "app.models.save"),
+        "Ctrl+G": _ONCE.get(scope, "app.models.useOnce"),
+    }
     return _PICKER_KEYS.sub(lambda match: shortcut(keys[match[0]]), template)
 
 
@@ -113,6 +119,7 @@ _HOTKEY_SECTIONS = (
             (SUBMIT, "Send or steer the running turn"),
             (DEQUEUE, "Edit queued messages"),
             (FOLLOW, "Queue a follow-up after the turn"),
+            (CLEAR_ONCE, "Clear pending one-prompt model/effort"),
             (NEWLINE, "Insert newline"),
             (
                 "tui.editor.cursorUp tui.editor.cursorDown",
@@ -154,6 +161,8 @@ _HOTKEY_SECTIONS = (
             ("tui.select.cancel", "Close modal"),
             ("app.models.save", "Save default model or scoped cycle"),
             ("app.thinking.save", "Save default thinking level"),
+            ("app.models.useOnce", "Use highlighted model for one prompt"),
+            ("app.thinking.useOnce", "Use highlighted thinking level for one prompt"),
             ("Tab", "Toggle Scoped-only vs All models"),
         ),
     ),

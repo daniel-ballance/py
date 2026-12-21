@@ -43,8 +43,14 @@ _QUEUE_EDIT_KEYS: dict[str, tuple[str, ...]] = {
 }
 _MODAL_EXTRA_KEYS: tuple[tuple[type[Screen], dict[str, tuple[str, ...]]], ...] = (
     (SessionPickerModal, SESSION_KEYS),
-    (ScopedModelsModal, MODEL_KEYS),
-    (ModelPickerModal, {"app.models.save": MODEL_KEYS["app.models.save"]}),
+    (ScopedModelsModal, {k: v for k, v in MODEL_KEYS.items() if k != "app.models.useOnce"}),
+    (
+        ModelPickerModal,
+        {
+            "app.models.save": MODEL_KEYS["app.models.save"],
+            "app.models.useOnce": MODEL_KEYS["app.models.useOnce"],
+        },
+    ),
     (ThinkingPickerModal, THINKING_KEYS),
 )
 

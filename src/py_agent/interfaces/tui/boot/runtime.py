@@ -11,31 +11,28 @@ from textual.app import App
 from textual.worker import Worker, WorkerCancelled
 
 from py_agent.config import PySettings
-from py_agent.interfaces.tui.boot.chrome import (
-    ChromeTarget,
-    cancel_active_turn,
-    handle_preboot_shortcut,
-    is_immediate_exit_command,
-    refresh_app_chrome,
-    submit_bang_prompt,
-)
+from py_agent.interfaces.tui.boot import chrome
 from py_agent.interfaces.tui.boot.startup import StartupHost as CatalogHost
 from py_agent.interfaces.tui.boot.startup import TuiStartupHydrator
 from py_agent.interfaces.tui.chrome.indicators import WorkingIndicator
 from py_agent.interfaces.tui.input import steering
 from py_agent.interfaces.tui.input.composer import Composer
-from py_agent.interfaces.tui.input.file_index import TurnPrompt
 from py_agent.interfaces.tui.input.slash_menu import SlashCommandMenu, build_slash_command_specs
 from py_agent.interfaces.tui.modals.model_modal import ModelPickerModal, ModelSelectionResult
 from py_agent.interfaces.tui.session.commands import SlashCommandRouter
 from py_agent.interfaces.tui.session.extensions import TuiExtensions
-from py_agent.interfaces.tui.session.selection import TuiSessionState
+from py_agent.interfaces.tui.session.selection import TuiSessionState, clear_once, take_choice
+from py_agent.interfaces.tui.session.turn_choice import (
+    PendingSubmission,
+    SubmittedPrompt,
+    TurnChoice,
+)
 from py_agent.interfaces.tui.tools.shell_exec import BangShellBuffer
-from py_agent.interfaces.tui.transcript.lifecycle import TranscriptScroll
+from py_agent.interfaces.tui.transcript.lifecycle import TranscriptScroll, TurnRunner
 from py_agent.interfaces.tui.transcript.stream import TranscriptStreamController
 from py_agent.interfaces.tui.transcript.widgets import WelcomeBanner
 from py_agent.plugins import PluginRegistry
-from py_agent.protocol import AgentRuntime
+from py_agent.protocol import AgentRuntime, ReloadRequest
 lazy from py_agent.interfaces.tui.modals.controller import ModalHost, TuiModalController
 
 type LocalBootResult = tuple[AgentRuntime, PySettings, PluginRegistry]
@@ -67,12 +64,33 @@ class StartupHost:
     initial_thread_requested: bool
     on_runtime_attached: Callable[[AgentRuntime, PySettings, PluginRegistry | None], None]
     post_hydration: Callable[[], None]
-    dispatch_submitted: Callable[[Composer.Submitted], Awaitable[None]]
+    dispatch_submitted: Callable[[Composer.Submitted, TurnChoice | None], Awaitable[None]]
     append_notice: Callable[[str], None]
     append_error: Callable[[str], None]
     refresh_status: Callable[[], None]
     exit_app: Callable[[], None]
     on_error: Callable[[BaseException], None]
+
+    def chrome_target(self) -> chrome.ChromeTarget:
+        return chrome.ChromeTarget(self.app, self.runtime, self.settings, self.state, self.stream)
+
+    def make_turn_runner(
+        self,
+        *,
+        drain_queue: Callable[[], object],
+        handle_reload: Callable[[ReloadRequest], None],
+    ) -> TurnRunner:
+        return TurnRunner(
+            DeferredStartup.require(self.runtime),
+            self.state,
+            self.stream,
+            self.indicator,
+            self.append_notice,
+            self.append_error,
+            self.refresh_status,
+            drain_queue,
+            handle_reload,
+        )
 
 
 class DeferredStartup:
@@ -83,7 +101,7 @@ class DeferredStartup:
         self._host = host
         self._task: Worker[None] | None = None
         self._ready = asyncio.Event()
-        self.pending: deque[Composer.Submitted] = deque()
+        self.pending: deque[PendingSubmission[Composer.Submitted]] = deque()
         self.error: BaseException | None = None
         self.runtime_entered = False
         self.modals: TuiModalController | None = None
@@ -137,7 +155,8 @@ class DeferredStartup:
             if self.pending:
                 h.indicator.stop()
                 while self.pending and not self.unmounting:
-                    await h.dispatch_submitted(self.pending.popleft())
+                    item = self.pending.popleft()
+                    await h.dispatch_submitted(item.message, item.choice)
         except asyncio.CancelledError:
             raise
         except (RuntimeError, ValueError, OSError, LookupError, ImportError, sqlite3.Error) as exc:
@@ -172,10 +191,6 @@ class DeferredStartup:
         )
         h.post_hydration()
 
-    def _chrome(self) -> ChromeTarget:
-        h = self._host
-        return ChromeTarget(h.app, h.runtime, h.settings, h.state, h.stream)
-
     async def unmount(self, active_task: asyncio.Task[None] | None) -> None:
         h = self._host
         self.unmounting = True
@@ -207,7 +222,7 @@ class DeferredStartup:
         if not self.pending:
             return 0
         h = self._host
-        items = [item.value for item in self.pending]
+        items = [item.message.value for item in self.pending]
         self.pending.clear()
         composer = h.app.query_one("#composer", Composer)
         existing = composer.text
@@ -221,48 +236,56 @@ class DeferredStartup:
         h = self._host
         if not self.is_ready:
             restored = self.restore_pending()
+            if clear_once(h.state):
+                h.refresh_status()
             if restored > 0:
                 noun = "prompt" if restored == 1 else "prompts"
                 h.append_notice(f"Restored {restored} queued {noun} to the editor")
             else:
                 h.bang.cancel()
             return
-        if cancel_active_turn(self._chrome(), indicator=h.indicator, append_notice=h.append_notice):
+        if chrome.cancel_active_turn(
+            h.chrome_target(), indicator=h.indicator, append_notice=h.append_notice
+        ):
             h.refresh_status()
         else:
             h.bang.cancel()
 
     async def handle_submit(self, message: Composer.Submitted) -> None:
         h = self._host
-        if message.value.startswith("!"):
-            submit_bang_prompt(
-                self._chrome(), h.bang, h.extensions.panels, message.value, h.append_error
+        if message.display.startswith("!"):
+            chrome.submit_bang_prompt(
+                h.chrome_target(), h.bang, h.extensions.panels, message.value, h.append_error
             )
             return
         if not self.is_ready:
-            if is_immediate_exit_command(message.value):
+            if chrome.is_immediate_exit_command(message.display):
                 h.exit_app()
                 return
-            self.pending.append(message)
+            choice = None if message.display.startswith("/") else take_choice(h.state)
+            self.pending.append(PendingSubmission(message, choice))
             h.indicator.start("Starting")
             h.refresh_status()
             return
-        await h.dispatch_submitted(message)
+        await h.dispatch_submitted(message, None)
 
     def refresh_chrome(self) -> None:
-        refresh_app_chrome(self._chrome(), pending_count=len(self.pending))
+        chrome.refresh_app_chrome(self._host.chrome_target(), pending_count=len(self.pending))
 
     async def preboot_shortcut(self, name: str) -> None:
         """Keep the app message pump available for input while the runtime is loading."""
         h = self._host
         if name == "cancel":
             self.handle_cancel()
+        elif name == "clear_once":
+            if clear_once(h.state):
+                h.refresh_status()
         elif name == "model":
             state = h.state
             picker = ModelPickerModal(None, state.model, scoped_models=state.scoped_models)
             await h.app.push_screen(picker, self._model_choice)
             picker.run_worker(self._load_picker(picker))
-        elif not handle_preboot_shortcut(self._chrome(), name):
+        elif not chrome.handle_preboot_shortcut(h.chrome_target(), name):
             h.app.run_worker(self._deferred_shortcut(name))
 
     async def _load_picker(self, picker: ModelPickerModal) -> None:
@@ -284,14 +307,15 @@ class DeferredStartup:
         *,
         reset_session: Callable[[], None],
         on_session_selected: Callable[[str | None], None],
-        start_turn: Callable[[TurnPrompt, str], Awaitable[None]],
+        start_turn: Callable[[SubmittedPrompt, str], Awaitable[None]],
         reload_extensions: Callable[[], PySettings],
     ) -> None:
         h = self._host
+        rt = self.require(h.runtime)
         self.catalogs = TuiStartupHydrator(
             CatalogHost(
                 h.app,
-                self.require(h.runtime),
+                rt,
                 h.state,
                 h.stream,
                 h.slash_menu,
@@ -302,21 +326,21 @@ class DeferredStartup:
         )
         self.modals = TuiModalController(
             ModalHost(
-                app=h.app,
-                runtime=self.require(h.runtime),
-                settings=h.settings,
-                state=h.state,
-                stream=h.stream,
-                slash_menu=h.slash_menu,
-                contributions=h.extensions.contributions,
-                append_notice=h.append_notice,
-                append_error=h.append_error,
-                refresh_status=h.refresh_status,
-                reset_session=reset_session,
-                on_session_selected=on_session_selected,
-                start_turn=start_turn,
-                reload_extensions=reload_extensions,
-                client_inventory=lambda: h.commands.client_inventory,
-                startup=self.catalogs,
+                h.app,
+                rt,
+                h.settings,
+                h.state,
+                h.stream,
+                h.slash_menu,
+                h.extensions.contributions,
+                h.append_notice,
+                h.append_error,
+                h.refresh_status,
+                reset_session,
+                on_session_selected,
+                start_turn,
+                reload_extensions,
+                lambda: h.commands.client_inventory,
+                self.catalogs,
             )
         )

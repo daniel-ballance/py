@@ -1,7 +1,7 @@
 """In-process runtime reload and `self_reload` agent tool handoff helpers."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Generator
+from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
@@ -10,7 +10,12 @@ from ag_ui.core import BaseEvent, CustomEvent, EventType
 from pydantic_ai import CancellationToken
 
 from py_agent.config import PySettings, load_settings
-from py_agent.config.providers import canonical_provider, model_provider, provider_label
+from py_agent.config.providers import (
+    canonical_model_spec,
+    canonical_provider,
+    model_provider,
+    provider_label,
+)
 from py_agent.core.agent import apply_agent_spec_to_settings, resolve_agent_spec
 from py_agent.core.agent.builder import AgentBindings
 from py_agent.core.agent.providers import reasoning_levels_for
@@ -70,6 +75,12 @@ class LocalRuntimeCatalog:
         self._delete_fn = delete_fn
         self._reload_fn = reload_fn
         self._force_next_refresh = False
+        self._model_entries: dict[str, ModelCatalogEntry] = {}
+
+    @property
+    def model_entries(self) -> Mapping[str, ModelCatalogEntry]:
+        """Return the latest discovered catalog entries keyed by canonical spec."""
+        return self._model_entries
 
     def start_interaction(self, thread_id: str) -> InteractiveTurn:
         turn = InteractiveTurn()
@@ -156,6 +167,9 @@ class LocalRuntimeCatalog:
                         if window is not None
                         else entry
                     )
+        self._model_entries = {
+            canonical_model_spec(entry.spec): entry for entry in by_spec.values()
+        }
         return list(by_spec.values())
 
     async def rename_session(self, thread_id: str, label: str) -> SessionSummary:

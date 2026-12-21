@@ -51,10 +51,39 @@ def _extract_user_content(content: str | Sequence[ContentPart]) -> str:
     return "\n".join(parts)
 
 
+def _parse_reasoning_prop(raw: object) -> ReasoningLevel | None:
+    if raw is None:
+        return None
+    parsed = parse_reasoning_level(raw) if raw is False or isinstance(raw, str) else None
+    if parsed is None:
+        msg = f"Invalid reasoningEffort: {raw!r}"
+        raise ValueError(msg)
+    return parsed
+
+
+def _parse_forwarded_props(
+    props: dict[str, object],
+) -> tuple[str | None, bool | None, ReasoningLevel | None, int | None]:
+    fast_mode = props.get("fastMode")
+    if fast_mode is not None and not isinstance(fast_mode, bool):
+        msg = "fastMode must be a boolean"
+        raise ValueError(msg)
+    raw_override = props.get("modelOverride")
+    if raw_override is not None and (not isinstance(raw_override, str) or not raw_override.strip()):
+        msg = "modelOverride must be a non-empty string"
+        raise ValueError(msg)
+    raw_window = props.get("contextWindow")
+    if raw_window is not None and (
+        not isinstance(raw_window, int) or isinstance(raw_window, bool) or raw_window <= 0
+    ):
+        msg = "contextWindow must be a positive integer"
+        raise ValueError(msg)
+    override = raw_override.strip() if isinstance(raw_override, str) else None
+    return override, fast_mode, _parse_reasoning_prop(props.get("reasoningEffort")), raw_window
+
+
 def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
-    prompt = ""
-    images = ()
-    message_id = None
+    prompt, images, message_id = "", (), None
     for message in reversed(run_input.messages):
         if isinstance(message, UserMessage):
             prompt = _extract_user_content(message.content)
@@ -73,22 +102,9 @@ def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
         msg = "threadId must be non-empty."
         raise ValueError(msg)
 
-    model_override: str | None = None
-    reasoning_effort: ReasoningLevel | None = None
-    interactive = False
-    fast_mode = None
-    references: tuple[str, ...] = ()
-    if isinstance(run_input.forwarded_props, dict):
-        interactive = run_input.forwarded_props.get("interactive") is True
-        references = run_input.forwarded_props.get("fileReferences", ())
-        fast_mode = run_input.forwarded_props.get("fastMode")
-        if fast_mode is not None and not isinstance(fast_mode, bool):
-            msg = "fastMode must be a boolean"
-            raise ValueError(msg)
-        raw_override = run_input.forwarded_props.get("modelOverride")
-        if isinstance(raw_override, str) and len(raw_override.strip()) > 0:
-            model_override = raw_override
-        reasoning_effort = parse_reasoning_level(run_input.forwarded_props.get("reasoningEffort"))
+    props = run_input.forwarded_props if isinstance(run_input.forwarded_props, dict) else {}
+    interactive, references = props.get("interactive") is True, props.get("fileReferences", ())
+    model_override, fast_mode, reasoning_effort, context_window = _parse_forwarded_props(props)
 
     state: dict[str, JsonValue] = run_input.state if isinstance(run_input.state, dict) else {}
     return RunRequest(
@@ -102,6 +118,7 @@ def _run_request_from_ag_ui_input(run_input: RunAgentInput) -> RunRequest:
         model_override=model_override,
         fast_mode=fast_mode,
         reasoning_effort=reasoning_effort,
+        context_window=context_window,
         state=state,
     )
 
@@ -150,6 +167,8 @@ def _build_agent_routes(runtime: AgentRuntime) -> list[Route]:
             first_event = await anext(stream, None)
         except ConcurrentRunError as exc:
             return JSONResponse({"error": str(exc)}, status_code=HTTP_CONFLICT)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=HTTP_BAD_REQUEST)
 
         accept_header = request.headers.get("accept") or "text/event-stream"
         encoder = EventEncoder(accept=accept_header)

@@ -24,6 +24,8 @@ from py_agent.interfaces.tui.session.ops import (
     build_reload_failure_prompt,
     encode_restart_handoff,
 )
+from py_agent.interfaces.tui.session.picker_apply import clear_once_for_session_model
+from py_agent.interfaces.tui.session.selection import clear_once
 from py_agent.interfaces.tui.transcript.lifecycle import (
     MountContext,
     TranscriptScroll,
@@ -94,11 +96,13 @@ async def _handle_model_action(cb: CommandCallbacks, query: str) -> None:
         st.models_cache = await cb.ensure_models()
     exact, matches = resolve_model_query(cleaned, st.models_cache)
     if exact is not None:
+        clear_once(st)
         st.select(exact.spec, cb.stream)
         cb.append_notice(f"Switched model to: {exact.spec}")
         cb.refresh_status()
         return
     if ":" in cleaned and len(matches) == 0:
+        clear_once(st)
         st.select(cleaned, cb.stream)
         cb.append_notice(f"Switched model to: {cleaned}")
         cb.refresh_status()
@@ -208,6 +212,7 @@ def _handle_reasoning_action(cb: CommandCallbacks, raw: str) -> None:
     )
     if lvl is not None:
         st.reasoning_label = lvl
+        clear_once_for_session_model(st)
     _emit(cb, note, is_error=is_err)
     cb.refresh_status()
 

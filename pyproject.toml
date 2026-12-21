@@ -286,7 +286,7 @@ tests = ["test_spill_readers_remain_without_file_access", "test_shell_jobs_use_p
 
 [[tool.slop-guard-verification.areas]]
 id = "sessions"
-paths = ["src/py_agent/core/session", "src/py_agent/_shims/pydantic_ai_harness/sqlite_step_wal.py", "tests/test_session_wal.py", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_turn_models_lifecycle.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/test_session_titles.py", "tests/test_session_costs.py", "tests/test_session_diagnostics.py", "tests/properties", "src/py_agent/config/state.py", "tests/test_session_location.py", "tests/test_recovery_reconcile.py", "tests/test_recovery_crash.py", "tests/test_recovery_replay.py", "tests/test_recovery_cancellation.py"]
+paths = ["src/py_agent/core/session", "src/py_agent/_shims/pydantic_ai_harness/sqlite_step_wal.py", "tests/test_session_wal.py", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_turn_models_lifecycle.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/test_session_titles.py", "tests/test_session_costs.py", "tests/test_session_diagnostics.py", "tests/properties", "src/py_agent/config/state.py", "tests/test_session_location.py", "tests/test_recovery_reconcile.py", "tests/test_recovery_crash.py", "tests/test_recovery_replay.py", "tests/test_recovery_cancellation.py", "tests/test_once_protocol.py", "tests/test_once_runtime.py"]
 tests = [
     "test_override_model_enters_once_across_turns_and_exits_once",
     "test_startup_is_lazy_and_active_turn_holds_unpinned_wal_until_end",
@@ -301,6 +301,9 @@ tests = [
     "test_reconcile_interrupted_outcomes_and_code_mode", "test_live_writer_exclusion_and_dead_subprocess_crash_recovery",
     "test_recovery_replay_local_remote_tui_acp_and_history_seed", "test_graceful_cancellation_with_frontier_avoids_duplication",
     "test_local_and_remote_session_views_show_compaction_drop_and_quiet_footer", "test_delegated_child_work_stays_isolated_from_parent_baseline",
+    "test_multistep_tool_turn_keeps_override_then_reverts", "test_reasoning_only_and_validation_rules",
+    "test_context_window_speed_and_injected_default_validation", "test_window_cache_isolation_lifecycle_and_compaction_non_leak",
+    "test_rejection_cancel_non_leak_parallel_threads_and_acp",
 ]
 checks = ["headless_cli_print_and_json", "built_wheel_cli_smoke", "tui_approvals_questions_and_cancel"]
 gates = ["conformance"]
@@ -350,12 +353,14 @@ scenarios = [
 
 [[tool.slop-guard-verification.areas]]
 id = "transport"
-paths = ["src/py_agent/interfaces/acp", "tests/test_acp", "src/py_agent/interfaces/http", "src/py_agent/protocol", "src/py_agent/plugins/workspace_files.py", "tests/test_http.py", "tests/test_workspace_boundary.py", "tests/test_session_diagnostics.py"]
+paths = ["src/py_agent/interfaces/acp", "tests/test_acp", "src/py_agent/interfaces/http", "src/py_agent/protocol", "src/py_agent/plugins/workspace_files.py", "tests/test_http.py", "tests/test_workspace_boundary.py", "tests/test_session_diagnostics.py", "tests/test_once_protocol.py", "tests/test_once_http.py"]
 tests = ["test_refresh_preserves_selection_and_updates_wire_options[True]", "test_refresh_preserves_selection_and_updates_wire_options[False]", "test_failed_refresh_keeps_cache_and_close_cancels_discovery", "test_refresh_clamps_retired_controls",
     "test_t3_setup_prompt_controls_restart_and_replay", "test_busy_cancel_errors_and_unknown_sessions", "test_questions_denial_and_plans", "test_provider_flag_offers_only_that_providers_models", "test_model_names_read_like_native_providers", "test_connected_prompt_and_client_shell_have_independent_workspaces", "test_http_server_and_remote_runtime_over_real_tcp", "test_recall_remote_and_acp_replay",
     "test_mcp_html_render_reaches_acp_but_not_saved_history", "test_scripts_that_reach_non_public_tools_send_no_live_io", "test_live_rows_carry_structured_input_output_and_failures",
     "test_replay_uses_only_narrow_rows_and_partial_turns_ignore_live_steps", "test_mcp_calls_are_named_by_the_tool_that_ran", "test_live_values_are_bounded_and_marked",
-    "test_images_pass_through_with_caps", "test_local_and_remote_session_views_show_compaction_drop_and_quiet_footer", "test_protocol_diagnostics_accept_forward_compatible_extra_fields"]
+    "test_images_pass_through_with_caps", "test_local_and_remote_session_views_show_compaction_drop_and_quiet_footer", "test_protocol_diagnostics_accept_forward_compatible_extra_fields",
+    "test_forwarded_props_and_parse_agent_payload_round_trip",
+    "test_http_400_before_sse_for_invalid_payloads_and_turn_controls", "test_remote_multistep_override_revert_rejection_retry_and_compaction"]
 checks = ["connected_workspaces", "session_recall"]
 scenarios = [
     "Replay HTTP recall results through ACP and verify live ACP conversation search, work log search and read updates include the matching snippets.",
@@ -366,6 +371,7 @@ scenarios = [
 [[tool.slop-guard-verification.areas]]
 id = "tui_modals"
 paths = [
+    "src/py_agent/interfaces/tui/modals/picker_base.py",
     "src/py_agent/interfaces/tui/modals/model_modal.py",
     "src/py_agent/interfaces/tui/modals/model_rows.py",
     "tests/test_narrow_layout.py",
@@ -379,8 +385,10 @@ paths = [
     "tests/test_tui_modals.py",
     "tests/test_tree_keybindings.py",
     "src/py_agent/interfaces/tui/modals/queue_modal.py",
+    "src/py_agent/interfaces/tui/session/picker_apply.py",
     "tests/test_queue_modal.py",
     "tests/test_queue_modal_races.py",
+    "tests/test_once_picker.py",
 ]
 needs = ["sessions"]
 tests = ["test_resume_active_thread_keeps_turn_and_pending_context",
@@ -401,7 +409,11 @@ tests = ["test_resume_active_thread_keeps_turn_and_pending_context",
     "test_stale_unchanged_save_and_esc_discard_leave_composer_untouched",
     "test_non_claimed_disappearance_via_queue_clear",
     "test_pre_sync_stale_selection_before_enter_and_delete",
-    "test_non_editable_generated_prompt_and_defensive_noops"]
+    "test_non_editable_generated_prompt_and_defensive_noops",
+    "test_model_picker_ctrl_g_stages_once_without_changing_session_or_config",
+    "test_thinking_picker_and_reasoning_commands_preserve_or_clear_pending_once",
+    "test_picker_and_draft_strip_layout_at_compact_sizes",
+    "test_remapped_use_once_and_clear_once_work_interactively"]
 checks = ["tui_pty_modals_model_session_tree", "tui_svg_state_gallery"]
 scenarios = [
     "Check that /tree shows the latest prompt alongside the original and a stable key for repeated titles after resizing.",
@@ -440,11 +452,15 @@ paths = [
     "src/py_agent/interfaces/tui/session/palette.py",
     "src/py_agent/interfaces/tui/session/extensions.py",
     "src/py_agent/interfaces/tui/transcript/sources.py",
+    "src/py_agent/interfaces/tui/session/turn_choice.py",
+    "src/py_agent/interfaces/tui/chrome/draft_override.py",
     "tests/test_tui_editor_autocomplete.py",
     "tests/test_track1_power.py",
     "src/py_agent/interfaces/tui/input/pending.py",
     "verification/live/queue_edits.py",
     "tests/test_pending_prompts.py",
+    "tests/test_once_picker.py",
+    "tests/test_once_queue.py",
 ]
 needs = ["transport"]
 tests = ["test_late_bang_output_stays_with_originating_session",
@@ -481,7 +497,13 @@ tests = ["test_late_bang_output_stays_with_originating_session",
     "test_session_state_followup_helpers_isolate_late_steers_and_identical_items",
     "test_next_prompt_claims_records_and_respects_delivery_mode[one-at-a-time]",
     "test_next_prompt_claims_records_and_respects_delivery_mode[all]",
-    "test_handoff_withdraw_and_queue_notice_clear_race_safety"]
+    "test_handoff_withdraw_and_queue_notice_clear_race_safety",
+    "test_once_keybindings_scopes_conflicts_and_hotkeys",
+    "test_collapsed_paste_literal_routing_and_skill_paste",
+    "test_next_prompt_compatible_prefix_merging_and_legacy_compat",
+    "test_live_steer_leaves_pending_once_and_requeued_steers_inherit_active_choice",
+    "test_alt_up_dequeue_restages_homogeneous_and_guards_mixed_or_draft",
+    "test_esc_cancel_discards_once_and_cancelling_submission_captures_own_choice"]
 checks = ["tui_pty_composer_slash_and_at_files", "tui_pty_turn_stream_and_tools"]
 scenarios = [
     "Keep search through terminal blur and update the count for a streamed reply without navigation.",
@@ -497,6 +519,7 @@ scenarios = [
     "Check that a two-line indented !printf result preserves the first line indentation alongside the second.",
     "Drive / slash autocomplete, @file fuzzy attachment, !cmd, and !!cmd interactively in py and confirm clean transcript rendering and focus.",
     "In tmux --connect, open /queue during an active turn to edit one of two duplicate follow-ups with a leading slash and @alpha.txt attachment, cancel an edit with Escape, remove a third follow-up, and recover a delivery-race edit into the composer without duplicate send.",
+    "Stage a one-prompt model and reasoning override with Use once in the picker, run a multi-step tool turn over HTTP/SSE, verify every request in the turn uses the override model, effort and window, and verify the next prompt reverts to the session default.",
 ]
 
 [[tool.slop-guard-verification.areas]]
@@ -558,12 +581,17 @@ paths = [
     "src/py_agent/_shims/textual/osc8_links.py",
     "tests/test_hardening_tui.py",
     "tests/test_ux_polish.py",
+    "src/py_agent/interfaces/tui/chrome/draft_override.py",
+    "src/py_agent/interfaces/tui/session/picker_apply.py",
+    "src/py_agent/interfaces/tui/session/turn_choice.py",
+    "src/py_agent/interfaces/tui/transcript/turn.py",
     "tests/test_ui_review_fixes.py",
     "tests/test_fast_local_startup.py",
     "tests/test_session_diagnostics.py",
+    "tests/test_once_tui_runtime.py",
 ]
 needs = ["transport", "sessions"]
-tests = ["test_editable_picker_during_discovery_and_escape", "test_composer_ready_and_input_preserved_while_catalogs_blocked", "test_delayed_model_refresh_preserves_deliberate_user_choices", "test_reload_cancels_and_invalidates_stale_mount_hydration", "test_unmount_cancels_blocked_startup_tasks_before_runtime_exit", "test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context", "test_keyed_tool_echoes_keep_script_fields_and_errors"]
+tests = ["test_editable_picker_during_discovery_and_escape", "test_composer_ready_and_input_preserved_while_catalogs_blocked", "test_delayed_model_refresh_preserves_deliberate_user_choices", "test_reload_cancels_and_invalidates_stale_mount_hydration", "test_unmount_cancels_blocked_startup_tasks_before_runtime_exit", "test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context", "test_keyed_tool_echoes_keep_script_fields_and_errors", "test_pilot_remote_http_picker_tool_run_and_default_followup", "test_one_shot_context_usage_isolation_and_ordinary_update", "test_terminal_outcomes_never_leak_once_to_next_prompt_or_compact[success]", "test_terminal_outcomes_never_leak_once_to_next_prompt_or_compact[value_error]", "test_deferred_startup_preserves_early_submission_choice_and_preboot_clear_once"]
 checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery", "tui_approvals_questions_and_cancel"]
 scenarios = [
     "Append text to bullets, numbered items and quotes. Check their final rows match a full render without duplicates.",

@@ -1,5 +1,6 @@
 """Pre-boot chrome rendering, shortcut handling, and cancellation helpers for PyApp."""
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -9,7 +10,9 @@ from py_agent.config import PySettings
 from py_agent.interfaces.tui.chrome.indicators import WorkingIndicator
 from py_agent.interfaces.tui.chrome.panels import PluginPanels
 from py_agent.interfaces.tui.input import steering
-from py_agent.interfaces.tui.session.selection import TuiSessionState
+from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.keys.hotkeys import shortcut
+from py_agent.interfaces.tui.session.selection import TuiSessionState, clear_once
 from py_agent.interfaces.tui.tools.shell_exec import BangShellBuffer
 from py_agent.interfaces.tui.transcript.lifecycle import (
     TranscriptScroll,
@@ -24,6 +27,7 @@ lazy from py_agent.interfaces.tui.modals.queue_modal import QueueModal
 lazy from py_agent.interfaces.tui.transcript.thinking_view import toggle_all_thinking
 
 _SCROLL_SHORTCUTS = frozenset({"page_up", "page_down", "scroll_home", "scroll_end"})
+CTRL_C_EXIT_WINDOW_SECONDS = 1.0
 
 
 @dataclass(slots=True)
@@ -107,6 +111,40 @@ def submit_bang_prompt(
         append_error(str(exc))
 
 
+def handle_ctrl_c(
+    target: ChromeTarget,
+    last_at: float | None,
+    *,
+    refresh_status: Callable[[], None],
+) -> float | None:
+    """Clear composer and staged override on first Ctrl+C; quit on double-tap."""
+    now = time.monotonic()
+    if last_at is not None and (now - last_at) <= CTRL_C_EXIT_WINDOW_SECONDS:
+        target.app.exit(target.state.turn_state.session_id or None)
+        return last_at
+    target.app.query_one("#composer", Composer).clear_input()
+    if clear_once(target.state):
+        refresh_status()
+    target.app.notify(
+        f"Press {shortcut('app.clear')} again to quit", timeout=CTRL_C_EXIT_WINDOW_SECONDS
+    )
+    return now
+
+
+def reset_session_buffers(
+    target: ChromeTarget, bang: BangShellBuffer, panels: PluginPanels
+) -> None:
+    """Clear queued prompts, staged one-prompt override, shell buffer, and panels."""
+    bang.clear_context()
+    target.state.queued_prompts.clear()
+    target.state.missed_steers = 0
+    clear_once(target.state)
+    target.stream.reset_session()
+    target.state.select(target.state.model, target.stream)
+    panels.reset()
+    target.app.call_later(panels.refresh_views)
+
+
 def cancel_active_turn(
     target: ChromeTarget,
     *,
@@ -119,7 +157,8 @@ def cancel_active_turn(
     if not target.runtime.cancel(target.state.turn_state.session_id):
         return False
     steering.handoff_steers(target.state)
-    restored = steering.restore_queue_to_composer(target.app, target.state)
+    restored = steering.restore_queue_to_composer(target.app, target.state, discard_once=True)
+    clear_once(target.state)
     target.state.turn_state = request_cancel(target.state.turn_state)
     indicator.set_phase("Cancelling")
     if restored > 0:

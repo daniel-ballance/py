@@ -146,6 +146,53 @@ def check_search(session, captures):
     wait_for_pane_text(session, "F2 send", absent=("Search 1/2",))
 
 
+def check_use_once(session, server, captures):
+    press(session, "F6")
+    picker = wait_for_pane_text(session, "Select Model", "F9 Use once")
+    captures.append("=== REMAPPED USE ONCE PICKER ===\n" + picker)
+    subprocess.run(["tmux", "send-keys", "-t", session, "-l", "review"], check=True)
+    wait_for_pane_text(session, "review", "Effort low / high")
+    press(session, "F9")
+    staged = wait_for_pane_text(
+        session, "Once · (probe) review · low · 128k", absent=("Select Model",)
+    )
+    captures.append("=== REMAPPED USE ONCE STRIP ===\n" + staged)
+    send(session, "/thinking", "F2")
+    wait_for_pane_text(session, "Once · (probe) review", "Ctrl+G once", "* low")
+    press(session, "Down")
+    press(session, "C-g")
+    updated = wait_for_pane_text(
+        session, "Once · (probe) review · high · 128k", absent=("Ctrl+G once",)
+    )
+    captures.append("=== REMAPPED USE ONCE HIGH ===\n" + updated)
+    send(session, "ONCE_TOOL", "F2")
+    done_once = wait_for_pane_text(session, "ONCE_REVIEW_DONE", "idle ·", absent=("Once ·",))
+    captures.append("=== USE ONCE TOOL RUN ===\n" + done_once)
+    send(session, "ONCE_FOLLOWUP", "F2")
+    done_daily = wait_for_pane_text(session, "ONCE_DAILY_DONE", "idle ·")
+    captures.append("=== USE ONCE REVERTED ===\n" + done_daily)
+    trace = json.loads((server.db_path.parent / "once_requests.json").read_text())
+    assert len(trace) == 3, trace
+    assert trace[0]["model"] == trace[1]["model"] == "probe:review", trace
+    assert trace[0]["effort"] == trace[1]["effort"] == "high", trace
+    assert trace[0]["window"] == trace[1]["window"] == 128_000, trace
+    assert trace[0]["inputs"] == ["ONCE_TOOL"], trace
+    assert trace[1]["inputs"] == [], trace
+    assert trace[0]["run"] == trace[1]["run"], trace
+    assert trace[0]["run"], trace
+    assert trace[2]["model"] == "probe:daily", trace
+    assert trace[2]["effort"] == "medium", trace
+    assert trace[2]["window"] == 64_000, trace
+    assert trace[2]["inputs"] == ["ONCE_FOLLOWUP"], trace
+    assert trace[2]["run"] != trace[0]["run"], trace
+    return {
+        "models": [row["model"] for row in trace],
+        "efforts": [row["effort"] for row in trace],
+        "windows": [row["window"] for row in trace],
+        "inputs": [row["inputs"] for row in trace],
+    }
+
+
 def check_remapped_queue(env, workspace, captures):
     home = env.tmp_dir / "remap-home"
     home.mkdir()
@@ -176,6 +223,7 @@ def check_remapped_queue(env, workspace, captures):
         '"app.session.toggleSort" = "f8"\n'
         '"tui.altScreen.search" = "alt+s"\n'
         '"app.tools.expand" = "f10"\n'
+        '"app.models.useOnce" = "f9"\n'
         '"tui.select.confirm" = "f11"\n'
         '"tui.select.cancel" = "f12"\n'
     )
@@ -191,7 +239,7 @@ def check_remapped_queue(env, workspace, captures):
     ):
         wait_for_pane_text(session, "F2 send")
         subprocess.run(
-            ["tmux", "resize-window", "-t", session, "-x", "120", "-y", "100"], check=True
+            ["tmux", "resize-window", "-t", session, "-x", "120", "-y", "106"], check=True
         )
         send(session, "/hotkeys", "F2")
         hotkeys = wait_for_pane_text(session, "Queue a follow-up after the turn")
@@ -251,6 +299,7 @@ def check_remapped_queue(env, workspace, captures):
             [0, 0, 1],
         )
         proof["shortcuts"] = check_shortcuts(session, captures)
+        proof["use_once"] = check_use_once(session, srv, captures)
         send(session, "/quit", "F2")
         wait_for_tmux_exit(session)
     return {

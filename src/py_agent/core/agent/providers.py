@@ -11,7 +11,11 @@ from pydantic_ai.profiles import ModelProfile, merge_profile
 
 from py_agent.config import PySettings
 from py_agent.config.providers import canonical_model_spec
-from py_agent.core.agent.reasoning import order_reasoning_levels, supported_reasoning_levels
+from py_agent.core.agent.reasoning import (
+    order_reasoning_levels,
+    resolve_model_profile,
+    supported_reasoning_levels,
+)
 from py_agent.plugins import PluginRegistry, ProviderExtension
 from py_agent.plugins.builtin import SubscriptionPlugin
 from py_agent.plugins.contracts import IndependentSessions
@@ -89,6 +93,16 @@ class ProviderBindings:
         details = self.metadata.get(canonical_model_spec(spec))
         return details.context_window if details else None
 
+    def profile_context_window(self, spec: str) -> int | None:
+        """Return the static model profile's positive context window, if known."""
+        profile = resolve_model_profile(spec)
+        if profile is None:
+            return None
+        window = profile.get("context_window")
+        if isinstance(window, int) and not isinstance(window, bool) and window > 0:
+            return window
+        return None
+
     def reasoning_levels(self, spec: str) -> tuple[str, ...]:
         """Prefer the levels the provider reported live over the static model profile."""
         return reasoning_levels_for(spec, self.metadata.get(canonical_model_spec(spec)))
@@ -99,7 +113,13 @@ class ProviderBindings:
         details = self.metadata.get(key)
         return details.efforts if details and key.startswith(_LIVE_EFFORT_PREFIXES) else None
 
-    def resolve(self, model_ref: Model | str, *, fast_mode: bool | None = None) -> Model | str:
+    def resolve(
+        self,
+        model_ref: Model | str,
+        *,
+        fast_mode: bool | None = None,
+        context_window: int | None = None,
+    ) -> Model | str:
         if not isinstance(model_ref, str):
             return model_ref
         settings = self.settings
@@ -118,5 +138,9 @@ class ProviderBindings:
             model = resolve_model(
                 model_ref, py_settings=settings, efforts=self.wire_efforts(model_ref)
             )
-        window = settings.context_window(model_ref) or self.discovered_window(model_ref)
+        window = (
+            context_window
+            if context_window is not None
+            else (settings.context_window(model_ref) or self.discovered_window(model_ref))
+        )
         return _WindowModel(model, window) if window is not None else model

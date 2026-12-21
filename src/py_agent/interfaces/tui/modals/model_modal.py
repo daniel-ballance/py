@@ -5,17 +5,11 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from textual import events, on
-from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Vertical
-from textual.content import Content
-from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
-from textual.widgets.option_list import Option
 
 from py_agent.config.providers import canonical_model_spec
 from py_agent.interfaces.tui.chrome.chrome import model_display_name
-from py_agent.interfaces.tui.keys.hotkeys import picker_hint
 from py_agent.interfaces.tui.modals.model_choices import (
     cycle_scoped_model,
     fuzzy_match_score,
@@ -24,6 +18,7 @@ from py_agent.interfaces.tui.modals.model_choices import (
     resolve_scoped,
 )
 from py_agent.interfaces.tui.modals.model_rows import model_rows
+from py_agent.interfaces.tui.modals.picker_base import PickerBase
 from py_agent.protocol import ModelCatalogEntry
 
 __all__ = ["cycle_scoped_model", "fuzzy_match_score", "resolve_model_query"]
@@ -38,6 +33,7 @@ class ModelSelectionResult:
     save_default: bool = False
     reasoning_levels: tuple[str, ...] = ()
     fast_mode: bool | None = None
+    use_once: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +42,7 @@ class ThinkingSelectionResult:
 
     level: str
     save_default: bool = False
+    use_once: bool = False
 
 
 class _ScopeSearchInput(Input):
@@ -56,92 +53,18 @@ class _ScopeSearchInput(Input):
             self.post_message(self.Submitted(self, ""))
 
 
-class _PickerBase[T](ModalScreen[T | None]):
-    BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("escape", "dismiss_modal", "Close", priority=True),
-        Binding("up", "navigate('up')", "Up", show=False, priority=True),
-        Binding("down", "navigate('down')", "Down", show=False, priority=True),
-        Binding("pageup", "navigate('page_up')", "PgUp", show=False, priority=True),
-        Binding("pagedown", "navigate('page_down')", "PgDn", show=False, priority=True),
-    ]
-    _prefix: ClassVar[str]
-    _empty = "No matches · keep typing or Esc"
-    _hint: str
-    _placeholder: ClassVar[str] = ""
-    _search_cls: ClassVar[type[Input]] = Input
-    _title_text: str = ""
-    _initial_query: str = ""
-
-    def compose(self) -> ComposeResult:
-        p = self._prefix
-        with Vertical(id=f"{p}-dialog"):
-            yield Static(self._title_text, id=f"{p}-title", classes="modal-title", markup=False)
-            if self._placeholder:
-                yield self._search_cls(
-                    value=self._initial_query, placeholder=self._placeholder, id=f"{p}-search"
-                )
-            yield OptionList(id=f"{p}-list")
-            if p == "model":
-                yield Static("", id="model-details", markup=False)
-            yield Static(picker_hint(self._hint, p), classes="modal-hint", markup=False)
-
-    def on_mount(self) -> None:
-        self._refresh(self._initial_query, initial=True)
-        self.query_one(f"#{self._prefix}-{'search' if self._placeholder else 'list'}").focus()
-
-    def _populate(
-        self, rows: Sequence[tuple[str, str | Content]], highlight_id: str | None = None
-    ) -> None:
-        opt_list = self.query_one(f"#{self._prefix}-list", OptionList)
-        opt_list.clear_options()
-        hi = 0
-        for idx, (opt_id, text) in enumerate(rows):
-            prompt = text if isinstance(text, Content) else Content(text)
-            opt_list.add_option(Option(prompt, id=opt_id))
-            if highlight_id is not None and opt_id == highlight_id:
-                hi = idx
-        if rows:
-            opt_list.highlighted = hi
-        else:
-            opt_list.add_option(Option(Content(picker_hint(self._empty)), disabled=True))
-
-    def _refresh(self, query: str, *, initial: bool = False) -> None:
-        _ = (query, initial)
-
-    def on_input_changed(self, event: Input.Changed) -> None:
-        self._refresh(event.value)
-
-    @on(Input.Submitted)
-    @on(OptionList.OptionSelected)
-    def _handle_activate(self) -> None:
-        self.action_activate("once")
-
-    def action_activate(self, mode: str = "once") -> None:
-        _ = mode
-
-    def action_navigate(self, direction: str) -> None:
-        ol = self.query_one(f"#{self._prefix}-list", OptionList)
-        nav = {
-            "up": ol.action_cursor_up,
-            "down": ol.action_cursor_down,
-            "page_up": ol.action_page_up,
-            "page_down": ol.action_page_down,
-        }
-        if ol.option_count and (fn := nav.get(direction)):
-            fn()
-
-    def action_dismiss_modal(self) -> None:
-        self.dismiss(None)
-
-
-class ModelPickerModal(_PickerBase[ModelSelectionResult]):
+class ModelPickerModal(PickerBase[ModelSelectionResult]):
     """Interactive searchable modal for choosing or saving the active model."""
 
     _prefix: ClassVar[str] = "model"
     _placeholder: ClassVar[str] = "Search models (e.g. opus, grok, gemini, astra)..."
-    _hint: str = "Enter use · Ctrl+S save · Tab scoped/all · ▸ current ★ scoped · Esc close"
+    _hint: str = (
+        "Enter use · Ctrl+G Use once · Ctrl+S save · Esc close\n"
+        "Tab scoped/all · ▸ current · ★ scoped"
+    )
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+f", "toggle_fast", "Toggle Fast", priority=True),
+        Binding("ctrl+g", "activate('turn')", "Use once", priority=True),
         Binding("ctrl+s", "activate('save')", "Save default", priority=True),
         Binding("tab", "toggle_scope", "Scoped/All", priority=True),
     ]
@@ -164,7 +87,7 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
         self._scoped_specs = {m.spec for m in scoped}
         self._empty = "Loading models…" if models is None else super()._empty
         if not self._scoped:
-            self._hint = "Enter use · Ctrl+S save default · Esc close"
+            self._hint = "Enter use · Ctrl+G Use once · Ctrl+S save · Esc close"
         self._scoped_only, self._initial_query = False, initial_query
         self._title_text = "Select Model (All)" if self._scoped else "Select Model"
         self._visible: list[ModelCatalogEntry] = []
@@ -231,7 +154,11 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
         if (m := self._highlighted()) is not None:
             self.dismiss(
                 ModelSelectionResult(
-                    m.spec, mode == "save", tuple(m.reasoning_levels), self._speed.get(m.spec)
+                    m.spec,
+                    mode == "save",
+                    tuple(m.reasoning_levels),
+                    self._speed.get(m.spec),
+                    mode == "turn",
                 )
             )
 
@@ -245,7 +172,7 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
         self._refresh(q, initial=not q.strip())
 
 
-class ScopedModelsModal(_PickerBase[list[str]]):
+class ScopedModelsModal(PickerBase[list[str]]):
     _prefix: ClassVar[str] = "scoped"
     _placeholder: ClassVar[str] = "Filter models..."
     _search_cls: ClassVar[type[Input]] = _ScopeSearchInput
@@ -327,17 +254,24 @@ class ScopedModelsModal(_PickerBase[list[str]]):
             self._refresh(self.query_one("#scoped-search", Input).value, preserve=entry.spec)
 
 
-class ThinkingPickerModal(_PickerBase[ThinkingSelectionResult]):
+class ThinkingPickerModal(PickerBase[ThinkingSelectionResult]):
     """Interactive modal for choosing or saving the active reasoning effort level."""
 
     _prefix: ClassVar[str] = "thinking"
-    _hint: str = "Enter select · Ctrl+S save default · Esc close"
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("ctrl+s", "activate('save')", priority=True)]
+    _hint: str = "Enter use · Ctrl+G once · Ctrl+S save · Esc close"
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("ctrl+g", "activate('turn')", "Use once", priority=True),
+        Binding("ctrl+s", "activate('save')", priority=True),
+    ]
 
-    def __init__(self, levels: _StrSeq, current_level: str, *, model: str) -> None:
+    def __init__(
+        self, levels: _StrSeq, current_level: str, *, model: str, title: str | None = None
+    ) -> None:
         super().__init__()
         self._levels, self._current = list(levels), current_level
-        self._title_text = f"Thinking Level - {model_display_name(model)}"
+        self._title_text = (
+            title if title is not None else f"Thinking Level - {model_display_name(model)}"
+        )
 
     def _refresh(self, query: str, *, initial: bool = False) -> None:
         _ = (query, initial)
@@ -347,4 +281,4 @@ class ThinkingPickerModal(_PickerBase[ThinkingSelectionResult]):
     def action_activate(self, mode: str = "once") -> None:
         idx = self.query_one("#thinking-list", OptionList).highlighted
         if idx is not None and 0 <= idx < len(self._levels):
-            self.dismiss(ThinkingSelectionResult(self._levels[idx], mode == "save"))
+            self.dismiss(ThinkingSelectionResult(self._levels[idx], mode == "save", mode == "turn"))

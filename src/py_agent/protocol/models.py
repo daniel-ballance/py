@@ -5,7 +5,17 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 from ag_ui.core import DataSource, ImagePart, TextPart, UserMessage
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, StrictBool
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StringConstraints,
+    field_validator,
+)
+
+from py_agent.protocol.diagnostics import WorkDiagnostics
 
 type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
 type ReasoningLevel = Literal["minimal", "low", "medium", "high", "xhigh", "max", False]
@@ -154,10 +164,21 @@ class RunRequest(BaseModel):
     )
     interactive: StrictBool = False
     run_id: str | None = None
-    model_override: str | None = None
+    model_override: (
+        Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1)] | None
+    ) = None
     fast_mode: StrictBool | None = None
     reasoning_effort: ReasoningLevel | None = None
+    context_window: Annotated[StrictInt, Field(gt=0)] | None = None
     state: dict[str, JsonValue] = Field(default_factory=dict)
+
+    @field_validator("reasoning_effort", mode="before")
+    @classmethod
+    def _validate_reasoning_effort(cls, value: object) -> object:
+        if value is None or value is False or isinstance(value, str):
+            return value
+        msg = "reasoning_effort must be a supported reasoning level string or False."
+        raise ValueError(msg)
 
     def user_message(self, prompt: str) -> UserMessage:
         message_id = self.user_message_id or f"user-{uuid4().hex[:12]}"
@@ -248,39 +269,6 @@ class BackgroundCompactionStats(BaseModel):
     discarded: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
-
-
-type CacheDropReason = Literal["likely_expiry", "compaction", "unexplained", "unknown"]
-
-
-class CacheDrop(BaseModel):
-    """Summary of the latest significant prompt-cache drop for one model."""
-
-    model_config = ConfigDict(frozen=True)
-    reason: CacheDropReason
-    previous_tokens: NonNegativeInt
-    reused_tokens: NonNegativeInt
-
-
-class CacheStats(BaseModel):
-    """Aggregate prompt-cache reuse and drop diagnostics for one normalized model identity."""
-
-    model_config = ConfigDict(frozen=True)
-    model: str
-    reused_tokens: NonNegativeInt | None = None
-    last_drop: CacheDrop | None = None
-
-
-class WorkDiagnostics(BaseModel):
-    """Aggregate prompt-cache and speculative-read diagnostics for one execution scope."""
-
-    model_config = ConfigDict(frozen=True)
-    scope: Literal["parent", "delegated"]
-    cache: tuple[CacheStats, ...] = ()
-    claimed: NonNegativeInt = 0
-    ready_at_claim: NonNegativeInt = 0
-    misses: NonNegativeInt = 0
-    evictions: NonNegativeInt = 0
 
 
 class SessionInfo(BaseModel):
