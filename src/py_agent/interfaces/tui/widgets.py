@@ -179,6 +179,8 @@ class AssistantMessageView(Vertical):
 
     async def append_delta(self, delta: str) -> None:
         """Queue a streamed text chunk for the next frame of the Markdown view."""
+        if not delta:
+            return
         self._buffer.append(delta)
         if not self._markdown.is_mounted:
             return

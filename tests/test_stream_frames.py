@@ -26,6 +26,8 @@ async def test_deltas_are_batched_per_frame(tmp_path: Path):
         reply = AssistantMessageView()
         await app.query_one("#transcript").mount(reply)
         markdown = reply.query_one(PyMarkdown)
+        await reply.append_delta("")
+        assert reply._flush_timer is None
         for word in ("- one\n", "- two\n", "- three"):
             await reply.append_delta(word)
         assert markdown.source == ""

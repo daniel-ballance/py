@@ -15,8 +15,8 @@ from claude_agent_sdk import (
     ThinkingBlock,
     ToolResultBlock,
     ToolUseBlock,
+    UserMessage,
 )
-from pydantic_ai._parts_manager import ModelResponsePartsManager
 from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UserError
 from pydantic_ai.messages import (
     BinaryContent,
@@ -32,6 +32,7 @@ from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.native_tools import WebFetchTool, WebSearchTool
 from pydantic_ai.settings import ModelSettings
 
+from py_agent._shims.pydantic_ai_parts_manager import ModelResponsePartsManager
 from py_agent.config import PySettings
 from py_agent.providers.claude.auth import is_claude_authenticated, resolve_claude_binary
 from py_agent.providers.claude.auth import subprocess_env as claude_subprocess_env
@@ -301,6 +302,28 @@ async def test_claude_model_streaming_and_errors(tmp_path: Path) -> None:
         None,
     )
     await session._dispatch_message(
+        StreamEvent(
+            uuid="u3",
+            session_id="s1",
+            event={
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": " there"},
+            },
+        ),
+        "mcp__py__",
+        None,
+    )
+    session.native_call_ids["n1"] = "web_search"
+    await session._dispatch_message(
+        UserMessage(
+            content=[ToolResultBlock(tool_use_id="n1", content="found", is_error=False)],
+            uuid="u4",
+        ),
+        "mcp__py__",
+        None,
+    )
+    await session._dispatch_message(
         ResultMessage(
             subtype="success",
             duration_ms=10,
@@ -316,7 +339,11 @@ async def test_claude_model_streaming_and_errors(tmp_path: Path) -> None:
     streamed = model._build_streamed_response(ModelRequestParameters())
     async for _ in streamed:
         pass
-    assert streamed.get().text == "Hi"
+    assert streamed.get().text == "Hi there"
+    native = streamed.get().parts[-1]
+    assert isinstance(native, NativeToolReturnPart)
+    assert native.tool_call_id == "n1"
+    assert native.content == "found"
     assert streamed.provider_response_id == "msg_1"
 
     await session._queue.put(
