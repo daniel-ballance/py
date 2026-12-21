@@ -1,6 +1,7 @@
 """Pydantic AI & Harness capabilities backing RecallPlugin."""
 
 from dataclasses import dataclass, replace
+from functools import cached_property
 
 from pydantic_ai.capabilities import (
     AbstractCapability,
@@ -163,8 +164,13 @@ class RecordingWorkLog(PublicWorkLog):
     def get_toolset(self) -> None:
         return None
 
-    def reader_toolset(self) -> AgentToolset[None] | None:
+    @cached_property
+    def _reader(self) -> AgentToolset[None] | None:
         return super().get_toolset()
+
+    def reader_toolset(self) -> AgentToolset[None] | None:
+        """Build the reader tools once: every run asks for them, even while `recall` is unloaded."""
+        return self._reader
 
 
 @dataclass

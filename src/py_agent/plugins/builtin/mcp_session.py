@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from mcp.types import Tool
 from pydantic_ai.toolsets import FunctionToolset
@@ -37,10 +38,15 @@ class McpSession(SessionExtension):
     async def close(self) -> None:
         await asyncio.gather(*(server.close() for server in self.servers.values()))
 
-    def get_toolset(self) -> FunctionToolset[None]:
+    @cached_property
+    def _toolset(self) -> FunctionToolset[None]:
         return FunctionToolset(
             [self.mcp_servers, self.mcp_search, self.mcp_describe, self.mcp_call], id="py_mcp"
         )
+
+    def get_toolset(self) -> FunctionToolset[None]:
+        """Build the tool schemas once: every run asks for the toolset."""
+        return self._toolset
 
     def server(self, name: str) -> Server:
         if name not in self.servers:

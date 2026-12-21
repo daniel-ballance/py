@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 from pathlib import Path
 
+import pytest
 from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
@@ -55,6 +56,18 @@ def test_cli_main_version_skills_and_sessions(capsys, tmp_path: Path) -> None:
 
     assert main(["--sessions", "-w", str(tmp_path)]) == 0
     assert "No persisted sessions." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("argument", "status", "stream"), [("--help", 0, "out"), ("--no-such-flag", 2, "err")]
+)
+def test_help_and_usage_errors_exit_through_argparse(
+    capsys: pytest.CaptureFixture[str], argument: str, status: int, stream: str
+) -> None:
+    with pytest.raises(SystemExit) as stop:
+        main([argument])
+    assert stop.value.code == status
+    assert "usage: py" in getattr(capsys.readouterr(), stream)
 
 
 def test_load_installed_plugins_returns_list() -> None:

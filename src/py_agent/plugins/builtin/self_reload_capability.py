@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Literal
 
 from pydantic_ai.capabilities import AbstractCapability
@@ -24,6 +25,11 @@ class SelfReload(AbstractCapability[None]):
 
     def get_toolset(self) -> FunctionToolset[None]:
         """Return the toolset providing the `self_reload` tool inside Code Mode."""
+        return self._toolset
+
+    @cached_property
+    def _toolset(self) -> FunctionToolset[None]:
+        """Build the tool schema once: every run asks for the toolset, loaded or not."""
         enqueue = self.enqueue
         toolset: FunctionToolset[None] = FunctionToolset(id="self_reload")
 

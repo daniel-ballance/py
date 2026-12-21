@@ -24,6 +24,7 @@ lazy from py_agent.bootstrap.commands import (
     try_local_readonly_command,
     validate_args,
 )
+lazy from py_agent.bootstrap.errors import describe_failure
 lazy from py_agent.bootstrap.gc_policy import begin_startup, finish_startup
 lazy from py_agent.bootstrap.local_startup import can_defer_local_tui, run_deferred_local_tui
 lazy from py_agent.bootstrap.plugins import load_all_plugins
@@ -297,27 +298,37 @@ def _execute_cli(args: argparse.Namespace) -> int:
     return _dispatch_runtime_command(args, runtime, settings, plugins)
 
 
+def _run(raw_argv: list[str]) -> int:
+    if raw_argv[:1] == ["acp"]:
+        raw_argv[0] = "--acp"
+    if raw_argv and not raw_argv[0].startswith("-"):
+        sub_rc = dispatch_subcommand(raw_argv)
+        if sub_rc is not None:
+            return sub_rc
+    args = build_parser().parse_args(raw_argv)
+    if args.version:
+        print(f"py {PY_VERSION}")
+        return 0
+    error = validate_args(args)
+    if error is not None:
+        print(f"Error: {error}", file=sys.stderr)
+        return CLI_USAGE_ERROR
+    return _execute_cli(args)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """Entry point for the `py` command; without `argv` it owns the process and its GC policy."""
+    """Entry point for the `py` command; without `argv` it owns the process and its GC policy.
+
+    `--help` and usage errors leave through argparse. They are passed on before the reported
+    error types are matched, since matching imports each lazy one, and with them Pydantic AI.
+    """
     raw_argv = list(argv) if argv is not None else sys.argv[1:]
     if argv is None:
         begin_startup()
     try:
-        if raw_argv[:1] == ["acp"]:
-            raw_argv[0] = "--acp"
-        if raw_argv and not raw_argv[0].startswith("-"):
-            sub_rc = dispatch_subcommand(raw_argv)
-            if sub_rc is not None:
-                return sub_rc
-        args = build_parser().parse_args(raw_argv)
-        if args.version:
-            print(f"py {PY_VERSION}")
-            return 0
-        error = validate_args(args)
-        if error is not None:
-            print(f"Error: {error}", file=sys.stderr)
-            return CLI_USAGE_ERROR
-        return _execute_cli(args)
+        return _run(raw_argv)
+    except SystemExit:
+        raise
     except (
         tomllib.TOMLDecodeError,
         ValidationError,
@@ -328,15 +339,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ValueError,
         RuntimeError,
     ) as exc:
-        message = str(exc)
-        if isinstance(exc, ValidationError) and exc.title == "PySettings":
-            issues = exc.errors(include_input=False, include_url=False)
-            controls = {"keybindings", "steering_mode", "follow_up_mode"}
-            if all(e["loc"] and e["loc"][0] in controls for e in issues):
-                message = "\n".join(
-                    f"{e['loc'][0]}: {e['msg'].removeprefix('Value error, ')}" for e in issues
-                )
-        print(f"Error: {message}", file=sys.stderr)
+        print(f"Error: {describe_failure(exc)}", file=sys.stderr)
         return 1
     finally:
         finish_startup()

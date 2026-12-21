@@ -57,6 +57,40 @@ def test_cli_startup_keeps_heavy_dependencies_lazy_and_within_importtime_budget(
     )
 
 
+def _run(code: str) -> None:
+    subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)
+
+
+@pytest.mark.perf
+@pytest.mark.parametrize(("argument", "status"), [("--help", 0), ("--no-such-flag", 2)])
+def test_help_and_usage_errors_leave_without_loading_the_agent_stack(
+    argument: str, status: int
+) -> None:
+    _run(
+        "import sys\n"
+        "import py_agent.bootstrap.cli as cli\n"
+        "try:\n"
+        f"    cli.main([{argument!r}])\n"
+        "except SystemExit as stop:\n"
+        f"    assert stop.code == {status}, stop.code\n"
+        "else:\n"
+        "    raise AssertionError('argparse did not exit')\n"
+        "loaded = {'asyncio', 'pydantic_ai', 'pydantic_ai_harness', 'openai'} & set(sys.modules)\n"
+        "assert not loaded, f'Loaded to print usage: {loaded}'\n"
+    )
+
+
+@pytest.mark.perf
+def test_codex_reasoning_levels_resolve_without_the_openai_sdk() -> None:
+    _run(
+        "import sys\n"
+        "from py_agent.core.agent.reasoning import supported_reasoning_levels\n"
+        "levels = supported_reasoning_levels('openai-codex:gpt-6.3-astra')\n"
+        "assert 'max' in levels, levels\n"
+        "assert 'openai' not in sys.modules, 'listing reasoning levels imported the OpenAI SDK'\n"
+    )
+
+
 @pytest.mark.perf
 def test_plugins_tui_and_telemetry_do_not_eagerly_import_agent_core_or_server() -> None:
     proc = subprocess.run(

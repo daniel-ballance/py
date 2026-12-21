@@ -3,7 +3,11 @@
 from typing import get_args
 
 from pydantic_ai.profiles import ModelProfile, merge_profile
-from pydantic_ai.profiles.openai import OpenAIModelProfile, OpenAIReasoningEffort
+from pydantic_ai.profiles.openai import (
+    OpenAIModelProfile,
+    OpenAIReasoningEffort,
+    openai_model_profile,
+)
 from pydantic_ai.profiles.openai_codex import openai_codex_model_profile
 lazy from pydantic_ai.providers.openai import OpenAIProvider
 
@@ -19,9 +23,20 @@ def codex_max_effort_profile(model_name: str) -> OpenAIModelProfile:
     Pydantic AI disables `max` for the whole Codex backend and silently sends `xhigh` instead.
     The backend lists and accepts `max` (verified live 2026-12-19 on `gpt-6.3-astra`).
     """
-    standard = openai_api_model_profile(model_name) or ModelProfile()
-    accepted = bool(standard.get("openai_responses_supports_max_reasoning_effort", False))
-    return OpenAIModelProfile(openai_responses_supports_max_reasoning_effort=accepted)
+    return OpenAIModelProfile(
+        openai_responses_supports_max_reasoning_effort=_api_accepts_max_effort(model_name)
+    )
+
+
+def _api_accepts_max_effort(model_name: str) -> bool:
+    """Whether the first-party API takes `max`, without importing the OpenAI SDK to ask.
+
+    `OpenAIProvider.model_profile` sets the flag for the models with explicit prompt-cache
+    breakpoints. The family profile carries that fact and needs no SDK, so listing a Codex
+    model's reasoning levels in a Claude or Gemini session stays an import-free lookup.
+    """
+    family = openai_model_profile(model_name) or ModelProfile()
+    return bool(family.get("openai_supports_prompt_cache_breakpoints", False))
 
 
 def codex_model_profile(model_name: str) -> ModelProfile:
