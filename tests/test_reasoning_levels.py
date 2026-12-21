@@ -21,8 +21,8 @@ from py_agent.providers.claude import build_model as build_claude_model
 from py_agent.providers.claude.session import ClaudeSession
 from py_agent.providers.claude.settings import resolve_claude_settings
 from py_agent.providers.discovery import parse_x_models_payload, save_cached_provider_models
-from py_agent.providers.google_ai import acp_config
-from py_agent.providers.google_ai.acp_config import ACPSessionLaunch, open_acp_session
+from py_agent.providers.google_ai import launch as acp_launch
+from py_agent.providers.google_ai.launch import ACPSessionLaunch, open_acp_session
 from py_agent.providers.metadata import (
     DiscoveredModel,
     parse_claude_models_payload,
@@ -177,7 +177,7 @@ async def test_antigravity_levels_follow_the_selected_model(
     async def _spawn(*_args: object, **_kwargs: object) -> AsyncGenerator[tuple[_FakeACP, None]]:
         yield conn, None
 
-    monkeypatch.setattr(acp_config, "spawn_acp_agent_process", _spawn)
+    monkeypatch.setattr(acp_launch, "spawn_acp_agent_process", _spawn)
     monkeypatch.setattr(discovery, "spawn_acp_agent_process", _spawn)
     monkeypatch.setattr(
         discovery,
@@ -201,7 +201,7 @@ async def test_antigravity_levels_follow_the_selected_model(
     monkeypatch.setattr(conn, "set_config_option", _silent)
     assert await discovery._acp_model_efforts(conn, "s1", "model", "gemini-4-neon") is None
     monkeypatch.undo()
-    monkeypatch.setattr(acp_config, "spawn_acp_agent_process", _spawn)
+    monkeypatch.setattr(acp_launch, "spawn_acp_agent_process", _spawn)
     for model, expected in (
         ("gemini-4-carbon", ("low", "medium", "high")),
         ("gemini-pro-orchestrator", None),

@@ -1,4 +1,8 @@
-"""One lazy Pydantic AI toolset per configured MCP server and Py runtime."""
+"""One lazy Pydantic AI toolset per configured MCP server and Py runtime.
+
+Field annotations are evaluated when a dataclass is built, so a field names the MCP stack
+through a type alias: naming the lazy import itself would load FastMCP while the agent starts.
+"""
 
 import asyncio
 import os
@@ -6,13 +10,15 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastmcp.client.transports import StdioTransport
-from mcp.types import Tool
 from pydantic_ai import ModelRetry, ToolFailed
-from pydantic_ai.mcp import MCPToolset, MCPToolsetClient
+lazy from fastmcp.client.transports import StdioTransport
+lazy from mcp.types import Tool
+lazy from pydantic_ai.mcp import MCPToolset, MCPToolsetClient
 
 from py_agent.config import McpServerConfig
 from py_agent.plugins.contracts import McpFactory
+
+type Toolset = MCPToolset[None]
 
 DISCOVERY_TIMEOUT = 10
 MAX_DISCOVERIES = 5
@@ -52,7 +58,7 @@ class Server:
     factory: McpFactory | None
     _stack: AsyncExitStack = field(default_factory=AsyncExitStack)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    _client: MCPToolset[None] | None = None
+    _client: Toolset | None = None
     _count: int = 0
     _error: str = ""
     _closed: bool = False

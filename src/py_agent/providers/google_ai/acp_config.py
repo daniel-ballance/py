@@ -2,17 +2,12 @@
 
 import contextlib
 from collections.abc import Sequence
-from contextlib import AsyncExitStack
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Protocol
 
 from pydantic_ai.messages import BinaryContent
 from pydantic_ai.settings import ModelSettings
-lazy import acp
 lazy from acp import schema
-
-from py_agent._shims.agent_client_protocol.runtime import spawn_acp_agent_process
 
 
 class ACPSessionResponse(Protocol):
@@ -82,68 +77,6 @@ def wrap_turn_instructions(effective_instructions: str, prompt_text: str) -> str
     if len(trimmed) == 0:
         return prompt_text
     return f"<py_instructions>\n{trimmed}\n</py_instructions>\n\n{prompt_text}"
-
-
-@dataclass(frozen=True, slots=True)
-class ACPSessionLaunch:
-    """Parameters required to spawn and configure one Antigravity ACP subprocess."""
-
-    client: object
-    binary_path: Path
-    disable_telemetry: bool
-    env: dict[str, str]
-    acp_cwd: str
-    server_name: str
-    bridge_url: str
-    bridge_headers: dict[str, str]
-    effective_instructions: str
-    model_name: str
-
-
-async def open_acp_session(
-    stack: AsyncExitStack,
-    launch: ACPSessionLaunch,
-) -> tuple[ACPConnection, str, ACPThinkingOption | None]:
-    """Spawn `agy acp`, initialize MCP + system prompt, and select the target model.
-
-    The thinking option is read after the switch, because each model advertises its own levels.
-    """
-    conn: ACPConnection
-    conn, _proc = await stack.enter_async_context(
-        spawn_acp_agent_process(
-            launch.client,
-            launch.binary_path,
-            acp_command_args(disable_telemetry=launch.disable_telemetry),
-            env=launch.env,
-            cwd=launch.acp_cwd,
-        )
-    )
-    await conn.initialize(
-        protocol_version=acp.PROTOCOL_VERSION,
-        client_capabilities=schema.ClientCapabilities(),
-        client_info=schema.Implementation(name="py", version="0.1.0"),
-    )
-    mcp_server = build_acp_mcp_server(
-        server_name=launch.server_name, url=launch.bridge_url, headers=launch.bridge_headers
-    )
-    session_resp = await conn.new_session(
-        cwd=launch.acp_cwd,
-        mcp_servers=[mcp_server],
-        system_prompt=build_acp_system_prompt(launch.effective_instructions),
-    )
-    model_cfg_id, _ = extract_model_options(session_resp.config_options)
-    default_model_options = session_resp.config_options
-    selected_model_options = None
-    if model_cfg_id is not None:
-        with contextlib.suppress(OSError, RuntimeError, ValueError):
-            switched = await conn.set_config_option(
-                config_id=model_cfg_id, session_id=session_resp.session_id, value=launch.model_name
-            )
-            selected_model_options = getattr(switched, "config_options", None)
-    thinking_option = extract_thinking_option(
-        default_model_options if selected_model_options is None else selected_model_options
-    )
-    return conn, session_resp.session_id, thinking_option
 
 
 async def apply_acp_thinking(

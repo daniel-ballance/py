@@ -1,10 +1,10 @@
-"""New ACP sessions can start a turn while live catalog discovery is outstanding."""
+"""ACP sessions can start a turn while live catalog discovery is outstanding."""
 
 import asyncio
 from types import SimpleNamespace
 
 import pytest
-from acp.experimental.v2.schema import NewSessionRequest
+from acp.experimental.v2.schema import NewSessionRequest, ResumeSessionRequest
 
 from py_agent.bootstrap.acp import AcpHost
 from py_agent.bootstrap.cli import build_parser, build_settings_from_args
@@ -114,31 +114,38 @@ def test_refresh_clamps_retired_controls():
     assert controls.fast is None
 
 
-async def test_new_session_opens_during_discovery(tmp_path, client, monkeypatch):
+async def test_new_and_resumed_sessions_open_during_discovery(tmp_path, client, monkeypatch):
     settings = PySettings(workspace=tmp_path, enabled_plugins=())
-    local = LocalRuntime(settings, model="test")
     host = AcpHost(build_parser().parse_args(["--acp"]), build_settings_from_args)
-    monkeypatch.setattr(host, "runtime", lambda *_: local)
-    sessions = Sessions(host)
     started = asyncio.Event()
 
     async def listing():
         started.set()
         await asyncio.Event().wait()
 
+    def runtime(*_):
+        local = LocalRuntime(settings, model="test")
+        monkeypatch.setattr(local.catalog, "list_models", listing)
+        return local
+
     async def send(session_id, update):
         assert session_id
         assert update
 
     client.session_update = send
-    monkeypatch.setattr(local.catalog, "list_models", listing)
+    monkeypatch.setattr(host, "runtime", runtime)
+    sessions = Sessions(host)
+    request = NewSessionRequest(cwd=str(tmp_path))
     async with asyncio.timeout(3):
-        session = await sessions.open(client, NewSessionRequest(cwd=str(tmp_path)), forms=False)
-        try:
-            await started.wait()
-            assert session.controls.model in session.controls.models
-            assert session.discovery is not None
-            assert not session.discovery.done()
-        finally:
-            await sessions.close(session.thread)
-        assert session.discovery.cancelled()
+        for _ in range(2):
+            session = await sessions.open(client, request, forms=False)
+            try:
+                await started.wait()
+                assert session.controls.model in session.controls.models
+                assert session.discovery is not None
+                assert not session.discovery.done()
+            finally:
+                await sessions.close(session.thread)
+            assert session.discovery.cancelled()
+            started.clear()
+            request = ResumeSessionRequest(session_id=session.thread, cwd=str(tmp_path))

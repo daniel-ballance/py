@@ -416,7 +416,7 @@ async def test_a_cancelled_acp_prompt_keeps_the_antigravity_session(
     async def _spawn(client: AntigravityACPClient, *_args: object, **_kwargs: object):
         yield _Conn(client), None
 
-    monkeypatch.setattr("py_agent.providers.google_ai.acp_config.spawn_acp_agent_process", _spawn)
+    monkeypatch.setattr("py_agent.providers.google_ai.launch.spawn_acp_agent_process", _spawn)
     model = GoogleAIModel("gemini-4-neon", provider=GoogleAIProvider(cli_path=fake_agy))
     first = _ask("Count to 400.")
     async with model.request_stream([first], None, ModelRequestParameters()) as stream:

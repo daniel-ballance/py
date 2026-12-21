@@ -27,12 +27,10 @@ from py_agent.providers._common import (
 from py_agent.providers._history_seed import compose_prompt, serialize_history_seed
 from py_agent.providers.google_ai.acp_config import (
     ACPConnection,
-    ACPSessionLaunch,
     ACPThinkingOption,
     apply_acp_thinking,
     build_acp_prompt_blocks,
     format_acp_instructions,
-    open_acp_session,
     wrap_turn_instructions,
 )
 from py_agent.providers.google_ai.auth import subprocess_env
@@ -44,6 +42,13 @@ from py_agent.providers.google_ai.events import (
     UsageEvent,
     map_stop_reason,
     usage_from_acp,
+)
+from py_agent.providers.google_ai.launch import (
+    BRIDGE_SERVER,
+    SANDBOX_PREFIX,
+    ACPSessionLaunch,
+    claim_warm,
+    open_acp_session,
 )
 from py_agent.providers.google_ai.provider import GoogleAIProvider
 lazy from py_agent.providers._mcp_bridge import FastMCPToolBridge
@@ -76,7 +81,7 @@ class AntigravityACPSession(InterruptibleTurnMixin):
 
     def _get_bridge(self) -> FastMCPToolBridge:
         if self._bridge is None:
-            self._bridge = FastMCPToolBridge(server_name="py", ignore_tool_summary=True)
+            self._bridge = FastMCPToolBridge(server_name=BRIDGE_SERVER, ignore_tool_summary=True)
         return self._bridge
 
     @property
@@ -203,51 +208,52 @@ class AntigravityACPSession(InterruptibleTurnMixin):
             return False
         await self.reset()
         active_tools = self._set_request_tools(model_request_parameters)
-        binary = self._provider.binary
-        stack = self._stack = AsyncExitStack()
-        client = AntigravityACPClient(session=self)
+        binary = self._provider.binary.path
         try:
-            bridge.sync_tools(active_tools)
-            await bridge.start()
-            if len(self.registered_tool_names) > 0:
-                self._sandbox_dir = tempfile.TemporaryDirectory(prefix="py-acp-cwd-")
-                acp_cwd = self._sandbox_dir.name
-            else:
-                acp_cwd = str(Path.cwd())
-            effective = format_acp_instructions(
-                instructions,
-                server_name=bridge.server_name,
-                registered_tools=self.registered_tool_names,
-            )
-            conn, session_id, thinking_opt = await open_acp_session(
-                stack,
-                ACPSessionLaunch(
-                    client=client,
-                    binary_path=binary.path,
-                    disable_telemetry=self._provider.disable_telemetry,
-                    env=subprocess_env(),
-                    acp_cwd=acp_cwd,
-                    server_name=bridge.server_name,
-                    bridge_url=bridge.url,
-                    bridge_headers=bridge.headers,
-                    effective_instructions=effective,
-                    model_name=self._model_name,
-                ),
-            )
+            await self._connect(binary, active_tools, instructions)
         except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
             await self.reset()
-            msg = (
-                f"Failed to start Antigravity ACP ({binary.path}): {exc}\nRun `py login google-ai`."
-            )
+            msg = f"Failed to start Antigravity ACP ({binary}): {exc}\nRun `py login google-ai`."
             raise UserError(msg) from exc
-        self._conn, self._acp_session_id, self._thinking_option = conn, session_id, thinking_opt
-        self._client, self._instructions, self._effective_instructions = (
-            client,
-            instructions,
-            effective,
-        )
+        self._instructions = instructions
         self._conversation_id = latest_conversation_id(messages)
         return True
+
+    async def _connect(self, binary: Path, tools: list[ToolDefinition], instructions: str) -> None:
+        """Adopt the warm process, bridge and sandbox when they are ready, else start them."""
+        warm = await claim_warm(self._provider) if tools else None
+        if warm is not None and warm.bridge is not None:
+            self._bridge = warm.bridge
+        bridge = self._get_bridge()
+        stack = self._stack = warm.stack if warm is not None else AsyncExitStack()
+        client = warm.client.bind(self) if warm else AntigravityACPClient(session=self)
+        bridge.sync_tools(tools)
+        await bridge.start()
+        if warm is not None:
+            self._sandbox_dir = warm.sandbox
+        elif tools:
+            self._sandbox_dir = tempfile.TemporaryDirectory(prefix=SANDBOX_PREFIX)
+        effective = format_acp_instructions(
+            instructions,
+            server_name=bridge.server_name,
+            registered_tools=self.registered_tool_names,
+        )
+        launch = ACPSessionLaunch(
+            client=client,
+            binary_path=binary,
+            disable_telemetry=self._provider.disable_telemetry,
+            env=subprocess_env(),
+            acp_cwd=self._sandbox_dir.name if self._sandbox_dir else str(Path.cwd()),
+            server_name=bridge.server_name,
+            bridge_url=bridge.url,
+            bridge_headers=bridge.headers,
+            effective_instructions=effective,
+            model_name=self._model_name,
+            process=warm.conn if warm is not None else None,
+        )
+        opened = await open_acp_session(stack, launch)
+        self._conn, self._acp_session_id, self._thinking_option = opened
+        self._client, self._effective_instructions = client, effective
 
     def _compose_prompt_text(self, messages: Sequence[ModelMessage], *, newly_started: bool) -> str:
         name = self._provider.name
