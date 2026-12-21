@@ -8,7 +8,6 @@ Remove when: review-by: 2027-06-01
 """
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from pydantic_ai import RunContext
 from pydantic_ai.workspaces import LocalWorkspaceBackend, Workspace
@@ -31,7 +30,7 @@ class _JobToolset(ShellToolset[None]):
 class StateShell(Shell[None]):
     """Run commands in the project and keep their supervisor files under Py's state root."""
 
-    state_dir: Path
+    state: LocalWorkspaceBackend
 
     def _make_toolset(self) -> ShellToolset[None]:
         tools = _JobToolset(
@@ -50,5 +49,5 @@ class StateShell(Shell[None]):
             tools=self.tools,
             id=self.id or "shell",
         )
-        tools.state = Workspace(LocalWorkspaceBackend(self.state_dir))
+        tools.state = Workspace(self.state)
         return tools

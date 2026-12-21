@@ -241,7 +241,7 @@ async def test_shell_folded_into_code_mode_executes_and_emits_nested_activity(
     assert any("shell(echo one)" in s for s in summaries)
     assert any("shell(echo two)" in s for s in summaries)
     results = [ev.content for ev in events if isinstance(ev, ToolCallResultEvent)]
-    assert any("RESULT: True True" in str(content) for content in results)
+    assert any("RESULT: True True" in str(content) for content in results), events[-1]
 
 
 @pytest.mark.integration

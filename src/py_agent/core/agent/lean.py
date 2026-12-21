@@ -12,7 +12,6 @@ from pydantic_ai import RunContext, ToolReturn
 from pydantic_ai.capabilities import AbstractCapability, ValidatedToolArgs
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.tools import ToolDefinition
-from pydantic_ai.workspaces import LocalWorkspaceBackend
 from pydantic_ai_harness import ToolOutputLimits
 from pydantic_ai_harness.tool_output_limits import Band, Spill, Truncate, WorkspaceOverflowStore
 
@@ -21,7 +20,7 @@ from py_agent._shims.code_mode_output import CODE_TOOL, PlainCodeOutput
 from py_agent._shims.code_mode_spill_reader import FileReadSpills
 from py_agent._shims.harness_shell_text import compact_shell_text
 from py_agent.config import PySettings
-from py_agent.config.paths import workspace_state_dir
+from py_agent.plugins.state_workspace import StateWorkspace
 
 SHELL_TOOL = "shell"
 
@@ -57,11 +56,11 @@ class CompactShellResults(AbstractCapability[None]):
 
 def tool_result_capabilities(settings: PySettings) -> list[AbstractCapability[None]]:
     """Bound `run_code` results, then trim the framing the model does not need from tool results."""
-    state = workspace_state_dir(settings.resolved_workspace)
+    state = StateWorkspace(settings.resolved_workspace)
     limits = FileReadSpills if "read_file" in settings.filesystem_tools else ToolOutputLimits
     return [
         limits(
-            store=WorkspaceOverflowStore(workspace=LocalWorkspaceBackend(state)),
+            store=WorkspaceOverflowStore(workspace=state),
             tools=[CODE_TOOL],
             bands=[Band(over=64_000, action=Spill(then=Truncate()))],
         ),
