@@ -1,6 +1,6 @@
 ---
 name: py
-description: Configure, customize, and extend Py (`py`) — `~/.py/` and `.py/` config, `PyPlugin` extensions (agent capabilities + TUI hooks), drop-in plugins, skills, YAML subagents, MCP servers, providers, and live `/reload` / `self_reload`.
+description: Configure and extend Py itself — `~/.py/` and `.py/` config, plugins, skills, YAML subagents, MCP servers, providers and live reload.
 ---
 
 # Py (`py`) Operating & Extension Guide
