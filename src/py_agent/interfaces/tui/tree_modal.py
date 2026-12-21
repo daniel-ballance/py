@@ -13,7 +13,11 @@ from textual.widgets import Input, Static, Tree
 from textual.widgets.tree import TreeNode
 
 from py_agent.interfaces.tui.hotkeys import picker_hint, shortcut
-from py_agent.interfaces.tui.session_modal import RenameCallback, format_local_time, session_title
+from py_agent.interfaces.tui.session_modal import (
+    RenameCallback,
+    format_local_time,
+    session_title,
+)
 from py_agent.protocol import SessionSummary
 
 _MIN_PAIR_WIDTH = 20

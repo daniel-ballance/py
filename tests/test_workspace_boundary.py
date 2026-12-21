@@ -15,7 +15,12 @@ from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.file_index import complete_path_in_text, runtime_paths
-from py_agent.interfaces.tui.widgets import Composer, StatusBar, SystemNoticeCard, ToolCallCard
+from py_agent.interfaces.tui.widgets import (
+    Composer,
+    StatusBar,
+    SystemNoticeCard,
+    ToolCallCard,
+)
 from py_agent.plugins import PluginRegistry, workspace_files
 from py_agent.protocol import RunRequest
 

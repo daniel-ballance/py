@@ -32,8 +32,14 @@ class SourceList(Static):
         self.set_expanded(expanded=not self._expanded)
 
 
+def source_lists(
+    metadata: Mapping[str, object] | None, *, expanded: bool = False
+) -> list[SourceList]:
+    sources = read_sources(metadata)
+    return [SourceList(sources, expanded=expanded)] if sources else []
+
+
 async def mount_sources(
     transcript: VerticalScroll, metadata: Mapping[str, object] | None, *, expanded: bool = False
 ) -> None:
-    if sources := read_sources(metadata):
-        await transcript.mount(SourceList(sources, expanded=expanded))
+    await transcript.mount_all(source_lists(metadata, expanded=expanded))

@@ -24,7 +24,8 @@ from ag_ui.core import (
 from pydantic import ValidationError
 from textual.containers import VerticalScroll
 
-from py_agent.interfaces.tui.session_ops import extract_context_usage, hydrate_snapshot_messages
+from py_agent.interfaces.tui.replay import hydrate_snapshot_messages
+from py_agent.interfaces.tui.session_ops import extract_context_usage
 from py_agent.interfaces.tui.sources import mount_sources
 from py_agent.interfaces.tui.split_cards import tool_card
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
@@ -163,12 +164,9 @@ class TranscriptStreamController:
     async def hydrate_thread(
         self, runtime: AgentRuntime, thread_id: str, transcript: VerticalScroll
     ) -> int:
-        """Load a persisted thread snapshot, render it into transcript, and scroll to end."""
+        """Load a persisted thread snapshot and render it into transcript, newest message last."""
         snapshot = await runtime.load_messages_snapshot(thread_id)
-        count = await self.hydrate_snapshot(transcript, snapshot)
-        if count > 0:
-            transcript.scroll_end(animate=False)
-        return count
+        return await self.hydrate_snapshot(transcript, snapshot)
 
     async def hydrate_snapshot(
         self, transcript: VerticalScroll, snapshot: MessagesSnapshotEvent

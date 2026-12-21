@@ -8,7 +8,6 @@ from uuid import uuid4
 
 from textual.app import App
 from textual.containers import VerticalScroll
-from textual.events import Resize
 from textual.geometry import Size
 from textual.message import Message
 from textual.widget import Widget
@@ -34,7 +33,11 @@ from py_agent.interfaces.tui.session_ops import (
 )
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, build_slash_command_specs
 from py_agent.interfaces.tui.sources import SourceList
-from py_agent.interfaces.tui.steering import display_steer, handoff_steers, replace_composer_text
+from py_agent.interfaces.tui.steering import (
+    display_steer,
+    handoff_steers,
+    replace_composer_text,
+)
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.tool_card import ToolCallCard
 from py_agent.interfaces.tui.widgets import StatusBar, WelcomeBanner
@@ -70,7 +73,7 @@ class TranscriptScroll(VerticalScroll, can_focus=False):
         self._jump_visible = self._bottom_anchored = False
 
     def _set_bottom_anchor(self, *, anchored: bool, force: bool = False) -> None:
-        if not force and anchored == self._bottom_anchored:
+        if not force and anchored == self._bottom_anchored == self.is_anchored:
             return
         self._bottom_anchored, self._auto_scrolling = anchored, True
         try:
@@ -93,21 +96,25 @@ class TranscriptScroll(VerticalScroll, can_focus=False):
         self._sync_jump_indicator()
 
     def watch_scroll_y(self, old_value: float, new_value: float) -> None:
-        """Pause following when the user scrolls up; resume once back at the bottom."""
+        """Pause following on scroll-up; only scrolling down to the bottom resumes it."""
         super().watch_scroll_y(old_value, new_value)
         if self._auto_scrolling:
             return
-        self._follow_bottom = self.max_scroll_y <= 0 or new_value >= self.max_scroll_y - 0.5
+        down = new_value > old_value
+        reach = 2.5 if self._jump_visible and down else 0.5
+        at_bottom = new_value >= self.max_scroll_y - reach and (down or self._follow_bottom)
+        self._follow_bottom = self.max_scroll_y <= 0 or at_bottom
         self._set_bottom_anchor(anchored=self.max_scroll_y > 0 and self._follow_bottom)
         self._sync_jump_indicator()
 
-    def on_resize(self, event: Resize) -> None:
-        """Keep following the latest output across terminal resizes; else offer the jump pill."""
-        _ = event
+    def on_resize(self) -> None:
+        """Keep the latest output in view across resizes unless the reader has scrolled away."""
+        self.call_after_refresh(self._after_resize)
+
+    def _after_resize(self) -> None:
         if self._follow_bottom:
-            self.call_after_refresh(self.snap_to_bottom)
-        else:
-            self._sync_jump_indicator()
+            self.snap_to_bottom()
+        self._sync_jump_indicator()
 
     def _scroll_immediate(self, y: float, *, force: bool = False) -> None:
         self._auto_scrolling = True

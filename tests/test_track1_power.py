@@ -13,7 +13,12 @@ from ag_ui.core import BaseEvent, MessagesSnapshotEvent, RunFinishedEvent, RunSt
 from py_agent.config import PySettings
 from py_agent.core.agent import clamp_reasoning_for_model, supported_reasoning_levels
 from py_agent.interfaces.tui import PyApp, shell_exec
-from py_agent.interfaces.tui.widgets import Composer, StatusBar, SystemNoticeCard, ToolCallCard
+from py_agent.interfaces.tui.widgets import (
+    Composer,
+    StatusBar,
+    SystemNoticeCard,
+    ToolCallCard,
+)
 from py_agent.protocol import (
     CompactionSummary,
     ForkResult,

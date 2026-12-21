@@ -16,7 +16,11 @@ from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from py_agent.interfaces.tui.hotkeys import picker_hint, shortcut
-from py_agent.interfaces.tui.session_filter import _matches_session, _sort_sessions, session_title
+from py_agent.interfaces.tui.session_filter import (
+    _matches_session,
+    _sort_sessions,
+    session_title,
+)
 from py_agent.protocol import AgentRuntime, ConcurrentRunError, SessionSummary
 
 _SHORT_TIME_WIDTH, _TWO_PROMPT_WIDTH = 56, 30

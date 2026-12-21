@@ -4,34 +4,15 @@ import asyncio
 import json
 import shlex
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from ag_ui.core import (
-    AssistantMessage,
-    MessagesSnapshotEvent,
-    ReasoningMessage,
-    ToolMessage,
-    UserMessage,
-)
 from textual.app import App
-from textual.containers import VerticalScroll
 
 from py_agent.config import is_ssh_session, resolve_external_editor
 from py_agent.interfaces.tui.composer import write_system_clipboard
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
-from py_agent.interfaces.tui.sources import mount_sources
-from py_agent.interfaces.tui.split_cards import tool_card
-from py_agent.interfaces.tui.thinking_view import ThinkingBlock
-from py_agent.interfaces.tui.tool_display import TOOL_OUTCOME_KEY
-from py_agent.interfaces.tui.widgets import (
-    AssistantMessageView,
-    ToolCallCard,
-    UserMessageCard,
-    format_tool_result_content,
-)
-from py_agent.plugins import ToolHeaderRenderer
 from py_agent.protocol import (
     ModelCatalogEntry,
     ReloadRequest,
@@ -280,58 +261,6 @@ def apply_theme_command(
     if cleaned not in available:
         return None, f"Unknown theme: {cleaned}. Available: {', '.join(names)}", True
     return cleaned, f"Switched theme to: {cleaned}", False
-
-
-async def hydrate_snapshot_messages(
-    transcript: VerticalScroll,
-    snapshot: MessagesSnapshotEvent,
-    *,
-    default_thinking_collapsed: bool = True,
-    expanded: bool = False,
-    tool_renderers: Mapping[str, ToolHeaderRenderer] | None = None,
-) -> tuple[int, str]:
-    """Mount persisted AG-UI messages into transcript, returning `(count, last_assistant_text)`."""
-    hydrated_tools: dict[str, ToolCallCard] = {}
-    rendered = 0
-    last_assistant = ""
-    for message in snapshot.messages:
-        if isinstance(message, UserMessage):
-            text = format_tool_result_content(message.content)
-            if len(text.strip()) > 0:
-                await transcript.mount(UserMessageCard(text))
-                rendered += 1
-        elif isinstance(message, ReasoningMessage) and len(message.content.strip()) > 0:
-            block = ThinkingBlock(message.content, hidden=default_thinking_collapsed)
-            await transcript.mount(block)
-            rendered += 1
-        elif isinstance(message, AssistantMessage):
-            if message.content is not None and len(message.content.strip()) > 0:
-                last_assistant = message.content
-                await transcript.mount(AssistantMessageView(message.content))
-                await mount_sources(transcript, message.metadata)
-                rendered += 1
-            if message.tool_calls is not None:
-                for call in message.tool_calls:
-                    card = tool_card(
-                        call.function.name, call.id, tool_renderers or {}, expanded=expanded
-                    )
-                    card.append_args(call.function.arguments)
-                    await transcript.mount(card)
-                    await card.finalize_args()
-                    hydrated_tools[call.id] = card
-                    rendered += 1
-        elif (
-            isinstance(message, ToolMessage)
-            and (found := hydrated_tools.get(message.tool_call_id)) is not None
-        ):
-            found.set_result(
-                message.content,
-                metadata=message.metadata,
-                outcome=(message.metadata or {}).get(TOOL_OUTCOME_KEY),
-                is_error=message.error is not None,
-                replayed=True,
-            )
-    return rendered, last_assistant
 
 
 def extract_context_usage(content: dict[str, object]) -> tuple[int | None, float | None]:

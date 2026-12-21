@@ -31,7 +31,11 @@ from py_agent.interfaces.tui.indicators import (
     unwrap_code_mode_output,
 )
 from py_agent.interfaces.tui.lifecycle import TranscriptScroll
-from py_agent.interfaces.tui.markdown_view import PyMarkdown, PyMarkdownFence, parse_fence_language
+from py_agent.interfaces.tui.markdown_view import (
+    PyMarkdown,
+    PyMarkdownFence,
+    parse_fence_language,
+)
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
 from py_agent.interfaces.tui.thinking_view import ThinkingBlock
 from py_agent.interfaces.tui.tool_card import ToolCallCard

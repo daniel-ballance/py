@@ -12,7 +12,11 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.banner import LOGO_WIDTH, build_welcome_content, render_logo_rows
+from py_agent.interfaces.tui.banner import (
+    LOGO_WIDTH,
+    build_welcome_content,
+    render_logo_rows,
+)
 from py_agent.interfaces.tui.chrome import FooterRenderData, build_footer_content
 from py_agent.interfaces.tui.hotkeys import format_hotkeys_reference
 from py_agent.interfaces.tui.session_modal import format_local_time
