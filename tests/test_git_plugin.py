@@ -66,6 +66,7 @@ async def test_remote_git_uses_server_checkout_and_keeps_patch_out_of_history(
         remote = RemoteHttpRuntime("http://test", transport=transport)
         app = PyApp(remote, PySettings(workspace=client.parent, no_plugins=True), thread_id="main")
         async with app.run_test(size=(120, 40)) as pilot:
+            await app.workers.wait_for_complete()
             assert "(server)" in _footer(app)
             assert "(client)" not in _footer(app)
             await app._handle_slash_command("/status")
@@ -107,6 +108,7 @@ async def test_connect_does_not_add_client_git_commands_to_disabled_runtime(tmp_
         remote = RemoteHttpRuntime("http://test", transport=transport)
         app = PyApp(remote, PySettings(workspace=client.parent), thread_id="main")
         async with app.run_test():
+            await app.workers.wait_for_complete()
             assert "(client)" not in _footer(app)
             assert "/diff" not in app._commands.help_text()
             assert "/status" not in app._commands.help_text()

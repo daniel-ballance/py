@@ -109,7 +109,7 @@ _BUILTIN_CATALOGS: dict[str, _BuiltinCatalogSpec] = {
             "Edit a relative path with old_text/new_text or ordered replacements. Each old_text "
             "must match exactly once after prior replacements. Include context lines for "
             "uniqueness. Writes only if all match and any supplied expected_hash matches the "
-            "original file. Returns a summary with the new hash."
+            "current file. Returns a summary with the new hash."
         ),
     ),
     "list_files": _BuiltinCatalogSpec(

@@ -48,6 +48,7 @@ async def test_connected_prompt_and_client_shell_have_independent_workspaces(
         remote = RemoteHttpRuntime("http://test", transport=transport)
         app = PyApp(remote, client, thread_id="main")
         async with app.run_test(size=(120, 44)) as pilot:
+            await app.workers.wait_for_complete()
             banner = str(app.query_one("#welcome-banner").render())
             assert "README.md" in banner
             assert "CLAUDE.md" not in banner
@@ -114,6 +115,7 @@ async def test_notes_and_reload_use_only_the_server(tmp_path: Path) -> None:
         remote = RemoteHttpRuntime("http://test", transport=transport)
         app = PyApp(remote, client, thread_id="main")
         async with app.run_test(size=(120, 36)) as pilot:
+            await app.workers.wait_for_complete()
             assert "notes:1" in str(app.query_one(StatusBar).render())
             await app._handle_slash_command("/notes")
             await pilot.pause()
@@ -184,6 +186,7 @@ async def test_missing_remote_listing_has_no_local_fallback(tmp_path: Path, fail
         remote = RemoteHttpRuntime("http://test", transport=httpx2.MockTransport(handle))
         app = PyApp(remote, client, thread_id="existing")
         async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
             assert app._state.workspace_files == []
             composer = app.query_one(Composer)
             for text, expected in [("open gui", "open gui"), ("!!cat gui", "!!cat guide.md")]:
