@@ -3,9 +3,18 @@
 from collections.abc import Iterable
 from dataclasses import replace
 
+from genai_prices import __version__ as rates_version
 from pydantic_ai.messages import ModelMessage, ModelResponse
 
 from py_agent.config.providers import price_provider
+
+
+def pricing_version() -> str:
+    """Name the rates in use; a saved cost is only as current as the rates that produced it.
+
+    The leading revision covers Py's own rules, such as which API a subscription is priced as.
+    """
+    return f"1:{rates_version}"
 
 
 def response_cost(response: ModelResponse) -> float:

@@ -86,7 +86,7 @@ class LocalRuntime(LocalTurnControl):
         self._override_models = TurnModels(self._bindings, explicit=model is not None)
         self._thread_labels: dict[str, str] = {}
         self._previews: dict[str, str] = {}
-        self._costs = SessionCosts()
+        self._costs = SessionCosts(self._session_db)
         self._catalog = LocalRuntimeCatalog(
             is_busy=lambda thread: thread in self._turns or thread in self._compacting,
             get_bindings=lambda: self._bindings,
@@ -229,7 +229,7 @@ class LocalRuntime(LocalTurnControl):
                     self._catalog.end_interaction(thread)
                     self._reload_queue.discard(thread)
                     del self._turns[thread]
-                    await self._costs.refresh(self._step_store, thread)
+                    await self._costs.refresh(self._step_store, thread, turn_ended=True)
 
     async def list_sessions(self) -> list[SessionSummary]:
         async with self._bindings.wal.initial_read():
@@ -246,7 +246,8 @@ class LocalRuntime(LocalTurnControl):
         if thread_id not in self._thread_labels:
             await self.list_sessions()
         history = await load_thread_history(self._step_store, thread_id)
-        await self._costs.refresh(self._step_store, thread_id)
+        if thread_id not in self._turns:
+            await self._costs.refresh(self._step_store, thread_id)
         return dump_snapshot(await restore_transcript(self._step_store, history or []))
 
     async def compact_session(
@@ -314,7 +315,7 @@ class LocalRuntime(LocalTurnControl):
         self._require_idle(thread_id)
         self._bindings.discard_compaction(thread_id)
         self._thread_labels.pop(thread_id, None)
-        self._costs.forget(thread_id)
+        await self._costs.discard(thread_id)
         self._override_models.observed.pop(thread_id, None)
         self._bindings.tools.by_thread.pop(thread_id, None)
         deleted = await delete_thread(self._step_store, thread_id)
