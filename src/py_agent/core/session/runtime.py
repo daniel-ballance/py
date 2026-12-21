@@ -186,10 +186,8 @@ class LocalRuntime(LocalTurnControl):
                     include_usage=True,
                     panel_events=panels,
                 )
-                capabilities = [
-                    *(turn.capabilities(self._plugins, self._settings) if turn else ()),
-                    steering,
-                ]
+                turn_caps = turn.capabilities(self._plugins, self._settings) if turn else ()
+                capabilities = [*turn_caps, steering]
                 raw_stream = adapter.run_stream(
                     conversation_id=thread,
                     message_history=history,
@@ -212,12 +210,8 @@ class LocalRuntime(LocalTurnControl):
             finally:
                 try:
                     if steering.token.cancelled:
-                        await partial.save(
-                            self._step_store,
-                            thread,
-                            request.prompt,
-                            run_id=self._bindings.owners.run_id(thread),
-                        )
+                        run_id = self._bindings.owners.run_id(thread)
+                        await partial.save(self._step_store, thread, request.prompt, run_id=run_id)
                 finally:
                     if not finished:
                         self._bindings.discard_compaction(thread)

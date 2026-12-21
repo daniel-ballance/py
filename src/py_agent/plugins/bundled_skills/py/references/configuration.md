@@ -79,11 +79,11 @@ Py uses the following Pi action names. The editor, transcript and app shortcuts 
 | `app` | `app.interrupt`, `app.clear`, `app.exit`, `app.suspend` |
 | `app.clipboard` | `app.clipboard.pasteImage` |
 | `app.editor` | `app.editor.external` |
-| `app.message` | `app.message.followUp`, `app.message.dequeue`, `app.message.copy` |
+| `app.message` | `app.message.followUp`, `app.message.dequeue`, `app.message.clearOnce`, `app.message.copy` |
 | `app.model` | `app.model.select`, `app.model.cycleForward`, `app.model.cycleBackward` |
-| `app.models` | `app.models.save`, `app.models.enableAll`, `app.models.clearAll`, `app.models.toggleProvider`, `app.models.reorderUp`, `app.models.reorderDown` |
+| `app.models` | `app.models.save`, `app.models.useOnce`, `app.models.enableAll`, `app.models.clearAll`, `app.models.toggleProvider`, `app.models.reorderUp`, `app.models.reorderDown` |
 | `app.session` | `app.session.new`, `app.session.tree`, `app.session.fork`, `app.session.resume`, `app.session.toggleSort`, `app.session.toggleNamedFilter`, `app.session.rename`, `app.session.delete`, `app.session.togglePath`, `app.session.deleteNoninvasive` |
-| `app.thinking` | `app.thinking.cycle`, `app.thinking.toggle`, `app.thinking.save` |
+| `app.thinking` | `app.thinking.cycle`, `app.thinking.toggle`, `app.thinking.save`, `app.thinking.useOnce` |
 | `app.tools` | `app.tools.expand` |
 | Transcript search | `tui.altScreen.search` (Alt+G / Ctrl+Shift+F), `tui.altScreen.searchNext` (Enter / Ctrl+G), `tui.altScreen.searchPrevious` (Shift+Enter / Ctrl+Shift+G), `tui.altScreen.searchClose` (Esc, required). Navigation and close apply only during search. |
 | `app.tree` | `app.tree.foldOrUp`, `app.tree.unfoldOrDown`, `app.tree.editLabel`, `app.tree.toggleLabelTimestamp`, `app.tree.filter.default`, `app.tree.filter.noTools`, `app.tree.filter.userOnly`, `app.tree.filter.labeledOnly`, `app.tree.filter.all`, `app.tree.filter.cycleForward`, `app.tree.filter.cycleBackward` (Alt+I / Ctrl+Shift+O) |

@@ -7,11 +7,20 @@ from itertools import islice
 
 from py_agent.config import PySettings, reasoning_level_to_label
 from py_agent.config.providers import canonical_model_spec
-from py_agent.interfaces.tui.chrome.chrome import reasoning_label_to_level
+from py_agent.interfaces.tui.chrome.chrome import (
+    cycle_reasoning_label,
+    reasoning_label_to_level,
+)
 from py_agent.interfaces.tui.input.file_index import FilePrompt, TurnPrompt
 from py_agent.interfaces.tui.input.pending import PendingPrompt
 from py_agent.interfaces.tui.modals.model_modal import ModelSelectionResult
 from py_agent.interfaces.tui.session.ops import clamp_reasoning_label
+from py_agent.interfaces.tui.session.turn_choice import (
+    SubmittedPrompt,
+    TurnChoice,
+    choice_for_prompt,
+    unwrap_prompt,
+)
 from py_agent.interfaces.tui.transcript.stream import TranscriptStreamController
 from py_agent.plugins import PromptHook
 from py_agent.protocol import ModelCatalogEntry, RunRequest, TurnState
@@ -38,6 +47,8 @@ class TuiSessionState:
     steering: dict[str, PendingPrompt] = field(default_factory=dict)
     missed_steers: int = 0
     active_run_id: str | None = None
+    pending_once: TurnChoice | None = None
+    active_choice: TurnChoice | None = None
     prompt_hooks: tuple[PromptHook, ...] = ()
     on_levels_changed: Callable[[tuple[str, ...]], None] | None = None
 
@@ -47,8 +58,7 @@ class TuiSessionState:
 
     @property
     def selected(self) -> ModelCatalogEntry | None:
-        spec = canonical_model_spec(self.model)
-        return next((entry for entry in self.models_cache if entry.spec == spec), None)
+        return catalog_entry(self, self.model)
 
     @property
     def fast_requested(self) -> bool:
@@ -56,6 +66,29 @@ class TuiSessionState:
             return self.fast_mode
         entry = self.selected
         return entry.fast_mode if entry else False
+
+    def _reconcile_pending_once(self) -> str | None:
+        pending = self.pending_once
+        if pending is None:
+            return None
+        entry = catalog_entry(self, pending.spec)
+        if entry is None:
+            return None
+        if not entry.available:
+            self.pending_once = None
+            return f"Cleared pending one-prompt model '{pending.spec}': model is unavailable."
+        clamped = clamp_reasoning_label(pending.reasoning_label, tuple(entry.reasoning_levels))
+        fast = pending.fast_mode
+        if fast is True and entry.fast_supported is False:
+            fast = False if entry.fast_mode else None
+        if clamped != pending.reasoning_label or fast != pending.fast_mode:
+            self.pending_once = TurnChoice(
+                spec=pending.spec,
+                reasoning_label=clamped,
+                fast_mode=fast,
+                use_once=True,
+            )
+        return None
 
     def select(
         self, spec: str, stream: TranscriptStreamController, *, fast_mode: bool | None = None
@@ -78,12 +111,13 @@ class TuiSessionState:
 
     def apply_models_catalog(
         self, models: list[ModelCatalogEntry], stream: TranscriptStreamController
-    ) -> None:
+    ) -> str | None:
         """Apply a refreshed model catalog without overwriting deliberate user choices."""
         self.models_cache = models
+        notice = self._reconcile_pending_once()
         entry = self.selected
         if entry is None:
-            return
+            return notice
         window = entry.context_window
         if stream.context_fraction is None and window != stream.context_window_tokens:
             stream.context_window_tokens = window
@@ -93,10 +127,13 @@ class TuiSessionState:
             self.fast_mode = None
         if self.on_levels_changed is not None:
             self.on_levels_changed(self.reasoning_levels)
+        return notice
 
-    def enqueue_prompt(self, prompt: TurnPrompt, display: str) -> PendingPrompt:
+    def enqueue_prompt(
+        self, prompt: TurnPrompt, display: str, *, choice: TurnChoice | None = None
+    ) -> PendingPrompt:
         """Append a new follow-up record to the queue and return it."""
-        item = PendingPrompt(prompt, display)
+        item = PendingPrompt(prompt, display, choice=choice)
         self.queued_prompts.append(item)
         return item
 
@@ -129,6 +166,90 @@ class TuiSessionState:
         return None
 
 
+def catalog_entry(state: TuiSessionState, spec: str) -> ModelCatalogEntry | None:
+    """Look up a cached catalog row by canonical model spec."""
+    canonical = canonical_model_spec(spec)
+    return next((entry for entry in state.models_cache if entry.spec == canonical), None)
+
+
+def session_choice(state: TuiSessionState) -> TurnChoice:
+    """Snapshot the active session model, reasoning effort, and speed."""
+    return TurnChoice(
+        spec=state.model,
+        reasoning_label=state.reasoning_label,
+        fast_mode=state.fast_mode,
+        use_once=False,
+    )
+
+
+def stage_once(
+    state: TuiSessionState,
+    spec: str,
+    *,
+    reasoning_label: str | None = None,
+    fast_mode: bool | None = None,
+) -> TurnChoice:
+    """Arm a one-prompt override without altering session defaults."""
+    levels = levels_for_spec(state, spec)
+    desired = reasoning_label if reasoning_label is not None else state.reasoning_label
+    clamped = clamp_reasoning_label(desired, levels)
+    choice = TurnChoice(
+        spec=spec,
+        reasoning_label=clamped,
+        fast_mode=fast_mode,
+        use_once=True,
+    )
+    state.pending_once = choice
+    return choice
+
+
+def take_choice(state: TuiSessionState) -> TurnChoice:
+    """Consume any armed one-prompt override, else snapshot the active session choice."""
+    if state.pending_once is not None:
+        choice, state.pending_once = state.pending_once, None
+        return choice
+    return session_choice(state)
+
+
+def clear_once(state: TuiSessionState) -> bool:
+    """Disarm any staged one-prompt override and report whether one was armed."""
+    if state.pending_once is None:
+        return False
+    state.pending_once = None
+    return True
+
+
+def cycle_reasoning(state: TuiSessionState) -> tuple[bool, str]:
+    """Cycle reasoning effort on the armed one-prompt override when set, else session."""
+    if state.pending_once is not None:
+        pending = state.pending_once
+        levels = levels_for_spec(state, pending.spec)
+        if len(levels) == 0:
+            return False, f"Model '{pending.spec}' does not support reasoning effort."
+        next_level = cycle_reasoning_label(pending.reasoning_label, levels)
+        state.pending_once = TurnChoice(
+            spec=pending.spec,
+            reasoning_label=next_level,
+            fast_mode=pending.fast_mode,
+            use_once=True,
+        )
+        return True, next_level
+    if len(state.reasoning_levels) == 0:
+        return False, f"Model '{state.model}' does not support reasoning effort."
+    state.reasoning_label = cycle_reasoning_label(state.reasoning_label, state.reasoning_levels)
+    return True, state.reasoning_label
+
+
+def levels_for_spec(state: TuiSessionState, spec: str) -> tuple[str, ...]:
+    """Return supported reasoning levels for spec from cache or active session state."""
+    entry = catalog_entry(state, spec)
+    if entry is not None:
+        return tuple(entry.reasoning_levels)
+    if canonical_model_spec(spec) == canonical_model_spec(state.model):
+        return state.reasoning_levels
+    return ()
+
+
 def create_session_state(settings: PySettings, thread_id: str | None) -> TuiSessionState:
     """Initialize interactive TUI session state from settings and an optional thread ID."""
     reasoning = reasoning_level_to_label(settings.reasoning_effort)
@@ -143,21 +264,36 @@ def create_session_state(settings: PySettings, thread_id: str | None) -> TuiSess
     )
 
 
-def build_run_request(state: TuiSessionState, prompt: TurnPrompt) -> RunRequest:
-    """Build a RunRequest applying plugin prompt hooks plus model/reasoning overrides."""
-    final_prompt = str(prompt)
+def prepare_prompt_text(
+    state: TuiSessionState, prompt: SubmittedPrompt
+) -> tuple[str, tuple[str, ...]]:
+    """Apply plugin prompt hooks and extract file references without mutating state."""
+    inner = unwrap_prompt(prompt)
+    final_prompt = str(inner)
     for hook in state.prompt_hooks:
         final_prompt = hook(final_prompt)
+    refs = inner.references if isinstance(inner, FilePrompt) else ()
+    return final_prompt, refs
+
+
+def build_run_request(state: TuiSessionState, prompt: SubmittedPrompt) -> RunRequest:
+    """Build a RunRequest applying plugin prompt hooks plus model/reasoning overrides."""
+    final_prompt, refs = prepare_prompt_text(state, prompt)
+    choice = choice_for_prompt(prompt, session_choice(state))
+    same_base = canonical_model_spec(choice.spec) == canonical_model_spec(state.base_model)
+    model_override = None if same_base else choice.spec
     reasoning_override = (
-        reasoning_label_to_level(state.reasoning_label)
-        if state.model != state.base_model or state.reasoning_label != state.base_reasoning_label
+        reasoning_label_to_level(choice.reasoning_label)
+        if choice.use_once
+        or model_override is not None
+        or choice.reasoning_label != state.base_reasoning_label
         else None
     )
     return RunRequest(
         thread_id=state.turn_state.session_id,
         prompt=final_prompt,
-        file_references=prompt.references if isinstance(prompt, FilePrompt) else (),
-        model_override=state.model if state.model != state.base_model else None,
+        file_references=refs,
+        model_override=model_override,
         reasoning_effort=reasoning_override,
-        fast_mode=state.fast_mode,
+        fast_mode=choice.fast_mode,
     )

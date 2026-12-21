@@ -15,11 +15,12 @@ from py_agent.interfaces.tui.input.composer import Composer
 from py_agent.interfaces.tui.input.file_index import location_to_offset, runtime_paths
 from py_agent.interfaces.tui.input.slash_menu import SlashCommandMenu, build_slash_command_specs
 from py_agent.interfaces.tui.modals.model_modal import ModelPickerModal
-from py_agent.interfaces.tui.session.selection import TuiSessionState
+from py_agent.interfaces.tui.session.ops import CompletionCatalog, refresh_slash_completions
+from py_agent.interfaces.tui.session.selection import TuiSessionState, clear_once
 from py_agent.interfaces.tui.transcript.lifecycle import MountContext, hydrate_mounted_session
 from py_agent.interfaces.tui.transcript.stream import TranscriptStreamController
 from py_agent.plugins import TuiExtension
-from py_agent.protocol import AgentRuntime, ModelCatalogEntry, SessionInfo
+from py_agent.protocol import AgentRuntime, ModelCatalogEntry, ReloadSummary, SessionInfo
 
 logger = logging.getLogger(__name__)
 _STARTUP_GROUP = "startup-catalogs"
@@ -117,6 +118,37 @@ class TuiStartupHydrator:
             self._host.app.notify("Could not refresh models", severity="warning")
         return self._host.state.models_cache
 
+    async def hydrate_reload(self, summary: ReloadSummary) -> SessionInfo:
+        """Sync state, model catalog, workspace paths, and completions after runtime reload."""
+        h = self._host
+        st = h.state
+        clear_once(st)
+        info = h.runtime.session_info(st.turn_state.session_id)
+        target = summary.model if st.model == st.base_model else st.model
+        st.base_model = summary.model
+        if st.reasoning_label == st.base_reasoning_label:
+            st.reasoning_label = info.reasoning_effort
+        st.base_reasoning_label = info.reasoning_effort
+        st.scoped_models = tuple(summary.scoped_models)
+        st.models_cache = await h.runtime.catalog.list_models()
+        st.select(target, h.stream, fast_mode=st.fast_mode if target == st.model else None)
+        st.workspace_files = await runtime_paths(h.runtime.catalog)
+        skills = await h.runtime.list_skill_summaries()
+        sessions = await h.runtime.list_sessions()
+        h.slash_menu.set_commands(
+            build_slash_command_specs(h.contributions, skills, skills_enabled=info.skills_enabled)
+        )
+        refresh_slash_completions(
+            h.slash_menu,
+            CompletionCatalog(
+                models=st.models_cache,
+                available_themes=list(h.app.available_themes),
+                sessions=sessions,
+                workspace_files=st.workspace_files,
+            ),
+        )
+        return info
+
     async def invalidate(self) -> None:
         """Discard late results and finish any cancelled workers before replacing the runtime."""
         self._generation += 1
@@ -132,7 +164,8 @@ class TuiStartupHydrator:
         h = self._host
         if len(models) == 0 and len(h.state.models_cache) > 0:
             return
-        h.state.apply_models_catalog(models, h.stream)
+        if (notice := h.state.apply_models_catalog(models, h.stream)) is not None:
+            h.app.notify(notice, severity="warning")
         h.slash_menu.set_arg_candidates(
             "/model",
             [(m.spec, f"[{m.provider}] {m.model_id}") for m in h.state.models_cache],

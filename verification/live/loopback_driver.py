@@ -10,10 +10,13 @@ from pathlib import Path
 
 import uvicorn
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+from pydantic_ai.profiles import ModelProfile
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.http import create_http_app
+from py_agent.plugins import PluginContext, PluginRegistry, ProviderExtension, PyPlugin
+from py_agent.protocol import ModelCatalogEntry
 
 
 class ReadyServer(uvicorn.Server):
@@ -83,13 +86,48 @@ def _diff_reply(inputs: list[str]) -> str | None:
     return None
 
 
+def record_once_request(probe, messages, *, thinking, run_id):
+    """Record model, effort, window, native run ID, and inputs for one-prompt verification."""
+    latest = next((i for i, m in reversed(list(enumerate(messages))) if m.kind == "response"), -1)
+    inputs = [
+        p.content for m in messages[latest + 1 :] for p in m.parts if p.part_kind == "user-prompt"
+    ]
+    if probe.once_trace or any(str(item).startswith("ONCE_") for item in inputs):
+        probe.once_trace.append(
+            {
+                "model": probe.probe_spec,
+                "effort": thinking,
+                "window": probe.window,
+                "run": run_id,
+                "inputs": inputs,
+            }
+        )
+        Path("once_requests.json").write_text(json.dumps(probe.once_trace))
+
+
 class RequestProbe(FunctionModel):
     """The native run ID is present even when a merged message has no ID."""
 
-    def __init__(self, *, record_all: bool = False):
-        super().__init__(stream_function=self.respond)
-        self.trace = []
+    def __init__(
+        self,
+        *,
+        record_all: bool = False,
+        model_name: str = "probe:daily",
+        trace: list | None = None,
+        once_trace: list | None = None,
+        window: int | None = None,
+    ):
+        profile = (
+            ModelProfile(supports_thinking=True, context_window=window)
+            if window is not None
+            else None
+        )
+        super().__init__(stream_function=self.respond, profile=profile)
+        self.probe_spec = model_name
+        self.window = window
+        self.trace = trace if trace is not None else []
         self.diff_trace = []
+        self.once_trace = once_trace
         self.inputs = []
         self.record_all = record_all
 
@@ -101,6 +139,18 @@ class RequestProbe(FunctionModel):
         self.inputs = record_request(messages, self.trace, run_context.run_id)
         if self.record_all:
             record_diff_request(messages, self.diff_trace, run_context.run_id)
+        if self.once_trace is not None:
+            thinking = (
+                model_request_parameters.thinking
+                if model_request_parameters.thinking is not None
+                else (model_settings or {}).get("thinking")
+            )
+            record_once_request(
+                self,
+                messages,
+                thinking=thinking,
+                run_id=run_context.run_id,
+            )
         async with super().request_stream(
             messages, model_settings, model_request_parameters, run_context
         ) as stream:
@@ -131,7 +181,61 @@ class RequestProbe(FunctionModel):
         if self.record_all and (reply := _diff_reply(self.inputs)) is not None:
             yield reply
             return
-        yield queue_reply(messages, self.inputs) or tool_reply(messages)
+        yield (
+            once_reply(messages, self.inputs)
+            or queue_reply(messages, self.inputs)
+            or tool_reply(messages)
+        )
+
+
+def once_reply(messages, inputs):
+    if inputs == ["ONCE_TOOL"]:
+        return {0: DeltaToolCall(name="run_code", json_args='{"code": "6 * 7"}')}
+    if not inputs and any("ONCE_TOOL" in str(m) for m in messages[-3:]):
+        return "ONCE_REVIEW_DONE"
+    if inputs == ["ONCE_FOLLOWUP"]:
+        return "ONCE_DAILY_DONE"
+    return None
+
+
+class _OnceProbePlugin(PyPlugin):
+    name = "probe"
+
+    def __init__(self, trace: list, once_trace: list) -> None:
+        self._trace = trace
+        self._once_trace = once_trace
+
+    def provider(self, ctx: PluginContext) -> ProviderExtension:
+        _ = ctx
+
+        def resolve(model_id: str, _profile: str | None):
+            window = 128_000 if model_id == "review" else 64_000
+            return RequestProbe(
+                model_name=f"probe:{model_id}",
+                trace=self._trace,
+                once_trace=self._once_trace,
+                window=window,
+            )
+
+        async def models(_refresh) -> list[ModelCatalogEntry]:
+            return [
+                ModelCatalogEntry(
+                    spec="probe:daily",
+                    model_id="daily",
+                    provider="probe",
+                    reasoning_levels=["low", "medium"],
+                    context_window=64_000,
+                ),
+                ModelCatalogEntry(
+                    spec="probe:review",
+                    model_id="review",
+                    provider="probe",
+                    reasoning_levels=["low", "high"],
+                    context_window=128_000,
+                ),
+            ]
+
+        return ProviderExtension(prefix="probe", resolve=resolve, models=models)
 
 
 _EXACT_QUEUE_REPLIES = {
@@ -220,13 +324,26 @@ async def main() -> None:
             (ws / "alpha.txt").write_text, "MARKER_ALPHA_99\n", encoding="utf-8"
         )
 
-    settings = PySettings(
-        workspace=ws,
-        enabled_plugins=("git",) if enable_git else (),
-        session_db=db_path,
-        steering_mode="all" if sys.argv[4] == "all" else "one-at-a-time",
-    )
-    runtime = LocalRuntime(settings, model=RequestProbe(record_all=enable_git))
+    if not enable_git and sys.argv[4] == "all":
+        settings = PySettings(
+            workspace=ws,
+            model="probe:daily",
+            reasoning_effort="medium",
+            enabled_plugins=(),
+            session_db=db_path,
+            steering_mode="all",
+        )
+        plugins = PluginRegistry()
+        plugins.register(_OnceProbePlugin([], []))
+        runtime = LocalRuntime(settings, plugins=plugins)
+    else:
+        settings = PySettings(
+            workspace=ws,
+            enabled_plugins=("git",) if enable_git else (),
+            session_db=db_path,
+            steering_mode="all" if sys.argv[4] == "all" else "one-at-a-time",
+        )
+        runtime = LocalRuntime(settings, model=RequestProbe(record_all=enable_git))
     config = uvicorn.Config(create_http_app(runtime), host="127.0.0.1", port=0, log_level="error")
     server = ReadyServer(config)
     with config.bind_socket() as listener:

@@ -11,6 +11,7 @@ NEWLINE = "tui.input.newLine"
 COMPLETE = "tui.input.tab"
 FOLLOW = "app.message.followUp"
 DEQUEUE = "app.message.dequeue"
+CLEAR_ONCE = "app.message.clearOnce"
 EDITOR = "app.editor.external"
 INTERRUPT = "app.interrupt"
 
@@ -31,6 +32,7 @@ COMPOSER_KEYS: dict[str, tuple[str, ...]] = {
     COMPLETE: ("tab",),
     FOLLOW: ("alt+enter", "ctrl+q"),
     DEQUEUE: ("alt+up",),
+    CLEAR_ONCE: ("alt+x",),
     EDITOR: ("ctrl+g",),
     INTERRUPT: ("escape",),
     "tui.input.copy": ("ctrl+c",),
@@ -102,13 +104,17 @@ SESSION_KEYS: dict[str, tuple[str, ...]] = {
 }
 MODEL_KEYS: dict[str, tuple[str, ...]] = {
     "app.models.save": ("ctrl+s",),
+    "app.models.useOnce": ("ctrl+g",),
     "app.models.enableAll": ("ctrl+a",),
     "app.models.clearAll": ("ctrl+x",),
     "app.models.toggleProvider": ("ctrl+p",),
     "app.models.reorderUp": ("alt+up",),
     "app.models.reorderDown": ("alt+down",),
 }
-THINKING_KEYS: dict[str, tuple[str, ...]] = {"app.thinking.save": ("ctrl+s",)}
+THINKING_KEYS: dict[str, tuple[str, ...]] = {
+    "app.thinking.save": ("ctrl+s",),
+    "app.thinking.useOnce": ("ctrl+g",),
+}
 TREE_KEYS: dict[str, tuple[str, ...]] = {
     "app.tree.foldOrUp": ("ctrl+left", "alt+left"),
     "app.tree.unfoldOrDown": ("ctrl+right", "alt+right"),
@@ -209,7 +215,7 @@ def _validate_bindings(result: dict[str, tuple[str, ...]]) -> None:
         *[SELECTION_KEYS | scope for scope in (TREE_KEYS, SESSION_KEYS, MODEL_KEYS, THINKING_KEYS)],
     ):
         _check_conflicts({action: result[action] for action in group})
-    for action in (*SELECTION_KEYS, "app.models.save"):
+    for action in (*SELECTION_KEYS, "app.models.save", "app.models.useOnce"):
         if set(result[action]).intersection({"tab", "ctrl+f"}):
             msg = f"Tab and Ctrl+F are already assigned in the model picker ({action})."
             raise ValueError(msg)

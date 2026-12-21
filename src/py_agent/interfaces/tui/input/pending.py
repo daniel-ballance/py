@@ -4,6 +4,12 @@ from dataclasses import dataclass, field
 from uuid import uuid4
 
 from py_agent.interfaces.tui.input.file_index import FilePrompt, TurnPrompt
+from py_agent.interfaces.tui.session.turn_choice import (
+    BoundPrompt,
+    QueueItem,
+    SubmittedPrompt,
+    TurnChoice,
+)
 from py_agent.plugins.workspace_files import referenced_paths
 
 
@@ -13,6 +19,7 @@ class PendingPrompt:
 
     prompt: TurnPrompt
     display: str
+    choice: TurnChoice | None = None
     id: str = field(default_factory=lambda: uuid4().hex, init=False)
     claimed: bool = field(default=False, init=False)
 
@@ -20,6 +27,14 @@ class PendingPrompt:
     def pair(self) -> tuple[TurnPrompt, str]:
         """Return the raw (prompt, display) tuple expected by queue strips and turn runners."""
         return self.prompt, self.display
+
+    @property
+    def submitted(self) -> QueueItem:
+        """Return the submitted payload paired with any bound TurnChoice and display text."""
+        payload: SubmittedPrompt = (
+            BoundPrompt(self.prompt, self.choice) if self.choice is not None else self.prompt
+        )
+        return payload, self.display
 
     @property
     def is_editable(self) -> bool:

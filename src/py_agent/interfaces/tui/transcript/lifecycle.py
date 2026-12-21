@@ -1,10 +1,8 @@
 """TUI transcript scrolling, turn execution, mount hydration, and mouse-copy lifecycle."""
 
-import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
-from uuid import uuid4
 
 from textual.app import App
 from textual.containers import VerticalScroll
@@ -14,18 +12,13 @@ from textual.widget import Widget
 
 from py_agent.config import PySettings, is_ssh_session
 from py_agent.config.keybindings import DEQUEUE, INTERRUPT
+from py_agent.interfaces.tui.chrome.draft_override import DraftOverrideStrip
 from py_agent.interfaces.tui.chrome.indicators import PendingQueueStrip, WorkingIndicator
 from py_agent.interfaces.tui.chrome.panels import DiffNotice
 from py_agent.interfaces.tui.input.composer import Composer, write_system_clipboard
-from py_agent.interfaces.tui.input.file_index import TurnPrompt
 from py_agent.interfaces.tui.input.slash_menu import SlashCommandMenu, build_slash_command_specs
-from py_agent.interfaces.tui.input.steering import (
-    display_steer,
-    handoff_steers,
-    replace_composer_text,
-)
+from py_agent.interfaces.tui.input.steering import replace_composer_text
 from py_agent.interfaces.tui.keys.hotkeys import composer_hint, label
-from py_agent.interfaces.tui.prompts.questions import interactive_events
 from py_agent.interfaces.tui.session.ops import (
     REASONING_ORDER,
     CompletionCatalog,
@@ -35,26 +28,33 @@ from py_agent.interfaces.tui.session.ops import (
 from py_agent.interfaces.tui.session.selection import (
     TuiSessionState,
     build_run_request,
+    catalog_entry,
     create_session_state,
 )
+from py_agent.interfaces.tui.session.turn_choice import format_queue_preview_items
 from py_agent.interfaces.tui.tools.card import ToolCallCard
 from py_agent.interfaces.tui.transcript.sources import SourceList
 from py_agent.interfaces.tui.transcript.stream import TranscriptStreamController
+from py_agent.interfaces.tui.transcript.turn import (
+    INTERRUPTED_NOTICE,
+    TurnRunner,
+    execute_turn,
+    settle_unfinished_tool_cards,
+)
 from py_agent.interfaces.tui.transcript.widgets import StatusBar, WelcomeBanner
 from py_agent.plugins import TuiExtension
-from py_agent.protocol import (
-    AgentRuntime,
-    CachedModels,
-    ReloadRequest,
-    SessionInfo,
-    TurnPhase,
-    finish_turn,
-    switch_session,
-)
+from py_agent.protocol import AgentRuntime, CachedModels, SessionInfo, switch_session
 
-__all__ = ["TuiSessionState", "build_run_request", "create_session_state", "replace_composer_text"]
-
-INTERRUPTED_NOTICE = "Interrupted"
+__all__ = [
+    "INTERRUPTED_NOTICE",
+    "TuiSessionState",
+    "TurnRunner",
+    "build_run_request",
+    "create_session_state",
+    "execute_turn",
+    "replace_composer_text",
+    "settle_unfinished_tool_cards",
+]
 
 
 class TranscriptScroll(VerticalScroll, can_focus=False):
@@ -134,77 +134,6 @@ class TranscriptScroll(VerticalScroll, can_focus=False):
         elif self._follow_bottom and (not self._bottom_anchored or self.scroll_y < max_y - 0.5):
             self._set_bottom_anchor(anchored=True, force=True)
         self._sync_jump_indicator()
-
-
-@dataclass(slots=True)
-class TurnRunner:
-    """Host dependencies required to execute one streaming AG-UI turn."""
-
-    runtime: AgentRuntime
-    state: TuiSessionState
-    stream: TranscriptStreamController
-    indicator: WorkingIndicator
-    append_notice: Callable[[str], None]
-    append_error: Callable[[str], None]
-    refresh_status: Callable[[], None]
-    drain_queue: Callable[[], object]
-    handle_reload: Callable[[ReloadRequest], None]
-
-
-async def execute_turn(runner: TurnRunner, transcript: VerticalScroll, prompt: TurnPrompt) -> None:
-    """Execute one streaming turn and finalize TurnState, reload handoff, and queue draining."""
-    runner.stream.reset()
-    runner.indicator.start("Working")
-    request = build_run_request(runner.state, prompt)
-    request.run_id = runner.state.active_run_id = uuid4().hex
-    submitted = runner.state.model
-
-    def refresh_usage() -> None:
-        state, stream = runner.state, runner.stream
-        if state.model != submitted:
-            stream.context_percent = stream.context_fraction = None
-            selected = state.selected
-            stream.context_window_tokens = selected.context_window if selected else None
-        runner.refresh_status()
-
-    was_cancelled, failed = False, False
-    try:
-        await runner.stream.consume_turn(
-            interactive_events(runner.runtime, request, transcript, runner.indicator.set_phase),
-            transcript,
-            on_context_change=refresh_usage,
-            on_steer=lambda receipt: display_steer(
-                runner.state, transcript, receipt, runner.refresh_status
-            ),
-            on_phase_change=runner.indicator.set_phase,
-        )
-    except asyncio.CancelledError:
-        was_cancelled = True
-    except (RuntimeError, OSError, ValueError, LookupError) as exc:
-        failed = True
-        runner.append_error(f"Run failed: {exc}")
-    finally:
-        runner.indicator.stop()
-        if transcript.is_attached:
-            await runner.stream.finalize()
-            settle_unfinished_tool_cards(transcript)
-            st = runner.state
-            cancelled = was_cancelled or st.turn_state.phase == TurnPhase.CANCELLING
-            if cancelled:
-                runner.append_notice(INTERRUPTED_NOTICE)
-            handoff_steers(st)
-            if st.turn_state.is_active:
-                st.turn_state = finish_turn(
-                    st.turn_state,
-                    input_delta=runner.stream.input_tokens,
-                    output_delta=runner.stream.output_tokens,
-                )
-            runner.refresh_status()
-            pending_reload = runner.stream.pending_reload if not cancelled and not failed else None
-            if pending_reload is not None:
-                runner.handle_reload(pending_reload)
-            elif not cancelled and not failed and len(st.queued_prompts) > 0:
-                runner.drain_queue()
 
 
 @dataclass(slots=True)
@@ -306,14 +235,6 @@ def toggle_all_tools(
         card.set_expanded(expanded=state.tools_expanded)
 
 
-def settle_unfinished_tool_cards(transcript: Widget) -> None:
-    """Stop the clock on calls a cancelled or failed turn never got a result for."""
-    for card in transcript.query(ToolCallCard):
-        settled = not card.classes.isdisjoint({"tool-done", "tool-error", "tool-neutral"})
-        if not settled and not card.tool_call_id.startswith("bang-"):
-            card.set_result("", outcome="interrupted")
-
-
 def refresh_tui_chrome(
     *,
     app: App[str | None],
@@ -335,9 +256,27 @@ def refresh_tui_chrome(
     for level in REASONING_ORDER:
         composer.set_class(level == state.reasoning_label, f"thinking-{level}")
     app.query_one("#pending-queue-strip", PendingQueueStrip).update_queue(
-        [i.pair for i in state.queued_prompts],
+        format_queue_preview_items([i.submitted for i in state.queued_prompts]),
         [i.pair for i in state.steering.values()],
         edit_key=label(bindings, DEQUEUE, first=True).lower() if bindings[DEQUEUE] else "",
+    )
+    pending = state.pending_once
+    entry = catalog_entry(state, pending.spec) if pending is not None else None
+    fast_eff = (
+        (
+            pending.fast_mode
+            if pending.fast_mode is not None
+            else (entry.fast_mode if entry else False)
+        )
+        if pending is not None
+        else False
+    )
+    app.query_one("#draft-override-strip", DraftOverrideStrip).update_override(
+        pending,
+        window=entry.context_window if entry else None,
+        fast_effective=fast_eff,
+        running=state.turn_state.is_active,
+        bindings=bindings,
     )
     app.query_one("#status-bar", StatusBar).refresh_status(
         stream.snapshot_status(

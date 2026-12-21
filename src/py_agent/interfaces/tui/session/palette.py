@@ -136,6 +136,7 @@ PY_APP_BINDINGS: list[BindingType] = [
     Binding("escape", "shortcut('cancel')", "Cancel"),
     Binding("shift+tab", "shortcut('reasoning')", "Cycle Reasoning", priority=True),
     Binding("ctrl+l", "shortcut('model')", "Models", priority=True),
+    Binding("alt+x", "shortcut('clear_once')", "Clear Once", priority=True),
     Binding("ctrl+p", "shortcut('cycle_model_next')", "Next Model", priority=True),
     Binding("alt+p", "shortcut('cycle_model_prev')", "Prev Model", priority=True),
     Binding("ctrl+o", "shortcut('toggle_tools')", "Toggle Tools", priority=True),
