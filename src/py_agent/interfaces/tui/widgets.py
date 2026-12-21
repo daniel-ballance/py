@@ -1,14 +1,15 @@
 """Textual widgets for Py's AG-UI 1.0 transcript, composer, tool cards, and status bar."""
 
+import asyncio
 import json
 from collections.abc import Callable
+from time import monotonic
 
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.content import Content
 from textual.timer import Timer
-from textual.widgets import Collapsible, Markdown, Static
-from textual.widgets.markdown import MarkdownStream
+from textual.widgets import Collapsible, Static
 
 from py_agent.interfaces.tui.chrome import (
     FooterRenderData,
@@ -16,7 +17,11 @@ from py_agent.interfaces.tui.chrome import (
     build_footer_content,
 )
 from py_agent.interfaces.tui.composer import Composer, format_paste_marker
-from py_agent.interfaces.tui.markdown_view import PyMarkdown, add_osc8_links, update_static
+from py_agent.interfaces.tui.markdown_view import (
+    PyMarkdown,
+    add_osc8_links,
+    update_static,
+)
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, SlashCommandSpec
 from py_agent.interfaces.tui.tool_card import (
     MAX_ACTIVITY_LINES,
@@ -54,7 +59,8 @@ __all__ = [
 
 from dataclasses import dataclass
 
-STREAM_FRAME_SECONDS = 0.05
+STREAM_FRAME_SECONDS = 1 / 30
+MAX_FRAME_SECONDS = 1.0
 
 
 @dataclass(slots=True, frozen=True)
@@ -159,8 +165,11 @@ class SessionStatsCard(SystemNoticeCard):
 class AssistantMessageView(Vertical):
     """Streams assistant Markdown tokens smoothly with OSC 8 link upgrades.
 
-    Deltas reach the Markdown widget at most once per `STREAM_FRAME_SECONDS`. Textual reparses
-    the last block on each append. PyMarkdown reuses rows in simple lists and quotes.
+    The first delta is drawn at once and later ones at most once per frame. A frame lasts
+    `STREAM_FRAME_SECONDS`, or twice as long as the previous frame took to draw when that is
+    longer, so a long open list, table or code block leaves half of every frame for typing.
+    Textual reparses the last block on each append. PyMarkdown reuses rows in simple lists and
+    quotes.
     """
 
     can_focus = False
@@ -168,10 +177,12 @@ class AssistantMessageView(Vertical):
     def __init__(self, initial_text: str = "") -> None:
         super().__init__(classes="assistant-view")
         self._markdown = PyMarkdown(initial_text)
-        self._stream: MarkdownStream | None = None
         self._buffer: list[str] = [initial_text] if len(initial_text) > 0 else []
         self._unsent: list[str] = []
         self._flush_timer: Timer | None = None
+        self._writing = asyncio.Lock()
+        self._drawing = False
+        self._next_frame = 0.0
 
     def compose(self) -> ComposeResult:
         """Yield the inner PyMarkdown widget."""
@@ -185,27 +196,45 @@ class AssistantMessageView(Vertical):
         if not self._markdown.is_mounted:
             return
         self._unsent.append(delta)
-        if self._flush_timer is None:
-            self._flush_timer = self.set_timer(STREAM_FRAME_SECONDS, self._flush)
+        self._schedule()
+
+    def _schedule(self) -> None:
+        if len(self._unsent) == 0 or self._flush_timer is not None or self._drawing:
+            return
+        wait = self._next_frame - monotonic()
+        if wait > 0:
+            self._flush_timer = self.set_timer(wait, self._flush)
+        else:
+            self._drawing = self.call_later(self._flush)
 
     async def _flush(self) -> None:
         self._flush_timer = None
-        text, self._unsent = "".join(self._unsent), []
-        if self._stream is None:
-            self._stream = Markdown.get_stream(self._markdown)
-        await self._stream.write(text)
+        self._drawing = True
+        started = monotonic()
+        await self._write()
+        if not self.call_after_refresh(self._drawn, started):
+            self._drawing = False
+
+    def _drawn(self, started: float) -> None:
+        frame = min(max(STREAM_FRAME_SECONDS, 2 * (monotonic() - started)), MAX_FRAME_SECONDS)
+        self._next_frame = started + frame
+        self._drawing = False
+        self._schedule()
+
+    async def _write(self) -> None:
+        async with self._writing:
+            text, self._unsent = "".join(self._unsent), []
+            if len(text) > 0 and self._markdown.is_mounted:
+                await self._markdown.append(text)
 
     async def finish(self) -> None:
-        """Write any queued text, finalize the stream, and give rendered links OSC 8 spans."""
+        """Write any queued text and settle the finished document."""
         if self._flush_timer is not None:
             self._flush_timer.stop()
-            await self._flush()
-        if self._stream is not None:
-            if self._markdown.is_mounted:
-                await self._stream.stop()
-            self._stream = None
+            self._flush_timer = None
+        await self._write()
         if self._markdown.is_mounted:
-            self._markdown.refresh_links()
+            self._markdown.settle()
 
     @property
     def full_text(self) -> str:

@@ -14,7 +14,11 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.widgets import Composer, format_tool_args_markdown, truncate_preview
+from py_agent.interfaces.tui.widgets import (
+    Composer,
+    format_tool_args_markdown,
+    truncate_preview,
+)
 from py_agent.protocol import TurnState, finish_turn, start_turn
 
 MAX_CLI_IMPORTTIME_US = 200_000

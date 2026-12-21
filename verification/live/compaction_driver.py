@@ -15,7 +15,11 @@ from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.model_modal import ModelPickerModal
 from py_agent.interfaces.tui.split_cards import NestedCard
-from py_agent.interfaces.tui.widgets import AssistantMessageView, Composer, SystemNoticeCard
+from py_agent.interfaces.tui.widgets import (
+    AssistantMessageView,
+    Composer,
+    SystemNoticeCard,
+)
 from py_agent.protocol import ModelCatalogEntry, RunRequest
 
 

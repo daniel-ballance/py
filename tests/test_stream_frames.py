@@ -1,6 +1,7 @@
 """Streamed assistant text reaches the Markdown widget once per frame, and every delta arrives."""
 
 from pathlib import Path
+from time import monotonic
 
 import pytest
 from pydantic_ai.models.test import TestModel as LocalModel
@@ -60,6 +61,23 @@ async def test_finish_writes_the_queued_frame_at_once(tmp_path: Path):
 
 
 @pytest.mark.tui
+async def test_a_delta_inside_a_frame_waits_and_finish_writes_it_at_once(tmp_path: Path):
+    app = _app(tmp_path)
+    async with app.run_test(size=(60, 18)) as pilot:
+        reply = AssistantMessageView()
+        await app.query_one("#transcript").mount(reply)
+        markdown = reply.query_one(PyMarkdown)
+        reply._next_frame = monotonic() + 60
+        await reply.append_delta("held for the frame")
+        await pilot.pause()
+        assert reply._flush_timer is not None
+        assert markdown.source == ""
+        await reply.finish()
+        assert reply._flush_timer is None
+        assert markdown.source == "held for the frame"
+
+
+@pytest.mark.tui
 async def test_spinner_ticks_repaint_without_layout(tmp_path: Path):
     app = _app(tmp_path)
     async with app.run_test(size=(60, 18)) as pilot:
@@ -85,7 +103,7 @@ async def test_incremental_markdown_keeps_rows_and_matches_full_render(tmp_path:
     app = _app(tmp_path)
     async with app.run_test(size=(60, 18)) as pilot:
         streamed = PyMarkdown()
-        full = Markdown()
+        full = PyMarkdown()
         await app.query_one("#transcript").mount(streamed, full)
         for prefix, delta, reuse in (
             ("- one\n- two", " more\n- three", True),

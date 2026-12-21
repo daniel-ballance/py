@@ -14,6 +14,7 @@ from py_agent.config import (
     update_scoped_models,
 )
 from py_agent.config.trust import project_resources
+from py_agent.interfaces.tui import thinking_view
 from py_agent.interfaces.tui.actions import CommandCallbacks
 from py_agent.interfaces.tui.chrome import cycle_reasoning_label
 from py_agent.interfaces.tui.file_index import runtime_paths
@@ -45,7 +46,6 @@ from py_agent.interfaces.tui.session_ops import (
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, build_slash_command_specs
 from py_agent.interfaces.tui.startup import TuiStartupHydrator
 from py_agent.interfaces.tui.stream import TranscriptStreamController
-from py_agent.interfaces.tui.thinking_view import set_thinking_hidden, toggle_all_thinking
 from py_agent.interfaces.tui.tree_modal import SessionTreeModal
 from py_agent.interfaces.tui.trust import manage_trust
 from py_agent.interfaces.tui.widgets import SessionStatsCard
@@ -132,7 +132,7 @@ class TuiModalController:
         elif name == "toggle_tools":
             toggle_all_tools(h.app, h.state, h.stream)
         elif name == "toggle_thinking":
-            toggle_all_thinking(h.app, h.state, h.stream, h.settings)
+            thinking_view.toggle_all_thinking(h.app, h.state, h.stream, h.settings)
         elif name == "new_session":
             await self._start_new_session()
         else:
@@ -336,7 +336,7 @@ class TuiModalController:
             open_model_picker=self.open_model_picker,
             open_scoped_models=self.open_scoped_models,
             open_thinking_picker=self.open_thinking_picker,
-            set_thinking_hidden=lambda hide: set_thinking_hidden(
+            set_thinking_hidden=lambda hide: thinking_view.set_thinking_hidden(
                 h.app, h.state, h.stream, h.settings, hidden=hide
             ),
             open_session_picker=self.open_session_picker,

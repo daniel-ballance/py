@@ -25,6 +25,9 @@ def _matches(widget: Static, pattern: re.Pattern[str]) -> Iterator[tuple[Widget,
                 yield widget, Selection(Offset(hit.start(), y), Offset(hit.end(), y))
 
 
+REVEAL_PASSES = 4
+
+
 class SearchInput(Input):
     """Keep search keys and temporary tool expansion local to the search session."""
 
@@ -43,7 +46,10 @@ class SearchInput(Input):
             for card in reversed(list(self.screen.query(ToolCallCard)))
         ]
         self._pending: Timer | None = None
+        self._closed = False
+        self._target: tuple[Widget, Selection] | None = None
         self.screen.screen_layout_refresh_signal.subscribe(self, self._schedule_refresh)
+        self.watch(self.screen, "focused", self._focus_moved, init=False)
         self.focus()
 
     def _schedule_refresh(self, _screen: Screen) -> None:
@@ -53,13 +59,27 @@ class SearchInput(Input):
         self._pending = self.set_timer(0.15, self._refresh_matches)
 
     def _refresh_matches(self) -> None:
+        """Recount and keep a match highlighted as content changes, leaving the view alone."""
         self._pending = None
-        self._find(0, preserve=True)
+        hits = self._hits()
+        current = next(iter(self.screen.selections.items()), None)
+        if current in hits:
+            self.position = hits.index(current)
+        elif hits:
+            self.position %= len(hits)
+            self.screen.selections = dict([hits[self.position]])
+        else:
+            self.screen.selections = {}
+        self._count(len(hits))
 
     def on_blur(self) -> None:
         """Leave search mounted so Textual can restore focus after app blur."""
-        if self.screen.focused in (None, self):
+        self._focus_moved(self.screen.focused)
+
+    def _focus_moved(self, focused: Widget | None) -> None:
+        if self._closed or focused in (None, self):
             return
+        self._closed = True
         self.screen.screen_layout_refresh_signal.unsubscribe(self)
         self.screen.selections = {}
         for card, expanded in reversed(self.cards):
@@ -86,30 +106,43 @@ class SearchInput(Input):
         if self.border_title != title:
             self.border_title = title
 
-    def _find(self, step: int, *, preserve: bool = False) -> None:
+    def _hits(self) -> list[tuple[Widget, Selection]]:
+        if not self.value:
+            return []
         transcript = self.screen.query_one("#transcript")
         pattern = re.compile(re.escape(self.value), re.IGNORECASE)
-        hits = (
-            [hit for widget in transcript.query(Static) for hit in _matches(widget, pattern)]
-            if self.value
-            else []
-        )
+        return [hit for widget in transcript.query(Static) for hit in _matches(widget, pattern)]
+
+    def _find(self, step: int) -> None:
+        hits = self._hits()
         if not hits:
             self._count(0)
             self.screen.selections = {}
-            return
-        current = next(iter(self.screen.selections.items()), None)
-        if preserve and current is not None and current in hits:
-            self.position = hits.index(current)
-            self._count(len(hits))
             return
         self.position = (self.position + step) % len(hits)
         self._count(len(hits))
         widget, selection = hits[self.position]
         self.screen.selections = {widget: selection}
+        if self._target is None:
+            self.call_after_refresh(self._reveal, REVEAL_PASSES)
+        self._target = (widget, selection)
+
+    def _reveal(self, passes: int) -> None:
+        """Centre the match after layout settles, again while expanded cards above still grow."""
+        target = self._target
+        if target is None or self._closed or not target[0].is_mounted:
+            self._target = None
+            return
+        widget, selection = target
+        transcript = self.screen.query_one("#transcript")
         start = selection.start or Offset()
         text = str(widget.render()).split("\n")
         prefix = "\n".join([*text[: start.y], text[start.y][: start.x + 1]])
         row = len(Content(prefix).wrap(max(1, widget.content_size.width))) - 1
         delta = widget.content_region.y + row - transcript.content_region.center[1]
+        before = transcript.scroll_y
         transcript.scroll_relative(y=delta, animate=False, immediate=True)
+        if passes > 1 and transcript.scroll_y != before:
+            self.call_after_refresh(self._reveal, passes - 1)
+        else:
+            self._target = None

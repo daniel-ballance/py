@@ -15,7 +15,7 @@ from py_agent.interfaces.tui.composer import Composer
 from py_agent.interfaces.tui.hotkeys import format_hotkeys_reference, label, shortcut
 from py_agent.interfaces.tui.lifecycle import TranscriptScroll
 from py_agent.interfaces.tui.model_modal import ModelPickerModal
-from py_agent.interfaces.tui.session_ops import hydrate_snapshot_messages
+from py_agent.interfaces.tui.replay import hydrate_snapshot_messages
 from py_agent.interfaces.tui.transcript_search import SearchInput
 from py_agent.interfaces.tui.widgets import UserMessageCard
 from py_agent.protocol import SessionSummary

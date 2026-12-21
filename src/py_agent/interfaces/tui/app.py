@@ -12,14 +12,13 @@ from textual.screen import Screen
 
 from py_agent._shims.textual.stream_layout import StreamingApp
 from py_agent.config import PySettings
-from py_agent.interfaces.tui import steering
+from py_agent.interfaces.tui import indicators, steering, widgets
 from py_agent.interfaces.tui.boot_chrome import is_immediate_exit_command
 from py_agent.interfaces.tui.commands import SlashCommandRouter
 from py_agent.interfaces.tui.composer import Composer
 from py_agent.interfaces.tui.extensions import TuiExtensions
 from py_agent.interfaces.tui.file_index import TurnPrompt, attach_paths
 from py_agent.interfaces.tui.hotkeys import shortcut
-from py_agent.interfaces.tui.indicators import JumpToEndBar, PendingQueueStrip, WorkingIndicator
 from py_agent.interfaces.tui.key_dispatch import KeyRouter
 from py_agent.interfaces.tui.lifecycle import (
     TranscriptScroll,
@@ -34,7 +33,6 @@ from py_agent.interfaces.tui.runtime_boot import DeferredRuntime, DeferredStartu
 from py_agent.interfaces.tui.shell_exec import BangShellBuffer
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
 from py_agent.interfaces.tui.stream import TranscriptStreamController
-from py_agent.interfaces.tui.widgets import SystemNoticeCard, UserMessageCard, WelcomeBanner
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import AgentRuntime, TurnState, start_turn
 lazy from py_agent.interfaces.tui.actions import apply_command_action
@@ -83,8 +81,9 @@ class PyApp(StreamingApp, inherit_bindings=False):
             eager, self._state, self._stream, self._commands, self._refresh_status
         )
         self._contributions = self._extensions.contributions
-        self._jump_to_end, self._working_indicator = JumpToEndBar(), WorkingIndicator()
-        self._pending_queue = PendingQueueStrip()
+        self._jump_to_end = indicators.JumpToEndBar()
+        self._working_indicator = indicators.WorkingIndicator()
+        self._pending_queue = indicators.PendingQueueStrip()
         self._status_bar = self._extensions.status_bar()
         self._startup = DeferredStartup(loader, self._build_startup_host())
         if eager is not None:
@@ -166,7 +165,7 @@ class PyApp(StreamingApp, inherit_bindings=False):
 
     def compose(self) -> ComposeResult:
         with TranscriptScroll():
-            yield WelcomeBanner(
+            yield widgets.WelcomeBanner(
                 str(self._settings.resolved_workspace),
                 width=self.size.width,
                 keys=self._settings.keybindings,
@@ -284,7 +283,7 @@ class PyApp(StreamingApp, inherit_bindings=False):
     def _on_transcript_follow(self, message: TranscriptScroll.FollowChanged) -> None:
         self._jump_to_end.display = message.show_jump
 
-    @on(JumpToEndBar.JumpRequested)
+    @on(indicators.JumpToEndBar.JumpRequested)
     def _on_jump_to_end(self) -> None:
         self.query_one("#transcript", TranscriptScroll).snap_to_bottom()
         self.query_one("#composer", Composer).focus()
@@ -299,7 +298,7 @@ class PyApp(StreamingApp, inherit_bindings=False):
             self._refresh_status()
             return
         transcript = self.query_one("#transcript", TranscriptScroll)
-        await transcript.mount(UserMessageCard(display_text))
+        await transcript.mount(widgets.UserMessageCard(display_text))
         transcript.snap_to_bottom()
         self._state.turn_state = start_turn(self._state.turn_state)
         self._refresh_status()
@@ -342,7 +341,7 @@ class PyApp(StreamingApp, inherit_bindings=False):
 
     def _append_notice(self, text: str, *, is_error: bool = False) -> None:
         transcript = self.query_one("#transcript", TranscriptScroll)
-        self.call_later(transcript.mount, SystemNoticeCard(text, is_error=is_error))
+        self.call_later(transcript.mount, widgets.SystemNoticeCard(text, is_error=is_error))
 
     def _refresh_status(self) -> None:
         self._startup.refresh_chrome()
