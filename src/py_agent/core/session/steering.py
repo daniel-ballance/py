@@ -12,9 +12,10 @@ from pydantic_ai.models import ModelRequestContext
 
 from py_agent.config import DeliveryMode, PySettings
 from py_agent.config.providers import canonical_model_spec
-from py_agent.core.session.reload import LocalRuntimeCatalog
+from py_agent.core.session.reload import InteractiveTurns
+from py_agent.core.session.writers import WriterLease
 from py_agent.plugins.workspace_files import expand_at_file_references
-from py_agent.protocol import EVENT_STEERED, RunRequest, SteerRequest
+from py_agent.protocol import EVENT_STEERED, ConcurrentRunError, RunRequest, SteerRequest
 
 
 @dataclass(kw_only=True)
@@ -124,10 +125,32 @@ class Steering(AbstractCapability[None]):
 class LocalTurnControl:
     """One live cancellation token and steering inbox per conversation."""
 
-    _catalog: LocalRuntimeCatalog
+    _interactions: InteractiveTurns
 
     def __init__(self) -> None:
         self._turns: dict[str, Steering] = {}
+        self._compacting: set[str] = set()
+        self._active_permits: dict[str, WriterLease] = {}
+        self._reloading: bool = False
+
+    def _is_local_busy(self, thread_id: str) -> bool:
+        return (
+            thread_id in self._turns
+            or thread_id in self._compacting
+            or thread_id in self._active_permits
+        )
+
+    def _require_idle(self, thread_id: str, *, run: bool = False) -> None:
+        if self._reloading:
+            msg = "Runtime is reloading."
+            raise ConcurrentRunError(msg)
+        if self._is_local_busy(thread_id):
+            msg = (
+                f"Thread '{thread_id}' is busy (already has an active run)."
+                if run
+                else f"Thread '{thread_id}' is busy."
+            )
+            raise ConcurrentRunError(msg)
 
     def _open_turn(self, request: RunRequest, settings: PySettings) -> Steering:
         steering = Steering(
@@ -147,5 +170,5 @@ class LocalTurnControl:
         if (turn := self._turns.get(thread_id)) is None:
             return False
         turn.token.cancel()
-        self._catalog.end_interaction(thread_id)
+        self._interactions.end(thread_id)
         return True

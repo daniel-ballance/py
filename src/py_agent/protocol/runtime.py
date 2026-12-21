@@ -1,11 +1,13 @@
 """Transport-agnostic AG-UI 1.0 runtime contract for all Py interfaces."""
 
 from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager
+from datetime import datetime
 from types import TracebackType
 from typing import Protocol, Self, TypedDict, runtime_checkable
 
 from ag_ui.core import BaseEvent, MessagesSnapshotEvent
-from pydantic import StrictBool
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 from py_agent.protocol.models import (
     ApprovalReply,
@@ -63,6 +65,38 @@ class SessionPanels(Protocol):
     """Optional session actions exposed by local and HTTP catalogs."""
 
     async def session_panel(self, plugin: str, thread_id: str, argument: str = "") -> PanelView: ...
+
+
+class CheckpointRef(BaseModel):
+    """Exact identity of a settled persisted checkpoint."""
+
+    model_config = ConfigDict(frozen=True)
+    run_id: str
+    step_index: int
+    timestamp: datetime
+    idempotency_key: str | None = None
+
+
+@runtime_checkable
+class SessionCheckpoints(Protocol):
+    """Optional settled-checkpoint discovery and pinned fork operations."""
+
+    async def latest_checkpoint(self, thread_id: str) -> CheckpointRef | None: ...
+
+    async def fork_checkpoint(
+        self,
+        thread_id: str,
+        checkpoint: CheckpointRef,
+        *,
+        label: str | None = None,
+    ) -> ForkResult: ...
+
+
+@runtime_checkable
+class CompactionAdmission(Protocol):
+    """Optional exclusive admission context for pre-checking compaction ownership."""
+
+    def enter_compaction(self, thread_id: str) -> AbstractAsyncContextManager[None]: ...
 
 
 class RuntimeCatalog(Protocol):

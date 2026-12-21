@@ -13,19 +13,14 @@ from pydantic_ai.messages import (
     ToolReturnPart,
     post_compaction_window,
 )
-from pydantic_ai_harness.planning import PlanItem, PlanReminderPart, SqlitePlanStore, render_plan
+from pydantic_ai_harness.planning import PlanItem, PlanReminderPart, render_plan
 
-from py_agent.config.paths import ensure_database_directory
+from py_agent.plugins.builtin.plan_store import open_plan_store, read_plan_items_if_exists
 from py_agent.plugins.builtin.plan_view import describe_change
 from py_agent.plugins.session import PanelChangeEvent, SessionExtension
 
 _PLAN = "py.plan"
 _WRITES = {"write_plan", "add_task", "update_task_status", "update_task_statuses", "remove_task"}
-
-
-def open_plan_store(db_path: Path, session: str) -> SqlitePlanStore:
-    ensure_database_directory(db_path)
-    return SqlitePlanStore(str(db_path), session=session)
 
 
 def _checkpoint(messages: list[ModelMessage]) -> list[PlanItem]:
@@ -110,7 +105,7 @@ class PlanSession(SessionExtension):
         if changed is None and ctx.run_step > 1:
             return result
         before = _checkpoint(ctx.messages)
-        current = await open_plan_store(self.database, ctx.conversation_id or "default").get_items()
+        current = await read_plan_items_if_exists(self.database, ctx.conversation_id or "default")
         if current != before:
             _stamp(request if request is not None else node.model_response, current)
             if changed is not None:
@@ -119,11 +114,25 @@ class PlanSession(SessionExtension):
                 await ctx.emit(PanelChangeEvent.record(part, change))
         return result
 
+    async def delete_session(self, thread_id: str) -> None:
+        """Clear persisted plan state for a deleted or aborted conversation."""
+        if self.database.is_file():
+            await open_plan_store(self.database, thread_id).set_items([])
+
+    async def stamp_current_plan(self, thread_id: str, messages: list[ModelMessage]) -> None:
+        """Stamp current plans.db state onto the final message during crash recovery."""
+        if not messages:
+            return
+        items = await read_plan_items_if_exists(self.database, thread_id)
+        if _checkpoint(messages) != items:
+            messages[-1] = replace(messages[-1])
+            _stamp(messages[-1], items)
+
     async def fork_session(
         self, source: str, target: str, messages: list[ModelMessage], *, current: bool
     ) -> None:
         items = (
-            await open_plan_store(self.database, source).get_items()
+            await read_plan_items_if_exists(self.database, source)
             if current
             else _checkpoint(messages)
         )
@@ -137,7 +146,7 @@ class PlanSession(SessionExtension):
         self, thread: str, messages: list[ModelMessage], kept_from: int
     ) -> int:
         """Reintroduce the plan as agent-authored data on the very first post-cutover request."""
-        items = await open_plan_store(self.database, thread).get_items()
+        items = await read_plan_items_if_exists(self.database, thread)
         if not items or _visible(messages, items):
             return kept_from
         reminder = PlanReminderPart(

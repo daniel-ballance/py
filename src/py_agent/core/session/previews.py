@@ -26,10 +26,15 @@ async def _persist(store: StepStore, fields: dict[str, str]) -> None:
         )
 
 
-async def index_steer(store: StepStore, thread: str, prompt: str) -> None:
-    records = await store.list_runs(conversation_id=thread)
-    if records and (title := prompt_preview(prompt)) is not None:
-        await _persist(store, {f"latest_prompt/{records[-1].run_id}": title})
+async def index_steer(
+    store: StepStore, thread: str, prompt: str, *, run_id: str | None = None
+) -> None:
+    target = run_id
+    if target is None:
+        records = await store.list_runs(conversation_id=thread)
+        target = records[-1].run_id if records else None
+    if target is not None and (title := prompt_preview(prompt)) is not None:
+        await _persist(store, {f"latest_prompt/{target}": title})
 
 
 class SessionTitles:

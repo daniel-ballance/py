@@ -2,9 +2,9 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractAsyncContextManager, contextmanager
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from ag_ui.core import BaseEvent, CustomEvent, EventType
 from pydantic_ai import CancellationToken
@@ -25,7 +25,9 @@ from py_agent.plugins.workspace_files import workspace_paths
 from py_agent.protocol import (
     EVENT_RELOAD_REQUESTED,
     ApprovalReply,
+    CheckpointRef,
     ConcurrentRunError,
+    ForkResult,
     ModelCatalogEntry,
     PanelView,
     PluginChanges,
@@ -55,25 +57,56 @@ def _catalog_entry(item: CatalogModel) -> ModelCatalogEntry:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class CatalogHooks:
+    """Runtime callbacks supplied to LocalRuntimeCatalog."""
+
+    is_busy: Callable[[str], bool]
+    get_bindings: Callable[[], AgentBindings]
+    rename_fn: Callable[[str, str], Awaitable[SessionSummary]]
+    delete_fn: Callable[[str], Awaitable[bool]]
+    reload_fn: Callable[[], Awaitable[ReloadSummary]]
+    panel_write_fn: Callable[[str], AbstractAsyncContextManager[object]]
+    latest_checkpoint_fn: Callable[[str], Awaitable[CheckpointRef | None]]
+    fork_checkpoint_fn: Callable[[str, CheckpointRef, str | None], Awaitable[ForkResult]]
+
+
+class InteractiveTurns:
+    """Registry of live interactive turns shared by LocalRuntime and LocalRuntimeCatalog."""
+
+    def __init__(self) -> None:
+        self._active: dict[str, InteractiveTurn] = {}
+
+    def start(self, thread_id: str) -> InteractiveTurn:
+        turn = InteractiveTurn()
+        self._active[thread_id] = turn
+        return turn
+
+    def end(self, thread_id: str) -> None:
+        if (turn := self._active.pop(thread_id, None)) is not None:
+            turn.cancel()
+
+    def get(self, thread_id: str) -> InteractiveTurn:
+        if (turn := self._active.get(thread_id)) is None:
+            msg = "No interactive turn is active in this conversation."
+            raise LookupError(msg)
+        return turn
+
+
 class LocalRuntimeCatalog:
     """Model discovery, reload, and session metadata collaborator for LocalRuntime."""
 
-    def __init__(
-        self,
-        *,
-        is_busy: Callable[[str], bool],
-        get_bindings: Callable[[], AgentBindings],
-        rename_fn: Callable[[str, str], Awaitable[SessionSummary]],
-        delete_fn: Callable[[str], Awaitable[bool]],
-        reload_fn: Callable[[], Awaitable[ReloadSummary]],
-    ) -> None:
+    def __init__(self, hooks: CatalogHooks, *, interactions: InteractiveTurns) -> None:
         self.provider: str | None = None
-        self._interactive: dict[str, InteractiveTurn] = {}
-        self._is_busy = is_busy
-        self._get_bindings = get_bindings
-        self._rename_fn = rename_fn
-        self._delete_fn = delete_fn
-        self._reload_fn = reload_fn
+        self._interactions = interactions
+        self._is_busy = hooks.is_busy
+        self._get_bindings = hooks.get_bindings
+        self._rename_fn = hooks.rename_fn
+        self._delete_fn = hooks.delete_fn
+        self._reload_fn = hooks.reload_fn
+        self._panel_write_fn = hooks.panel_write_fn
+        self._latest_checkpoint_fn = hooks.latest_checkpoint_fn
+        self._fork_checkpoint_fn = hooks.fork_checkpoint_fn
         self._force_next_refresh = False
         self._model_entries: dict[str, ModelCatalogEntry] = {}
 
@@ -82,20 +115,8 @@ class LocalRuntimeCatalog:
         """Return the latest discovered catalog entries keyed by canonical spec."""
         return self._model_entries
 
-    def start_interaction(self, thread_id: str) -> InteractiveTurn:
-        turn = InteractiveTurn()
-        self._interactive[thread_id] = turn
-        return turn
-
-    def end_interaction(self, thread_id: str) -> None:
-        if (turn := self._interactive.pop(thread_id, None)) is not None:
-            turn.cancel()
-
     def _interaction(self, thread_id: str) -> InteractiveTurn:
-        if (turn := self._interactive.get(thread_id)) is None:
-            msg = "No interactive turn is active in this conversation."
-            raise LookupError(msg)
-        return turn
+        return self._interactions.get(thread_id)
 
     async def answer_question(self, thread_id: str, reply: QuestionReply) -> None:
         self._interaction(thread_id).answer(reply)
@@ -107,6 +128,18 @@ class LocalRuntimeCatalog:
         root = self._get_bindings().providers.settings.resolved_workspace
         return await asyncio.to_thread(workspace_paths, root, token)
 
+    async def _run_panel_write(
+        self, thread_id: str, call: Callable[[], Awaitable[PanelView]]
+    ) -> PanelView:
+        panel_busy = "Wait for this turn to finish; session is busy."
+        if self._is_busy(thread_id):
+            raise ConcurrentRunError(panel_busy)
+        try:
+            async with self._panel_write_fn(thread_id):
+                return await call()
+        except ConcurrentRunError as exc:
+            raise ConcurrentRunError(panel_busy) from exc
+
     async def session_panel(self, plugin: str, thread_id: str, argument: str = "") -> PanelView:
         if not thread_id.strip():
             msg = "No active session."
@@ -115,11 +148,13 @@ class LocalRuntimeCatalog:
         providers = bindings.providers
         for item in providers.registry.plugins:
             if item.name == plugin and item.panel is not None:
-                if argument and not item.panel.live_commands and self._is_busy(thread_id):
-                    msg = "Wait for this turn to finish before changing the panel."
-                    raise ConcurrentRunError(msg)
                 ctx = providers.registry.context_for(item, providers.settings)
                 bound = replace(ctx, session=bindings.extensions.get(plugin))
+                if argument and not item.panel.live_commands:
+                    return await self._run_panel_write(
+                        thread_id,
+                        lambda i=item, b=bound: i.session_panel(b, thread_id, argument),
+                    )
                 return await item.session_panel(bound, thread_id, argument)
         msg = f"Unknown session panel: {plugin}"
         raise LookupError(msg)
@@ -179,6 +214,20 @@ class LocalRuntimeCatalog:
     async def delete_session(self, thread_id: str) -> bool:
         """Hide a persisted session thread from interactive session lists."""
         return await self._delete_fn(thread_id)
+
+    async def latest_checkpoint(self, thread_id: str) -> CheckpointRef | None:
+        """Return the latest settled checkpoint for `thread_id`, or None if none exists."""
+        return await self._latest_checkpoint_fn(thread_id)
+
+    async def fork_checkpoint(
+        self,
+        thread_id: str,
+        checkpoint: CheckpointRef,
+        *,
+        label: str | None = None,
+    ) -> ForkResult:
+        """Fork `thread_id` from an exact settled CheckpointRef."""
+        return await self._fork_checkpoint_fn(thread_id, checkpoint, label)
 
     async def reload(self) -> ReloadSummary:
         """Reload settings, skills, agents, plugins, live models, and rebuild the agent."""

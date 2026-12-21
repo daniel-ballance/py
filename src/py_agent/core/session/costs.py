@@ -13,6 +13,8 @@ from pydantic_ai.messages import ModelResponse
 from pydantic_ai_harness.step_persistence import RunRecord, StepStore
 
 from py_agent.plugins.pricing import pricing_version, response_cost
+from py_agent.plugins.session_write import commit_if_permitted
+from py_agent.protocol import ConcurrentRunError
 
 _log = logging.getLogger(__name__)
 
@@ -101,7 +103,9 @@ class _Ledger:
         if not priced and not settled:
             return
         try:
-            await asyncio.to_thread(self._save, thread, priced, settled)
+            await commit_if_permitted(
+                thread, lambda: asyncio.to_thread(self._save, thread, priced, settled)
+            )
         except sqlite3.Error:
             _log.debug("Session costs not saved for %s", thread, exc_info=True)
         else:
@@ -111,7 +115,7 @@ class _Ledger:
 
     async def discard(self, thread: str) -> None:
         try:
-            await asyncio.to_thread(self._discard, thread)
+            await commit_if_permitted(thread, lambda: asyncio.to_thread(self._discard, thread))
         except sqlite3.Error:
             _log.debug("No saved session costs to discard for %s", thread, exc_info=True)
 
@@ -217,6 +221,9 @@ class SessionCosts:
         entry = self._threads.setdefault(thread_id, _ThreadCost())
         try:
             await self._scan(store, thread_id, entry, turn_ended=turn_ended)
+        except ConcurrentRunError:
+            self.forget(thread_id)
+            return 0.0
         except sqlite3.Error:
             _log.warning("Session cost refresh skipped for %s", thread_id, exc_info=True)
         return entry.total

@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import platform
+import subprocess
 import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
@@ -28,6 +29,7 @@ from verification.live.env import (
     ROOT,
     BuiltWheelEnv,
     build_isolated_wheel_env,
+    clean_env,
     git_head_sha,
     sha256_file,
 )
@@ -50,6 +52,31 @@ LOCK_PATH = ROOT / "uv.lock"
 ARTIFACTS_ROOT = ROOT / "artifacts" / "live"
 REQUIRED_FLOW_KEYS: frozenset[str] = frozenset({"id", "kind", "entrypoint", "description", "proof"})
 
+
+def run_tui_session_writer_fork(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:
+    workspace = env.tmp_dir / "writer-fork-ws"
+    workspace.mkdir(exist_ok=True)
+    result = subprocess.run(
+        [
+            str(env.venv_python),
+            "-I",
+            str(Path(__file__).with_name("writer_driver.py").resolve()),
+        ],
+        cwd=workspace,
+        env=clean_env(
+            {"PY_HOME": str(env.tmp_dir / "writer-fork-home"), "PYDANTIC_AI_NO_BANNER": "1"}
+        ),
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if result.returncode != 0:
+        msg = f"writer_driver failed ({result.returncode}): {result.stderr}"
+        raise RuntimeError(msg)
+    return json.loads(result.stdout)
+
+
 FLOW_REGISTRY: dict[str, FlowFn] = {
     "built_wheel_cli_smoke": run_cli_smoke,
     "headless_cli_print_and_json": run_headless_cli_print_and_json,
@@ -62,6 +89,7 @@ FLOW_REGISTRY: dict[str, FlowFn] = {
     "tui_pty_diff_review": run_tmux_diff_review,
     "tui_approvals_questions_and_cancel": run_tui_approvals_questions_and_cancel,
     "tui_svg_state_gallery": run_tui_svg_state_gallery,
+    "tui_session_writer_fork": run_tui_session_writer_fork,
     "live_tachyon_profile": run_tachyon_profile,
 }
 

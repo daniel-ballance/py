@@ -8,7 +8,9 @@ from pydantic import TypeAdapter
 
 from py_agent.protocol import (
     ApprovalReply,
+    CheckpointRef,
     ConcurrentRunError,
+    ForkResult,
     ModelCatalogEntry,
     PanelView,
     QuestionReply,
@@ -103,6 +105,8 @@ class RemoteRuntimeCatalog:
         except httpx2.HTTPError as exc:
             msg = f"Cannot load panel: {exc}"
             raise RuntimeError(msg) from exc
+        if resp.status_code == HTTP_CONFLICT:
+            raise ConcurrentRunError(error_detail(resp, "Session busy."))
         if resp.status_code >= HTTP_BAD_REQUEST:
             raise ValueError(error_detail(resp, "Cannot load panel."))
         return PanelView.model_validate(resp.json())
@@ -133,6 +137,37 @@ class RemoteRuntimeCatalog:
             raise ConcurrentRunError(error_detail(resp, "Session busy."))
         resp.raise_for_status()
         return bool(resp.json().get("deleted", False))
+
+    async def latest_checkpoint(self, thread_id: str) -> CheckpointRef | None:
+        """Fetch the latest settled checkpoint for a remote session thread."""
+        client = self._require_client()
+        resp = await client.get(f"/sessions/{quote_segment(thread_id)}/checkpoint")
+        if resp.status_code == HTTP_NOT_FOUND:
+            return None
+        resp.raise_for_status()
+        raw = resp.json().get("checkpoint")
+        return CheckpointRef.model_validate(raw) if raw is not None else None
+
+    async def fork_checkpoint(
+        self,
+        thread_id: str,
+        checkpoint: CheckpointRef,
+        *,
+        label: str | None = None,
+    ) -> ForkResult:
+        """Fork a remote session thread from an exact settled CheckpointRef."""
+        client = self._require_client()
+        resp = await client.post(
+            f"/sessions/{quote_segment(thread_id)}/fork",
+            json={"checkpoint": checkpoint.model_dump(mode="json"), "label": label},
+        )
+        if resp.status_code == HTTP_CONFLICT:
+            raise ConcurrentRunError(error_detail(resp, "Session busy."))
+        if resp.status_code == HTTP_NOT_FOUND:
+            raise LookupError(error_detail(resp, f"No checkpoint found for '{thread_id}'."))
+        if resp.status_code >= HTTP_BAD_REQUEST:
+            raise ValueError(error_detail(resp, f"Failed to fork session '{thread_id}'."))
+        return ForkResult.model_validate(resp.json())
 
     async def reload(self) -> ReloadSummary:
         """Trigger a remote runtime reload and return the refreshed summary."""

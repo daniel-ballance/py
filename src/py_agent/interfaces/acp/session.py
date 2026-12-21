@@ -7,7 +7,7 @@ busy agent and retry, instead of failing the user's message.
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,15 +15,33 @@ from uuid import uuid4
 
 from acp import RequestError
 from acp.experimental.v2 import schema as acp
-from ag_ui.core import CustomEvent, RunErrorEvent, RunFinishedEvent
+from ag_ui.core import BaseEvent, CustomEvent, RunErrorEvent, RunFinishedEvent
 
 from py_agent.interfaces.acp.config import DISCOVERY_SECONDS, Controls
 from py_agent.interfaces.acp.content import Block, make_request
 from py_agent.interfaces.acp.events import Projection, Update, usage
 from py_agent.interfaces.acp.interaction import Peer, interact
-from py_agent.protocol import AgentRuntime, RunRequest
+from py_agent.protocol import AgentRuntime, CompactionAdmission, ConcurrentRunError, RunRequest
 
 BUSY = "Agent is already processing a prompt in this session."
+
+
+def _consume_exception[T](future: asyncio.Future[T]) -> None:
+    if not future.cancelled():
+        future.exception()
+
+
+def _resolve_admitted(admitted: asyncio.Future[None]) -> None:
+    if not admitted.done():
+        admitted.set_result(None)
+
+
+def _reject_busy(admitted: asyncio.Future[None], cause: ConcurrentRunError) -> RequestError:
+    error = RequestError(-32600, BUSY)
+    error.__cause__ = cause
+    if not admitted.done():
+        admitted.set_exception(error)
+    return error
 
 
 @dataclass
@@ -34,6 +52,7 @@ class Session:
     forms: bool
     commands: list[acp.AvailableCommand]
     task: asyncio.Task[acp.IdleSessionStateUpdate] | None = None
+    admitted: asyncio.Future[None] | None = None
     cancelled: bool = False
     started: bool = False
     busy: bool = False
@@ -70,9 +89,13 @@ class Session:
         message_id = f"user-{uuid4().hex}"
         request = make_request(self.controls, blocks, message_id=message_id)
         echo = acp.UserMessageUpdate(message_id=message_id, content=list(blocks))
+        admitted: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        admitted.add_done_callback(_consume_exception)
+        self.admitted = admitted
         self.cancelled = self.started = False
         self.busy = True
-        self.task = asyncio.create_task(self._drive(request, echo))
+        self.task = asyncio.create_task(self._drive(request, echo, admitted))
+        self.task.add_done_callback(_consume_exception)
         return message_id, self.task
 
     def cancel(self) -> None:
@@ -92,20 +115,25 @@ class Session:
         await self.runtime.__aexit__(None, None, None)
 
     async def _drive(
-        self, request: RunRequest, echo: acp.UserMessageUpdate
+        self,
+        request: RunRequest,
+        echo: acp.UserMessageUpdate,
+        admitted: asyncio.Future[None],
     ) -> acp.IdleSessionStateUpdate:
         projection = Projection(Path(self.controls.info.workspace))
         idle = acp.IdleSessionStateUpdate(stop_reason="cancelled")
         self.started = True
         try:
-            await self.send(acp.RunningSessionStateUpdate())
-            await self.send(echo)
-            if not self.cancelled:
-                idle = await self._turn(request, projection)
+            idle = await self._execute_admitted(request, echo, projection, admitted)
+        except RequestError:
+            self.busy = False
+            raise
         except asyncio.CancelledError:
+            _resolve_admitted(admitted)
             if not self.cancelled:
                 self.runtime.cancel(self.thread)
         except Exception as exc:
+            _resolve_admitted(admitted)
             logging.getLogger(__name__).exception("ACP turn failed")
             await self.send(
                 acp.SessionNotice(
@@ -128,30 +156,72 @@ class Session:
         await self.send(idle)
         return idle
 
-    async def _turn(
-        self, request: RunRequest, projection: Projection
+    async def _execute_admitted(
+        self,
+        request: RunRequest,
+        echo: acp.UserMessageUpdate,
+        projection: Projection,
+        admitted: asyncio.Future[None],
     ) -> acp.IdleSessionStateUpdate:
         parts = request.prompt.split(maxsplit=1)
         command, args = (parts[0] if parts else ""), (parts[1] if len(parts) > 1 else "")
-        if command == "/compact":
-            return await self._compact(args, projection)
-        if command.startswith("/skill:") and any(command == f"/{c.name}" for c in self.commands):
-            request.prompt = await self.runtime.render_skill_prompt(
-                command.removeprefix("/skill:"), args
-            )
-        idle = None
         async with AsyncExitStack() as stack:
-            stream = self.runtime.run_stream(request)
-            if isinstance(stream, AsyncGenerator):
-                await stack.enter_async_context(aclosing(stream))
-            async for event in stream:
-                if isinstance(event, (RunErrorEvent, RunFinishedEvent)):
-                    idle = await self._terminal(event)
-                elif isinstance(event, CustomEvent):
-                    await interact(self.client, self.runtime, self.thread, event, forms=self.forms)
-                else:
-                    for update in projection.event(event):
-                        await self.send(update)
+            if command == "/compact":
+                if isinstance(self.runtime, CompactionAdmission):
+                    try:
+                        await stack.enter_async_context(self.runtime.enter_compaction(self.thread))
+                    except ConcurrentRunError as exc:
+                        raise _reject_busy(admitted, exc) from exc
+                await self._announce_running(echo, admitted)
+                return (
+                    acp.IdleSessionStateUpdate(stop_reason="cancelled")
+                    if self.cancelled
+                    else await self._compact(args, projection)
+                )
+            if command.startswith("/skill:") and any(
+                command == f"/{c.name}" for c in self.commands
+            ):
+                request.prompt = await self.runtime.render_skill_prompt(
+                    command.removeprefix("/skill:"), args
+                )
+            try:
+                stream = self.runtime.run_stream(request)
+                if isinstance(stream, AsyncGenerator):
+                    await stack.enter_async_context(aclosing(stream))
+                first_event = await anext(stream, None)
+            except ConcurrentRunError as exc:
+                raise _reject_busy(admitted, exc) from exc
+            await self._announce_running(echo, admitted)
+            return (
+                acp.IdleSessionStateUpdate(stop_reason="cancelled")
+                if self.cancelled
+                else await self._consume_events(first_event, stream, projection)
+            )
+
+    async def _announce_running(
+        self, echo: acp.UserMessageUpdate, admitted: asyncio.Future[None]
+    ) -> None:
+        _resolve_admitted(admitted)
+        await self.send(acp.RunningSessionStateUpdate())
+        await self.send(echo)
+
+    async def _consume_events(
+        self,
+        first_event: BaseEvent | None,
+        stream: AsyncIterator[BaseEvent],
+        projection: Projection,
+    ) -> acp.IdleSessionStateUpdate:
+        idle = None
+        event = first_event
+        while event is not None:
+            if isinstance(event, (RunErrorEvent, RunFinishedEvent)):
+                idle = await self._terminal(event)
+            elif isinstance(event, CustomEvent):
+                await interact(self.client, self.runtime, self.thread, event, forms=self.forms)
+            else:
+                for update in projection.event(event):
+                    await self.send(update)
+            event = await anext(stream, None)
         if idle is None:
             msg = "AG-UI stream ended without a terminal event."
             raise RuntimeError(msg)

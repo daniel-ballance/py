@@ -20,21 +20,17 @@ from py_agent.interfaces.tui.input.composer import Composer
 from py_agent.interfaces.tui.input.file_index import attach_paths
 from py_agent.interfaces.tui.input.slash_menu import SlashCommandMenu
 from py_agent.interfaces.tui.keys.key_dispatch import KeyRouter
-from py_agent.interfaces.tui.session.commands import SlashCommandRouter
+from py_agent.interfaces.tui.session.commands import CommandAction, SlashCommandRouter
 from py_agent.interfaces.tui.session.extensions import TuiExtensions
 from py_agent.interfaces.tui.session.palette import PY_APP_BINDINGS, PyCommandProvider
-from py_agent.interfaces.tui.session.selection import session_choice, take_choice
-from py_agent.interfaces.tui.session.turn_choice import (
-    BoundPrompt,
-    SubmittedPrompt,
-    TurnChoice,
-    bind_prompt,
-)
+from py_agent.interfaces.tui.session.selection import session_choice
+from py_agent.interfaces.tui.session.submission import PromptSubmissionController, SubmissionHost
+from py_agent.interfaces.tui.session.turn_choice import BoundPrompt, SubmittedPrompt, TurnChoice
 from py_agent.interfaces.tui.tools.shell_exec import BangShellBuffer
 from py_agent.interfaces.tui.transcript import lifecycle, widgets
 from py_agent.interfaces.tui.transcript.stream import TranscriptStreamController
 from py_agent.plugins import PluginRegistry
-from py_agent.protocol import AgentRuntime, TurnPhase, TurnState, start_turn
+from py_agent.protocol import AgentRuntime, TurnState
 lazy from py_agent.interfaces.tui.modals.controller import TuiModalController
 lazy from py_agent.interfaces.tui.session.actions import apply_command_action
 lazy from py_agent.interfaces.tui.session.ops import edit_text_in_external_editor
@@ -70,7 +66,6 @@ class PyApp(StreamingApp, inherit_bindings=False):
         self._bang = BangShellBuffer()
         self._initial_thread_requested = thread_id is not None and len(thread_id.strip()) > 0
         self._open_session_picker, self._startup_prompt = open_session_picker, None
-        self._active_task: asyncio.Task[None] | None = None
         self._last_ctrl_c_at: float | None = None
         self._stream, self._commands = TranscriptStreamController(), SlashCommandRouter()
         self._key_router = KeyRouter(self, self.action_ctrl_c, self.run_palette_command)
@@ -86,6 +81,9 @@ class PyApp(StreamingApp, inherit_bindings=False):
         self._status_bar = self._extensions.status_bar()
         self._host = self._build_startup_host()
         self._startup = DeferredStartup(loader, self._host)
+        self._submission = PromptSubmissionController(
+            SubmissionHost(self._host, self._startup, self._apply_command_action)
+        )
         if eager is not None:
             self._build_modals()
 
@@ -130,6 +128,10 @@ class PyApp(StreamingApp, inherit_bindings=False):
         self._startup.configure(self._settings)
         self.call_later(self._extensions.panels.refresh_views)
         return self._settings
+
+    @property
+    def _active_task(self) -> asyncio.Task[None] | None:
+        return self._submission.active_task
 
     @property
     def _turn_state(self) -> TurnState:
@@ -238,9 +240,13 @@ class PyApp(StreamingApp, inherit_bindings=False):
             await self._handle_slash_command(prompt)
             return
         submitted = attach_paths(prompt, self._bang.prepend_to_prompt(prompt))
-        display = prompt if self._state.turn_state.is_active else message.display
+        display = prompt if self._submission.is_busy_locally else message.display
+        self._submission.remember_draft(prompt)
         await self._start_prompt_turn(
-            submitted, display_text=display, followup=message.followup, choice=choice
+            submitted,
+            display_text=display,
+            followup=message.followup,
+            choice=choice,
         )
 
     @on(Composer.ExitRequested)
@@ -293,23 +299,18 @@ class PyApp(StreamingApp, inherit_bindings=False):
         followup: bool = False,
         choice: TurnChoice | None = None,
     ) -> None:
-        if self._state.turn_state.is_active:
-            is_followup = followup or self._state.turn_state.phase != TurnPhase.RUNNING
-            payload = (
-                bind_prompt(prompt, choice or take_choice(self._state)) if is_followup else prompt
-            )
-            await steering.submit_pending(
-                self.runtime, self._state, (payload, display_text), followup=is_followup
-            )
-            self._refresh_status()
+        await self._submission.start_prompt_turn(
+            prompt,
+            display_text=display_text,
+            followup=followup,
+            choice=choice,
+        )
+
+    async def _apply_command_action(self, action: CommandAction, raw_input: str = "") -> None:
+        if action.busy_compaction is not None:
+            await self._submission.busy.handle_busy_compaction(action.busy_compaction)
             return
-        bound = bind_prompt(prompt, choice or take_choice(self._state))
-        transcript = self.query_one("#transcript", lifecycle.TranscriptScroll)
-        await transcript.mount(widgets.UserMessageCard(display_text))
-        transcript.snap_to_bottom()
-        self._state.turn_state = start_turn(self._state.turn_state)
-        self._refresh_status()
-        self._active_task = asyncio.create_task(self._execute_turn(bound))
+        await apply_command_action(self._modals.build_command_callbacks(), action, raw_input)
 
     async def _handle_slash_command(self, raw_input: str) -> None:
         action = await self._commands.dispatch(
@@ -317,30 +318,16 @@ class PyApp(StreamingApp, inherit_bindings=False):
             runtime=self.runtime,
             current_model=self._state.choice,
             current_thread_id=self._state.turn_state.session_id,
-            is_active=self._state.turn_state.is_active,
+            is_active=self._submission.is_busy_locally,
         )
-        await apply_command_action(self._modals.build_command_callbacks(), action, raw_input)
+        await self._apply_command_action(action, raw_input)
 
     def _on_tree_branch_selected(self, selected_thread: str | None) -> None:
         if selected_thread is not None and selected_thread != self._state.turn_state.session_id:
             self.call_later(self._handle_slash_command, f"/resume {selected_thread}")
 
     async def _execute_turn(self, prompt: SubmittedPrompt) -> None:
-        runner = self._host.make_turn_runner(
-            drain_queue=lambda: self.call_later(self._drain_next_queued_prompt),
-            handle_reload=self._modals.schedule_self_reload,
-        )
-        await lifecycle.execute_turn(
-            runner, self.query_one("#transcript", lifecycle.TranscriptScroll), prompt
-        )
-        if not self._startup.unmounting:
-            await self._extensions.panels.refresh_views("py.workspace")
-
-    async def _drain_next_queued_prompt(self) -> None:
-        if not self._state.turn_state.is_active and len(self._state.queued_prompts) > 0:
-            next_prompt, next_display = steering.next_prompt(self._state, self._settings)
-            choice = None if isinstance(next_prompt, BoundPrompt) else session_choice(self._state)
-            await self._start_prompt_turn(next_prompt, display_text=next_display, choice=choice)
+        await self._submission.execute_direct(prompt)
 
     def _append_notice(self, text: str, *, is_error: bool = False) -> None:
         transcript = self.query_one("#transcript", lifecycle.TranscriptScroll)
