@@ -531,3 +531,26 @@ assert "openai" in sys.modules
     subprocess.run([sys.executable, "-c", code], env=env, check=True)
     assert not (tmp_path / "codex").exists()
     _preload_local_runtime_modules("openai-codex:gpt-6.3-astra")
+
+
+@pytest.mark.tui
+async def test_unmount_joins_a_loader_that_is_still_running(tmp_path: Path) -> None:
+    started, cleaned = asyncio.Event(), asyncio.Event()
+    settings = PySettings(workspace=tmp_path, model="test", enabled_plugins=())
+
+    async def load():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            cleaned.set()
+        return _make_local_runtime(tmp_path, [])
+
+    app = PyApp(DeferredRuntime(load), settings)
+    async with app.run_test(size=(100, 30)):
+        await asyncio.wait_for(started.wait(), timeout=2)
+        await asyncio.wait_for(app._startup.unmount(None), timeout=2)
+        assert cleaned.is_set()
+        assert not await app._startup.wait()
+        assert app._runtime is None
