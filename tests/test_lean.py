@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic_ai import ModelMessage, RunContext, ToolReturn
-from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.capabilities import AbstractCapability, Capability
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
@@ -30,7 +30,9 @@ from py_agent.config import PySettings
 from py_agent.core.agent.lean import CompactShellResults
 from py_agent.core.session import LocalRuntime
 from py_agent.core.session.store import create_step_store, load_thread_history
+from py_agent.plugins import CoreCapability, PluginContext, PluginRegistry, PyPlugin
 from py_agent.plugins.builtin.recall import RECALL_DESCRIPTION, SEARCH_DESCRIPTION
+from py_agent.plugins.workspace import host_file_system
 from py_agent.protocol import RunRequest
 
 HANDLES = (
@@ -176,3 +178,149 @@ async def test_lean_requests_end_to_end(tmp_path: Path):
     assert "Identifier for the binary content" not in catalogs[0]
     assert SEARCH_DESCRIPTION not in catalogs[0]
     assert RECALL_DESCRIPTION in catalogs[0]
+
+
+def _extract_catalog(instructions: str) -> str:
+    start = instructions.index('<pyai:context id="toolset:code_mode:catalog">')
+    end = instructions.index("</pyai:context>", start) + len("</pyai:context>")
+    return instructions[start:end]
+
+
+EXPECTED_BUILTIN_SIGNATURES = (
+    "async def read_file(*, path: str, offset: int = 1, limit: int | None = None)",
+    "async def write_file(*, path: str, content: str, expected_hash: str | None = None)",
+    (
+        "async def edit_file(*, path: str, old_text: str | None = None, "
+        "new_text: str | None = None, replacements: list[Replacement] | None = None, "
+        "expected_hash: str | None = None)"
+    ),
+    "async def list_files(*, path: str = '.', glob: str | None = None)",
+    (
+        "async def grep(*, pattern: str, path: str = '.', glob: str | None = None, "
+        "file_type: str | None = None, ignore_case: bool = False, literal: bool = False, "
+        "context: int = 0)"
+    ),
+    (
+        "async def shell(*, command: str, mode: Literal['foreground', 'background'] = "
+        "'foreground', timeout: float | None = None)"
+    ),
+)
+
+
+async def test_code_mode_catalog_deduplication_and_size_reduction(tmp_path: Path):
+    catalogs: list[str] = []
+
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        _ = messages
+        catalogs.append(info.instructions or "")
+        yield "done"
+
+    settings = PySettings(workspace=tmp_path)
+    async with LocalRuntime(settings, model=FunctionModel(stream_function=stream)) as runtime:
+        events = [e async for e in runtime.run_stream(RunRequest(thread_id="t", prompt="go"))]
+    assert events[-1].type == "RUN_FINISHED"
+
+    catalog = _extract_catalog(catalogs[0])
+    assert "class BinaryContent(TypedDict):" in catalog
+    assert "class Replacement(TypedDict):" in catalog
+    assert "One exact replacement:" not in catalog
+    assert "Args:" not in catalog
+    for sig in EXPECTED_BUILTIN_SIGNATURES:
+        assert sig in catalog
+
+    raw_fs = host_file_system(settings.filesystem_tools)
+    raw_tools = await raw_fs.get_toolset().get_tools(CTX)
+    wrapped_ts = SlimReturnSchemas(raw_fs).get_toolset()
+    assert isinstance(wrapped_ts, AbstractToolset)
+    wrapped_tools = await wrapped_ts.get_tools(CTX)
+    for name in settings.filesystem_tools:
+        assert wrapped_tools[name].args_validator is raw_tools[name].args_validator
+    # The previous six-tool catalog used 5,697 characters with its replacement note.
+    assert len(catalog) < 3650
+
+
+async def test_code_mode_deduplicated_tools_execute_and_type_check(tmp_path: Path):
+    returns: list[str] = []
+    step = 0
+
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        nonlocal step
+        _ = info
+        step += 1
+        if step == 1:
+            bad = "await read_file(path=123)"
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": bad}))}
+            return
+        part = messages[-1].parts[0]
+        assert isinstance(part, ToolReturnPart)
+        returns.append(str(part.content))
+        if step == 2:
+            code = (
+                'await write_file(path="a.txt", content="alpha\\nbeta\\ngamma\\n")\n'
+                'await edit_file(path="a.txt", replacements=['
+                '{"old_text": "alpha", "new_text": "ALPHA"}, '
+                '{"old_text": "ALPHA\\nbeta", "new_text": "ALPHA\\nBETA"}])\n'
+                'print(await read_file(path="a.txt", offset=1, limit=5))\n'
+                'print(await list_files(path="."))\n'
+                'print(await grep(pattern="BETA", path="a.txt", context=1))\n'
+                'print(await shell(command="echo ok"))'
+            )
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": code}))}
+            return
+        yield "done"
+
+    settings = PySettings(workspace=tmp_path)
+    async with LocalRuntime(settings, model=FunctionModel(stream_function=stream)) as runtime:
+        events = [e async for e in runtime.run_stream(RunRequest(thread_id="t", prompt="go"))]
+    assert events[-1].type == "RUN_FINISHED"
+    assert "invalid-argument-type" in returns[0]
+    assert "ALPHA" in returns[1]
+    assert "BETA" in returns[1]
+    assert "ok" in returns[1]
+
+
+class _CustomCatalogPlugin(PyPlugin):
+    name = "custom-catalog"
+    description = "Contributes one custom tool folded into Code Mode."
+
+    def agent_capability(self, ctx: PluginContext) -> CoreCapability:
+        _ = ctx
+
+        def lookup_widget(widget_id: str, *, include_archived: bool = False) -> str:
+            """Look up a widget by identifier.
+
+            Args:
+                widget_id: Stable widget identifier from inventory.
+                include_archived: Whether to include archived widgets.
+
+            """
+            return f"{widget_id}:{include_archived}"
+
+        return Capability(id="custom-catalog", tools=[lookup_widget])
+
+
+async def test_plugin_tool_in_code_mode_catalog_is_not_modified(tmp_path: Path):
+    catalogs: list[str] = []
+
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        _ = messages
+        catalogs.append(info.instructions or "")
+        yield "done"
+
+    settings = PySettings(workspace=tmp_path)
+    plugins = PluginRegistry([_CustomCatalogPlugin()])
+    async with LocalRuntime(
+        settings, model=FunctionModel(stream_function=stream), plugins=plugins
+    ) as runtime:
+        events = [e async for e in runtime.run_stream(RunRequest(thread_id="t", prompt="go"))]
+    assert events[-1].type == "RUN_FINISHED"
+    catalog = _extract_catalog(catalogs[0])
+    assert "def lookup_widget(*, widget_id: str, include_archived: bool = False)" in catalog
+    assert "Stable widget identifier from inventory." in catalog
+    assert "Whether to include archived widgets." in catalog

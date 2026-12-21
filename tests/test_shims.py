@@ -1,5 +1,8 @@
 """Quarantined upstream workarounds: each keeps reading the library text it was written for."""
 
+from copy import deepcopy
+from dataclasses import replace
+from pathlib import Path
 from types import MappingProxyType
 
 import pytest
@@ -8,11 +11,17 @@ from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import RunUsage
+from pydantic_ai_harness import FileSystem
 from pydantic_ai_harness.tool_output_limits import Band, LocalFileOverflowStore, Spill
 from textual.content import Content, Span
 from textual.style import Style
 
-from py_agent._shims.code_mode_catalog import SHELL_DESCRIPTION, catalog_description
+from py_agent._shims.code_mode_catalog import (
+    SHELL_DESCRIPTION,
+    catalog_description,
+    plain_description,
+    slim_tool_definition,
+)
 from py_agent._shims.code_mode_description import brief_run_code_description
 from py_agent._shims.code_mode_spill_reader import FileReadSpills, point_hint_at_read_file
 from py_agent._shims.conversation_search_text import hit_body, search_hits
@@ -31,6 +40,8 @@ from py_agent._shims.harness_shell_text import (
 from py_agent._shims.model_http_error_text import parse_model_http_error
 from py_agent._shims.textual_ansi_keys import extra_ansi_sequence
 from py_agent._shims.textual_osc8_links import add_osc8_links
+from py_agent.config import PySettings
+from py_agent.plugins.workspace import host_shell
 
 STATE_HANDLES = (
     "PID: 7 (supervisor; use `kill -- -7` to stop the whole process tree)\n"
@@ -120,6 +131,94 @@ def test_catalog_text_is_plain_and_matches_what_py_returns():
     assert catalog_description("read_file", None) is None
     assert catalog_description("shell", HARNESS_SHELL) == SHELL_DESCRIPTION
     assert catalog_description("shell", HARNESS_SHELL + " Changed.") == HARNESS_SHELL + " Changed."
+
+
+async def _builtin_tool_defs(tmp_path: Path) -> dict[str, ToolDefinition]:
+    settings = PySettings(workspace=tmp_path)
+    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage())
+    fs_tools = await FileSystem(tools=settings.filesystem_tools).get_toolset().get_tools(ctx)
+    defs = {name: tool.tool_def for name, tool in fs_tools.items()}
+    shell_tool = host_shell(settings).get_toolset().tools["shell"]
+    defs["shell"] = ToolDefinition(
+        name="shell",
+        description=shell_tool.description,
+        parameters_json_schema=shell_tool.function_schema.json_schema,
+        return_schema={"type": "string"},
+    )
+    return defs
+
+
+async def test_builtin_catalog_deduplication_preserves_structure_and_originals(tmp_path: Path):
+    originals = await _builtin_tool_defs(tmp_path)
+    guidance = {
+        "read_file": ("1-indexed", "configured read limit", "image/PDF/video", "leading hex"),
+        "write_file": ("new hash", "expected_hash"),
+        "edit_file": (
+            "ordered replacements",
+            "prior replacements",
+            "context lines",
+            "all match",
+            "expected_hash",
+        ),
+        "list_files": ("ignore files", "hidden", "glob"),
+        "grep": ("ripgrep regex", "literal=True", "0-20", "file:line:text", "file-line-text"),
+        "shell": ("270", "~16 KB", "background", "PID", "log path", "status file", "tail", "kill"),
+    }
+    for name, orig in originals.items():
+        schema_before = deepcopy(orig.parameters_json_schema)
+        slim = slim_tool_definition(orig)
+        assert orig.parameters_json_schema == schema_before
+        assert slim.parameters_json_schema is not orig.parameters_json_schema
+        for prop in slim.parameters_json_schema["properties"].values():
+            assert "description" not in prop
+        for defn in slim.parameters_json_schema.get("$defs", {}).values():
+            assert "description" not in defn
+        assert slim.parameters_json_schema.get("required") == schema_before.get("required")
+        assert slim.parameters_json_schema.get("additionalProperties") is False
+        rendered = slim.render_signature("...", is_async=True)
+        assert "Args:" not in rendered
+        for cue in guidance[name]:
+            assert cue in (slim.description or "")
+
+
+async def test_builtin_catalog_falls_back_on_drift_and_skips_unknown_tools(tmp_path: Path):
+    originals = await _builtin_tool_defs(tmp_path)
+    edit_drifted_desc = replace(originals["edit_file"], description="Drifted edit description.")
+    slim_edit_desc = slim_tool_definition(edit_drifted_desc)
+    assert slim_edit_desc.description == "Drifted edit description."
+    assert slim_edit_desc.parameters_json_schema == edit_drifted_desc.parameters_json_schema
+    assert "Args:" in slim_edit_desc.render_signature("...", is_async=True)
+
+    grep_drifted_schema = deepcopy(originals["grep"].parameters_json_schema)
+    grep_drifted_schema["properties"]["context"]["description"] = "Lines of context (0 to 50)."
+    grep_drifted = replace(originals["grep"], parameters_json_schema=grep_drifted_schema)
+    slim_grep = slim_tool_definition(grep_drifted)
+    assert slim_grep.description == plain_description(originals["grep"].description)
+    assert slim_grep.parameters_json_schema == grep_drifted_schema
+    assert "0 to 50" in slim_grep.render_signature("...", is_async=True)
+
+    shell_drifted_schema = deepcopy(originals["shell"].parameters_json_schema)
+    shell_drifted_schema["properties"]["env"] = {"type": "string", "description": "Extra env."}
+    shell_drifted = replace(originals["shell"], parameters_json_schema=shell_drifted_schema)
+    slim_shell = slim_tool_definition(shell_drifted)
+    assert slim_shell.description == SHELL_DESCRIPTION
+    assert slim_shell.parameters_json_schema == shell_drifted_schema
+    assert "Extra env." in slim_shell.render_signature("...", is_async=True)
+
+    custom_schema = {
+        "type": "object",
+        "properties": {"query": {"type": "string", "description": "Plugin query help."}},
+        "required": ["query"],
+    }
+    custom = ToolDefinition(
+        name="plugin_lookup",
+        description="Look up a plugin record.",
+        parameters_json_schema=deepcopy(custom_schema),
+    )
+    slim_custom = slim_tool_definition(custom)
+    assert slim_custom.description == "Look up a plugin record."
+    assert slim_custom.parameters_json_schema == custom_schema
+    assert "Plugin query help." in slim_custom.render_signature("...", is_async=True)
 
 
 def test_run_code_description_keeps_the_modules_and_skips_other_sandboxes():
