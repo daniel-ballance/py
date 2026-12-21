@@ -51,9 +51,11 @@ class _StreamingBlock(MarkdownBlock):
         if not isinstance(self, MarkdownOrderedList):
             return False
         first = self._blocks[0]
-        if not isinstance(first, MarkdownListItem) or not first.bullet.isdecimal():
-            return True
-        start = int(first.bullet)
+        start = (
+            int(first.bullet)
+            if isinstance(first, MarkdownListItem) and first.bullet.isdecimal()
+            else 1
+        )
         return len(str(start + count - 1)) != len(str(start + len(self._blocks) - 1))
 
     async def _update_from_block(self, block: MarkdownBlock) -> None:

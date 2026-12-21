@@ -4,7 +4,13 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from acp.experimental.v2.schema import NewSessionRequest
 
+from py_agent.bootstrap.acp import AcpHost
+from py_agent.bootstrap.cli import build_parser, build_settings_from_args
+from py_agent.config import PySettings
+from py_agent.core.session import LocalRuntime
+from py_agent.interfaces.acp.agent import Sessions
 from py_agent.interfaces.acp.config import Controls
 from py_agent.interfaces.acp.session import Session
 from py_agent.interfaces.acp.v1 import LegacyClient
@@ -106,3 +112,33 @@ def test_refresh_clamps_retired_controls():
     assert controls.refresh([changed], "claude")
     assert controls.effort == "high"
     assert controls.fast is None
+
+
+async def test_new_session_opens_during_discovery(tmp_path, client, monkeypatch):
+    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    local = LocalRuntime(settings, model="test")
+    host = AcpHost(build_parser().parse_args(["--acp"]), build_settings_from_args)
+    monkeypatch.setattr(host, "runtime", lambda *_: local)
+    sessions = Sessions(host)
+    started = asyncio.Event()
+
+    async def listing():
+        started.set()
+        await asyncio.Event().wait()
+
+    async def send(session_id, update):
+        assert session_id
+        assert update
+
+    client.session_update = send
+    monkeypatch.setattr(local.catalog, "list_models", listing)
+    async with asyncio.timeout(3):
+        session = await sessions.open(client, NewSessionRequest(cwd=str(tmp_path)), forms=False)
+        try:
+            await started.wait()
+            assert session.controls.model in session.controls.models
+            assert session.discovery is not None
+            assert not session.discovery.done()
+        finally:
+            await sessions.close(session.thread)
+        assert session.discovery.cancelled()

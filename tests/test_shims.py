@@ -9,6 +9,8 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import RunUsage
 from pydantic_ai_harness.tool_output_limits import Band, LocalFileOverflowStore, Spill
+from textual.content import Content, Span
+from textual.style import Style
 
 from py_agent._shims.code_mode_catalog import SHELL_DESCRIPTION, catalog_description
 from py_agent._shims.code_mode_description import brief_run_code_description
@@ -28,6 +30,7 @@ from py_agent._shims.harness_shell_text import (
 )
 from py_agent._shims.model_http_error_text import parse_model_http_error
 from py_agent._shims.textual_ansi_keys import extra_ansi_sequence
+from py_agent._shims.textual_osc8_links import add_osc8_links
 
 STATE_HANDLES = (
     "PID: 7 (supervisor; use `kill -- -7` to stop the whole process tree)\n"
@@ -50,6 +53,14 @@ def test_command_output_that_only_looks_like_a_handle_is_kept():
     assert not is_shell_handle_line("Output: report ready")
     assert not is_shell_handle_line("Status: /tmp/shell/x/notes.txt")
     assert split_shell_result(printed) == (printed, None)
+    partial = '{"exit_code":'
+    assert split_shell_result(partial) == (partial, None)
+
+
+@pytest.mark.parametrize("click", ["link(invalid)", "link('')", "link(3)"])
+def test_invalid_click_actions_leave_the_link_untouched(click):
+    original = Content("url", spans=[Span(0, 3, Style.from_meta({"@click": click}))])
+    assert add_osc8_links(original) is original
 
 
 def test_file_results_lose_banners_hashes_and_report_misses():

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from pydantic_ai.models.test import TestModel as LocalModel
-from textual.widgets import Markdown
+from textual.widgets import Label, Markdown, Static
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
@@ -81,6 +81,7 @@ async def test_incremental_markdown_keeps_rows_and_matches_full_render(tmp_path:
             ("1. one\n2. two", " more\n3. three", True),
             ("> quote", " end\n> next", True),
             ("9. nine", "\n10. ten", False),
+            ("-", " first", False),
             ("- one", "\n  - nested", False),
             ("- one\n  - nested", " more", False),
             ("> quote", "\n>\n> second paragraph", True),
@@ -103,3 +104,18 @@ def _rendered(markdown: Markdown) -> list[tuple[str, int, int]]:
         for w in markdown.query("*")
         if not w.children
     ]
+
+
+@pytest.mark.tui
+async def test_streamed_fence_updates_language_and_code(tmp_path: Path):
+    app = _app(tmp_path)
+    async with app.run_test(size=(60, 18)) as pilot:
+        view = PyMarkdown()
+        await app.query_one("#transcript").mount(view)
+        await view.append("```py")
+        await view.append("thon\nprint(1)\n```")
+        await pilot.pause()
+        header = view.query_one("#code-lang", Static)
+        assert header.display
+        assert str(header.render()) == "python"
+        assert "print(1)" in str(view.query_one("#code-content", Label).render())
