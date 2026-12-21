@@ -29,6 +29,7 @@ from py_agent._shims.antigravity_cli.bridge import (
     strip_synthetic_tool_summary,
 )
 from py_agent.config import PySettings
+from py_agent.providers.google_ai import auth as google_auth
 from py_agent.providers.google_ai.acp_config import (
     ACPThinkingOption,
     acp_command_args,
@@ -162,6 +163,11 @@ def test_resolve_antigravity_binary_follows_dynamic_home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(
+        google_auth,
+        "_SYSTEM_AGY_PATHS",
+        (google_auth._SYSTEM_AGY_PATHS[0], tmp_path / "missing" / "agy"),
+    )
     home1 = tmp_path / "home1"
     home1.mkdir()
     monkeypatch.setenv("HOME", str(home1))
