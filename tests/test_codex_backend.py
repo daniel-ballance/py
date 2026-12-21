@@ -89,9 +89,12 @@ def test_backend_url_must_be_https_or_loopback_http(
 def test_a_configured_backend_carries_every_codex_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
     url = "https://gateway.example/backend-api/codex"
     fast = {"chatgpt:gpt-5.4": {"service_tier": "fast"}}
+    fast_default = PySettings(workspace=tmp_path, model_overrides=fast)
+    with pytest.raises(UserError, match="codex login"):
+        resolve_model("openai-codex:gpt-5.4", py_settings=fast_default)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
     gateway = PySettings(workspace=tmp_path, openai_codex_base_url=url, model_overrides=fast)
     with pytest.raises(UserError, match="codex login"):
         resolve_model("openai-codex:gpt-5.2-codex", py_settings=gateway)
@@ -100,6 +103,8 @@ def test_a_configured_backend_carries_every_codex_model(
         model = resolve_model(f"openai-codex:{name}", py_settings=gateway)
         assert isinstance(model, OpenAICodexModel)
         assert model.base_url.rstrip("/") == url
+        if name == "gpt-5.4":
+            assert model.settings == {"openai_service_tier": "priority"}
     default = PySettings(workspace=tmp_path)
     assert resolve_model("openai-codex:gpt-5.2-codex", py_settings=default) == (
         "openai-codex:gpt-5.2-codex"

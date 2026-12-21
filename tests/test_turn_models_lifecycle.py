@@ -91,6 +91,7 @@ def _settings(
         workspace=tmp_path,
         session_db=tmp_path / ".py" / "sessions.db",
         model="tracked:default",
+        cli_overrides={"model": "tracked:default"},
         model_overrides=model_overrides or {},
     )
 
@@ -132,7 +133,8 @@ async def test_reload_releases_old_overrides_once_and_reenters_after_reload(tmp_
         assert isinstance(first, _TrackedModel)
         assert (first.enters, first.exits) == (1, 0)
 
-        await runtime.catalog.reload()
+        summary = await runtime.catalog.reload()
+        assert summary.model == "tracked:default"
         assert (first.enters, first.exits) == (1, 1)
 
         await _run_turn(runtime, prompt="after-1", model_override="tracked:override")

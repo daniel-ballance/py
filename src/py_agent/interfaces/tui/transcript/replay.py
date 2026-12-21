@@ -13,6 +13,7 @@ from ag_ui.core import (
     UserMessage,
 )
 from textual.containers import VerticalScroll
+from textual.geometry import Size
 from textual.widget import Widget
 
 from py_agent.interfaces.tui.tools.display import TOOL_OUTCOME_KEY
@@ -87,8 +88,8 @@ async def _mount(
     results: Mapping[ToolCallCard, ToolMessage],
     before: Widget | None,
 ) -> None:
-    await transcript.mount_all(group, before=before)
     with transcript.app.batch_update():
+        await transcript.mount_all(group, before=before)
         for card in group:
             if not isinstance(card, ToolCallCard):
                 continue
@@ -104,10 +105,23 @@ async def _mount(
                 )
 
 
-async def _painted(transcript: VerticalScroll) -> None:
+async def _wait_settled(transcript: VerticalScroll, anchor: Widget | None) -> None:
+    previous: tuple[Size, int] | None = None
+    while True:
+        await transcript.wait_for_refresh()
+        anchor_y = (
+            anchor.virtual_region.y if anchor is not None and anchor.parent is transcript else 0
+        )
+        current = (transcript.virtual_size, anchor_y)
+        if current == previous:
+            return
+        previous = current
+
+
+async def _painted(transcript: VerticalScroll, anchor: Widget | None = None) -> None:
     with suppress(TimeoutError):
         async with asyncio.timeout(FIRST_PAINT_SECONDS):
-            await transcript.wait_for_refresh()
+            await _wait_settled(transcript, anchor)
 
 
 async def hydrate_snapshot_messages(
@@ -137,13 +151,17 @@ async def hydrate_snapshot_messages(
     for group in _newest_first(replay.widgets, tail):
         if oldest is not None and oldest.parent is not transcript:
             break
-        height = transcript.virtual_size.height
+        anchor_y = oldest.virtual_region.y if oldest is not None else 0
         await _mount(transcript, group, replay.results, oldest)
         if oldest is None:
             transcript.scroll_end(animate=False)
-        await _painted(transcript)
-        grown = transcript.virtual_size.height - height
-        if oldest is not None and grown > 0 and transcript.scroll_y < transcript.max_scroll_y:
-            transcript.scroll_relative(y=grown, animate=False, immediate=True)
+        await _painted(transcript, oldest)
+        if (
+            oldest is not None
+            and oldest.parent is transcript
+            and (delta := oldest.virtual_region.y - anchor_y) > 0
+            and transcript.scroll_y < transcript.max_scroll_y
+        ):
+            transcript.scroll_relative(y=delta, animate=False, immediate=True)
         oldest = group[0]
     return len(replay.widgets) - replay.sources, replay.last_assistant

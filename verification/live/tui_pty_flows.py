@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import time
 from pathlib import Path
@@ -89,12 +90,26 @@ def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
     workspace = env.tmp_dir / "tmux-boot-ws"
     workspace.mkdir(parents=True, exist_ok=True)
     db_path = env.tmp_dir / "tmux-boot.db"
+    codex_home = env.tmp_dir / "tmux-boot-codex"
+    codex_home.mkdir(parents=True, exist_ok=True)
+    (codex_home / "auth.json").write_text(
+        json.dumps(
+            {
+                "tokens": {
+                    "access_token": "test-access",
+                    "refresh_token": "test-refresh",
+                    "account_id": "test-account",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     captures: list[str] = []
     with tmux_py_session(
         env,
         "boot",
         ["-w", str(workspace)],
-        extra_env={"PY_SESSION_DB": str(db_path)},
+        extra_env={"PY_SESSION_DB": str(db_path), "CODEX_HOME": str(codex_home)},
     ) as session:
         subprocess.run(["tmux", "send-keys", "-t", session, "-l", "early draft"], check=True)
         initial = wait_for_pane_text(session, "esc interrupt")
