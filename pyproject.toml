@@ -285,7 +285,7 @@ tests = ["test_spill_readers_remain_without_file_access", "test_shell_jobs_use_p
 
 [[tool.slop-guard-verification.areas]]
 id = "sessions"
-paths = ["src/py_agent/core/session", "src/py_agent/_shims/pydantic_ai_harness/sqlite_step_wal.py", "tests/test_session_wal.py", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_turn_models_lifecycle.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/test_session_titles.py", "tests/test_session_costs.py", "tests/properties", "src/py_agent/config/state.py", "tests/test_session_location.py"]
+paths = ["src/py_agent/core/session", "src/py_agent/_shims/pydantic_ai_harness/sqlite_step_wal.py", "tests/test_session_wal.py", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_turn_models_lifecycle.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/test_session_titles.py", "tests/test_session_costs.py", "tests/properties", "src/py_agent/config/state.py", "tests/test_session_location.py", "tests/test_recovery_reconcile.py", "tests/test_recovery_crash.py", "tests/test_recovery_replay.py", "tests/test_recovery_cancellation.py"]
 tests = [
     "test_override_model_enters_once_across_turns_and_exits_once",
     "test_startup_is_lazy_and_active_turn_holds_unpinned_wal_until_end",
@@ -297,8 +297,10 @@ tests = [
     "test_per_turn_request_limit[uncapped]", "test_per_turn_request_limit[configured]",
     "test_sessions_stay_out_of_the_project_and_resume_lists_only_this_workspace", "test_legacy_databases_are_copied_once_and_left_unchanged",
     "test_wal_database_still_open_in_an_older_py_is_copied_whole", "test_explicit_database_paths_skip_adoption",
+    "test_reconcile_interrupted_outcomes_and_code_mode", "test_live_writer_exclusion_and_dead_subprocess_crash_recovery",
+    "test_recovery_replay_local_remote_tui_acp_and_history_seed", "test_graceful_cancellation_with_frontier_avoids_duplication",
 ]
-checks = ["headless_cli_print_and_json", "built_wheel_cli_smoke"]
+checks = ["headless_cli_print_and_json", "built_wheel_cli_smoke", "tui_approvals_questions_and_cancel"]
 gates = ["conformance"]
 
 [[tool.slop-guard-verification.areas]]

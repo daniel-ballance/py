@@ -39,6 +39,7 @@ EVENT_APPROVAL = "py.approval"
 EVENT_STEERED = "py.steered"
 EVENT_QUESTION = "py.question"
 EVENT_RELOAD_REQUESTED = "py.reload_requested"
+RECOVERY_METADATA_KEY = "py.recovery"
 
 
 class ReloadRequest(BaseModel):

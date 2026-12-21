@@ -10,11 +10,11 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelResponse, UserPromptPart
 from pydantic_ai.models import ModelRequestContext
 
-from py_agent.config import DeliveryMode
+from py_agent.config import DeliveryMode, PySettings
 from py_agent.config.providers import canonical_model_spec
 from py_agent.core.session.reload import LocalRuntimeCatalog
 from py_agent.plugins.workspace_files import expand_at_file_references
-from py_agent.protocol import EVENT_STEERED, SteerRequest
+from py_agent.protocol import EVENT_STEERED, RunRequest, SteerRequest
 
 
 @dataclass(kw_only=True)
@@ -128,6 +128,16 @@ class LocalTurnControl:
 
     def __init__(self) -> None:
         self._turns: dict[str, Steering] = {}
+
+    def _open_turn(self, request: RunRequest, settings: PySettings) -> Steering:
+        steering = Steering(
+            mode=settings.steering_mode,
+            model=request.model_override or settings.model,
+            run_id=request.run_id,
+            workspace=settings.resolved_workspace,
+        )
+        self._turns[request.thread_id] = steering
+        return steering
 
     async def steer(self, thread_id: str, request: SteerRequest) -> bool:
         return (turn := self._turns.get(thread_id)) is not None and await turn.submit(request)

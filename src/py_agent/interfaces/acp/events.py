@@ -40,6 +40,7 @@ from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL_IO,
     ACTIVITY_CONTEXT_USAGE,
     ACTIVITY_PANEL_CHANGE,
+    RECOVERY_METADATA_KEY,
     PanelChange,
 )
 from py_agent.protocol.sources import source_text
@@ -241,7 +242,11 @@ class Projection:
         if isinstance(content, str):
             content = without_recall_echoes(content, calls)
         error = event.error if isinstance(event, ToolMessage) else None
-        yield result(event.tool_call_id, content, error, failed="py.tool_outcome" in meta)
+        recovery = meta.get(RECOVERY_METADATA_KEY)
+        failed = recovery != "completed_unavailable" and (
+            "py.tool_outcome" in meta or recovery in ("unknown", "failed")
+        )
+        yield result(event.tool_call_id, content, error, failed=failed)
 
     def finish(self, status: str) -> Iterator[Update]:
         self.live.clear()
