@@ -178,6 +178,9 @@ print(await shell(command="echo background", mode="background"))"""
     assert state.stat().st_mode & 0o777 == 0o700
     assert list(legacy.iterdir()) == [legacy / "old.log"]
     assert (legacy / "old.log").read_text() == "old"
-    async with asyncio.timeout(5):
-        while not any("background" in path.read_text() for path in state.rglob("*.log")):
-            await asyncio.sleep(0.02)
+    # The detached supervisor runs in another process and writes after the turn returns.
+    for _ in range(100):
+        if any("background" in path.read_text() for path in state.rglob("*.log")):
+            return
+        await asyncio.sleep(0.05)
+    pytest.fail(f"Background command never wrote its log under {state}")
