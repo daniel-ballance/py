@@ -22,6 +22,7 @@ mutants/
 
 # Local agent skills symlinks and harness runtime files (repo-owned skills are listed below)
 .agents/skills/*
+!.agents/skills/github-issue-pipeline/
 !.agents/skills/tui-live-ux-review/
 .claude/skills/
 .pydantic-ai-harness/
