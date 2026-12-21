@@ -250,6 +250,8 @@ class WorkingIndicator(Widget):
         """Stop spinning and hide the working indicator."""
         self._running, self.display = False, False
         self._stop_timer()
+        if self.is_attached:
+            self.screen.refresh(layout=True, repaint=False)
 
     def _stop_timer(self) -> None:
         if self._timer is not None:
