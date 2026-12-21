@@ -22,6 +22,7 @@ from ag_ui.core import (
 )
 from pydantic import TypeAdapter
 from pydantic_ai.messages import (
+    SYNTHESIZED_TOOL_RETURN_METADATA_KEY,
     CapabilityEvent,
     CompactionEndEvent,
     CompactionStartEvent,
@@ -61,11 +62,13 @@ from py_agent.protocol import (
     ACTIVITY_CONTEXT_USAGE,
     ACTIVITY_PANEL_CHANGE,
     EVENT_QUESTION,
+    RECOVERY_METADATA_KEY,
     RunRequest,
 )
 from py_agent.protocol.sources import SOURCES, WebSource
 
 AG_UI_PROTOCOL_VERSION = "1.0.0"
+_RECOVERY_VALUES = frozenset({"completed_unavailable", "failed", "unknown"})
 
 
 def _file_activities(metadata: dict[str, object]) -> list[dict[str, object]]:
@@ -100,6 +103,15 @@ def _file_activities(metadata: dict[str, object]) -> list[dict[str, object]]:
     return rows
 
 
+def _recovery_annotation(metadata: dict[str, object]) -> str | None:
+    recovery = metadata.get(RECOVERY_METADATA_KEY)
+    if isinstance(recovery, str) and recovery in _RECOVERY_VALUES:
+        return recovery
+    if metadata.get(SYNTHESIZED_TOOL_RETURN_METADATA_KEY) is True:
+        return "unknown"
+    return None
+
+
 def _tool_annotations(part: ToolReturnPart) -> dict[str, object]:
     annotations: dict[str, object] = {}
     if not isinstance(part.metadata, dict) or part.ui_visibility not in (None, "public"):
@@ -108,6 +120,8 @@ def _tool_annotations(part: ToolReturnPart) -> dict[str, object]:
         annotations[ACTIVITY_PANEL_CHANGE] = change
     if part.outcome != "success":
         annotations["py.tool_outcome"] = part.outcome
+    if (recovery := _recovery_annotation(part.metadata)) is not None:
+        annotations[RECOVERY_METADATA_KEY] = recovery
     if part.tool_name == "run_code":
         if CODE_GROUP in part.metadata:
             annotations[CODE_GROUP] = part.metadata[CODE_GROUP]

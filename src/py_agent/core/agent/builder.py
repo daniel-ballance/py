@@ -1,6 +1,5 @@
 """Agent construction, compaction, skills catalog, and capability composition for Py."""
 
-import os
 from dataclasses import InitVar, dataclass, field, replace
 
 from pydantic_ai import Agent, RunContext
@@ -21,13 +20,12 @@ from pydantic_ai_harness import (
     LabelCrossModelHistory,
     RepoContext,
     ReportStaleFiles,
-    StepPersistence,
     WrapUpAtLimits,
 )
 from pydantic_ai_harness.permissions import Permissions
 from pydantic_ai_harness.step_persistence import StepStore
 from pydantic_ai_harness.work_log import InMemoryWorkLogStore
-lazy from pydantic_ai_harness.sub_agents import DelegationTasks, SubAgents
+lazy from pydantic_ai_harness.sub_agents import SubAgents
 
 from py_agent._shims.pydantic_ai_harness.code_mode_catalog import SlimReturnSchemas
 from py_agent._shims.pydantic_ai_harness.sqlite_step_wal import SessionWalAnchor
@@ -36,7 +34,7 @@ from py_agent.core.agent.activity import CodeModeActivityCapability
 from py_agent.core.agent.answer_policy import AnswerPolicyCapability, redirect_capability_types
 from py_agent.core.agent.context import build_background, context_capabilities
 from py_agent.core.agent.lean import tool_result_capabilities
-from py_agent.core.agent.preview import first_prompt
+from py_agent.core.agent.ownership import ParentSteps, TurnOwnership
 from py_agent.core.agent.providers import ProviderBindings
 from py_agent.core.agent.reasoning import (
     clamp_reasoning_to_levels,
@@ -83,28 +81,6 @@ class InteractiveCapability(WrapperCapability[None]):
     """Keep interactive tools callable directly, outside speculative Code Mode."""
 
 
-@dataclass(kw_only=True)
-class ParentSteps(StepPersistence[None]):
-    """Managed children have their own Harness history outside the session picker."""
-
-    delegation: bool = False
-    capture_frontier: bool = True
-
-    async def before_run(self, ctx: RunContext[None]) -> None:
-        self.metadata = {**self.metadata, "owner_pid": str(os.getpid())}
-        await super().before_run(ctx)
-
-    async def for_run(self, ctx: RunContext[None]) -> AbstractCapability[None]:
-        if self.delegation and DelegationTasks.child_id() is not None:
-            return AbstractCapability()
-        steps = await super().for_run(ctx)
-        preview = first_prompt(ctx.messages[-1:])
-        if isinstance(steps, ParentSteps) and preview is not None:
-            key = "preview" if len(ctx.messages) == 1 else "latest_prompt"
-            return replace(steps, metadata={**steps.metadata, key: preview})
-        return steps
-
-
 @dataclass
 class AgentBindings:
     providers: ProviderBindings
@@ -114,6 +90,7 @@ class AgentBindings:
     interactive_approvals: bool = False
     built_reasoning_label: str = "off"
     work_log: Log = field(default_factory=InMemoryWorkLogStore)
+    owners: TurnOwnership = field(default_factory=TurnOwnership)
     extensions: dict[str, SessionExtension] = field(default_factory=dict)
     session_database: InitVar[str | None] = None
     wal: SessionWalAnchor = field(init=False)
@@ -248,6 +225,24 @@ def _base_capabilities(
     ]
 
 
+def _persistence_cap(
+    settings: PySettings,
+    step_store: StepStore | None,
+    active: AgentBindings,
+) -> list[AbstractCapability[None]]:
+    if step_store is None:
+        return []
+    return [
+        ParentSteps(
+            store=step_store,
+            agent_name=settings.active_agent or "py",
+            delegation=active.tools.delegation,
+            capture_frontier=True,
+            owners=active.owners,
+        )
+    ]
+
+
 def build_capabilities(
     settings: PySettings,
     *,
@@ -286,11 +281,7 @@ def build_capabilities(
     effort = label_to_reasoning_level(active.built_reasoning_label)
     if settings.reasoning_effort is not False and effort is not None and effort is not False:
         capabilities.append(Thinking(effort=effort, summary=True))
-    if step_store is not None:
-        agent_name = settings.active_agent or "py"
-        capabilities.append(
-            ParentSteps(store=step_store, agent_name=agent_name, delegation=observer.delegation)
-        )
+    capabilities.extend(_persistence_cap(settings, step_store, active))
     capabilities.extend(plugin_caps)
     capabilities.append(CodeModeActivityCapability(summaries=host.tool_summaries))
     if redirect_types:

@@ -160,6 +160,21 @@ async def run() -> None:
         done, stopped = shell.query(NestedCard)
         assert str(done._result_view.render()).endswith("999\\n1000")
         assert "interrupted" in str(stopped._header_view.render())
+        recovered = ToolCallCard("write_file", "rec-write", collapsed=False)
+        await app.query_one("#transcript").mount(recovered)
+        recovered.append_args(json.dumps({"path": "crashed.py", "content": "x = 1"}))
+        await recovered.finalize_args()
+        recovered.set_result(
+            "This tool was interrupted with an unknown outcome. "
+            "Inspect the current state before retrying.",
+            outcome="interrupted",
+            metadata={"py.recovery": "unknown"},
+            replayed=True,
+        )
+        rec_body = str(recovered._result_view.render())
+        assert "unknown outcome" in rec_body and "x = 1" not in rec_body, rec_body
+        rec_foot = str(recovered._footer_view.render())
+        assert recovered._footer_view.display and "interrupted" in rec_foot
         composer.load_text("Start slow stream")
         await pilot.press("enter")
         await asyncio.wait_for(started.wait(), timeout=5)
@@ -178,6 +193,7 @@ async def run() -> None:
         "approval_deny": True,
         "approval_diff": True,
         "question": True,
+        "recovery": True,
         "cancel": True,
     }
     print(json.dumps(payload))

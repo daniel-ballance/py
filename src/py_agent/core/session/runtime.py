@@ -31,7 +31,7 @@ from py_agent.core.session.reload import (
     rebuild_settings_and_plugins,
     reload_summary,
 )
-from py_agent.core.session.steering import LocalTurnControl, Steering
+from py_agent.core.session.steering import LocalTurnControl
 from py_agent.core.session.store import (
     compact_thread_history,
     create_step_store,
@@ -176,13 +176,9 @@ class LocalRuntime(LocalTurnControl):
         thread = request.thread_id
         async with AsyncExitStack() as resources:
             resources.enter_context(self._writers.claim(thread, run=True))
+            resources.enter_context(self._bindings.owners.turn(thread))
             finished, partial = False, PartialTurn()
-            self._turns[thread] = steering = Steering(
-                mode=self._settings.steering_mode,
-                model=request.model_override or self._settings.model,
-                run_id=request.run_id,
-                workspace=self._settings.resolved_workspace,
-            )
+            steering = self._open_turn(request, self._settings)
             try:
                 async with self._bindings.wal.initial_read():
                     history = await load_thread_history(self._step_store, thread)
@@ -221,7 +217,12 @@ class LocalRuntime(LocalTurnControl):
             finally:
                 try:
                     if steering.token.cancelled:
-                        await partial.save(self._step_store, thread, request.prompt)
+                        await partial.save(
+                            self._step_store,
+                            thread,
+                            request.prompt,
+                            run_id=self._bindings.owners.run_id(thread),
+                        )
                 finally:
                     if not finished:
                         self._bindings.discard_compaction(thread)

@@ -2,12 +2,14 @@
 
 import json
 import re
+from collections.abc import Mapping
 
 from py_agent._shims.pydantic_ai_harness.file_text import drop_content_hash, read_banner_path
 from py_agent._shims.pydantic_ai_harness.shell_text import is_shell_handle_line
 from py_agent._shims.pydantic_ai_slim.model_http_error_text import parse_model_http_error
 from py_agent.interfaces.tui.chrome.indicators import parse_json_mapping, unwrap_code_mode_output
 from py_agent.interfaces.tui.keys.hotkeys import shortcut
+from py_agent.protocol import RECOVERY_METADATA_KEY
 
 TOOL_OUTCOME_KEY = "py.tool_outcome"
 ERROR_OUTCOMES = frozenset({"failed", "retried"})
@@ -145,6 +147,32 @@ def code_mode_text(raw: str) -> str:
     return "\n".join(part.rstrip().lstrip("\n") for part in parts if part.strip())
 
 
+_RECOVERY_FOOTER_NOTES: dict[str, str] = {
+    "completed_unavailable": "completed (output unavailable)",
+    "unknown": "interrupted (outcome unknown)",
+}
+
+
+def is_unapplied_result(outcome: object, metadata: Mapping[str, object] | None) -> bool:
+    """Return True when an interrupted or recovered tool must not render as applied."""
+    return outcome == "interrupted" or (metadata is not None and RECOVERY_METADATA_KEY in metadata)
+
+
+def recovery_footer_note(outcome: object, metadata: Mapping[str, object] | None) -> str | None:
+    """Return the muted footer suffix for an interrupted or recovered tool card."""
+    recovery = metadata.get(RECOVERY_METADATA_KEY) if metadata is not None else None
+    if isinstance(recovery, str) and recovery in _RECOVERY_FOOTER_NOTES:
+        return _RECOVERY_FOOTER_NOTES[recovery]
+    return "interrupted" if outcome == "interrupted" else None
+
+
+def tool_footer_label(tool_name: str, *, elapsed: str, declined: bool) -> str:
+    """Return the non-error footer label for a completed tool invocation."""
+    if tool_name in QUESTION_TOOLS:
+        return "Declined" if declined else "Answered"
+    return f"codemode · {elapsed}" if tool_name == "run_code" else f"Took {elapsed}"
+
+
 def clean_tool_result(tool_name: str, text: str) -> str:
     """Return the result text a person should see for `tool_name`."""
     if tool_name in QUESTION_TOOLS:
@@ -162,7 +190,10 @@ __all__ = [
     "humanize_activity",
     "humanize_run_error",
     "is_declined_answer",
+    "is_unapplied_result",
+    "recovery_footer_note",
     "run_error_text",
     "strip_framework_text",
+    "tool_footer_label",
     "tool_phase_label",
 ]

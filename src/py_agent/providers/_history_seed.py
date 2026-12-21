@@ -35,6 +35,7 @@ TEXT_ENTRY_MAX_CHARS = 16_000
 
 _SUMMARY_PREFIX = "Conversation summary: "
 _RECOVERY_RUN_ID_KEY = "py.recovery_run_id"
+_RECOVERY_KEY = "py.recovery"
 
 
 def clip(text: str, limit: int) -> str:
@@ -109,11 +110,25 @@ def _wrap(tag: str, entries: Sequence[str], latest: str) -> str:
     return "\n".join(lines)
 
 
+def _is_recovery_response(msg: ModelMessage) -> bool:
+    return (
+        isinstance(msg, ModelResponse)
+        and isinstance(msg.metadata, dict)
+        and (
+            msg.metadata.get(_RECOVERY_RUN_ID_KEY) is not None
+            or msg.metadata.get(_RECOVERY_KEY) is not None
+        )
+    )
+
+
 def serialize_history_seed(messages: Sequence[ModelMessage]) -> str:
     """Serialize prior turns into a bounded transcript for a backend with nothing to resume."""
     if len(messages) <= 1:
         return extract_latest_user_prompt(messages)
     entries = [line for msg in messages[:-1] for line in history_entries(msg)]
+    final = messages[-1]
+    if isinstance(final, ModelRequest):
+        entries.extend(line for line in history_entries(final) if line.startswith("ToolResult("))
     return _wrap("conversation_history", entries, extract_latest_user_prompt(messages))
 
 
@@ -131,7 +146,7 @@ def _should_render_delta(msg: ModelMessage, provider_name: str) -> bool:
         return True
     if msg.provider_name is not None and msg.provider_name != provider_name:
         return True
-    return isinstance(msg.metadata, dict) and msg.metadata.get(_RECOVERY_RUN_ID_KEY) is not None
+    return _is_recovery_response(msg)
 
 
 def render_turn_prompt(

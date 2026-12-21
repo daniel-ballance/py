@@ -30,6 +30,9 @@ from py_agent.interfaces.tui.tools.display import (
     code_mode_text,
     humanize_activity,
     is_declined_answer,
+    is_unapplied_result,
+    recovery_footer_note,
+    tool_footer_label,
 )
 from py_agent.interfaces.tui.tools.format import (
     build_header_content,
@@ -71,7 +74,7 @@ class ToolCallCard(Vertical):
         super().__init__(classes="tool-card")
         self.tool_name, self.tool_call_id = tool_name, tool_call_id
         self._custom_renderer, self._started_at = custom_renderer, time.monotonic()
-        self._done = self._has_error = self._declined = False
+        self._done = self._has_error = self._declined = self._unapplied = False
         self._expanded = not collapsed
         self._args_chunks: list[str] = []
         self._raw_args = self._full_result = ""
@@ -224,6 +227,7 @@ class ToolCallCard(Vertical):
         non_shell_err = self.tool_name not in {"shell", *QUESTION_TOOLS} and detect_tool_error(raw)
         self._has_error = is_error or shell_err or non_shell_err or outcome in ERROR_OUTCOMES
         self._declined = self.tool_name in QUESTION_TOOLS and is_declined_answer(raw)
+        self._unapplied = is_unapplied_result(outcome, metadata)
         with self.app.batch_update() if self.is_mounted else nullcontext():
             self._render_header()
             self._render_body()
@@ -239,8 +243,9 @@ class ToolCallCard(Vertical):
             footer = self._footer_text(exit_code if shell_err else None, replayed=replayed)
             update_static(self._footer_view, footer)
             self._footer_view.display = len(footer) > 0 and not self._declined
-            if outcome == "interrupted":
-                self.append_footer_note("interrupted")
+            if (note := recovery_footer_note(outcome, metadata)) is not None:
+                self.append_footer_note(note)
+                self._footer_view.display = not self._declined
             self._compact_result()
             self._render_change()
 
@@ -251,19 +256,17 @@ class ToolCallCard(Vertical):
         elapsed = format_elapsed(time.monotonic() - self._started_at)
         if self._has_error:
             return styled(f"{status} · Took {elapsed}", "#f7768e")
-        if self.tool_name in QUESTION_TOOLS:
-            return styled("Declined" if self._declined else "Answered", "#565f89")
-        if self.tool_name == "run_code":
-            return styled(f"codemode · {elapsed}", "#565f89")
-        return styled(f"Took {elapsed}", "#565f89")
+        return styled(
+            tool_footer_label(self.tool_name, elapsed=elapsed, declined=self._declined), "#565f89"
+        )
 
     def _compact_result(self) -> None:
-        renderer = self._custom_renderer
-        if isinstance(renderer, ToolRenderer) and renderer.compact and self._change is None:
-            summary = renderer(self.tool_name, self._parsed_args)
-            if summary is not None and summary:
-                detail = "\n".join(filter(None, (self._raw_args, self._full_result)))
-                self._change = PanelChange(summary=summary, detail=detail, compact=True)
+        r = self._custom_renderer
+        if self._unapplied or self._change is not None or not isinstance(r, ToolRenderer):
+            return
+        if r.compact and (summary := r(self.tool_name, self._parsed_args)) is not None and summary:
+            detail = "\n".join(filter(None, (self._raw_args, self._full_result)))
+            self._change = PanelChange(summary=summary, detail=detail, compact=True)
 
     def _restore_annotations(self, metadata: Mapping[str, object]) -> None:
         summaries = metadata.get(ACTIVITY_CODE_MODE_TOOL)
@@ -324,12 +327,13 @@ class ToolCallCard(Vertical):
 
     def _render_body(self) -> None:
         exp, err, args = self._expanded, self._has_error, self._parsed_args
-        body = None if err else render_edit_or_write(self.tool_name, args, expanded=exp)
+        skip = err or self._unapplied
+        body = None if skip else render_edit_or_write(self.tool_name, args, expanded=exp)
         if body is None and len(self._full_result) > 0:
             p = str_arg(args, "path", "file_path")
             body = render_result_body(self.tool_name, self._full_result, p, expanded=exp, err=err)
+        self._result_view.display = body is not None
         if body is not None:
-            self._result_view.display = True
             update_static(self._result_view, body)
 
     def on_click(self) -> None:

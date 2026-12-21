@@ -10,6 +10,7 @@ from ag_ui.core import (
     ToolCallResultEvent,
 )
 from pydantic_ai.messages import (
+    ModelMessage,
     ModelRequest,
     ModelResponse,
     TextPart,
@@ -33,6 +34,13 @@ async def _latest_content_run(store: StepStore, thread_id: str) -> RunRecord | N
         if record.metadata.get("kind") not in _META_RUN_KINDS:
             return record
     return None
+
+
+async def _resolve_target_run(store: StepStore, thread_id: str, run_id: str | None) -> str | None:
+    if run_id is not None:
+        return run_id
+    latest = await _latest_content_run(store, thread_id)
+    return latest.run_id if latest is not None else None
 
 
 @dataclass
@@ -61,12 +69,19 @@ class PartialTurn:
                 self.interrupted[event.tool_call_id] = group
                 event.metadata = {**metadata, CODE_GROUP: group}
 
-    async def save(self, store: StepStore, thread_id: str, prompt: str) -> None:
+    async def save(
+        self,
+        store: StepStore,
+        thread_id: str,
+        prompt: str,
+        *,
+        run_id: str | None = None,
+    ) -> None:
         if self.interrupted:
-            latest_run = await _latest_content_run(store, thread_id)
+            target = await _resolve_target_run(store, thread_id, run_id)
             snapshot = (
-                await store.latest_snapshot(run_id=latest_run.run_id, include_interrupted=True)
-                if latest_run is not None
+                await store.latest_snapshot(run_id=target, include_interrupted=True)
+                if target is not None
                 else None
             )
             if snapshot is not None and snapshot.state == "interrupted":
@@ -82,37 +97,10 @@ class PartialTurn:
                     await store.save_snapshot(
                         replace(snapshot, messages=messages, state="complete", idempotency_key=None)
                     )
-        await save_interrupted_reply(store, thread_id, prompt, "".join(self.chunks))
+        await save_interrupted_reply(store, thread_id, prompt, "".join(self.chunks), run_id=run_id)
 
 
-async def _already_persisted_reply(store: StepStore, thread_id: str, stripped: str) -> bool:
-    latest_run = await _latest_content_run(store, thread_id)
-    if latest_run is None:
-        return False
-    snapshot = await store.latest_snapshot(run_id=latest_run.run_id, include_interrupted=True)
-    if snapshot is None or snapshot.state != "complete" or len(snapshot.messages) == 0:
-        return False
-    last = snapshot.messages[-1]
-    if not isinstance(last, ModelResponse) or last.state != "interrupted":
-        return False
-    persisted = "".join(part.content for part in last.parts if isinstance(part, TextPart)).strip()
-    return persisted == stripped
-
-
-async def save_interrupted_reply(store: StepStore, thread_id: str, prompt: str, text: str) -> bool:
-    """Checkpoint the partial reply after its prompt when frontier capture did not save it.
-
-    With frontier capture enabled, a cancelled turn may already have persisted its prompt and
-    streamed partial reply on the interrupted run; skip writing a duplicate synthetic run when
-    that reply is already present.
-    """
-    stripped = text.strip()
-    if len(stripped) == 0 or await _already_persisted_reply(store, thread_id, stripped):
-        return False
-    history = list(await load_thread_history(store, thread_id) or [])
-    if not history or not isinstance(history[-1], ModelRequest):
-        history.append(ModelRequest(parts=[UserPromptPart(content=prompt)]))
-    history.append(ModelResponse(parts=[TextPart(content=text)]))
+async def _save_reply_run(store: StepStore, thread_id: str, history: list[ModelMessage]) -> None:
     run_id = f"py-interrupted-{uuid4().hex[:12]}"
     await store.register_run(
         RunRecord(
@@ -132,4 +120,47 @@ async def save_interrupted_reply(store: StepStore, thread_id: str, prompt: str, 
             state="complete",
         )
     )
+
+
+def _interrupted_text(snapshot: ContinuableSnapshot | None) -> str | None:
+    if snapshot is None or snapshot.state != "complete" or len(snapshot.messages) == 0:
+        return None
+    last = snapshot.messages[-1]
+    if not isinstance(last, ModelResponse) or last.state != "interrupted":
+        return None
+    return "".join(part.content for part in last.parts if isinstance(part, TextPart)).strip()
+
+
+async def save_interrupted_reply(
+    store: StepStore,
+    thread_id: str,
+    prompt: str,
+    text: str,
+    *,
+    run_id: str | None = None,
+) -> bool:
+    """Checkpoint the partial reply after its prompt when frontier capture did not save it."""
+    stripped = text.strip()
+    if len(stripped) == 0:
+        return False
+    target = await _resolve_target_run(store, thread_id, run_id)
+    snapshot = (
+        await store.latest_snapshot(run_id=target, include_interrupted=True)
+        if target is not None
+        else None
+    )
+    if snapshot is not None and snapshot.state == "interrupted":
+        return False
+    persisted = _interrupted_text(snapshot)
+    if persisted == stripped:
+        return False
+    if persisted is not None and run_id is not None and snapshot is not None:
+        history = [*snapshot.messages[:-1], ModelResponse(parts=[TextPart(content=text)])]
+        await _save_reply_run(store, thread_id, history)
+        return True
+    history = list(await load_thread_history(store, thread_id) or [])
+    if len(history) == 0 or not isinstance(history[-1], ModelRequest):
+        history.append(ModelRequest(parts=[UserPromptPart(content=prompt)]))
+    history.append(ModelResponse(parts=[TextPart(content=text)]))
+    await _save_reply_run(store, thread_id, history)
     return True
