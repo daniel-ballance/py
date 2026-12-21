@@ -246,8 +246,9 @@ The default `git` plugin shows the branch or detached commit in the footer. With
 | `/diff` or `/diff stat` | Unstaged changes against the index, initially summarized by file. |
 | `/diff staged` | Staged changes for the next commit. |
 | `/diff full` or `/diff staged full` | The corresponding patch, already expanded. |
+| `/diff review` or `/diff staged review` | Open the interactive diff review modal to annotate lines or hunks into the composer. |
 
-Click a summary to toggle the patch captured with it. `Ctrl+O` expands or collapses all tool and diff cards. Run the command again for fresh changes. Py marks output truncated at 128 KiB or 2,000 lines.
+Click a summary to toggle the patch captured with it. `Ctrl+O` expands or collapses all tool and diff cards. Press `F1` to review a captured diff card or a live unstaged or staged diff, then press `Esc` to insert the saved notes into the composer without sending. Run the command again for fresh changes. Py marks output truncated at 128 KiB or 2,000 lines.
 
 ### Installable plugins
 

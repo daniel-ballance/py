@@ -112,6 +112,7 @@ async def test_connect_does_not_add_client_git_commands_to_disabled_runtime(tmp_
             assert "(client)" not in _footer(app)
             assert "/diff" not in app._commands.help_text()
             assert "/status" not in app._commands.help_text()
+            assert app._extensions.panels.review_entries() == []
             with pytest.raises(ValueError, match="Unknown session panel"):
                 await remote.catalog.session_panel("git", "main", "status")
 
@@ -168,3 +169,56 @@ def test_panel_secondary_commands_obey_normal_collision_checks(tmp_path: Path) -
     duplicate = panels.extension({"other": spec.model_copy(update={"command": "other"})})
     with pytest.raises(ValueError, match="/diff"):
         index_commands([extension, duplicate])
+
+
+async def test_git_unusual_paths_clean_diff_format_and_midline_truncation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repo = tmp_path / "special"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    spaced = repo / "dir b" / "a `file` café.txt"
+    spaced.parent.mkdir(parents=True)
+    spaced.write_text("one\n")
+    _git(repo, "add", ".")
+    _git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-m", "init")
+
+    settings = PySettings(workspace=repo, enabled_plugins=("git",))
+    async with LocalRuntime(settings, model=FunctionModel(stream_function=_stream)) as runtime:
+        panel = runtime.catalog.session_panel
+        clean_unstaged = await panel("git", "main", "diff full")
+        assert clean_unstaged.detail == ""
+        assert clean_unstaged.detail_format == "diff"
+        assert "no unstaged diff" in clean_unstaged.notice
+
+        clean_staged = await panel("git", "main", "diff staged full")
+        assert clean_staged.detail == ""
+        assert clean_staged.detail_format == "diff"
+        assert "No staged changes" in clean_staged.notice
+
+        spaced.write_text("two\n")
+        diff_view = await panel("git", "main", "diff full")
+        assert diff_view.detail_format == "diff"
+        assert "-one" in diff_view.detail
+        assert "+two" in diff_view.detail
+
+    # Mid-line byte truncation drops incomplete trailing record and respects byte cap
+    monkeypatch.setattr(git, "MAX_OUTPUT_BYTES", 80)
+    monkeypatch.setattr(git, "MAX_OUTPUT_LINES", 5)
+    raw_midline = b"line1\nline2\n" + b"x" * 100
+    formatted = git._format_output(raw_midline)
+    assert formatted.endswith(git._TRUNCATION_MARKER)
+    assert "xxx" not in formatted
+    assert len(formatted.encode("utf-8")) <= 80
+
+    # Line count truncation
+    raw_lines = b"a\nb\nc\nd\ne\nf\ng\n"
+    formatted_lines = git._format_output(raw_lines)
+    assert formatted_lines.endswith(git._TRUNCATION_MARKER)
+    assert "f" not in formatted_lines
+
+    # Truncation fitting inside tight byte cap trims preceding lines
+    raw_tight = b"0123456789abcde\n" * 6
+    formatted_tight = git._format_output(raw_tight)
+    assert formatted_tight.endswith(git._TRUNCATION_MARKER)
+    assert len(formatted_tight.encode("utf-8")) <= 80

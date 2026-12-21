@@ -159,7 +159,11 @@ def build_isolated_wheel_env(tmp_dir: Path) -> BuiltWheelEnv:
 
 @contextmanager
 def loopback_server(
-    env: BuiltWheelEnv, name: str, *, steering_mode: str = "one-at-a-time"
+    env: BuiltWheelEnv,
+    name: str,
+    *,
+    steering_mode: str = "one-at-a-time",
+    enable_git: bool = False,
 ) -> Generator[LoopbackServerInfo]:
     """Run a deterministic built-wheel AG-UI server over loopback TCP."""
     run_root = env.tmp_dir / f"srv-{name}"
@@ -169,16 +173,19 @@ def loopback_server(
     ready_file = run_root / "ready.json"
     ready_file.unlink(missing_ok=True)
     script = Path(__file__).with_name("loopback_driver.py").resolve()
+    cmd = [
+        str(env.venv_python),
+        "-I",
+        str(script),
+        str(ws),
+        str(db_path),
+        str(ready_file),
+        steering_mode,
+    ]
+    if enable_git:
+        cmd.append("git")
     proc = subprocess.Popen(
-        [
-            str(env.venv_python),
-            "-I",
-            str(script),
-            str(ws),
-            str(db_path),
-            str(ready_file),
-            steering_mode,
-        ],
+        cmd,
         cwd=run_root,
         env=clean_env({"PY_HOME": str(run_root / "home")}),
         stdout=subprocess.PIPE,
