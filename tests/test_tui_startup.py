@@ -18,6 +18,7 @@ from ag_ui.core import (
     TextMessageStartEvent,
     UserMessage,
 )
+from textual.widgets import Input, OptionList
 
 from py_agent.config import PySettings
 from py_agent.interfaces.tui import PyApp
@@ -70,6 +71,7 @@ class _GatedCatalog:
         self.live_models: list[ModelCatalogEntry] = [_model("claude:a"), _model("claude:c")]
         self.paths: list[str] = ["AGENTS.md", "src/alpha.py"]
         self.model_calls = 0
+        self.return_stale = False
         self.fail_models = False
         self.fail_paths = False
         self.reloaded = False
@@ -86,7 +88,8 @@ class _GatedCatalog:
             await self.models_gate.wait()
         except asyncio.CancelledError:
             self.models_cancelled.set()
-            raise
+            if not self.return_stale:
+                raise
         if self.fail_models:
             msg = "discovery offline"
             raise OSError(msg)
@@ -101,10 +104,11 @@ class _GatedCatalog:
             await self.paths_gate.wait()
         except asyncio.CancelledError:
             self.paths_cancelled.set()
-            raise
+            if not self.return_stale:
+                raise
         if self.fail_paths:
             msg = "workspace unavailable"
-            raise OSError(msg)
+            raise LookupError(msg)
         return list(self.paths)
 
     async def rename_session(self, thread_id: str, label: str) -> SessionSummary:
@@ -188,7 +192,8 @@ class _GatedRuntime:
             await self.sessions_gate.wait()
         except asyncio.CancelledError:
             self.sessions_cancelled.set()
-            raise
+            if not self.catalog.return_stale:
+                raise
         if self.fail_sessions:
             msg = "sessions unavailable"
             raise OSError(msg)
@@ -236,7 +241,8 @@ class _GatedRuntime:
             await self.skills_gate.wait()
         except asyncio.CancelledError:
             self.skills_cancelled.set()
-            raise
+            if not self.catalog.return_stale:
+                raise
         if self.fail_skills:
             msg = "skills unavailable"
             raise OSError(msg)
@@ -403,3 +409,112 @@ async def test_model_picker_coalesces_in_flight_discovery_and_errors_keep_cache(
         # Empty live refresh also preserves an already-seeded cached catalog.
         failing_app._startup._apply_models([])
         assert [m.spec for m in failing_app._state.models_cache] == ["claude:a"]
+
+
+async def test_editable_picker_during_discovery_and_escape(tmp_path: Path) -> None:
+    runtime = _GatedRuntime(cached=None)
+    settings = PySettings(workspace=tmp_path, enabled_plugins=(), model="claude:a")
+    app = PyApp(runtime, settings)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await asyncio.wait_for(runtime.catalog.models_started.wait(), timeout=2)
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        assert isinstance(app.screen, ModelPickerModal)
+        options = app.screen.query_one("#model-list", OptionList)
+        assert "Loading models" in str(options.get_option_at_index(0).prompt)
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not runtime.catalog.models_cancelled.is_set()
+        await app._handle_slash_command("/model")
+        await pilot.press("c", "l", "a", "u", "d", "e", ":", "c")
+        search = app.screen.query_one("#model-search", Input)
+        assert search.value == "claude:c"
+        runtime.catalog.models_gate.set()
+        await pilot.pause()
+        assert search.value == "claude:c"
+        assert runtime.catalog.model_calls == 1
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app._state.model == "claude:c"
+
+
+async def test_picker_retains_highlight_and_filter_on_refresh(tmp_path: Path) -> None:
+    runtime = _GatedRuntime(cached=[_model("claude:a"), _model("claude:b")])
+    runtime.catalog.live_models = [_model("claude:b"), _model("claude:c")]
+    settings = PySettings(workspace=tmp_path, enabled_plugins=(), model="claude:a")
+    app = PyApp(runtime, settings)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await app._handle_slash_command("/model")
+        await pilot.press("down")
+        runtime.catalog.models_gate.set()
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app._state.model == "claude:b"
+
+
+async def test_picker_drops_unavailable_scope_and_fast_option(tmp_path: Path) -> None:
+    runtime = _GatedRuntime(cached=[_model("claude:a"), _model("claude:b")])
+    runtime.catalog.live_models = [_model("claude:a", fast_supported=False)]
+    settings = PySettings(
+        workspace=tmp_path, enabled_plugins=(), model="claude:a", scoped_models=("claude:b",)
+    )
+    app = PyApp(runtime, settings)
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+l", "ctrl+f", "tab")
+        assert isinstance(app.screen, ModelPickerModal)
+        assert app.screen._scoped_only
+        runtime.catalog.models_gate.set()
+        await pilot.pause()
+        assert not app.screen._scoped_only
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app._state.model == "claude:a"
+        assert app._state.fast_mode is None
+
+
+async def test_picker_can_retry_after_failure_and_survive_invalidation(tmp_path: Path) -> None:
+    runtime = _GatedRuntime(cached=[_model("claude:a")])
+    settings = PySettings(workspace=tmp_path, enabled_plugins=(), model="claude:a")
+    app = PyApp(runtime, settings)
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        await app._startup.invalidate()
+        await pilot.pause()
+        assert runtime.catalog.models_cancelled.is_set()
+        assert isinstance(app.screen, ModelPickerModal)
+        await pilot.press("escape")
+        runtime.catalog.fail_models = True
+        runtime.catalog.models_gate.set()
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        assert runtime.catalog.model_calls == 2
+        assert isinstance(app.screen, ModelPickerModal)
+        assert [m.spec for m in app.screen._visible] == ["claude:a"]
+        await pilot.press("escape")
+        runtime.catalog.fail_models = False
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        assert isinstance(app.screen, ModelPickerModal)
+        assert [m.spec for m in app.screen._visible] == ["claude:a", "claude:c"]
+
+
+async def test_late_results_from_catalogs_that_ignore_cancellation_are_discarded(
+    tmp_path: Path,
+) -> None:
+    runtime = _GatedRuntime(cached=[_model("claude:b")])
+    runtime.catalog.return_stale = True
+    settings = PySettings(workspace=tmp_path, enabled_plugins=(), model="claude:b")
+    app = PyApp(runtime, settings)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await app._startup.invalidate()
+        assert runtime.catalog.models_cancelled.is_set()
+        assert runtime.catalog.paths_cancelled.is_set()
+        assert runtime.skills_cancelled.is_set()
+        assert runtime.sessions_cancelled.is_set()
+        assert [entry.spec for entry in app._state.models_cache] == ["claude:b"]
+        assert app._state.workspace_files == []
+        assert not any(s.command == "/skill:deploy" for s in app._slash_menu._all_specs)
+        assert app._slash_menu._arg_candidates.get("/resume", ()) == ()

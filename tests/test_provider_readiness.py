@@ -191,7 +191,8 @@ async def test_broken_install_surfaces_underlying_import_error(
 def test_discover_model_catalog_respects_status_and_unavailable_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings = PySettings(workspace=tmp_path, model="google-ai:gemini-4-neon")
+    monkeypatch.setattr("py_agent.providers.catalog.configured_api_providers", frozenset)
+    settings = PySettings(workspace=tmp_path, model="google-ai:gemini-4-neon", scoped_models=())
     monkeypatch.setitem(sys.modules, "acp", None)
     ready_only = discover_model_catalog(
         settings, subscriptions=frozenset({"google-ai"}), include_unavailable=False

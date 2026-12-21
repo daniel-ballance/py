@@ -65,6 +65,7 @@ class _PickerBase[T](ModalScreen[T | None]):
         Binding("pagedown", "navigate('page_down')", "PgDn", show=False, priority=True),
     ]
     _prefix: ClassVar[str]
+    _empty = "No matches · keep typing or Esc"
     _hint: str
     _placeholder: ClassVar[str] = ""
     _search_cls: ClassVar[type[Input]] = Input
@@ -102,9 +103,7 @@ class _PickerBase[T](ModalScreen[T | None]):
         if rows:
             opt_list.highlighted = hi
         else:
-            opt_list.add_option(
-                Option(Content(picker_hint("No matches · keep typing or Esc")), disabled=True)
-            )
+            opt_list.add_option(Option(Content(picker_hint(self._empty)), disabled=True))
 
     def _refresh(self, query: str, *, initial: bool = False) -> None:
         _ = (query, initial)
@@ -149,7 +148,7 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
 
     def __init__(
         self,
-        models: _Catalog,
+        models: _Catalog | None,
         current_model: str,
         *,
         scoped_models: _StrSeq = (),
@@ -157,24 +156,40 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
         fast_mode: bool | None = None,
     ) -> None:
         super().__init__()
-        self._models = list(models)
+        self._models = list(models or ())
         self._current = canonical_model_spec(current_model)
         self._speed: dict[str, bool | None] = {self._current: fast_mode}
         self._scoped = tuple(scoped_models)
         scoped = resolve_scoped(self._models, self._scoped) if self._scoped else []
         self._scoped_specs = {m.spec for m in scoped}
-        if not scoped:
+        self._empty = "Loading models…" if models is None else super()._empty
+        if not self._scoped:
             self._hint = "Enter use · Ctrl+S save default · Esc close"
         self._scoped_only, self._initial_query = False, initial_query
         self._title_text = "Select Model (All)" if self._scoped else "Select Model"
         self._visible: list[ModelCatalogEntry] = []
 
-    def _refresh(self, query: str, *, initial: bool = False) -> None:
+    def set_models(self, models: _Catalog) -> None:
+        """Keep the same highlighted model when discovery changes the row order."""
+        current = self._highlighted()
+        self._empty, self._models = super()._empty, list(models)
+        for entry in models:
+            if entry.fast_supported is False and self._speed.get(entry.spec) is True:
+                self._speed.pop(entry.spec)
+        scoped = resolve_scoped(models, self._scoped) if self._scoped else []
+        self._scoped_specs = {m.spec for m in scoped}
+        if self._scoped_only and not self._scoped_specs:
+            self._scoped_only = False
+            self.query_one("#model-title", Static).update("Select Model (All)")
+        query = self.query_one("#model-search", Input).value
+        self._refresh(query, initial=not query, preserve=current.spec if current else None)
+
+    def _refresh(self, query: str, *, initial: bool = False, preserve: str | None = None) -> None:
         pool = resolve_scoped(self._models, self._scoped) if self._scoped_only else self._models
         self._visible = resolve_model_query(query, pool)[1]
         options = self.query_one("#model-list", OptionList)
         rows = model_rows(options, self._visible, self._current, self._scoped_specs, self._fast)
-        self._populate(rows, self._current if initial else None)
+        self._populate(rows, preserve or (self._current if initial else None))
         self._show_details()
 
     def on_resize(self) -> None:
@@ -209,10 +224,7 @@ class ModelPickerModal(_PickerBase[ModelSelectionResult]):
         if not fast and entry.fast_supported is not True and not entry.fast_mode:
             return
         self._speed[entry.spec] = None if (not fast) == entry.fast_mode else not fast
-        options = self.query_one("#model-list", OptionList)
-        index = options.highlighted
-        self._refresh(self.query_one("#model-search", Input).value)
-        options.highlighted = index
+        self._resize_rows()
         self._show_details()
 
     def action_activate(self, mode: str = "once") -> None:

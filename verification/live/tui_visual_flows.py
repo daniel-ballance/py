@@ -23,7 +23,7 @@ from py_agent.interfaces.tui.questions import QuestionDialog
 from py_agent.interfaces.tui.widgets import Composer, ToolCallCard
 from py_agent.interfaces.tui.split_cards import CodeModeCard, NestedCard
 from py_agent.protocol import ApprovalRequest
-from textual.widgets import Static
+from textual.widgets import Input, Static
 
 async def run() -> None:
     ws = Path(__WS__)
@@ -54,7 +54,15 @@ async def run() -> None:
         await pilot.press("h", "i")
         await pilot.pause()
         assert composer.text == "hi"
+        await pilot.press("ctrl+l")
+        await pilot.pause()
+        await pilot.press("g", "p", "t")
+        search = app.screen.query_one("#model-search", Input)
+        assert search.value == "gpt"
         models_gate.set()
+        await pilot.pause()
+        assert search.value == "gpt"
+        await pilot.press("escape")
         await pilot.pause()
         assert composer.text == "hi"
         composer.clear_input()
@@ -165,6 +173,7 @@ async def run() -> None:
     payload = {
         "passed": True,
         "non_blocking_mount": True,
+        "responsive_model_picker": True,
         "approval_allow": True,
         "approval_deny": True,
         "approval_diff": True,

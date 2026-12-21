@@ -154,15 +154,15 @@ class TuiModalController:
     async def open_model_picker(self, initial_query: str = "") -> None:
         """Open the fuzzy `/model` picker modal."""
         st = self._host.state
-        st.models_cache = await self._host.startup.refresh_models()
         modal = ModelPickerModal(
-            st.models_cache,
+            st.models_cache or None,
             st.model,
             scoped_models=st.scoped_models,
             initial_query=initial_query,
             fast_mode=st.fast_mode,
         )
-        self._host.app.push_screen(modal, self._on_model_picked)
+        await self._host.app.push_screen(modal, self._on_model_picked)
+        modal.run_worker(self._host.startup.populate_picker(modal))
 
     def _on_model_picked(self, result: ModelSelectionResult | None) -> None:
         if result is None:

@@ -190,7 +190,7 @@ class PyApp(App[str | None], inherit_bindings=False):
         self._working_indicator.stop()
         if self._plugins is not None:
             self._plugins.validate_reload = None
-        await self._startup.cancel_all()
+        await self._startup.invalidate()
         if self._active_task is not None and not self._active_task.done():
             self._runtime.cancel(self._state.turn_state.session_id)
             self._active_task.cancel()

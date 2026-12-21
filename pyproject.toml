@@ -504,8 +504,8 @@ paths = [
     "tests/test_ui_review_fixes.py",
 ]
 needs = ["transport", "sessions"]
-tests = ["test_composer_ready_and_input_preserved_while_catalogs_blocked", "test_delayed_model_refresh_preserves_deliberate_user_choices", "test_reload_cancels_and_invalidates_stale_mount_hydration", "test_unmount_cancels_blocked_startup_tasks_before_runtime_exit", "test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context", "test_keyed_tool_echoes_keep_script_fields_and_errors"]
-checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery"]
+tests = ["test_editable_picker_during_discovery_and_escape", "test_composer_ready_and_input_preserved_while_catalogs_blocked", "test_delayed_model_refresh_preserves_deliberate_user_choices", "test_reload_cancels_and_invalidates_stale_mount_hydration", "test_unmount_cancels_blocked_startup_tasks_before_runtime_exit", "test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context", "test_keyed_tool_echoes_keep_script_fields_and_errors"]
+checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery", "tui_approvals_questions_and_cancel"]
 scenarios = [
     "Append text to bullets, numbered items and quotes. Check their final rows match a full render without duplicates.",
     "Verify single-cell plan, model and running markers and hanging indents in /session at 60 columns.",
