@@ -1477,11 +1477,10 @@ source = { editable = "." }
 dependencies = [
     { name = "ag-ui-protocol" },
     { name = "httpx2" },
-    { name = "logfire-sdk" },
     { name = "markdown-it-py", extra = ["linkify"] },
     { name = "pydantic" },
     { name = "pydantic-ai-harness", extra = ["codemode", "repair-tool-arguments", "skills"] },
-    { name = "pydantic-ai-slim", extra = ["ag-ui", "logfire", "openai", "spec"] },
+    { name = "pydantic-ai-slim", extra = ["ag-ui", "openai", "spec"] },
     { name = "pydantic-settings" },
     { name = "ripgrep" },
     { name = "starlette" },
@@ -1512,6 +1511,10 @@ subscriptions = [
     { name = "keyring" },
     { name = "openai" },
 ]
+telemetry = [
+    { name = "logfire-sdk" },
+    { name = "pydantic-ai-slim", extra = ["logfire"] },
+]
 web = [
     { name = "pydantic-ai-slim", extra = ["duckduckgo", "web-fetch"] },
 ]
@@ -1528,6 +1531,7 @@ dev = [
     { name = "fastmcp" },
     { name = "hypothesis" },
     { name = "keyring" },
+    { name = "logfire-sdk" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -1559,22 +1563,23 @@ requires-dist = [
     { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=4.2.10,<5" },
     { name = "httpx2", specifier = ">=0.28.0" },
     { name = "keyring", marker = "extra == 'x'", specifier = ">=25.0.0" },
-    { name = "logfire-sdk", specifier = ">=6.0.0" },
+    { name = "logfire-sdk", marker = "extra == 'telemetry'", specifier = ">=6.0.0" },
     { name = "markdown-it-py", extras = ["linkify"], specifier = ">=4.0.0" },
     { name = "openai", marker = "extra == 'x'", specifier = ">=3.0.0" },
     { name = "py", extras = ["mcp"], marker = "extra == 'acp'" },
     { name = "py", extras = ["x", "claude", "google-ai"], marker = "extra == 'subscriptions'" },
     { name = "pydantic", specifier = ">=2.12.0" },
     { name = "pydantic-ai-harness", extras = ["codemode", "skills", "repair-tool-arguments"], specifier = ">=0.82.0" },
-    { name = "pydantic-ai-slim", extras = ["ag-ui", "logfire", "openai", "spec"], specifier = ">=2.82.0" },
+    { name = "pydantic-ai-slim", extras = ["ag-ui", "openai", "spec"], specifier = ">=2.82.0" },
     { name = "pydantic-ai-slim", extras = ["duckduckgo", "web-fetch"], marker = "extra == 'web'", specifier = ">=2.82.0" },
+    { name = "pydantic-ai-slim", extras = ["logfire"], marker = "extra == 'telemetry'", specifier = ">=2.82.0" },
     { name = "pydantic-settings", specifier = ">=2.8.0" },
     { name = "ripgrep", specifier = ">=14.1.0" },
     { name = "starlette", specifier = ">=1.0.0" },
     { name = "textual", specifier = ">=8.2.0" },
     { name = "uvicorn", specifier = ">=0.34.0" },
 ]
-provides-extras = ["acp", "mcp", "web", "x", "claude", "google-ai", "subscriptions"]
+provides-extras = ["acp", "mcp", "telemetry", "web", "x", "claude", "google-ai", "subscriptions"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1584,6 +1589,7 @@ dev = [
     { name = "fastmcp", specifier = ">=2.0.0" },
     { name = "hypothesis", specifier = ">=6.130.0" },
     { name = "keyring", specifier = ">=25.0.0" },
+    { name = "logfire-sdk", specifier = ">=6.0.0" },
     { name = "pytest", specifier = ">=8.3.0" },
     { name = "pytest-asyncio", specifier = ">=1.0.0" },
     { name = "pytest-cov", specifier = ">=6.0.0" },

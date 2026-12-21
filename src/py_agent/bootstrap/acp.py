@@ -20,7 +20,7 @@ lazy from py_agent.core.session import LocalRuntime, list_persisted_sessions_rea
 lazy from py_agent.interfaces.acp import serve
 lazy from py_agent.providers.catalog import SUBSCRIPTION_MODELS
 lazy from py_agent.providers.metadata import model_id
-lazy from py_agent.telemetry import configure_telemetry
+lazy from py_agent.telemetry import TelemetryUnavailableError, configure_telemetry
 
 
 def scope_to_provider(settings: PySettings, provider: str) -> PySettings:
@@ -73,7 +73,10 @@ class AcpHost:
             register_builtin_plugins(plugins, ["mcp"])
             settings = settings.model_copy(update={"mcp_servers": {**configured, **servers}})
             plugins.settings = settings
-        configure_telemetry(settings)
+        try:
+            configure_telemetry(settings)
+        except TelemetryUnavailableError as exc:
+            raise RequestError(-32602, str(exc)) from exc
         try:
             runtime = LocalRuntime(settings, plugins=plugins, allow_self_reload=False)
         except UserError as exc:

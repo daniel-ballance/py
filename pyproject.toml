@@ -14,11 +14,10 @@ requires-python = ">=3.15,<3.16"
 dependencies = [
     "ag-ui-protocol>=1.0.0",
     "httpx2>=0.28.0",
-    "logfire-sdk>=6.0.0",
     "markdown-it-py[linkify]>=4.0.0",
     "pydantic>=2.12.0",
     "pydantic-ai-harness[codemode,skills,repair-tool-arguments]>=0.82.0",
-    "pydantic-ai-slim[ag-ui,logfire,openai,spec]>=2.82.0",
+    "pydantic-ai-slim[ag-ui,openai,spec]>=2.82.0",
     "pydantic-settings>=2.8.0",
     "ripgrep>=14.1.0",
     "starlette>=1.0.0",
@@ -29,6 +28,10 @@ dependencies = [
 [project.optional-dependencies]
 acp = ["agent-client-protocol==1.1.0", "py[mcp]"]
 mcp = ["fastmcp>=4.2.10,<5"]
+telemetry = [
+    "logfire-sdk>=6.0.0",
+    "pydantic-ai-slim[logfire]>=2.82.0",
+]
 web = ["pydantic-ai-slim[duckduckgo,web-fetch]>=2.82.0"]
 x = [
     "keyring>=25.0.0",
@@ -57,6 +60,7 @@ dev = [
     "fastmcp>=2.0.0",
     "hypothesis>=6.130.0",
     "keyring>=25.0.0",
+    "logfire-sdk>=6.0.0",
     "pytest>=8.3.0",
     "pytest-asyncio>=1.0.0",
     "pytest-cov>=6.0.0",
@@ -553,6 +557,7 @@ checks = ["built_wheel_cli_smoke", "headless_cli_print_and_json", "live_tachyon_
 scenarios = [
     "Run built-wheel py --version, py -p, and py -p --json outside the checkout and confirm fast cold start and zero unexpected .py/ side effects.",
     "Run py acp and py --acp without the ACP extra and verify the install hint goes to stderr while protocol stdout stays empty.",
+    "Run py --telemetry --sessions from a wheel installed without the telemetry extra and verify Logfire is absent, the install hint goes to stderr, stdout stays empty and the exit code is 1.",
     "Run py acp --provider claude in T3 Code and verify the picker offers only Claude models with readable names, while py --provider claude without acp fails with a clean error.",
     "Run py --sessions in a project with a legacy .py/sessions.db and verify it is copied once under PY_HOME/sessions/ with one notice, leaving the legacy file unchanged.",
 ]

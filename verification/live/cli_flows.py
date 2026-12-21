@@ -76,6 +76,39 @@ def _check_acp_entrypoints(env: BuiltWheelEnv) -> dict[str, int]:
     return exits
 
 
+def _check_telemetry_extra(env: BuiltWheelEnv) -> int:
+    """Check that the base wheel carries no Logfire and says how to add it when asked."""
+    found = "import importlib.util, sys; sys.exit(importlib.util.find_spec('logfire') is not None)"
+    probe = subprocess.run(
+        [str(env.venv_python), "-c", found],
+        cwd=env.tmp_dir,
+        env=clean_env(),
+        check=False,
+        timeout=30,
+    )
+    if probe.returncode != 0:
+        msg = "The base wheel installed Logfire, which every Pydantic model build then imports"
+        raise AssertionError(msg)
+    result = subprocess.run(
+        [str(env.py_bin), "--telemetry", "--sessions"],
+        cwd=env.tmp_dir,
+        env=clean_env(),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if (
+        result.returncode != 1
+        or result.stdout
+        or "uv run --extra telemetry py --telemetry" not in result.stderr
+        or "Traceback" in result.stderr
+    ):
+        msg = f"Expected a telemetry installation hint on stderr only: {result!r}"
+        raise AssertionError(msg)
+    return result.returncode
+
+
 def _check_provider_requires_acp(env: BuiltWheelEnv) -> int:
     """Check that --provider outside ACP fails as a CLI error, not a traceback."""
     result = subprocess.run(
@@ -208,6 +241,7 @@ def run_cli_smoke(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:
         "login_missing_extra_exit_codes": _check_provider_extras(env),
         "acp_missing_extra_exit_codes": _check_acp_entrypoints(env),
         "provider_without_acp_exit_code": _check_provider_requires_acp(env),
+        "telemetry_missing_extra_exit_code": _check_telemetry_extra(env),
         "legacy_sessions_adopted_into": _check_legacy_sessions_adopted(env),
     }
 

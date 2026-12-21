@@ -39,8 +39,8 @@ uv run py --skills
 uv run py --plugins
 uv run py --sessions
 
-# Opt-in Logfire / OpenTelemetry instrumentation
-uv run py --telemetry
+# Opt-in Logfire / OpenTelemetry instrumentation (Logfire ships in the telemetry extra)
+uv run --extra telemetry py --telemetry
 ```
 
 ## T3 Code and ACP

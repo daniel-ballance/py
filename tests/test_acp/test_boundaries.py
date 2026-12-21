@@ -13,6 +13,8 @@ from py_agent.bootstrap.cli import build_parser, build_settings_from_args, main
 from py_agent.interfaces import acp
 from py_agent.interfaces.acp.config import Controls
 from py_agent.protocol import ModelCatalogEntry
+from py_agent.telemetry import TelemetryUnavailableError
+from py_agent.telemetry.setup import INSTALL_HINT
 
 
 def test_missing_acp_extra(monkeypatch, capsys):
@@ -68,6 +70,18 @@ def test_model_setup_errors_are_sanitized(tmp_path, monkeypatch, reason, code):
         host.runtime(tmp_path, {})
     assert exc.value.code == code
     assert "private details" not in str(exc.value)
+
+
+def test_telemetry_without_its_extra_names_the_extra(tmp_path, monkeypatch):
+    def missing(_settings):
+        raise TelemetryUnavailableError(INSTALL_HINT)
+
+    monkeypatch.setattr(bootstrap, "configure_telemetry", missing)
+    host = bootstrap.AcpHost(build_parser().parse_args(["--acp"]), build_settings_from_args)
+    with pytest.raises(RequestError) as exc:
+        host.runtime(tmp_path, {})
+    assert exc.value.code == -32602
+    assert "telemetry extra" in str(exc.value)
 
 
 async def test_mcp_name_conflict(tmp_path, agent):
