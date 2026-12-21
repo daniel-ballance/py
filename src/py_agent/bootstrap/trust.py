@@ -7,7 +7,7 @@ from pathlib import Path
 
 lazy from py_agent.config import load_settings
 lazy from py_agent.config.trust import TrustChoice, apply_trust_choice, trust_decisions
-lazy from py_agent.interfaces.tui.trust import prompt_for_trust
+lazy from py_agent.interfaces.tui.boot.trust import prompt_for_trust
 
 
 def add_trust_options(parser: argparse.ArgumentParser) -> None:

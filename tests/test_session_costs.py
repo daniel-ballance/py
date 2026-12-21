@@ -26,8 +26,8 @@ from py_agent.config.providers import price_provider
 from py_agent.core.session import LocalRuntime
 from py_agent.core.session.costs import SessionCosts
 from py_agent.core.session.interrupted import PartialTurn
-from py_agent.interfaces.tui.chrome import FooterRenderData, build_footer_content
-from py_agent.interfaces.tui.widgets import StatusBar, StatusSnapshot
+from py_agent.interfaces.tui.chrome.chrome import FooterRenderData, build_footer_content
+from py_agent.interfaces.tui.transcript.widgets import StatusBar, StatusSnapshot
 from py_agent.plugins.pricing import messages_cost, response_cost
 from py_agent.protocol import RunRequest
 

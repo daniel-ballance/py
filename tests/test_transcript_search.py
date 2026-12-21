@@ -19,12 +19,13 @@ from textual import events
 from py_agent.config import PySettings
 from py_agent.config.keybindings import CLOSE_SEARCH, NEXT_MATCH, PREVIOUS_MATCH, SEARCH
 from py_agent.core.session import LocalRuntime
-from py_agent.interfaces.tui import PyApp, replay
-from py_agent.interfaces.tui.composer import Composer
-from py_agent.interfaces.tui.lifecycle import TranscriptScroll
-from py_agent.interfaces.tui.tool_card import ToolCallCard
-from py_agent.interfaces.tui.transcript_search import SearchInput
-from py_agent.interfaces.tui.widgets import AssistantMessageView, UserMessageCard
+from py_agent.interfaces.tui import PyApp
+from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.tools.card import ToolCallCard
+from py_agent.interfaces.tui.transcript import replay
+from py_agent.interfaces.tui.transcript.lifecycle import TranscriptScroll
+from py_agent.interfaces.tui.transcript.search import SearchInput
+from py_agent.interfaces.tui.transcript.widgets import AssistantMessageView, UserMessageCard
 
 
 def test_search_validation():

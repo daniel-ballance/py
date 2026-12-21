@@ -14,8 +14,8 @@ from py_agent.config.trust import TrustChoice, saved_trust
 from py_agent.core.agent import build_agent, resolve_agent_spec
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.session_ops import encode_restart_handoff
-from py_agent.interfaces.tui.trust import TrustApp, TrustModal
+from py_agent.interfaces.tui.boot.trust import TrustApp, TrustModal
+from py_agent.interfaces.tui.session.ops import encode_restart_handoff
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.builtin.subagents import _build_subagent_capabilities
 

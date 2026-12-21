@@ -21,9 +21,9 @@ from py_agent.config import PySettings, load_settings
 from py_agent.config.trust import TrustChoice
 from py_agent.core.session import LocalRuntime, list_persisted_sessions_readonly
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.composer import Composer
-from py_agent.interfaces.tui.runtime_boot import DeferredRuntime
-from py_agent.interfaces.tui.widgets import UserMessageCard
+from py_agent.interfaces.tui.boot.runtime import DeferredRuntime
+from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.transcript.widgets import UserMessageCard
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import AgentRuntime, RunRequest
 

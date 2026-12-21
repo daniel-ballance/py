@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import z3
 
-from py_agent.interfaces.tui.widgets import truncate_preview
+from py_agent.interfaces.tui.transcript.widgets import truncate_preview
 from py_agent.protocol.lifecycle import TokenTotals, accumulate_usage
 
 

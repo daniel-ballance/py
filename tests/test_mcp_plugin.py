@@ -22,7 +22,7 @@ from textual.widgets import Static
 from py_agent.config import McpServerConfig, PySettings, load_settings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.widgets import Composer, SystemNoticeCard
+from py_agent.interfaces.tui.transcript.widgets import Composer, SystemNoticeCard
 from py_agent.plugins import PluginRegistry, PyPlugin
 from py_agent.plugins.builtin import McpPlugin
 from py_agent.plugins.builtin.mcp_client import MAX_DISCOVERIES

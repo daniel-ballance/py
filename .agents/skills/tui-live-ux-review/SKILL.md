@@ -93,7 +93,7 @@ Exercise each, screenshot before and after any fix:
 - Startup banner, emblem, hints, `[Context]`/`[Skills]`/`[Plugins]` at wide, normal and narrow widths.
 - Composer: multiline (shift+enter), paste (collapsed and ctrl+v twice), history (up/down), ctrl+a/e/w/u/k,
   `@file` completion with tab, `!cmd` and `!!cmd`, ctrl+g editor.
-- Slash menu filtering and every command in `src/py_agent/interfaces/tui/commands.py`
+- Slash menu filtering and every command in `src/py_agent/interfaces/tui/session/commands.py`
   (`/help /hotkeys /model /thinking /session /sessions /resume /fork /tree /export /copy /compact
   /queue /plugins /diff /status /plan /clear /quit` and the rest).
 - Streaming markdown: headings, lists, tables, code blocks, partial tokens mid-stream.
@@ -271,7 +271,7 @@ python3 "$U" launch py --timings --size normal --env PY_HOME="$home" -- -m opena
 - Capture right after a resize can show the old frame; `ux_review.py` waits a second after placing.
 - `python3 $U launch py -- ARGS`: everything after `--` goes to `py`.
 - Textual CSS is read at startup; restart Py to see TCSS changes.
-- Protected paths per `AGENTS.md`. `src/py_agent/interfaces/tui/indicators.py` and `widgets.py` are
+- Protected paths per `AGENTS.md`. `src/py_agent/interfaces/tui/chrome/indicators.py` and `widgets.py` are
   covered by `verification/manifest.json`; editing them needs `--formal` (TLA+, Java) and
   `verification/check_sync.py --update`.
 - For a missing JDK, `mise install java@21` followed by
@@ -280,7 +280,7 @@ python3 "$U" launch py --timings --size normal --env PY_HOME="$home" -- -m opena
 - Slop-guard runs in tier 1. Budget for it while fixing rather than after: no `#` comments in
   source, at most 350 lines per file, at most 12 public methods per class, zero `noqa` anywhere, and
   every new line must be executed by a test (tier 2 checks coverage of the diff). Put helpers in
-  `lifecycle.py` or `tool_display.py` instead of growing `composer.py`, `stream.py` or `ToolCallCard`.
+  `transcript/lifecycle.py` or `tools/display.py` instead of growing `composer.py`, `stream.py` or `ToolCallCard`.
 - With no local `main`, set `SLOP_GUARD_BASE` to the commit the review started from.
 - Re-shoot every "after" screenshot from the final commit, not mid-refactor. Unit-check display
   helpers against every payload shape (CodeMode returns a bare list, `{"result": ...}`, or

@@ -24,22 +24,22 @@ from textual.widgets.markdown import MarkdownBlock
 
 from py_agent.config import PySettings, load_settings
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.composer import Composer
-from py_agent.interfaces.tui.indicators import (
+from py_agent.interfaces.tui.chrome.indicators import (
     JumpToEndBar,
     clip_preview_lines,
     unwrap_code_mode_output,
 )
-from py_agent.interfaces.tui.lifecycle import TranscriptScroll
-from py_agent.interfaces.tui.markdown_view import (
+from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.input.slash_menu import SlashCommandMenu
+from py_agent.interfaces.tui.tools.card import ToolCallCard
+from py_agent.interfaces.tui.transcript.lifecycle import TranscriptScroll
+from py_agent.interfaces.tui.transcript.markdown_view import (
     PyMarkdown,
     PyMarkdownFence,
     parse_fence_language,
 )
-from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
-from py_agent.interfaces.tui.thinking_view import ThinkingBlock
-from py_agent.interfaces.tui.tool_card import ToolCallCard
-from py_agent.interfaces.tui.widgets import UserMessageCard
+from py_agent.interfaces.tui.transcript.thinking_view import ThinkingBlock
+from py_agent.interfaces.tui.transcript.widgets import UserMessageCard
 from py_agent.protocol import (
     CompactionSummary,
     ForkResult,

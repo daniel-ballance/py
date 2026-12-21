@@ -15,7 +15,7 @@ from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime, create_step_store, load_thread_history
 from py_agent.interfaces.http import RemoteHttpRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.widgets import Composer, SystemNoticeCard, UserMessageCard
+from py_agent.interfaces.tui.transcript.widgets import Composer, SystemNoticeCard, UserMessageCard
 from py_agent.protocol import EVENT_STEERED, RunRequest, SteerRequest
 
 

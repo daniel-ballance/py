@@ -16,7 +16,7 @@ from py_agent.config import PySettings
 from py_agent.config.paths import workspace_state_dir
 from py_agent.core.agent import build_capabilities, resolve_agent_spec
 from py_agent.core.session import LocalRuntime
-from py_agent.interfaces.tui.indicators import render_unified_diff
+from py_agent.interfaces.tui.chrome.indicators import render_unified_diff
 from py_agent.plugins.builtin.subagents import _build_subagent_capabilities
 from py_agent.protocol import EVENT_APPROVAL, ApprovalReply, RunRequest
 

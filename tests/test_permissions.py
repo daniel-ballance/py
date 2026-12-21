@@ -21,8 +21,8 @@ from py_agent.config import McpServerConfig, PySettings, load_settings
 from py_agent.core.agent import build_capabilities
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.approvals import ApprovalDialog
-from py_agent.interfaces.tui.composer import Composer
+from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.prompts.approvals import ApprovalDialog
 from py_agent.plugins import PluginRegistry, PyPlugin
 from py_agent.plugins.builtin import builtin_registry
 from py_agent.plugins.builtin.permissions import PermissionsPlugin

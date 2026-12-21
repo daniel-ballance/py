@@ -33,8 +33,8 @@ from py_agent.core.session.agui import dump_snapshot
 from py_agent.interfaces.cli.runner import run_headless_stream
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.sources import SourceList
-from py_agent.interfaces.tui.tool_card import ToolCallCard
+from py_agent.interfaces.tui.tools.card import ToolCallCard
+from py_agent.interfaces.tui.transcript.sources import SourceList
 from py_agent.plugins.builtin import builtin_registry, web
 from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, RunRequest
 from py_agent.protocol.sources import SOURCES, read_sources

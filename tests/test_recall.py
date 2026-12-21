@@ -44,7 +44,7 @@ from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime, create_step_store, load_thread_history
 from py_agent.interfaces.acp.events import Projection
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
-from py_agent.interfaces.tui.session_modal import SessionPickerModal
+from py_agent.interfaces.tui.modals.session_modal import SessionPickerModal
 from py_agent.plugins.builtin.recall import (
     PublicHistory,
     PublicSnapshots,

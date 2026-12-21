@@ -25,9 +25,9 @@ from py_agent.core.agent import context
 from py_agent.core.session import LocalRuntime, create_step_store
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.composer import Composer
-from py_agent.interfaces.tui.panels import PluginPanels, panel_lines
-from py_agent.interfaces.tui.tool_card import ToolCallCard
+from py_agent.interfaces.tui.chrome.panels import PluginPanels, panel_lines
+from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.tools.card import ToolCallCard
 from py_agent.plugins.builtin.plan_view import render_tasks
 from py_agent.protocol import AgentRuntime, RunRequest
 

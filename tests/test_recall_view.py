@@ -8,8 +8,8 @@ from ag_ui.core import ToolCallResultEvent
 from textual.app import App
 
 from py_agent.interfaces.acp.events import Projection
-from py_agent.interfaces.tui.code_output import script_output
-from py_agent.interfaces.tui.split_cards import CodeModeCard, NestedCard
+from py_agent.interfaces.tui.tools.code_output import script_output
+from py_agent.interfaces.tui.tools.split_cards import CodeModeCard, NestedCard
 from py_agent.plugins.recall_view import (
     HISTORY,
     READ,

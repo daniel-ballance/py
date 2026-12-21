@@ -16,13 +16,13 @@ from py_agent.config import PySettings, load_settings
 from py_agent.config.keybindings import DEQUEUE, EDITOR, FOLLOW, INTERRUPT, NEWLINE, SUBMIT
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.banner import WelcomeBanner
-from py_agent.interfaces.tui.file_index import FilePrompt
-from py_agent.interfaces.tui.indicators import PendingQueueStrip, WorkingIndicator
-from py_agent.interfaces.tui.selection import create_session_state
-from py_agent.interfaces.tui.steering import next_prompt
-from py_agent.interfaces.tui.terminal_keys import terminal_keys
-from py_agent.interfaces.tui.widgets import Composer, SystemNoticeCard
+from py_agent.interfaces.tui.chrome.banner import WelcomeBanner
+from py_agent.interfaces.tui.chrome.indicators import PendingQueueStrip, WorkingIndicator
+from py_agent.interfaces.tui.input.file_index import FilePrompt
+from py_agent.interfaces.tui.input.steering import next_prompt
+from py_agent.interfaces.tui.keys.terminal_keys import terminal_keys
+from py_agent.interfaces.tui.session.selection import create_session_state
+from py_agent.interfaces.tui.transcript.widgets import Composer, SystemNoticeCard
 
 
 def test_legacy_and_extended_alt_enter():

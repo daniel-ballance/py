@@ -22,8 +22,8 @@ from ag_ui.core import (
 from py_agent.bootstrap.cli import main as cli_main
 from py_agent.config import PySettings, load_settings
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.composer import Composer
-from py_agent.interfaces.tui.tool_card import ToolCallCard
+from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.tools.card import ToolCallCard
 from py_agent.plugins import (
     PluginContext,
     PluginRegistry,

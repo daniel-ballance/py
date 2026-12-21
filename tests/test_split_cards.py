@@ -5,9 +5,9 @@ import json
 import pytest
 from textual.app import App
 
-from py_agent.interfaces.tui.code_output import numbered_diff, script_output
-from py_agent.interfaces.tui.split_cards import CodeModeCard, NestedCard, tool_card
-from py_agent.interfaces.tui.tool_format import nested_edit_body
+from py_agent.interfaces.tui.tools.code_output import numbered_diff, script_output
+from py_agent.interfaces.tui.tools.format import nested_edit_body
+from py_agent.interfaces.tui.tools.split_cards import CodeModeCard, NestedCard, tool_card
 from py_agent.plugins import ToolRenderer
 from py_agent.plugins.tool_activity import CODE_GROUP, CodeCall, CodeGroup, output_digest
 from py_agent.protocol import ACTIVITY_PANEL_CHANGE

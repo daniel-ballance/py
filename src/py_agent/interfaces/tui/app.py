@@ -12,15 +12,21 @@ from textual.screen import Screen
 
 from py_agent._shims.textual.stream_layout import StreamingApp
 from py_agent.config import PySettings
-from py_agent.interfaces.tui import indicators, steering, widgets
-from py_agent.interfaces.tui.boot_chrome import is_immediate_exit_command
-from py_agent.interfaces.tui.commands import SlashCommandRouter
-from py_agent.interfaces.tui.composer import Composer
-from py_agent.interfaces.tui.extensions import TuiExtensions
-from py_agent.interfaces.tui.file_index import TurnPrompt, attach_paths
-from py_agent.interfaces.tui.hotkeys import shortcut
-from py_agent.interfaces.tui.key_dispatch import KeyRouter
-from py_agent.interfaces.tui.lifecycle import (
+from py_agent.interfaces.tui.boot.chrome import is_immediate_exit_command
+from py_agent.interfaces.tui.boot.runtime import DeferredRuntime, DeferredStartup, StartupHost
+from py_agent.interfaces.tui.chrome import indicators
+from py_agent.interfaces.tui.input import steering
+from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.input.file_index import TurnPrompt, attach_paths
+from py_agent.interfaces.tui.input.slash_menu import SlashCommandMenu
+from py_agent.interfaces.tui.keys.hotkeys import shortcut
+from py_agent.interfaces.tui.keys.key_dispatch import KeyRouter
+from py_agent.interfaces.tui.session.commands import SlashCommandRouter
+from py_agent.interfaces.tui.session.extensions import TuiExtensions
+from py_agent.interfaces.tui.session.palette import PY_APP_BINDINGS, PyCommandProvider
+from py_agent.interfaces.tui.tools.shell_exec import BangShellBuffer
+from py_agent.interfaces.tui.transcript import widgets
+from py_agent.interfaces.tui.transcript.lifecycle import (
     TranscriptScroll,
     TurnRunner,
     create_session_state,
@@ -28,16 +34,12 @@ from py_agent.interfaces.tui.lifecycle import (
     handle_mouse_release,
     scroll_transcript,
 )
-from py_agent.interfaces.tui.palette import PY_APP_BINDINGS, PyCommandProvider
-from py_agent.interfaces.tui.runtime_boot import DeferredRuntime, DeferredStartup, StartupHost
-from py_agent.interfaces.tui.shell_exec import BangShellBuffer
-from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
-from py_agent.interfaces.tui.stream import TranscriptStreamController
+from py_agent.interfaces.tui.transcript.stream import TranscriptStreamController
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import AgentRuntime, TurnState, start_turn
-lazy from py_agent.interfaces.tui.actions import apply_command_action
-lazy from py_agent.interfaces.tui.modals_controller import TuiModalController
-lazy from py_agent.interfaces.tui.session_ops import edit_text_in_external_editor
+lazy from py_agent.interfaces.tui.modals.controller import TuiModalController
+lazy from py_agent.interfaces.tui.session.actions import apply_command_action
+lazy from py_agent.interfaces.tui.session.ops import edit_text_in_external_editor
 
 CTRL_C_EXIT_WINDOW_SECONDS = 1.0
 

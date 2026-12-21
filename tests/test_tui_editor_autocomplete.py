@@ -7,11 +7,11 @@ from textual import events
 from textual.app import App, ComposeResult
 from textual.widgets import Button
 
-from py_agent.interfaces.tui import composer as composer_mod
-from py_agent.interfaces.tui.composer import Composer, write_system_clipboard
-from py_agent.interfaces.tui.file_index import extract_at_token, fuzzy_filter_paths
-from py_agent.interfaces.tui.lifecycle import replace_composer_text
-from py_agent.interfaces.tui.slash_menu import BUILTIN_SLASH_SPECS, SlashCommandMenu
+from py_agent.interfaces.tui.input import composer as composer_mod
+from py_agent.interfaces.tui.input.composer import Composer, write_system_clipboard
+from py_agent.interfaces.tui.input.file_index import extract_at_token, fuzzy_filter_paths
+from py_agent.interfaces.tui.input.slash_menu import BUILTIN_SLASH_SPECS, SlashCommandMenu
+from py_agent.interfaces.tui.transcript.lifecycle import replace_composer_text
 from py_agent.plugins.workspace_files import (
     IGNORED_DIRS,
     complete_path_token,
@@ -79,22 +79,22 @@ def test_scan_workspace_files_prunes_ignored_dirs_and_respects_limit(tmp_path: P
 def test_fuzzy_filter_paths_ranks_exact_prefix_basename_substring_subsequence() -> None:
     paths = [
         "docs/guide_file_index.md",
-        "src/py_agent/interfaces/tui/file_index.py",
+        "src/py_agent/interfaces/tui/input/file_index.py",
         "src/file_index_helper.py",
         "file_index.py",
         "tests/test_f_i_x.py",
     ]
     exact = fuzzy_filter_paths(paths, "file_index.py")
     assert exact[0] == "file_index.py"
-    assert exact[1] == "src/py_agent/interfaces/tui/file_index.py"
+    assert exact[1] == "src/py_agent/interfaces/tui/input/file_index.py"
 
     prefix = fuzzy_filter_paths(paths, "file_index")
     assert prefix[0] == "file_index.py"
-    assert prefix[1] == "src/py_agent/interfaces/tui/file_index.py"
+    assert prefix[1] == "src/py_agent/interfaces/tui/input/file_index.py"
     assert prefix[2] == "src/file_index_helper.py"
 
     subseq = fuzzy_filter_paths(paths, "fidx")
-    assert "src/py_agent/interfaces/tui/file_index.py" in subseq
+    assert "src/py_agent/interfaces/tui/input/file_index.py" in subseq
     assert fuzzy_filter_paths(paths, "", limit=2) == paths[:2]
 
 
@@ -179,7 +179,7 @@ def test_slash_menu_builtins_arguments_and_at_mentions() -> None:
         [("off", "Disable thinking"), ("high", "Deep reasoning")],
     )
     menu.set_arg_candidates("/theme", [("tokyo-night", "Tokyo Night"), ("dracula", "Dracula")])
-    menu.set_workspace_files(["src/py_agent/interfaces/tui/file_index.py", "README.md"])
+    menu.set_workspace_files(["src/py_agent/interfaces/tui/input/file_index.py", "README.md"])
 
     assert menu.update_filter("/thi")
     assert menu.selected_spec is not None
@@ -202,7 +202,7 @@ def test_slash_menu_builtins_arguments_and_at_mentions() -> None:
     prompt = "Inspect @fidx please"
     assert menu.update_filter(prompt, cursor_offset=13)
     assert menu.apply_selection(prompt, cursor_offset=13) == (
-        "Inspect @src/py_agent/interfaces/tui/file_index.py  please",
+        "Inspect @src/py_agent/interfaces/tui/input/file_index.py  please",
         False,
     )
 

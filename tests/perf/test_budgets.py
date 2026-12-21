@@ -14,7 +14,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.widgets import (
+from py_agent.interfaces.tui.transcript.widgets import (
     Composer,
     format_tool_args_markdown,
     truncate_preview,

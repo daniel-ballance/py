@@ -30,7 +30,7 @@ from py_agent.interfaces.cli import run_headless_stream
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.interfaces.http import events as http_events
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.widgets import (
+from py_agent.interfaces.tui.transcript.widgets import (
     AssistantMessageView,
     Composer,
     StatusBar,

@@ -6,9 +6,9 @@ from pydantic_ai.models.test import TestModel as LocalModel
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.composer import Composer
-from py_agent.interfaces.tui.editor_area import RING_BYTES, RING_ENTRIES, KillRing
-from py_agent.interfaces.tui.hotkeys import format_hotkeys_reference
+from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.input.editor_area import RING_BYTES, RING_ENTRIES, KillRing
+from py_agent.interfaces.tui.keys.hotkeys import format_hotkeys_reference
 
 
 def test_kill_ring_limits():

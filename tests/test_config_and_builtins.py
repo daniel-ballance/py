@@ -14,7 +14,7 @@ from py_agent.bootstrap import main
 from py_agent.config import McpServerConfig, PySettings, load_settings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.widgets import Composer, StatusBar, SystemNoticeCard
+from py_agent.interfaces.tui.transcript.widgets import Composer, StatusBar, SystemNoticeCard
 from py_agent.plugins import (
     GitPlugin,
     PlanPlugin,

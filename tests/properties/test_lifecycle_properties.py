@@ -5,7 +5,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 
-from py_agent.interfaces.tui.widgets import format_tool_args_markdown, truncate_preview
+from py_agent.interfaces.tui.transcript.widgets import format_tool_args_markdown, truncate_preview
 from py_agent.protocol import (
     LifecycleError,
     TokenTotals,

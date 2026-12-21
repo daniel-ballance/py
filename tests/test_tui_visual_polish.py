@@ -7,13 +7,12 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.content import Content
 
-from py_agent.interfaces.tui.approvals import approval_body
-from py_agent.interfaces.tui.chrome import (
+from py_agent.interfaces.tui.chrome.chrome import (
     FooterRenderData,
     build_footer_content,
     build_welcome_content,
 )
-from py_agent.interfaces.tui.indicators import (
+from py_agent.interfaces.tui.chrome.indicators import (
     SPINNER_FRAMES,
     PendingQueueStrip,
     WorkingIndicator,
@@ -21,15 +20,16 @@ from py_agent.interfaces.tui.indicators import (
     format_elapsed,
     render_unified_diff,
 )
-from py_agent.interfaces.tui.lifecycle import settle_unfinished_tool_cards
-from py_agent.interfaces.tui.tool_card import ToolCallCard
-from py_agent.interfaces.tui.tool_display import (
+from py_agent.interfaces.tui.prompts.approvals import approval_body
+from py_agent.interfaces.tui.tools.card import ToolCallCard
+from py_agent.interfaces.tui.tools.display import (
     clean_tool_result,
     code_mode_text,
     humanize_activity,
     humanize_run_error,
     strip_framework_text,
 )
+from py_agent.interfaces.tui.transcript.lifecycle import settle_unfinished_tool_cards
 from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL
 
 

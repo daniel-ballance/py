@@ -19,10 +19,10 @@ from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.interfaces.http.server import parse_agent_payload
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.chrome import format_context_line
-from py_agent.interfaces.tui.model_modal import ModelPickerModal
-from py_agent.interfaces.tui.selection import build_run_request
-from py_agent.interfaces.tui.widgets import SessionStatsCard
+from py_agent.interfaces.tui.chrome.chrome import format_context_line
+from py_agent.interfaces.tui.modals.model_modal import ModelPickerModal
+from py_agent.interfaces.tui.session.selection import build_run_request
+from py_agent.interfaces.tui.transcript.widgets import SessionStatsCard
 from py_agent.protocol import RunRequest
 from py_agent.providers import ProviderStatus
 from py_agent.providers.claude import ClaudeModel
