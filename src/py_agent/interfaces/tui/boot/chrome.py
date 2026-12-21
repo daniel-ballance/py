@@ -20,6 +20,7 @@ from py_agent.interfaces.tui.transcript.lifecycle import (
 from py_agent.interfaces.tui.transcript.stream import TranscriptStreamController
 from py_agent.protocol import AgentRuntime, SessionInfo, TurnPhase, request_cancel
 from py_agent.protocol.runtime import CachedSessionInfo
+lazy from py_agent.interfaces.tui.modals.queue_modal import QueueModal
 lazy from py_agent.interfaces.tui.transcript.thinking_view import toggle_all_thinking
 
 _SCROLL_SHORTCUTS = frozenset({"page_up", "page_down", "scroll_home", "scroll_end"})
@@ -62,6 +63,10 @@ def refresh_app_chrome(target: ChromeTarget, *, pending_count: int = 0) -> None:
         stream=target.stream,
         pending_count=pending_count,
     )
+    if len(target.app.screen_stack) > 1:
+        for screen in target.app.screen_stack:
+            if isinstance(screen, QueueModal) and screen.is_mounted:
+                screen.sync_queue()
 
 
 def handle_preboot_shortcut(target: ChromeTarget, name: str) -> bool:

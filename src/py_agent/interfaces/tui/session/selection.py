@@ -3,11 +3,13 @@
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import islice
 
 from py_agent.config import PySettings, reasoning_level_to_label
 from py_agent.config.providers import canonical_model_spec
 from py_agent.interfaces.tui.chrome.chrome import reasoning_label_to_level
 from py_agent.interfaces.tui.input.file_index import FilePrompt, TurnPrompt
+from py_agent.interfaces.tui.input.pending import PendingPrompt
 from py_agent.interfaces.tui.modals.model_modal import ModelSelectionResult
 from py_agent.interfaces.tui.session.ops import clamp_reasoning_label
 from py_agent.interfaces.tui.transcript.stream import TranscriptStreamController
@@ -32,8 +34,8 @@ class TuiSessionState:
     session_label: str | None = None
     models_cache: list[ModelCatalogEntry] = field(default_factory=list)
     workspace_files: list[str] = field(default_factory=list)
-    queued_prompts: deque[tuple[TurnPrompt, str]] = field(default_factory=deque)
-    steering: dict[str, tuple[TurnPrompt, str]] = field(default_factory=dict)
+    queued_prompts: deque[PendingPrompt] = field(default_factory=deque)
+    steering: dict[str, PendingPrompt] = field(default_factory=dict)
     missed_steers: int = 0
     active_run_id: str | None = None
     prompt_hooks: tuple[PromptHook, ...] = ()
@@ -91,6 +93,40 @@ class TuiSessionState:
             self.fast_mode = None
         if self.on_levels_changed is not None:
             self.on_levels_changed(self.reasoning_levels)
+
+    def enqueue_prompt(self, prompt: TurnPrompt, display: str) -> PendingPrompt:
+        """Append a new follow-up record to the queue and return it."""
+        item = PendingPrompt(prompt, display)
+        self.queued_prompts.append(item)
+        return item
+
+    def late_steers(self) -> list[PendingPrompt]:
+        """Return queued late-steer records ahead of the editable follow-up suffix."""
+        return list(islice(self.queued_prompts, self.missed_steers))
+
+    def editable_followups(self) -> list[PendingPrompt]:
+        """Return queued follow-up records positioned after any late steers."""
+        return list(islice(self.queued_prompts, self.missed_steers, None))
+
+    def find_followup(self, item_id: str) -> PendingPrompt | None:
+        """Find a queued follow-up record by ID, ignoring late steers."""
+        for item in islice(self.queued_prompts, self.missed_steers, None):
+            if item.id == item_id:
+                return item
+        return None
+
+    def edit_followup(self, item_id: str, text: str) -> bool:
+        """Revise an eligible queued follow-up in place by ID."""
+        item = self.find_followup(item_id)
+        return False if item is None else item.revise(text)
+
+    def remove_followup(self, item_id: str) -> PendingPrompt | None:
+        """Remove an eligible queued follow-up by ID without altering late steers."""
+        for idx, item in enumerate(self.queued_prompts):
+            if idx >= self.missed_steers and item.id == item_id:
+                del self.queued_prompts[idx]
+                return item
+        return None
 
 
 def create_session_state(settings: PySettings, thread_id: str | None) -> TuiSessionState:

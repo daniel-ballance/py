@@ -411,12 +411,12 @@ CommandPalette CommandList:ansi > .option-list--option-highlighted {
     color: $text;
 }
 
-ApprovalDialog, QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal, ScopedModelsModal, ThinkingPickerModal, SessionPickerModal {
+ApprovalDialog, QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal, ScopedModelsModal, ThinkingPickerModal, SessionPickerModal, QueueModal {
     align: center middle;
     background: rgba(15, 16, 23, 0.75);
 }
 
-#approval-dialog, #question-dialog, #panel-dialog, #tree-dialog, #model-dialog, #scoped-dialog, #thinking-dialog, #session-dialog {
+#approval-dialog, #question-dialog, #panel-dialog, #tree-dialog, #model-dialog, #scoped-dialog, #thinking-dialog, #session-dialog, #queue-dialog {
     width: 82%;
     max-width: 100;
     height: 72%;
@@ -500,7 +500,7 @@ ApprovalDialog, QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal,
     padding-top: 1;
 }
 
-#session-tree, #model-list, #scoped-list, #thinking-list, #session-list {
+#session-tree, #model-list, #scoped-list, #thinking-list, #session-list, #queue-list {
     height: 1fr;
     background: $surface;
 }
@@ -509,7 +509,7 @@ ApprovalDialog, QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal,
     margin-bottom: 1;
 }
 
-#session-dialog, #tree-dialog, #model-dialog, #scoped-dialog {
+#session-dialog, #tree-dialog, #model-dialog, #scoped-dialog, #queue-dialog {
     width: 94%;
     height: 90%;
     max-height: 32;
@@ -518,7 +518,8 @@ ApprovalDialog, QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal,
 
 #session-dialog .modal-title, #session-dialog .modal-hint,
 #scoped-dialog .modal-title, #scoped-dialog .modal-hint,
-#model-dialog .modal-title, #model-dialog .modal-hint {
+#model-dialog .modal-title, #model-dialog .modal-hint,
+#queue-dialog .modal-title, #queue-dialog .modal-hint {
     padding: 0;
 }
 
@@ -526,14 +527,26 @@ ApprovalDialog, QuestionDialog, PanelDetail, SessionTreeModal, ModelPickerModal,
     margin-bottom: 0;
 }
 
-#session-dialog #session-list, #model-dialog #model-list, #scoped-dialog #scoped-list {
+#session-dialog #session-list, #model-dialog #model-list, #scoped-dialog #scoped-list, #queue-dialog #queue-list {
     border: none;
     padding: 0;
 }
 
-#session-status {
+#session-status, #queue-status {
     height: auto;
     color: $text-muted;
+}
+
+#queue-editor {
+    height: 1fr;
+    min-height: 4;
+    background: ansi_default;
+    color: $text;
+    border: solid $surface-lighten-2;
+}
+
+#queue-editor:focus {
+    border: solid $primary;
 }
 
 #model-details {

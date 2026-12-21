@@ -11,6 +11,7 @@ from verification.live.env import (
     wait_for_pane_text,
     wait_for_tmux_exit,
 )
+from verification.live.queue_edits import check_queue_edits
 
 
 def press(session, key):
@@ -66,6 +67,7 @@ def check_queue(session, server, captures):
         [0, 0, 0, 1, 2],
     )
     proof["pending"] = ["Steering · USE_NEW_PLAN", "Queued #1: NEXT_ONE"]
+    proof["edits"] = check_queue_edits(session, server, captures)
     send_tmux_line(session, "RESTORE_TOOL")
     wait_for_pane_text(session, "$ sleep 12")
     send_tmux_line(session, "RESTORE_MY_DRAFT")

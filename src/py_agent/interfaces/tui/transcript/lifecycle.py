@@ -335,8 +335,8 @@ def refresh_tui_chrome(
     for level in REASONING_ORDER:
         composer.set_class(level == state.reasoning_label, f"thinking-{level}")
     app.query_one("#pending-queue-strip", PendingQueueStrip).update_queue(
-        list(state.queued_prompts),
-        list(state.steering.values()),
+        [i.pair for i in state.queued_prompts],
+        [i.pair for i in state.steering.values()],
         edit_key=label(bindings, DEQUEUE, first=True).lower() if bindings[DEQUEUE] else "",
     )
     app.query_one("#status-bar", StatusBar).refresh_status(

@@ -214,7 +214,7 @@ HELP_BUILTIN_LINES: tuple[str, ...] = (
     "  /plugins                  Inspect active plugins, sources and diagnostics",
     "  /trust                    Manage local folder trust for future launches",
     "  /reload                   Reload config, skills, agents, plugins, and context",
-    "  /queue [clear]            Inspect or clear queued follow-up prompts",
+    "  /queue [clear]            Inspect, edit, or clear queued follow-up prompts",
     "  /compact [focus]          Compact conversation history",
     "  /skills                   List discovered skills",
     "  /agents                   List active and discovered YAML agent specs",

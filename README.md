@@ -147,7 +147,7 @@ ChatGPT discovery distinguishes a model's default window from its maximum. Py us
 
 Press **Enter** during a turn to guide the next model request. The current response and tool calls finish first, including an entire Code Mode script. Py shows the instruction above the editor until delivery, then places it in the transcript. Multiple instructions keep their order. A message that misses the end of a turn runs next.
 
-Press **Alt+Enter** or **Ctrl+Q** to queue a follow-up after the turn. **Shift+Enter** or **Ctrl+J** inserts a newline. **Alt+Up** returns pending messages to the editor. **Esc** stops the turn and restores pending messages alongside your draft. Use `/queue` to inspect them or `/queue clear` to withdraw them.
+Press **Alt+Enter** or **Ctrl+Q** to queue a follow-up after the turn. **Shift+Enter** or **Ctrl+J** inserts a newline. **Alt+Up** returns pending messages to the editor. **Esc** stops the turn and restores pending messages alongside your draft. Use `/queue` (or F1 -> Manage queued follow-ups) to inspect, edit in place, or remove individual queued follow-ups without touching your current draft, or `/queue clear` to withdraw everything.
 
 By default Py delivers one steer per model request and one follow-up per new turn. Set either mode to `"all"` to send pending steers together or combine pending follow-ups into one prompt separated by blank lines. With `--connect`, set `steering_mode` on the server and `follow_up_mode` and keys on the client.
 

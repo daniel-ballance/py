@@ -32,9 +32,10 @@ def record_request(messages, trace, run_id):
     inputs = [
         p.content for m in messages[latest + 1 :] for p in m.parts if p.part_kind == "user-prompt"
     ]
-    if inputs == ["STEER_TOOL"]:
+    reset_markers = (["STEER_TOOL"], ["QUEUE_HOLD_A"], ["QUEUE_HOLD_B"])
+    if inputs in reset_markers:
         trace.clear()
-    if inputs and (trace or inputs == ["STEER_TOOL"]) and inputs != ["RESTORE_TOOL"]:
+    if inputs and (trace or inputs in reset_markers) and inputs != ["RESTORE_TOOL"]:
         trace.append(
             {
                 "inputs": inputs,
@@ -107,6 +108,16 @@ class RequestProbe(FunctionModel):
 
     async def respond(self, messages, info):
         _ = info
+        if self.inputs in (["QUEUE_HOLD_A"], ["QUEUE_HOLD_B"]):
+            tag = "A" if self.inputs == ["QUEUE_HOLD_A"] else "B"
+            gate = Path(f"release_{tag.lower()}")
+            yield f"HOLDING_{tag}"
+            for _ in range(400):
+                if await asyncio.to_thread(gate.exists):
+                    break
+                await asyncio.sleep(0.05)
+            yield f" HOLD_{tag}_DONE"
+            return
         if self.inputs == ["Follow up question"]:
             for chunk in ("ECHO_OK:\n\n- first", " row\n- last", " row\n\n> final", " quote"):
                 yield chunk
@@ -123,16 +134,23 @@ class RequestProbe(FunctionModel):
         yield queue_reply(messages, self.inputs) or tool_reply(messages)
 
 
+_EXACT_QUEUE_REPLIES = {
+    ("USE_DETAIL",): "SECOND_STEER_RECEIVED",
+    ("USE_NEW_PLAN", "USE_DETAIL"): "BOTH_STEERS_RECEIVED",
+    ("DUP_PROMPT",): "DUP_PROMPT_OK",
+    ("RACE_ORIG",): "RACE_ORIG_OK",
+}
+
+
 def queue_reply(messages, inputs):
     last_text = str(messages[-1])
     if "STEER_TOOL" in last_text or "RESTORE_TOOL" in last_text:
         seconds = 3 if "STEER_TOOL" in last_text else 12
         args = json.dumps({"code": f"await shell(command='sleep {seconds}')"})
         return {0: DeltaToolCall(name="run_code", json_args=args)}
-    if inputs == ["USE_DETAIL"]:
-        return "SECOND_STEER_RECEIVED"
-    if inputs == ["USE_NEW_PLAN", "USE_DETAIL"]:
-        return "BOTH_STEERS_RECEIVED"
+    exact = _EXACT_QUEUE_REPLIES.get(tuple(str(part) for part in inputs))
+    if exact is not None:
+        return exact
     if inputs and str(inputs[0]).startswith("NEXT_"):
         return "FOLLOW_UP_RECEIVED"
     if "USE_NEW_PLAN" in last_text:

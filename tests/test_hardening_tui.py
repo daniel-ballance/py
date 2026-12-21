@@ -253,7 +253,7 @@ async def test_tui_surfaces_runtime_errors_and_halts_queue_drain(tmp_path: Path)
         status = str(app.query_one("#status-bar", StatusBar).render())
         assert "(remote) gpt-6.3-astra" in status
 
-        app._queued_prompts.append(("Queued follow-up", "Queued follow-up"))
+        app._state.enqueue_prompt("Queued follow-up", "Queued follow-up")
         composer = app.query_one("#composer", Composer)
         composer.load_text("Trigger failure")
         await pilot.press("enter")
