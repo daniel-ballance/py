@@ -7,22 +7,42 @@ own state workspace so concurrent sessions never swap a module-level path.
 Remove when: review-by: 2027-06-01
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Any
 
 from pydantic_ai import RunContext
+from pydantic_ai.toolsets import ToolsetTool
 from pydantic_ai.workspaces import LocalWorkspaceBackend, Workspace
 from pydantic_ai_harness._workspace import metadata_dir, restrict_metadata_dir
 from pydantic_ai_harness.shell import Shell, ShellToolset
+
+from py_agent._shims.shell_local_launch import FastLocalJobWorkspace, is_local_posix_workspace
+
+_JOB_TOOLS = frozenset({"shell", "start_command", "check_command", "stop_command"})
 
 
 class _JobToolset(ShellToolset[None]):
     state: Workspace
 
+    async def call_tool(
+        self,
+        name: str,
+        tool_args: dict[str, Any],
+        ctx: RunContext[None],
+        tool: ToolsetTool[None],
+    ) -> object:
+        if name in _JOB_TOOLS and is_local_posix_workspace(ctx.workspace):
+            ctx = replace(ctx, workspace=FastLocalJobWorkspace(ctx.workspace))
+        return await super().call_tool(name, tool_args, ctx, tool)
+
     async def _jobs_base(self, ctx: RunContext[None]) -> str:
-        if (directory := self._jobs_dirs.get(ctx.workspace)) is None:
+        workspace = ctx.workspace
+        if isinstance(workspace, FastLocalJobWorkspace):
+            workspace = workspace.wrapped
+        if (directory := self._jobs_dirs.get(workspace)) is None:
             directory = await metadata_dir(self.state, "shell")
             await restrict_metadata_dir(self.state)
-            self._jobs_dirs[ctx.workspace] = directory
+            self._jobs_dirs[workspace] = directory
         return directory
 
 
