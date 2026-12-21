@@ -22,6 +22,8 @@ from py_agent.config.settings import (
     McpServerConfig,
     PySettings,
     ReasoningEffort,
+    label_to_reasoning_level,
+    reasoning_level_to_label,
 )
 from py_agent.config.writer import (
     format_toml_document,
@@ -47,7 +49,9 @@ __all__ = [
     "format_toml_document",
     "is_offline_models_mode",
     "is_ssh_session",
+    "label_to_reasoning_level",
     "load_settings",
+    "reasoning_level_to_label",
     "resolve_config_target",
     "resolve_external_editor",
     "resolve_legacy_xdg_config_dir",

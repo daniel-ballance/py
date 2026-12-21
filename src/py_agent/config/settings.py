@@ -29,6 +29,31 @@ from py_agent.config.providers import (
 type DeliveryMode = Literal["one-at-a-time", "all"]
 type ReasoningEffort = Literal["minimal", "low", "medium", "high", "xhigh", "max"] | bool
 
+_LABEL_TO_EFFORT: dict[str, ReasoningEffort] = {
+    "off": False,
+    "minimal": "minimal",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "max",
+}
+
+
+def label_to_reasoning_level(label: str) -> ReasoningEffort | None:
+    """Convert a reasoning label string into a ReasoningEffort, or None if invalid."""
+    return _LABEL_TO_EFFORT.get(label.strip().lower())
+
+
+def reasoning_level_to_label(level: ReasoningEffort) -> str:
+    """Format a ReasoningEffort as its user-facing label."""
+    if level is False:
+        return "off"
+    if level is True:
+        return "medium"
+    return level
+
+
 DEFAULT_SYSTEM_INSTRUCTIONS = (
     "You are Py, a concise, pragmatic coding agent operating inside the user's workspace. "
     "Batch file, search, edit, and shell operations in Python via run_code. "
