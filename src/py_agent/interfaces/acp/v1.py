@@ -25,7 +25,11 @@ type Block = (
 
 
 def _wire(item: BaseModel) -> dict[str, object]:
-    return item.model_dump(mode="json", by_alias=True, exclude_none=True)
+    data = item.model_dump(mode="json", by_alias=True, exclude_none=True)
+    if isinstance(item, v2.ConfigOptionUpdate):
+        for option in data["configOptions"]:
+            option["id"] = option.pop("configId")
+    return data
 
 
 def _options(

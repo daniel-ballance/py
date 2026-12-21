@@ -12,7 +12,7 @@ from acp import RequestError
 from acp.experimental.v2 import schema as acp
 from ag_ui.core import CustomEvent, RunErrorEvent, RunFinishedEvent
 
-from py_agent.interfaces.acp.config import Controls
+from py_agent.interfaces.acp.config import DISCOVERY_SECONDS, Controls
 from py_agent.interfaces.acp.content import Block, make_request
 from py_agent.interfaces.acp.events import Projection, Update, usage
 from py_agent.interfaces.acp.interaction import Peer, interact
@@ -29,6 +29,20 @@ class Session:
     task: asyncio.Task[acp.IdleSessionStateUpdate] | None = None
     cancelled: bool = False
     started: bool = False
+    discovery: asyncio.Task[None] | None = None
+
+    def refresh_models(self, provider: str | None) -> None:
+        """Refresh a new session without holding up its first prompt."""
+        self.discovery = asyncio.create_task(self._discover(provider))
+
+    async def _discover(self, provider: str | None) -> None:
+        try:
+            async with asyncio.timeout(DISCOVERY_SECONDS):
+                rows = await self.runtime.catalog.list_models()
+            if rows and self.controls.refresh(rows, provider):
+                await self.send(acp.ConfigOptionUpdate(config_options=self.controls.options()))
+        except Exception:
+            logging.getLogger(__name__).debug("ACP catalog refresh failed", exc_info=True)
 
     @property
     def thread(self) -> str:
@@ -61,6 +75,9 @@ class Session:
 
     async def close(self) -> None:
         self.cancel()
+        if self.discovery is not None:
+            self.discovery.cancel()
+            await asyncio.gather(self.discovery, return_exceptions=True)
         if self.task is not None:
             await asyncio.gather(self.task, return_exceptions=True)
         await self.runtime.__aexit__(None, None, None)

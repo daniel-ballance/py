@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
 
 from acp import RequestError
 from acp.experimental.v2 import schema as acp
@@ -13,6 +14,13 @@ from py_agent.protocol import AgentRuntime, ModelCatalogEntry, SessionInfo, pars
 type Option = acp.SelectSessionConfigOption | acp.BooleanSessionConfigOption
 DISCOVERY_SECONDS = 5
 T3_FAST_MODE_ID = "fastMode"
+
+
+@runtime_checkable
+class CachedModels(Protocol):
+    """Optional fast path for local catalogs that also support live refresh."""
+
+    def cached_models(self) -> list[ModelCatalogEntry] | None: ...
 
 
 @dataclass
@@ -35,6 +43,13 @@ class Controls:
                 rows = await runtime.catalog.list_models()
         except TimeoutError, OSError, RuntimeError:
             rows = []
+        return cls.from_rows(info, rows, provider)
+
+    @classmethod
+    def from_rows(
+        cls, info: SessionInfo, rows: list[ModelCatalogEntry], provider: str | None
+    ) -> Controls:
+        """Apply the same provider scope and configured fallback to both catalog sources."""
         scope = canonical_provider(provider) if provider is not None else None
         models = {
             row.spec: row
@@ -53,6 +68,18 @@ class Controls:
         result = cls(info, models, info.model, info.reasoning_effort, scoped=scope is not None)
         result._select(info.model)
         return result
+
+    def refresh(self, rows: list[ModelCatalogEntry], provider: str | None) -> bool:
+        """Keep any selection made during discovery, including a model missing from the reply."""
+        before = self.options()
+        updated = self.from_rows(self.info, rows, provider)
+        updated.models.setdefault(self.model, self.models[self.model])
+        self.models = updated.models
+        if self.effort not in self.levels:
+            self.effort = self.levels[0] if self.levels else "off"
+        if self.models[self.model].fast_supported is not True:
+            self.fast = None
+        return self.options() != before
 
     @property
     def override(self) -> str | None:

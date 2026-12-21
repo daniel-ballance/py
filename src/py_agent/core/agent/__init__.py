@@ -22,7 +22,6 @@ from py_agent.plugins.builtin.skills import (
     discover_skill_names,
     load_skill_catalog,
 )
-from py_agent.plugins.builtin.subagents import build_subagents_capability
 from py_agent.plugins.specs import (
     DiscoveredAgentSpec,
     apply_agent_spec_to_settings,
@@ -30,6 +29,7 @@ from py_agent.plugins.specs import (
     load_agent_spec_file,
     resolve_agent_spec,
 )
+lazy from py_agent.plugins.builtin.subagents import build_subagents_capability
 
 __all__ = [
     "ALL_REASONING_LABELS",

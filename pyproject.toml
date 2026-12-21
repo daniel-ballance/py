@@ -270,7 +270,8 @@ runner = [
 id = "agent"
 paths = ["src/py_agent/core/agent", "tests/test_agent_baseline.py", "src/py_agent/plugins/workspace.py", "tests/test_host_file_tools.py"]
 needs = ["permissions", "providers"]
-tests = ["test_baseline_and_opt_ins", "test_code_mode_limits_only_the_outer_result[plugins0]", "test_code_mode_limits_only_the_outer_result[plugins1]",
+tests = ["test_spill_readers_remain_without_file_access", "test_shell_jobs_use_private_state_and_leave_legacy_files_alone",
+    "test_baseline_and_opt_ins", "test_code_mode_limits_only_the_outer_result[plugins0]", "test_code_mode_limits_only_the_outer_result[plugins1]",
     "test_default_read_only_patterns_still_guard_secrets_inside_and_outside",
     "test_file_tools_reach_outside_paths_and_resolve_relative_ones_in_the_workspace", "test_permissions_govern_outside_writes_as_they_govern_workspace_writes[protected]",
     "test_permissions_govern_outside_writes_as_they_govern_workspace_writes[read-only]", "test_parent_and_specialists_share_the_host_file_tools"]
@@ -334,7 +335,8 @@ scenarios = [
 [[tool.slop-guard-verification.areas]]
 id = "transport"
 paths = ["src/py_agent/interfaces/acp", "tests/test_acp", "src/py_agent/interfaces/http", "src/py_agent/protocol", "src/py_agent/plugins/workspace_files.py", "tests/test_http.py", "tests/test_workspace_boundary.py"]
-tests = ["test_t3_setup_prompt_controls_restart_and_replay", "test_busy_cancel_errors_and_unknown_sessions", "test_questions_denial_and_plans", "test_provider_flag_offers_only_that_providers_models", "test_model_names_read_like_native_providers", "test_connected_prompt_and_client_shell_have_independent_workspaces", "test_http_server_and_remote_runtime_over_real_tcp", "test_recall_remote_and_acp_replay",
+tests = ["test_refresh_preserves_selection_and_updates_wire_options[True]", "test_refresh_preserves_selection_and_updates_wire_options[False]", "test_failed_refresh_keeps_cache_and_close_cancels_discovery", "test_refresh_clamps_retired_controls",
+    "test_t3_setup_prompt_controls_restart_and_replay", "test_busy_cancel_errors_and_unknown_sessions", "test_questions_denial_and_plans", "test_provider_flag_offers_only_that_providers_models", "test_model_names_read_like_native_providers", "test_connected_prompt_and_client_shell_have_independent_workspaces", "test_http_server_and_remote_runtime_over_real_tcp", "test_recall_remote_and_acp_replay",
     "test_mcp_html_render_reaches_acp_but_not_saved_history", "test_scripts_that_reach_non_public_tools_send_no_live_io", "test_live_rows_carry_structured_input_output_and_failures",
     "test_replay_uses_only_narrow_rows_and_partial_turns_ignore_live_steps", "test_mcp_calls_are_named_by_the_tool_that_ran", "test_live_values_are_bounded_and_marked",
     "test_images_pass_through_with_caps"]

@@ -30,7 +30,7 @@ from py_agent.protocol import (
     SessionInfo,
     SessionSummary,
 )
-from py_agent.providers import CatalogModel, discover_model_catalog_async
+from py_agent.providers import CatalogModel, discover_model_catalog, discover_model_catalog_async
 
 
 def _catalog_entry(item: CatalogModel) -> ModelCatalogEntry:
@@ -111,6 +111,14 @@ class LocalRuntimeCatalog:
                 return await item.session_panel(bound, thread_id, argument)
         msg = f"Unknown session panel: {plugin}"
         raise LookupError(msg)
+
+    def cached_models(self) -> list[ModelCatalogEntry] | None:
+        """Read known models locally. Plugins with their own catalogs need live discovery."""
+        providers = self._get_bindings().providers
+        if any(plugin.models is not None for plugin in providers.custom.values()):
+            return None
+        catalog = discover_model_catalog(providers.settings, subscriptions=providers.subscriptions)
+        return [_catalog_entry(item) for item in catalog]
 
     async def list_models(self) -> list[ModelCatalogEntry]:
         """Return selectable models auto-discovered from signed-in providers + API keys."""

@@ -9,7 +9,6 @@ from py_agent.plugins.builtin.git import GitPlugin
 from py_agent.plugins.builtin.mcp import McpPlugin
 from py_agent.plugins.builtin.plan import PlanPlugin
 from py_agent.plugins.builtin.skills import SkillsPlugin
-from py_agent.plugins.builtin.subagents import SubagentsPlugin
 from py_agent.plugins.builtin.tools import (
     AskUserPlugin,
     EagerPlugin,
@@ -22,6 +21,7 @@ lazy from py_agent.plugins.builtin.background_compaction import BackgroundCompac
 lazy from py_agent.plugins.builtin.permissions import PermissionsPlugin
 lazy from py_agent.plugins.builtin.recall import RecallPlugin
 lazy from py_agent.plugins.builtin.self_reload import SelfReloadPlugin
+lazy from py_agent.plugins.builtin.subagents import SubagentsPlugin
 
 
 class SubscriptionPlugin(PyPlugin):
@@ -45,6 +45,10 @@ def _permissions() -> PyPlugin:
     return PermissionsPlugin()
 
 
+def _subagents() -> PyPlugin:
+    return SubagentsPlugin()
+
+
 def _self_reload() -> PyPlugin:
     return SelfReloadPlugin()
 
@@ -66,7 +70,7 @@ BUILTIN_PLUGIN_FACTORIES: dict[str, Callable[[], PyPlugin]] = {
     "web": WebPlugin,
     "mcp": McpPlugin,
     "self_reload": _self_reload,
-    "subagents": SubagentsPlugin,
+    "subagents": _subagents,
 }
 
 

@@ -5,7 +5,7 @@ from uuid import uuid4
 from pydantic_ai import RunContext
 from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults, ToolApproved, ToolDenied
 from pydantic_ai_harness.permissions import approval_metadata, denial_message, permission_requests
-from pydantic_ai_harness.sub_agents import DelegationTasks
+lazy from pydantic_ai_harness.sub_agents import DelegationTasks
 
 from py_agent.plugins.approvals import current_approver
 from py_agent.protocol import ApprovalRequest

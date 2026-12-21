@@ -25,8 +25,8 @@ from pydantic_ai_harness import (
 )
 from pydantic_ai_harness.permissions import Permissions
 from pydantic_ai_harness.step_persistence import StepStore
-from pydantic_ai_harness.sub_agents import DelegationTasks, SubAgents
 from pydantic_ai_harness.work_log import InMemoryWorkLogStore
+lazy from pydantic_ai_harness.sub_agents import DelegationTasks, SubAgents
 
 from py_agent._shims.code_mode_catalog import SlimReturnSchemas
 from py_agent.config import PySettings
@@ -80,11 +80,14 @@ class InteractiveCapability(WrapperCapability[None]):
     """Keep interactive tools callable directly, outside speculative Code Mode."""
 
 
+@dataclass(kw_only=True)
 class ParentSteps(StepPersistence[None]):
     """Managed children have their own Harness history outside the session picker."""
 
+    delegation: bool = False
+
     async def for_run(self, ctx: RunContext[None]) -> AbstractCapability[None]:
-        if DelegationTasks.child_id() is not None:
+        if self.delegation and DelegationTasks.child_id() is not None:
             return AbstractCapability()
         steps = await super().for_run(ctx)
         preview = first_prompt(ctx.messages[-1:])
@@ -132,7 +135,7 @@ class AgentBindings:
     ) -> list[Permissions[None]]:
         """Wire shared child policy and the optional approval channel once per composition."""
         for cap in caps:
-            if isinstance(cap, SubAgents) and host.child_capabilities:
+            if host.child_capabilities and isinstance(cap, SubAgents):
                 cap.shared_capabilities = [*cap.shared_capabilities, *host.child_capabilities]
         leaves = [leaf for cap in caps for leaf in leaf_capabilities(cap)]
         self.interactive_approvals = any(isinstance(leaf, InteractiveApprovals) for leaf in leaves)
@@ -229,6 +232,7 @@ def build_capabilities(
     plugin_caps.extend(_recall(registry, step_store, active.work_log))
     policies = active.bind_capabilities(plugin_caps, host)
     observer = active.tools
+    observer.delegation = "subagents" in registry.names
     capabilities: list[AbstractCapability[None]] = [
         local_workspace(
             settings,
@@ -261,7 +265,9 @@ def build_capabilities(
         capabilities.append(Thinking(effort=effort, summary=True))
     if step_store is not None:
         agent_name = settings.active_agent or "py"
-        capabilities.append(ParentSteps(store=step_store, agent_name=agent_name))
+        capabilities.append(
+            ParentSteps(store=step_store, agent_name=agent_name, delegation=observer.delegation)
+        )
     capabilities.extend(plugin_caps)
     capabilities.append(CodeModeActivityCapability(summaries=host.tool_summaries))
     capabilities.extend(active.sessions)

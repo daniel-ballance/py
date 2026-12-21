@@ -11,7 +11,7 @@ from acp.experimental import v2
 from acp.experimental.v2 import schema as acp
 
 from py_agent.config import McpServerConfig
-from py_agent.interfaces.acp.config import Controls, commands
+from py_agent.interfaces.acp.config import CachedModels, Controls, commands
 from py_agent.interfaces.acp.content import Block, mcp_configs
 from py_agent.interfaces.acp.events import Projection
 from py_agent.interfaces.acp.interaction import Peer
@@ -69,9 +69,20 @@ class Sessions:
             thread = await self._resolve(runtime, root, request)
             if thread in self.active:
                 raise RequestError(-32600, "Session already open.")
+            catalog = runtime.catalog
+            cached = (
+                catalog.cached_models()
+                if isinstance(request, acp.NewSessionRequest) and isinstance(catalog, CachedModels)
+                else None
+            )
+            controls = (
+                Controls.from_rows(runtime.session_info(thread), cached, self.host.provider)
+                if cached is not None
+                else await Controls.discover(runtime, thread, self.host.provider)
+            )
             session = Session(
                 runtime,
-                await Controls.discover(runtime, thread, self.host.provider),
+                controls,
                 client,
                 forms,
                 await commands(runtime),
@@ -85,6 +96,8 @@ class Sessions:
             await session.send(acp.AvailableCommandsUpdate(available_commands=session.commands))
             self.active[thread] = session
             self.roots[thread] = root
+            if cached is not None:
+                session.refresh_models(self.host.provider)
             stack.pop_all()
             return session
 

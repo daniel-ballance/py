@@ -19,7 +19,7 @@ from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.acp.agent import AcpAgent, Sessions
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.plugins.tool_activity import CODE_GROUP, CodeGroup
-from py_agent.protocol import RunRequest
+from py_agent.protocol import ModelCatalogEntry, RunRequest
 
 _SCRIPTS = {
     "Capture": 'value = await read_file(path="receipt.txt")\n42',
@@ -286,12 +286,53 @@ async def check_mcp(host, proof):
         await sessions.shutdown()
 
 
+async def check_cached_catalog(proof):
+    """Require session/new to finish with local models before discovery can return."""
+    ready = asyncio.Event()
+    refreshed = asyncio.Event()
+
+    class BlockingHost(Host):
+        def runtime(self, cwd, servers):
+            runtime = super().runtime(cwd, servers)
+
+            async def discover():
+                await ready.wait()
+                return [ModelCatalogEntry(spec="sample:fresh", provider="sample", model_id="fresh")]
+
+            runtime.catalog.list_models = discover
+            return runtime
+
+    class CatalogClient(Recorder):
+        async def session_update(self, session_id, update):
+            assert session_id
+            if isinstance(update, acp.ConfigOptionUpdate):
+                proof["acp_refreshed"] = [o.value for o in update.config_options[0].options]
+                refreshed.set()
+
+    sessions = Sessions(BlockingHost(), Path.cwd())
+    agent = AcpAgent(CatalogClient(), sessions, "test")
+    try:
+        async with asyncio.timeout(4):
+            created = await agent.new_session(cwd=str(Path.cwd()), mcpServers=[])
+            assert created.config_options is not None
+            initial = created.config_options[0]
+            proof["acp_initial"] = [o.value for o in initial.options]
+            assert initial.current_value in proof["acp_initial"]
+            assert "sample:fresh" not in proof["acp_initial"]
+            ready.set()
+            await refreshed.wait()
+            assert "sample:fresh" in proof["acp_refreshed"]
+    finally:
+        await sessions.shutdown()
+
+
 async def run():
     host = Host()
     async with host.runtime(Path.cwd(), {}) as local:
         transport = httpx2.ASGITransport(app=create_http_app(local))
         async with RemoteHttpRuntime("http://testserver", transport=transport) as remote:
             child, proof = await check_http(remote)
+    await check_cached_catalog(proof)
     await check_acp(host, child, proof)
     await check_mcp(host, proof)
     return {"passed": True, **proof}

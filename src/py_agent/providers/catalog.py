@@ -196,6 +196,7 @@ def discover_model_catalog(
     settings: PySettings | None = None,
     *,
     include_unavailable: bool = False,
+    subscriptions: frozenset[str] | None = None,
 ) -> list[CatalogModel]:
     """Return selectable models using cached live lists + built-in fallback catalogs."""
     cfg = settings or PySettings()
@@ -203,6 +204,7 @@ def discover_model_catalog(
     return _build_catalog_entries(
         cfg,
         subscription_overrides=cached,
+        subscriptions=subscriptions,
         include_unavailable=include_unavailable,
     )
 
