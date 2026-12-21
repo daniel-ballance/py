@@ -21,10 +21,10 @@ from py_agent.core.agent.providers import ProviderBindings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.commands import SlashCommandRouter
-from py_agent.interfaces.tui.composer import Composer
-from py_agent.interfaces.tui.model_modal import cycle_scoped_model, resolve_model_query
-from py_agent.interfaces.tui.panels import PluginPanels
+from py_agent.interfaces.tui.chrome.panels import PluginPanels
+from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.modals.model_modal import cycle_scoped_model, resolve_model_query
+from py_agent.interfaces.tui.session.commands import SlashCommandRouter
 from py_agent.plugins import (
     PluginContext,
     PluginRegistry,

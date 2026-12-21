@@ -22,9 +22,9 @@ from textual.widgets import Input, OptionList
 
 from py_agent.config import PySettings
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.model_modal import ModelPickerModal
-from py_agent.interfaces.tui.runtime_boot import DeferredRuntime
-from py_agent.interfaces.tui.widgets import (
+from py_agent.interfaces.tui.boot.runtime import DeferredRuntime
+from py_agent.interfaces.tui.modals.model_modal import ModelPickerModal
+from py_agent.interfaces.tui.transcript.widgets import (
     AssistantMessageView,
     Composer,
     UserMessageCard,

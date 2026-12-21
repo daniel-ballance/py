@@ -18,9 +18,9 @@ from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.composer import Composer
-from py_agent.interfaces.tui.panels import PanelDetail, PluginPanels
-from py_agent.interfaces.tui.tool_card import ToolCallCard
+from py_agent.interfaces.tui.chrome.panels import PanelDetail, PluginPanels
+from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.tools.card import ToolCallCard
 from py_agent.plugins import PluginContext, ProviderExtension, PyPlugin
 from py_agent.plugins.builtin import builtin_registry
 from py_agent.plugins.builtin.delegation import DelegationSession

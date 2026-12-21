@@ -18,10 +18,10 @@ from pydantic_ai_harness.ask_user import AskUserRequest, Question, QuestionOptio
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.approvals import ApprovalDialog
-from py_agent.interfaces.tui.questions import QuestionDialog
-from py_agent.interfaces.tui.widgets import Composer, ToolCallCard
-from py_agent.interfaces.tui.split_cards import CodeModeCard, NestedCard
+from py_agent.interfaces.tui.prompts.approvals import ApprovalDialog
+from py_agent.interfaces.tui.prompts.questions import QuestionDialog
+from py_agent.interfaces.tui.transcript.widgets import Composer, ToolCallCard
+from py_agent.interfaces.tui.tools.split_cards import CodeModeCard, NestedCard
 from py_agent.protocol import ApprovalRequest
 from textual.widgets import Input, Static
 
@@ -193,8 +193,8 @@ from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.thinking_view import ThinkingBlock
-from py_agent.interfaces.tui.widgets import Composer, SystemNoticeCard
+from py_agent.interfaces.tui.transcript.thinking_view import ThinkingBlock
+from py_agent.interfaces.tui.transcript.widgets import Composer, SystemNoticeCard
 from py_agent.protocol import CompactionSummary
 from py_agent.plugins.builtin.plan_view import _MARKS
 

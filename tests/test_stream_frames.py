@@ -11,13 +11,13 @@ from textual.widgets.markdown import MarkdownBlock
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.indicators import WorkingIndicator
-from py_agent.interfaces.tui.lifecycle import TranscriptScroll
-from py_agent.interfaces.tui.markdown_view import PyMarkdown, PyMarkdownFence
-from py_agent.interfaces.tui.split_cards import CodeModeCard, NestedCard
-from py_agent.interfaces.tui.thinking_view import ThinkingBlock
-from py_agent.interfaces.tui.tool_card import ToolCallCard
-from py_agent.interfaces.tui.widgets import (
+from py_agent.interfaces.tui.chrome.indicators import WorkingIndicator
+from py_agent.interfaces.tui.tools.card import ToolCallCard
+from py_agent.interfaces.tui.tools.split_cards import CodeModeCard, NestedCard
+from py_agent.interfaces.tui.transcript.lifecycle import TranscriptScroll
+from py_agent.interfaces.tui.transcript.markdown_view import PyMarkdown, PyMarkdownFence
+from py_agent.interfaces.tui.transcript.thinking_view import ThinkingBlock
+from py_agent.interfaces.tui.transcript.widgets import (
     STREAM_FRAME_SECONDS,
     AssistantMessageView,
     UserMessageCard,

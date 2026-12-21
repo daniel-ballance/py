@@ -18,7 +18,7 @@ lazy from py_agent.bootstrap.provider_commands import print_provider_statuses, r
 lazy from py_agent.core.session import list_persisted_sessions_readonly
 lazy from py_agent.interfaces.cli import run_headless_stream
 lazy from py_agent.interfaces.tui import PyApp, decode_restart_handoff
-lazy from py_agent.interfaces.tui.terminal_keys import terminal_keys
+lazy from py_agent.interfaces.tui.keys.terminal_keys import terminal_keys
 lazy from py_agent.plugins.builtin.skills import load_skill_catalog
 lazy from py_agent.plugins.specs import discover_agent_specs
 

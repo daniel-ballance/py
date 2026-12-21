@@ -24,7 +24,7 @@ from py_agent.core.agent.context import build_compaction_capability
 from py_agent.core.agent.native_history import archive_prefix, restore_transcript
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.widgets import SystemNoticeCard
+from py_agent.interfaces.tui.transcript.widgets import SystemNoticeCard
 
 
 async def test_two_portable_summaries_restore_the_original_messages() -> None:

@@ -8,12 +8,12 @@ from textual.app import App
 from textual.content import Content
 from textual.widgets import Static
 
-from py_agent.interfaces.tui.approvals import ApprovalDialog
-from py_agent.interfaces.tui.chrome import _truncate_content
-from py_agent.interfaces.tui.indicators import render_unified_diff
-from py_agent.interfaces.tui.panels import PanelDetail
-from py_agent.interfaces.tui.plugin_view import reload_notice
-from py_agent.interfaces.tui.widgets import ReasoningCard, SessionStatsCard
+from py_agent.interfaces.tui.chrome.chrome import _truncate_content
+from py_agent.interfaces.tui.chrome.indicators import render_unified_diff
+from py_agent.interfaces.tui.chrome.panels import PanelDetail
+from py_agent.interfaces.tui.chrome.plugin_view import reload_notice
+from py_agent.interfaces.tui.prompts.approvals import ApprovalDialog
+from py_agent.interfaces.tui.transcript.widgets import ReasoningCard, SessionStatsCard
 from py_agent.plugins.builtin.plan_view import _MARKS
 from py_agent.protocol import ApprovalRequest, PluginInfo, ReloadSummary
 

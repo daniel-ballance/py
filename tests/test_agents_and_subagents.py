@@ -18,8 +18,8 @@ from py_agent.core.agent import (
     resolve_agent_spec,
 )
 from py_agent.core.session import LocalRuntime
-from py_agent.interfaces.tui.commands import SlashCommandRouter
-from py_agent.interfaces.tui.tool_card import ToolCallCard
+from py_agent.interfaces.tui.session.commands import SlashCommandRouter
+from py_agent.interfaces.tui.tools.card import ToolCallCard
 from py_agent.plugins.builtin import builtin_registry
 from py_agent.protocol import RunRequest
 

@@ -14,8 +14,8 @@ from py_agent.config import PySettings, bundled_skills_dir
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.file_index import complete_path_in_text, runtime_paths
-from py_agent.interfaces.tui.widgets import (
+from py_agent.interfaces.tui.input.file_index import complete_path_in_text, runtime_paths
+from py_agent.interfaces.tui.transcript.widgets import (
     Composer,
     StatusBar,
     SystemNoticeCard,

@@ -21,12 +21,13 @@ from textual.widgets import Static
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
-from py_agent.interfaces.tui import PyApp, replay, widgets
-from py_agent.interfaces.tui.lifecycle import TranscriptScroll, scroll_transcript
-from py_agent.interfaces.tui.markdown_view import PyMarkdown
-from py_agent.interfaces.tui.thinking_view import ThinkingBlock
-from py_agent.interfaces.tui.tool_card import ToolCallCard
-from py_agent.interfaces.tui.widgets import (
+from py_agent.interfaces.tui import PyApp
+from py_agent.interfaces.tui.tools.card import ToolCallCard
+from py_agent.interfaces.tui.transcript import replay, widgets
+from py_agent.interfaces.tui.transcript.lifecycle import TranscriptScroll, scroll_transcript
+from py_agent.interfaces.tui.transcript.markdown_view import PyMarkdown
+from py_agent.interfaces.tui.transcript.thinking_view import ThinkingBlock
+from py_agent.interfaces.tui.transcript.widgets import (
     MAX_FRAME_SECONDS,
     STREAM_FRAME_SECONDS,
     AssistantMessageView,

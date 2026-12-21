@@ -21,20 +21,20 @@ from py_agent.config import (
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.interfaces.tui import PyApp, decode_restart_handoff
-from py_agent.interfaces.tui.composer import Composer
-from py_agent.interfaces.tui.model_modal import (
+from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.modals.model_modal import (
     ModelPickerModal,
     ScopedModelsModal,
     ThinkingPickerModal,
 )
-from py_agent.interfaces.tui.session_modal import SessionPickerModal
-from py_agent.interfaces.tui.session_ops import (
+from py_agent.interfaces.tui.modals.session_modal import SessionPickerModal
+from py_agent.interfaces.tui.session.ops import (
     build_reload_continuation_prompt,
     build_reload_failure_prompt,
     encode_restart_handoff,
 )
-from py_agent.interfaces.tui.tool_card import ToolCallCard
-from py_agent.interfaces.tui.widgets import StatusBar, SystemNoticeCard
+from py_agent.interfaces.tui.tools.card import ToolCallCard
+from py_agent.interfaces.tui.transcript.widgets import StatusBar, SystemNoticeCard
 from py_agent.plugins.builtin.self_reload import SelfReload
 from py_agent.protocol import (
     EVENT_RELOAD_REQUESTED,

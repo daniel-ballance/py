@@ -11,13 +11,13 @@ from textual.widgets import Static
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp, SessionTreeModal
-from py_agent.interfaces.tui.composer import Composer
-from py_agent.interfaces.tui.hotkeys import format_hotkeys_reference, label, shortcut
-from py_agent.interfaces.tui.lifecycle import TranscriptScroll
-from py_agent.interfaces.tui.model_modal import ModelPickerModal
-from py_agent.interfaces.tui.replay import hydrate_snapshot_messages
-from py_agent.interfaces.tui.transcript_search import SearchInput
-from py_agent.interfaces.tui.widgets import UserMessageCard
+from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.keys.hotkeys import format_hotkeys_reference, label, shortcut
+from py_agent.interfaces.tui.modals.model_modal import ModelPickerModal
+from py_agent.interfaces.tui.transcript.lifecycle import TranscriptScroll
+from py_agent.interfaces.tui.transcript.replay import hydrate_snapshot_messages
+from py_agent.interfaces.tui.transcript.search import SearchInput
+from py_agent.interfaces.tui.transcript.widgets import UserMessageCard
 from py_agent.protocol import SessionSummary
 
 

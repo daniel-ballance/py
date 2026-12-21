@@ -19,19 +19,19 @@ from py_agent.config.keybindings import (
 )
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
-from py_agent.interfaces.tui.code_output import numbered_diff
-from py_agent.interfaces.tui.composer import Composer
-from py_agent.interfaces.tui.hotkeys import format_hotkeys_reference
-from py_agent.interfaces.tui.indicators import JumpToEndBar, render_unified_diff
-from py_agent.interfaces.tui.key_dispatch import _scope, _translate
-from py_agent.interfaces.tui.model_modal import (
+from py_agent.interfaces.tui.chrome.indicators import JumpToEndBar, render_unified_diff
+from py_agent.interfaces.tui.chrome.panels import DiffNotice, PanelDetail
+from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.keys.hotkeys import format_hotkeys_reference
+from py_agent.interfaces.tui.keys.key_dispatch import _scope, _translate
+from py_agent.interfaces.tui.modals.model_modal import (
     ModelPickerModal,
     ScopedModelsModal,
     ThinkingPickerModal,
 )
-from py_agent.interfaces.tui.panels import DiffNotice, PanelDetail
-from py_agent.interfaces.tui.session_modal import SessionPickerModal
-from py_agent.interfaces.tui.tree_modal import SessionTreeModal
+from py_agent.interfaces.tui.modals.session_modal import SessionPickerModal
+from py_agent.interfaces.tui.modals.tree_modal import SessionTreeModal
+from py_agent.interfaces.tui.tools.code_output import numbered_diff
 from py_agent.protocol import ModelCatalogEntry, PanelView, SessionSummary
 
 

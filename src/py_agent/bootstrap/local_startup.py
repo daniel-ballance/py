@@ -12,8 +12,8 @@ lazy from py_agent.bootstrap.gc_policy import finish_startup
 lazy from py_agent.bootstrap.plugins import load_all_plugins
 lazy from py_agent.core.session import LocalRuntime
 lazy from py_agent.interfaces.tui import PyApp
-lazy from py_agent.interfaces.tui.runtime_boot import DeferredRuntime
-lazy from py_agent.interfaces.tui.terminal_keys import terminal_keys
+lazy from py_agent.interfaces.tui.boot.runtime import DeferredRuntime
+lazy from py_agent.interfaces.tui.keys.terminal_keys import terminal_keys
 lazy from py_agent.plugins import PluginRegistry
 lazy from py_agent.protocol import AgentRuntime
 lazy from py_agent.telemetry import configure_telemetry

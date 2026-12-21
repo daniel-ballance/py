@@ -18,13 +18,8 @@ from textual.app import App
 from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 
-from py_agent.interfaces.tui.export import (
-    SessionStatsContext,
-    format_session_stats,
-    write_session_export,
-)
-from py_agent.interfaces.tui.hotkeys import format_hotkeys_reference
-from py_agent.interfaces.tui.model_modal import (
+from py_agent.interfaces.tui.keys.hotkeys import format_hotkeys_reference
+from py_agent.interfaces.tui.modals.model_modal import (
     ModelPickerModal,
     ModelSelectionResult,
     ScopedModelsModal,
@@ -34,10 +29,15 @@ from py_agent.interfaces.tui.model_modal import (
     fuzzy_match_score,
     resolve_model_query,
 )
-from py_agent.interfaces.tui.session_modal import (
+from py_agent.interfaces.tui.modals.session_modal import (
     SessionPickerModal,
     _format_session_row,
     _matches_session,
+)
+from py_agent.interfaces.tui.session.export import (
+    SessionStatsContext,
+    format_session_stats,
+    write_session_export,
 )
 from py_agent.protocol import BackgroundCompactionStats, ModelCatalogEntry, SessionSummary
 

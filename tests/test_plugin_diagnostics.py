@@ -16,8 +16,8 @@ from py_agent.config import PySettings, load_settings, resolve_py_home
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.interfaces.tui import PyApp, SlashCommandRouter
-from py_agent.interfaces.tui.slash_menu import BUILTIN_SLASH_SPECS
-from py_agent.interfaces.tui.widgets import SystemNoticeCard
+from py_agent.interfaces.tui.input.slash_menu import BUILTIN_SLASH_SPECS
+from py_agent.interfaces.tui.transcript.widgets import SystemNoticeCard
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import PluginChanges
 
