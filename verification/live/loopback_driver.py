@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import socket
 import sys
 from contextlib import asynccontextmanager
@@ -45,13 +46,51 @@ def record_request(messages, trace, run_id):
     return inputs
 
 
+_REF_FILE_RE = re.compile(r'<referenced_file path="([^"\n]+)">')
+
+
+def record_diff_request(messages, trace, run_id):
+    """Record every model request and referenced_file attachment for diff review flows."""
+    latest = next((i for i, m in reversed(list(enumerate(messages))) if m.kind == "response"), -1)
+    inputs = [
+        str(p.content)
+        for m in messages[latest + 1 :]
+        for p in m.parts
+        if p.part_kind == "user-prompt"
+    ]
+    if inputs:
+        attachments = [match for text in inputs for match in _REF_FILE_RE.findall(text)]
+        trace.append({"inputs": inputs, "run": run_id, "attachments": attachments})
+        Path("diff_requests.json").write_text(json.dumps(trace), encoding="utf-8")
+    return inputs
+
+
+async def _wait_for_release() -> None:
+    release = Path("release_hold")
+    for _ in range(400):
+        if await asyncio.to_thread(release.exists):
+            return
+        await asyncio.sleep(0.05)
+
+
+def _diff_reply(inputs: list[str]) -> str | None:
+    joined = "\n".join(str(item) for item in inputs)
+    if "FOLLOWUP_AFTER_DIFF" in joined:
+        return "DIFF_FOLLOWUP_OK"
+    if "steer with @real.txt" in joined:
+        return "DIFF_STEER_OK"
+    return None
+
+
 class RequestProbe(FunctionModel):
     """The native run ID is present even when a merged message has no ID."""
 
-    def __init__(self):
+    def __init__(self, *, record_all: bool = False):
         super().__init__(stream_function=self.respond)
         self.trace = []
+        self.diff_trace = []
         self.inputs = []
+        self.record_all = record_all
 
     @asynccontextmanager
     async def request_stream(
@@ -59,6 +98,8 @@ class RequestProbe(FunctionModel):
     ):
         assert run_context is not None
         self.inputs = record_request(messages, self.trace, run_context.run_id)
+        if self.record_all:
+            record_diff_request(messages, self.diff_trace, run_context.run_id)
         async with super().request_stream(
             messages, model_settings, model_request_parameters, run_context
         ) as stream:
@@ -70,6 +111,14 @@ class RequestProbe(FunctionModel):
             for chunk in ("ECHO_OK:\n\n- first", " row\n- last", " row\n\n> final", " quote"):
                 yield chunk
                 await asyncio.sleep(0.14)
+            return
+        if self.record_all and any("HOLD_DIFF_TURN" in str(item) for item in self.inputs):
+            yield "HOLDING_DIFF_TURN..."
+            await _wait_for_release()
+            yield " HOLD_RELEASED"
+            return
+        if self.record_all and (reply := _diff_reply(self.inputs)) is not None:
+            yield reply
             return
         yield queue_reply(messages, self.inputs) or tool_reply(messages)
 
@@ -145,17 +194,21 @@ async def main() -> None:
     ws = Path(sys.argv[1])
     db_path = Path(sys.argv[2])
     ready_file = Path(sys.argv[3])
+    enable_git = len(sys.argv) > 5 and sys.argv[5] == "git"
     await asyncio.to_thread(ws.mkdir, parents=True, exist_ok=True)
-    await asyncio.to_thread((ws / "hello.py").write_text, "print(42)\n", encoding="utf-8")
-    await asyncio.to_thread((ws / "alpha.txt").write_text, "MARKER_ALPHA_99\n", encoding="utf-8")
+    if not enable_git:
+        await asyncio.to_thread((ws / "hello.py").write_text, "print(42)\n", encoding="utf-8")
+        await asyncio.to_thread(
+            (ws / "alpha.txt").write_text, "MARKER_ALPHA_99\n", encoding="utf-8"
+        )
 
     settings = PySettings(
         workspace=ws,
-        enabled_plugins=(),
+        enabled_plugins=("git",) if enable_git else (),
         session_db=db_path,
         steering_mode="all" if sys.argv[4] == "all" else "one-at-a-time",
     )
-    runtime = LocalRuntime(settings, model=RequestProbe())
+    runtime = LocalRuntime(settings, model=RequestProbe(record_all=enable_git))
     config = uvicorn.Config(create_http_app(runtime), host="127.0.0.1", port=0, log_level="error")
     server = ReadyServer(config)
     with config.bind_socket() as listener:

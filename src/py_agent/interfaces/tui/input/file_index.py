@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from py_agent.interfaces.tui.review.format import strip_review_literal_lines
 from py_agent.plugins.workspace_files import complete_path_token, referenced_paths
 from py_agent.protocol import RuntimeCatalog, SessionWorkspace
 
@@ -24,7 +25,7 @@ type TurnPrompt = str | FilePrompt
 
 
 def attach_paths(typed: str, prompt: str) -> TurnPrompt:
-    paths = referenced_paths(typed)
+    paths = referenced_paths(strip_review_literal_lines(typed))
     return FilePrompt(prompt, paths) if paths else prompt
 
 

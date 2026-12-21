@@ -238,7 +238,7 @@ protected_paths = [
     "verification/live/runner.py", "verification/live/tui_pty_flows.py",
     "verification/live/tui_visual_flows.py", "verification/live/compaction_driver.py",
     "verification/live/recall_driver.py", "verification/live/loopback_driver.py",
-    "verification/live/queue_flows.py",
+    "verification/live/queue_flows.py", "verification/live/diff_review_flows.py",
     "verification/manifest.json", "verification/proofs/test_z3_lifecycle_proofs.py",
     "verification/run_tla.py", "verification/tla", "verification/turns.json",
     "tests/test_decisions.py", "tests/test_session_resume.py",
@@ -574,6 +574,45 @@ scenarios = [
     "Run py acp --provider claude in T3 Code and verify the picker offers only Claude models with readable names, while py --provider claude without acp fails with a clean error.",
     "Run py --sessions in a project with a legacy .py/sessions.db and verify it is copied once under PY_HOME/sessions/ with one notice, leaving the legacy file unchanged.",
     "Start py acp --without-plugin subagents from T3 Code's launcher and verify sessions have no subagent tools while configured exclusions and a globally enabled permissions policy still apply, and that py --without-plugin subagents without acp fails with a clean error.",
+]
+
+[[tool.slop-guard-verification.areas]]
+id = "diff_review"
+paths = [
+    "src/py_agent/interfaces/tui/review",
+    "src/py_agent/plugins/builtin/git.py",
+    "src/py_agent/interfaces/tui/chrome/panels.py",
+    "src/py_agent/interfaces/tui/input/composer.py",
+    "src/py_agent/interfaces/tui/input/file_index.py",
+    "src/py_agent/interfaces/tui/input/prompt_history.py",
+    "src/py_agent/interfaces/tui/keys/hotkeys.py",
+    "src/py_agent/interfaces/tui/keys/key_dispatch.py",
+    "src/py_agent/interfaces/tui/session/palette.py",
+    "tests/test_diff_review.py",
+    "tests/test_diff_review_tui.py",
+    "tests/test_git_plugin.py",
+    "verification/live/diff_review_flows.py",
+]
+needs = ["plugins", "tui_composer", "tui_modals", "transport"]
+tests = [
+    "test_parse_patch_unusual_paths_and_c_escapes",
+    "test_parse_patch_truncation_modes_and_signed_sentinel_content",
+    "test_notes_reconciliation_all_statuses_and_ordering",
+    "test_notes_reconciliation_trivial_duplicate_and_collision_ambiguity",
+    "test_format_sanitization_code_spans_clipping_and_attachment_safety",
+    "test_f1_captured_snapshot_preserves_draft_selection_paste_and_undo",
+    "test_modal_navigation_views_editing_deletion_and_discard_cancel",
+    "test_slash_diff_review_clean_invalid_discard_and_60x18_layout",
+    "test_active_held_turn_steer_followup_attachments_and_turn_finish",
+    "test_remapped_keys_refresh_reconciliation_and_modal_stacking",
+    "test_refresh_error_stale_generation_and_incomplete_hunk",
+    "test_git_unusual_paths_clean_diff_format_and_midline_truncation",
+]
+checks = ["tui_pty_diff_review"]
+scenarios = [
+    "Run py --connect with distinct client and server Git repos, open F1 Review captured diff after mutating disk, verify snapshot stability until r refresh, and ensure no client branch or file markers leak.",
+    "Preserve an existing composer draft with @real.txt and an active selection across F1 Review unstaged diff, annotate an added line then an earlier removed line containing @trap.txt, verify deterministic old-before-new ordering and safe path code spans, and confirm real.txt attaches while trap.txt stays literal.",
+    "Open /diff review during an active held turn, insert a review note without cancelling, submit it as a steer on the same run alongside an Alt+Enter follow-up on a new run, verify refresh stale/ambiguous/unavailable reconciliation and truncated hunk rejection, check 60x18 layout, and verify clean --resume replay.",
 ]
 
 [[tool.slop-guard-verification.areas]]

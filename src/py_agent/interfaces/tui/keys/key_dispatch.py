@@ -28,21 +28,29 @@ from py_agent.interfaces.tui.modals.model_modal import (
 )
 from py_agent.interfaces.tui.modals.session_modal import SessionPickerModal
 from py_agent.interfaces.tui.modals.tree_modal import SessionTreeModal
+from py_agent.interfaces.tui.review.modal import DiffReview
 from py_agent.interfaces.tui.transcript.navigation import PROMPT_KEYS, navigate_transcript
 from py_agent.interfaces.tui.transcript.search import SearchInput
 
+_EDIT_MODAL_KEYS: dict[str, tuple[str, ...]] = {
+    action: SELECTION_KEYS[action] for action in ("tui.select.confirm", "tui.select.cancel")
+}
+_MODAL_EXTRA_KEYS: tuple[tuple[type[Screen], dict[str, tuple[str, ...]]], ...] = (
+    (SessionPickerModal, SESSION_KEYS),
+    (ScopedModelsModal, MODEL_KEYS),
+    (ModelPickerModal, {"app.models.save": MODEL_KEYS["app.models.save"]}),
+    (ThinkingPickerModal, THINKING_KEYS),
+)
+
 
 def _scope(screen: Screen) -> dict[str, tuple[str, ...]]:
+    if isinstance(screen, DiffReview) and screen.editing:
+        return _EDIT_MODAL_KEYS
     if isinstance(screen, SessionTreeModal) and not screen.editing:
         return SELECTION_KEYS | TREE_KEYS
-    if isinstance(screen, SessionPickerModal):
-        return SELECTION_KEYS | SESSION_KEYS
-    if isinstance(screen, ScopedModelsModal):
-        return SELECTION_KEYS | MODEL_KEYS
-    if isinstance(screen, ModelPickerModal):
-        return SELECTION_KEYS | {"app.models.save": MODEL_KEYS["app.models.save"]}
-    if isinstance(screen, ThinkingPickerModal):
-        return SELECTION_KEYS | THINKING_KEYS
+    for modal_type, extra in _MODAL_EXTRA_KEYS:
+        if isinstance(screen, modal_type):
+            return SELECTION_KEYS | extra
     return SELECTION_KEYS if isinstance(screen, ModalScreen) else EDITOR_KEYS
 
 

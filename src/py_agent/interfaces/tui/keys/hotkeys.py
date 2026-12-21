@@ -192,6 +192,20 @@ _HOTKEY_SECTIONS = (
             ("app.session.toggleNamedFilter", "Toggle named-only filter"),
         ),
     ),
+    (
+        "Diff Review",
+        (
+            ("F1", "Review captured, unstaged, or staged diff (/diff review)"),
+            ("tui.select.confirm", "Add or edit a note on the highlighted line or hunk"),
+            ("x", "Remove the note on the highlighted target"),
+            ("f b", "Jump to next / previous file"),
+            ("n p", "Jump to next / previous hunk"),
+            ("Tab", "Switch between Patch and Saved Notes views"),
+            ("r", "Refresh the diff and reconcile saved notes"),
+            ("d", "Discard review notes (with confirmation)"),
+            ("tui.select.cancel", "Insert saved notes into the composer, or close"),
+        ),
+    ),
 )
 
 

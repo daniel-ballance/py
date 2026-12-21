@@ -18,6 +18,7 @@ from py_agent.interfaces.tui.input.file_index import (
     location_to_offset,
     offset_to_location,
 )
+from py_agent.interfaces.tui.input.prompt_history import PromptHistory, format_review_addition
 from py_agent.interfaces.tui.input.slash_menu import SlashCommandMenu
 from py_agent.interfaces.tui.keys.hotkeys import composer_hint
 from py_agent.protocol import RuntimeCatalog
@@ -111,16 +112,13 @@ class Composer(EditorArea):
         self._catalog: Path | RuntimeCatalog | None = workspace
         self._slash_menu, self._workspace = slash_menu, workspace
         self._pastes: dict[str, str] = {}
-        self._paste_counter = 0
+        self._paste_counter, self._suppress_next_filter = 0, False
         self._last_paste: tuple[str, str, float] | None = None
-        self._history: list[str] = []
-        self._history_index: int | None = None
-        self._draft_text, self._suppress_next_filter = "", False
+        self._history = PromptHistory()
 
     def on_resize(self) -> None:
-        self.placeholder = composer_hint(
-            self.keybindings, self.content_size.width, running=self.has_class("running")
-        )
+        running = self.has_class("running")
+        self.placeholder = composer_hint(self.keybindings, self.content_size.width, running=running)
 
     def set_workspace(self, workspace: Path | None, catalog: RuntimeCatalog | None = None) -> None:
         self._workspace, self._catalog = workspace, workspace if catalog is None else catalog
@@ -130,13 +128,12 @@ class Composer(EditorArea):
         self.set_class(self.text.lstrip().startswith("!"), "bash-mode")
         if self._suppress_next_filter:
             self._suppress_next_filter = False
-            return
-        if self._slash_menu is not None:
+        elif self._slash_menu is not None:
             self._slash_menu.update_filter(self.text, cursor_offset=self._completion_offset())
 
     def clear_input(self) -> bool:
         """Clear composer text, stored paste payloads, and slash menu; return True if non-empty."""
-        had_text = len(self.text) > 0
+        had_text = bool(self.text)
         self.load_text("")
         self._pastes.clear()
         self._last_paste = None
@@ -158,12 +155,11 @@ class Composer(EditorArea):
 
     def action_paste(self) -> None:
         """Collapse large pastes on first Ctrl+V and expand in-place on quick double-tap Ctrl+V."""
-        if self.read_only or self._try_expand_recent_paste():
-            return
-        if len(self.app.clipboard) > 0:
-            self._handle_paste_text(self.app.clipboard)
-        else:
-            self.call_later(self._paste_from_system_clipboard)
+        if not self.read_only and not self._try_expand_recent_paste():
+            if self.app.clipboard:
+                self._handle_paste_text(self.app.clipboard)
+            else:
+                self.call_later(self._paste_from_system_clipboard)
 
     async def _paste_from_system_clipboard(self) -> None:
         raw = await _run_clipboard(_CLIPBOARD_READ, None)
@@ -217,7 +213,7 @@ class Composer(EditorArea):
         new_text, should_submit = selection
         if allow_submit and should_submit:
             self.clear_input()
-            self._record_history(new_text)
+            self._history.record(new_text)
             self.post_message(self.Submitted(new_text))
             return
         self._suppress_next_filter = True
@@ -255,49 +251,49 @@ class Composer(EditorArea):
             self.load_text(done[0])
             self.move_cursor(offset_to_location(done[0], done[1]))
 
-    def _record_history(self, entry: str) -> None:
-        if len(entry) > 0 and (len(self._history) == 0 or self._history[-1] != entry):
-            self._history.append(entry)
-        self._history_index, self._draft_text = None, ""
-
     @property
     def menu_open(self) -> bool:
         return self._slash_menu is not None and self._slash_menu.is_open
 
+    def append_review(self, block: str) -> None:
+        """Append formatted review notes without clobbering draft, selection, or pastes."""
+        if not block:
+            return
+        if self._slash_menu is not None:
+            self._slash_menu.close()
+        self._history.reset_browse()
+        self._suppress_next_filter = True
+        had_draft, saved = bool(self.text), self.selection
+        addition = format_review_addition(self.text, block)
+        self.history.checkpoint()
+        self.insert(addition, self.document.end, maintain_selection_offset=False)
+        self.history.checkpoint()
+        if had_draft:
+            self.selection = saved
+        self.focus()
+
     def browse_history(self, direction: int, *, at_boundary: bool = False) -> bool:
-        if direction < 0:
-            if (at_boundary and self.cursor_location[0] != 0) or not self._history:
-                return False
-            if self._history_index is None:
-                self._draft_text, self._history_index = self.text, len(self._history) - 1
-            elif self._history_index > 0:
-                self._history_index -= 1
-            text = self._history[self._history_index]
-            cursor = (0, len(text.split("\n", maxsplit=1)[0]))
-        else:
-            at_end = self.cursor_location[0] == self.document.line_count - 1
-            if self._history_index is None or (at_boundary and not at_end):
-                return False
-            if self._history_index < len(self._history) - 1:
-                self._history_index += 1
-                text = self._history[self._history_index]
-            else:
-                self._history_index, text = None, self._draft_text
-            cursor = offset_to_location(text, len(text))
-        self.load_text(text)
-        self.move_cursor(cursor)
+        row, lines = self.cursor_location[0], self.document.line_count
+        if (
+            recalled := self._history.browse(
+                direction, self.text, row, lines, at_boundary=at_boundary
+            )
+        ) is None:
+            return False
+        self.load_text(recalled[0])
+        self.move_cursor(recalled[1])
         return True
 
     def _submit(self, *, followup: bool) -> None:
         raw = self.text.strip()
         expanded = self.expand_text(raw)
         self.clear_input()
-        if len(expanded) > 0:
-            self._record_history(expanded)
+        if expanded:
+            self._history.record(expanded)
             self.post_message(self.Submitted(expanded, display=raw, followup=followup))
 
     def _handle_ctrl_c(self) -> None:
-        if len(self.selected_text) > 0:
+        if self.selected_text:
             self.action_copy()
         elif isinstance(self.app, _CtrlCHost):
             self.app.action_ctrl_c()

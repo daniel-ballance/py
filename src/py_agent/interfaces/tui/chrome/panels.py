@@ -12,7 +12,10 @@ from textual.screen import ModalScreen
 from textual.widgets import Static
 
 from py_agent.interfaces.tui.chrome.indicators import highlight_diff, styled
+from py_agent.interfaces.tui.input.composer import Composer
 from py_agent.interfaces.tui.keys.hotkeys import picker_hint, shortcut
+from py_agent.interfaces.tui.review.modal import DiffReview
+from py_agent.interfaces.tui.review.patch import TRUNCATION_SENTINEL, Patch, parse_patch
 from py_agent.interfaces.tui.transcript.widgets import SystemNoticeCard
 from py_agent.plugins import SlashCommand, TuiExtension
 from py_agent.protocol import AgentRuntime, PanelSpec, PanelView, SessionPanels
@@ -39,11 +42,30 @@ def panel_lines(view: PanelView, width: int) -> list[Content]:
     return rows
 
 
+def _has_git_diff(specs: dict[str, PanelSpec]) -> bool:
+    spec = specs.get("git")
+    return spec is not None and "diff" in spec.extra_commands
+
+
+def _parse_review_request(name: str, command: str, argument: str) -> bool | str | None:
+    if name != "git" or command != "diff":
+        return None
+    tokens = argument.lower().split()
+    if "review" not in tokens:
+        return None
+    if tokens in (["review"], ["staged", "review"], ["review", "staged"]):
+        return "staged" in tokens
+    return "Usage: /diff [staged] [stat|full|review]"
+
+
 class DiffNotice(SystemNoticeCard):
     """Expand the patch captured with this summary without another workspace read."""
 
-    def __init__(self, view: PanelView) -> None:
+    def __init__(self, view: PanelView, *, plugin: str = "", staged: bool = False) -> None:
         super().__init__("")
+        self.plugin_name = plugin
+        self.staged = staged
+        self.snapshot = view
         self._summary = view.notice
         self._patch = view.detail
         self.set_expanded(expanded=view.expanded)
@@ -52,12 +74,11 @@ class DiffNotice(SystemNoticeCard):
         self._expanded = expanded
         title, _, stats = self._summary.partition("\n")
         marker, action = ("▾", "collapse") if expanded else ("▸", "expand")
+        review_hint = "  ·  F1 review" if self.plugin_name == "git" else ""
+        toggle_hint = f"{shortcut('app.tools.expand')} toggles all{review_hint}"
         body = Content.assemble(
             styled(f"{marker} {title}", "bold #7aa2f7"),
-            styled(
-                f"  ·  Click to {action}  ·  {shortcut('app.tools.expand')} toggles all",
-                _STYLES["muted"],
-            ),
+            styled(f"  ·  Click to {action}  ·  {toggle_hint}", _STYLES["muted"]),
             Content(f"\n{stats}"),
         )
         if expanded:
@@ -105,6 +126,7 @@ class PluginPanels(Static):
         self._specs: dict[str, PanelSpec] = {}
         self._views: dict[str, PanelView] = {}
         self._scheduled: set[str] = set()
+        self._last_diff: DiffNotice | None = None
 
     def extension(self, specs: dict[str, PanelSpec]) -> TuiExtension:
         return TuiExtension(
@@ -137,7 +159,37 @@ class PluginPanels(Static):
 
     def reset(self) -> None:
         self._views.clear()
+        self._last_diff = None
         self.display = False
+
+    def review_entries(self) -> list[tuple[str, str, Callable[[], None]]]:
+        """Return F1 palette diff review actions only when the runtime exposes Git diff."""
+        if not _has_git_diff(self._specs):
+            return []
+        entries: list[tuple[str, str, Callable[[], None]]] = []
+        if self._last_diff is not None and self._last_diff.is_mounted:
+            entries.append(
+                (
+                    "Review captured diff",
+                    "Annotate lines from the latest /diff card",
+                    self._open_captured_review,
+                )
+            )
+        entries.extend(
+            (
+                (
+                    "Review unstaged diff",
+                    "Annotate unstaged working tree changes (/diff review)",
+                    partial(self._schedule_live_review, staged=False),
+                ),
+                (
+                    "Review staged diff",
+                    "Annotate staged index changes (/diff staged review)",
+                    partial(self._schedule_live_review, staged=True),
+                ),
+            )
+        )
+        return entries
 
     async def refresh_views(self, kind: str = "") -> None:
         for name, spec in self._specs.items():
@@ -168,22 +220,78 @@ class PluginPanels(Static):
         if view is not None and view.refresh:
             await self._invoke(name, "")
 
-    async def _invoke(self, name: str, argument: str, *, command: str = "") -> str | None:
-        specs = self._specs
-        spec = specs.get(name)
-        if spec is None or self._runtime is None:
-            return None
-        catalog = self._runtime.catalog
-        thread = self._thread()
+    def _can_append_review(self) -> str | None:
+        composer = self.app.query_one("#composer", Composer)
+        if composer.text.lstrip().startswith(("!", "/")):
+            return "Clear or submit the current ! or / draft before inserting review notes."
+        return None
+
+    def _on_review_dismiss(self, block: str | None) -> None:
+        if block is not None and len(block) > 0:
+            self.app.query_one("#composer", Composer).append_review(block)
+
+    def _push_review(self, patch: Patch, *, staged: bool) -> None:
+        modal = DiffReview(
+            patch,
+            refresh_patch=partial(self._refresh_for_review, staged=staged),
+            can_append=self._can_append_review,
+        )
+        self.app.push_screen(modal, self._on_review_dismiss)
+
+    async def _fetch_diff(self, *, staged: bool) -> PanelView:
+        runtime, specs, thread = self._runtime, self._specs, self._thread()
+        if not _has_git_diff(specs) or runtime is None:
+            msg = "Git diff review is unavailable."
+            raise RuntimeError(msg)
+        catalog = runtime.catalog
         if not thread or not isinstance(catalog, SessionPanels):
-            return "Session actions unavailable."
+            msg = "Session actions unavailable."
+            raise RuntimeError(msg)
+        args = "diff staged full" if staged else "diff full"
+        view = await catalog.session_panel("git", thread, args)
+        if thread != self._thread() or self._runtime is not runtime or self._specs is not specs:
+            msg = "Diff request became stale."
+            raise RuntimeError(msg)
+        return view
+
+    async def _refresh_for_review(self, *, staged: bool) -> Patch:
+        view = await self._fetch_diff(staged=staged)
+        if view.detail_format != "diff":
+            msg = view.notice or "Unable to read the Git diff."
+            raise ValueError(msg)
+        return parse_patch(view.detail, staged=staged, notice=view.notice)
+
+    async def _open_live_review(self, *, staged: bool) -> str | None:
         try:
-            args = spec.command_arguments(command, argument)
-            view = await catalog.session_panel(name, thread, args)
+            view = await self._fetch_diff(staged=staged)
         except (OSError, RuntimeError, ValueError, LookupError) as exc:
             return str(exc)
-        if thread != self._thread() or self._specs is not specs:
-            return None
+        if view.detail_format != "diff":
+            return view.notice or "Unable to read the Git diff."
+        if not view.detail and not view.notice.endswith(TRUNCATION_SENTINEL):
+            return view.notice or "No diff to review."
+        self._push_review(
+            parse_patch(view.detail, staged=staged, notice=view.notice), staged=staged
+        )
+        return None
+
+    def _open_captured_review(self) -> None:
+        card = self._last_diff
+        if not _has_git_diff(self._specs) or card is None or not card.is_mounted:
+            return
+        patch = parse_patch(card.snapshot.detail, staged=card.staged, notice=card.snapshot.notice)
+        self._push_review(patch, staged=card.staged)
+
+    def _schedule_live_review(self, *, staged: bool) -> None:
+        async def _run() -> None:
+            if (notice := await self._open_live_review(staged=staged)) is not None:
+                self.app.notify(notice)
+
+        self.app.call_later(_run)
+
+    async def _apply_view(
+        self, name: str, command: str, argument: str, view: PanelView
+    ) -> str | None:
         self._views[name] = view.model_copy(update={"detail": "", "notice": ""})
         if view.refresh and name not in self._scheduled:
             self._scheduled.add(name)
@@ -193,8 +301,35 @@ class PluginPanels(Static):
         self._refresh_status()
         if command and view.detail:
             if view.detail_format == "diff":
-                await self.app.query_one("#transcript", VerticalScroll).mount(DiffNotice(view))
+                staged = "staged" in argument.lower().split()
+                card = DiffNotice(view, plugin=name, staged=staged)
+                await self.app.query_one("#transcript", VerticalScroll).mount(card)
+                if name == "git":
+                    self._last_diff = card
             else:
                 self.app.push_screen(PanelDetail(command, view.detail))
             return None
         return view.notice or None
+
+    async def _invoke(self, name: str, argument: str, *, command: str = "") -> str | None:
+        if (review_req := _parse_review_request(name, command, argument)) is not None:
+            return (
+                review_req
+                if isinstance(review_req, str)
+                else await self._open_live_review(staged=review_req)
+            )
+        specs, runtime, thread = self._specs, self._runtime, self._thread()
+        if (spec := specs.get(name)) is None or runtime is None:
+            return None
+        catalog = runtime.catalog
+        if not thread or not isinstance(catalog, SessionPanels):
+            return "Session actions unavailable."
+        try:
+            view = await catalog.session_panel(
+                name, thread, spec.command_arguments(command, argument)
+            )
+        except (OSError, RuntimeError, ValueError, LookupError) as exc:
+            return str(exc)
+        if thread != self._thread() or self._specs is not specs:
+            return None
+        return await self._apply_view(name, command, argument, view)

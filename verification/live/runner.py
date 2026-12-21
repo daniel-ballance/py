@@ -23,6 +23,7 @@ from verification.live.cli_flows import (
     run_session_recall,
     run_tachyon_profile,
 )
+from verification.live.diff_review_flows import run_tmux_diff_review
 from verification.live.env import (
     ROOT,
     BuiltWheelEnv,
@@ -58,6 +59,7 @@ FLOW_REGISTRY: dict[str, FlowFn] = {
     "tui_pty_turn_stream_and_tools": run_tmux_turn_stream_and_tools,
     "tui_pty_composer_slash_and_at_files": run_tmux_composer_slash_and_at_files,
     "tui_pty_modals_model_session_tree": run_tmux_modals_model_session_tree,
+    "tui_pty_diff_review": run_tmux_diff_review,
     "tui_approvals_questions_and_cancel": run_tui_approvals_questions_and_cancel,
     "tui_svg_state_gallery": run_tui_svg_state_gallery,
     "live_tachyon_profile": run_tachyon_profile,

@@ -10,6 +10,7 @@ from textual.binding import Binding, BindingType
 from textual.command import DiscoveryHit, Hit, Hits, Provider
 from textual.content import Content
 
+from py_agent.interfaces.tui.chrome.panels import PluginPanels
 from py_agent.interfaces.tui.modals.session_modal import session_title
 from py_agent.protocol import AgentRuntime
 
@@ -59,10 +60,16 @@ def _builtin_palette_entries(host: PaletteHost) -> list[PaletteEntry]:
 class PyCommandProvider(Provider):
     """Provide actions, skills, and persisted sessions to the F1 palette."""
 
+    def _review_entries(self) -> list[PaletteEntry]:
+        panels = next(iter(self.app.query(PluginPanels)), None)
+        return panels.review_entries() if panels is not None else []
+
     async def discover(self) -> Hits:
         """Open with useful commands before the first keystroke."""
         host = self._host()
         if host is not None:
+            for label, help_text, callback in self._review_entries():
+                yield DiscoveryHit(label, callback, help=help_text)
             for label, help_text, cmd in _BUILTIN_PALETTE_SPECS:
                 if cmd in {"/model", "/thinking", "/resume", "/new", "/tree", "/hotkeys"}:
                     yield DiscoveryHit(
@@ -75,8 +82,12 @@ class PyCommandProvider(Provider):
         if host is None:
             return
         matcher = self.matcher(query)
-        entries = _builtin_palette_entries(host)
-        entries.extend(
+        immediate = [*self._review_entries(), *_builtin_palette_entries(host)]
+        for label, help_text, callback in immediate:
+            score = matcher.match(label)
+            if score > 0:
+                yield Hit(score, matcher.highlight(label), callback, help=help_text)
+        skill_entries = [
             (
                 f"Skill: {skill.name}",
                 skill.description,
@@ -84,8 +95,8 @@ class PyCommandProvider(Provider):
             )
             for skill in await host.runtime.list_skill_summaries()
             if skill.user_invocable
-        )
-        for label, help_text, callback in entries:
+        ]
+        for label, help_text, callback in skill_entries:
             score = matcher.match(label)
             if score > 0:
                 yield Hit(score, matcher.highlight(label), callback, help=help_text)
