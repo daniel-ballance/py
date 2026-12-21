@@ -23,6 +23,7 @@ from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.tools.card import ToolCallCard
+from py_agent.interfaces.tui.tools.split_cards import NestedCard
 from py_agent.interfaces.tui.transcript import replay, widgets
 from py_agent.interfaces.tui.transcript.lifecycle import TranscriptScroll, scroll_transcript
 from py_agent.interfaces.tui.transcript.markdown_view import PyMarkdown
@@ -33,6 +34,7 @@ from py_agent.interfaces.tui.transcript.widgets import (
     AssistantMessageView,
     UserMessageCard,
 )
+from py_agent.plugins.tool_activity import CODE_GROUP, CodeCall, CodeGroup
 
 
 def _app(tmp_path: Path) -> PyApp:
@@ -409,3 +411,156 @@ async def test_content_shrinking_under_a_scrolled_up_reader_does_not_resume_foll
         await pilot.pause()
         await pilot.pause()
         assert transcript.scroll_y < transcript.max_scroll_y - 1
+
+
+def _mixed_codemode_snapshot(turns: int) -> MessagesSnapshotEvent:
+    messages: list[UserMessage | AssistantMessage | ToolMessage | ReasoningMessage] = []
+    for turn in range(turns):
+        if turn % 2 == 0:
+            call = ToolCall(
+                id=f"code-{turn}",
+                function=FunctionCall(
+                    name="run_code",
+                    arguments=json.dumps({"code": f"await shell(command='echo {turn}')"}),
+                ),
+            )
+            group = CodeGroup(
+                calls=[
+                    CodeCall(
+                        tool_call_id=f"code-{turn}__0",
+                        tool_name="shell",
+                        summary=f"echo {turn}",
+                        status="finished",
+                        card_args={"command": f"echo {turn}"},
+                        card_output=f"line 1 of {turn}\nline 2 of {turn}",
+                        elapsed=0.05,
+                    ),
+                    CodeCall(
+                        tool_call_id=f"code-{turn}__1",
+                        tool_name="read_file",
+                        summary=f"file_{turn}.py",
+                        status="finished",
+                        card_args={"path": f"file_{turn}.py"},
+                        card_output=f"body {turn}\nnext {turn}",
+                        elapsed=0.03,
+                    ),
+                ],
+                elapsed=0.1,
+            )
+            messages.extend(
+                (
+                    UserMessage(id=f"cu{turn}", content=f"code prompt {turn}"),
+                    AssistantMessage(
+                        id=f"ca{turn}",
+                        content=f"code answer {turn}\n\n- detail {turn}",
+                        tool_calls=[call],
+                    ),
+                    ToolMessage(
+                        id=f"ct{turn}",
+                        tool_call_id=call.id,
+                        content=f"script output {turn}\nsecond line {turn}",
+                        metadata={CODE_GROUP: group.model_dump(by_alias=True)},
+                    ),
+                )
+            )
+        else:
+            call = ToolCall(
+                id=f"sh-{turn}",
+                function=FunctionCall(
+                    name="shell", arguments=json.dumps({"command": f"printf '{turn}'"})
+                ),
+            )
+            messages.extend(
+                (
+                    UserMessage(id=f"su{turn}", content=f"shell prompt {turn}"),
+                    AssistantMessage(
+                        id=f"sa{turn}",
+                        content=f"shell answer {turn}\nline two {turn}",
+                        tool_calls=[call],
+                    ),
+                    ToolMessage(
+                        id=f"st{turn}",
+                        tool_call_id=call.id,
+                        content=f"out {turn}\nextra {turn}\nthird {turn}",
+                    ),
+                )
+            )
+    return MessagesSnapshotEvent(messages=messages)
+
+
+@pytest.mark.tui
+async def test_resume_ignores_height_growth_below_anchor_during_prepend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    app = _app(tmp_path)
+    monkeypatch.setattr(replay, "BACKFILL_WIDGETS", 20)
+    async with app.run_test(size=(80, 20)) as pilot:
+        transcript = app.query_one("#transcript", TranscriptScroll)
+        mounts = 0
+        place: tuple[Widget, float] | None = None
+        original = replay._mount
+
+        async def reading(target, group, results, before) -> None:
+            nonlocal mounts, place
+            mounts += 1
+            if mounts == 2:
+                transcript.scroll_relative(y=-5, animate=False, immediate=True)
+                seen = transcript.query(UserMessageCard).first()
+                place = (seen, seen.virtual_region.y - transcript.scroll_y)
+                await transcript.mount(Static("below-anchor extra row", markup=False))
+            await original(target, group, results, before)
+
+        monkeypatch.setattr(replay, "_mount", reading)
+        await replay.hydrate_snapshot_messages(transcript, _snapshot(30))
+        assert mounts > 2
+        assert place is not None
+        seen, gap = place
+        immediate_gap = seen.virtual_region.y - transcript.scroll_y
+        assert immediate_gap == gap, (
+            f"expected anchor gap {gap} immediately after hydrate, got {immediate_gap}"
+        )
+        await pilot.pause()
+        settled_gap = seen.virtual_region.y - transcript.scroll_y
+        assert settled_gap == gap, f"expected anchor gap {gap} after pause, got {settled_gap}"
+        assert transcript.query(UserMessageCard).first() is not seen
+        assert transcript.scroll_y < transcript.max_scroll_y - 1
+        assert app._jump_to_end.display
+
+
+@pytest.mark.tui
+async def test_resume_settles_codemode_nested_cards_during_backfill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    app = _app(tmp_path)
+    monkeypatch.setattr(replay, "BACKFILL_WIDGETS", 16)
+    async with app.run_test(size=(80, 20)) as pilot:
+        transcript = app.query_one("#transcript", TranscriptScroll)
+        mounts = 0
+        place: tuple[Widget, float] | None = None
+        original = replay._mount
+
+        async def reading(target, group, results, before) -> None:
+            nonlocal mounts, place
+            mounts += 1
+            if mounts == 2:
+                transcript.scroll_relative(y=-5, animate=False, immediate=True)
+                seen = transcript.query(UserMessageCard).first()
+                place = (seen, seen.virtual_region.y - transcript.scroll_y)
+            await original(target, group, results, before)
+
+        monkeypatch.setattr(replay, "_mount", reading)
+        await replay.hydrate_snapshot_messages(transcript, _mixed_codemode_snapshot(24))
+        assert mounts > 2
+        assert place is not None
+        assert list(transcript.query(NestedCard))
+        seen, gap = place
+        immediate_gap = seen.virtual_region.y - transcript.scroll_y
+        assert immediate_gap == gap, (
+            f"expected anchor gap {gap} immediately after hydrate, got {immediate_gap}"
+        )
+        await pilot.pause()
+        settled_gap = seen.virtual_region.y - transcript.scroll_y
+        assert settled_gap == gap, f"expected anchor gap {gap} after pause, got {settled_gap}"
+        assert transcript.query(UserMessageCard).first() is not seen
+        assert transcript.scroll_y < transcript.max_scroll_y - 1
+        assert app._jump_to_end.display

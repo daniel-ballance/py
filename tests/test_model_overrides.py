@@ -1,12 +1,10 @@
 """Model-specific budgets and subscription options in Py's existing config layers."""
 
-from functools import partial
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 from pydantic_ai.models.openai_codex import OpenAICodexModel
-from pydantic_ai.providers.openai_codex import OpenAICodexCredentials, OpenAICodexProvider
 
 from py_agent.config import PySettings, load_settings
 from py_agent.core.agent.providers import ProviderBindings, _WindowModel
@@ -38,17 +36,8 @@ def test_trusted_overrides_merge_aliases_and_keep_catalog_in_sync(tmp_path: Path
     assert settings.model_overrides[entry.spec].model_dump()["service_tier"] == "fast"
 
 
-async def test_budget_preserves_service_tier_and_independent_provider_sessions(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    credentials = OpenAICodexCredentials(
-        access_token="test-access", refresh_token="test-refresh", account_id="test-account"
-    )
-    provider = OpenAICodexProvider(credentials=credentials)
-    monkeypatch.setattr(
-        "py_agent.providers.registry.OpenAICodexModel",
-        partial(OpenAICodexModel, provider=provider),
-    )
+@pytest.mark.usefixtures("signed_in_codex")
+async def test_budget_preserves_service_tier_and_independent_provider_sessions() -> None:
     settings = PySettings(
         model_overrides={
             "chatgpt:gpt-6.3-astra": {"context_window": 80000, "service_tier": "fast"},

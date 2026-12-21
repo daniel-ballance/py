@@ -84,11 +84,11 @@ def test_google_ai_auth_and_acp_config(tmp_path: Path, monkeypatch: pytest.Monke
     assert "GOOGLE_API_KEY" not in env
 
     monkeypatch.setenv("HOME", str(tmp_path))
-    assert has_antigravity_credentials() is False
+    assert has_antigravity_credentials(cli_path=fake_agy) is False
     auth_dir = tmp_path / ".gemini" / "antigravity-cli"
     auth_dir.mkdir(parents=True)
     (auth_dir / "oauth").write_text("tok", encoding="utf-8")
-    assert has_antigravity_credentials() is True
+    assert has_antigravity_credentials(cli_path=fake_agy) is True
 
     assert "--disable-telemetry" in acp_command_args(disable_telemetry=True)
     assert "--disable-telemetry" not in acp_command_args(disable_telemetry=False)
@@ -156,6 +156,34 @@ def test_google_ai_auth_and_acp_config(tmp_path: Path, monkeypatch: pytest.Monke
         "a": 1,
         "toolSummary": "x",
     }
+
+
+def test_resolve_antigravity_binary_follows_dynamic_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "")
+    home1 = tmp_path / "home1"
+    home1.mkdir()
+    monkeypatch.setenv("HOME", str(home1))
+    with pytest.raises(UserError, match="not found on PATH"):
+        resolve_antigravity_binary()
+    assert has_antigravity_credentials() is False
+
+    agy1 = home1 / ".local" / "bin" / "agy"
+    agy1.parent.mkdir(parents=True)
+    agy1.write_text("#!/bin/sh\n", encoding="utf-8")
+    info1 = resolve_antigravity_binary()
+    assert info1.path == agy1
+    assert info1.source == "system"
+
+    home2 = tmp_path / "home2"
+    agy2 = home2 / ".local" / "bin" / "agy"
+    agy2.parent.mkdir(parents=True)
+    agy2.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home2))
+    info2 = resolve_antigravity_binary()
+    assert info2.path == agy2
+    assert info2.source == "system"
 
 
 async def _check_permissions(client: AntigravityACPClient, server: str, *, envelope: bool):

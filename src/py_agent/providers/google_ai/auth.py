@@ -13,7 +13,7 @@ from py_agent.config import PySettings, stripped_env
 PROVIDER_NAME = "google-ai"
 _API_KEY_ENV_VARS: tuple[str, ...] = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
 _SYSTEM_AGY_PATHS: tuple[Path, ...] = (
-    Path.home() / ".local" / "bin" / "agy",
+    Path("~/.local/bin/agy"),
     Path("/usr/local/bin/agy"),
 )
 
@@ -48,8 +48,9 @@ def resolve_antigravity_binary(
     if on_path is not None:
         return AntigravityBinaryInfo(path=Path(on_path), source="system")
     for candidate in _SYSTEM_AGY_PATHS:
-        if candidate.is_file():
-            return AntigravityBinaryInfo(path=candidate, source="system")
+        path = candidate.expanduser()
+        if path.is_file():
+            return AntigravityBinaryInfo(path=path, source="system")
 
     msg = (
         "Antigravity CLI (`agy`) not found on PATH. "

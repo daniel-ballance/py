@@ -1,16 +1,13 @@
 """Exercise model discovery, switching, and per-request speed without subscription usage."""
 
 import json
-from functools import partial
 from pathlib import Path
 
 import httpx2
 import pytest
 from ag_ui.core import RunFinishedEvent
 from pydantic import ValidationError
-from pydantic_ai.models.openai_codex import OpenAICodexModel
 from pydantic_ai.models.test import TestModel
-from pydantic_ai.providers.openai_codex import OpenAICodexCredentials, OpenAICodexProvider
 from textual.widgets import OptionList, Static
 
 from py_agent.config import PySettings, resolve_py_home
@@ -127,18 +124,10 @@ async def test_a_one_provider_agent_reads_only_that_providers_models(settings: P
     assert [row.spec for row in cached] == [row.spec for row in scoped]
 
 
+@pytest.mark.usefixtures("signed_in_codex")
 async def test_speed_cache_separates_configured_and_selected_requests(
     settings: PySettings,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    fake = OpenAICodexProvider(
-        credentials=OpenAICodexCredentials(
-            account_id="test-account", access_token="test-access", refresh_token="test-refresh"
-        )
-    )
-    monkeypatch.setattr(
-        "py_agent.providers.registry.OpenAICodexModel", partial(OpenAICodexModel, provider=fake)
-    )
     async with LocalRuntime(settings, model="test") as runtime:
         await runtime.catalog.list_models()
         models = runtime._override_models
