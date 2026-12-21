@@ -518,3 +518,27 @@ async def test_late_results_from_catalogs_that_ignore_cancellation_are_discarded
         assert app._state.workspace_files == []
         assert not any(s.command == "/skill:deploy" for s in app._slash_menu._all_specs)
         assert app._slash_menu._arg_candidates.get("/resume", ()) == ()
+
+
+async def test_uncached_model_selection_and_cycling_share_startup_discovery(tmp_path: Path) -> None:
+    settings = PySettings(
+        workspace=tmp_path, enabled_plugins=(), model="claude:a", scoped_models=()
+    )
+    for cycle in (False, True):
+        runtime = _GatedRuntime(cached=None)
+        app = PyApp(runtime, settings)
+        async with app.run_test() as pilot:
+            await asyncio.wait_for(runtime.catalog.models_started.wait(), timeout=2)
+            lookup = (
+                app._modals.cycle_model(delta=1)
+                if cycle
+                else app._handle_slash_command("/model claude:c")
+            )
+            pending = asyncio.create_task(lookup)
+            await pilot.pause()
+            assert not pending.done()
+            assert app._state.model == "claude:a"
+            runtime.catalog.models_gate.set()
+            await asyncio.wait_for(pending, timeout=2)
+            assert app._state.model == "claude:c"
+            assert runtime.catalog.model_calls == 1
