@@ -40,7 +40,7 @@ from py_agent.protocol import (
 )
 
 RESTART_SENTINEL_PREFIX = "__py_restart__:"
-_REASONING_ORDER: tuple[str, ...] = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+REASONING_ORDER: tuple[str, ...] = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 
 
 def encode_restart_handoff(thread_id: str, continuation: str) -> str:
@@ -73,13 +73,13 @@ def clamp_reasoning_label(current: str, allowed: Sequence[str]) -> str:
     cleaned = current.strip().lower()
     if cleaned in allowed:
         return cleaned
-    if cleaned not in _REASONING_ORDER:
+    if cleaned not in REASONING_ORDER:
         return allowed[0]
-    req_idx = _REASONING_ORDER.index(cleaned)
+    req_idx = REASONING_ORDER.index(cleaned)
     return min(
         allowed,
         key=lambda cand: abs(
-            (_REASONING_ORDER.index(cand) if cand in _REASONING_ORDER else 0) - req_idx
+            (REASONING_ORDER.index(cand) if cand in REASONING_ORDER else 0) - req_idx
         ),
     )
 

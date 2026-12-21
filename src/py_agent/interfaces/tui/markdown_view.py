@@ -1,5 +1,7 @@
 """Markdown widget subclass with OSC 8 hyperlinks and fenced code block language headers."""
 
+from functools import cache, partial
+
 from markdown_it import MarkdownIt
 from textual.content import Content
 from textual.widgets import Markdown, Static
@@ -9,12 +11,6 @@ from py_agent._shims.textual_markdown_fence import PyMarkdownFence, parse_fence_
 from py_agent._shims.textual_markdown_stream import STREAM_BLOCKS
 from py_agent._shims.textual_osc8_links import add_osc8_links
 from py_agent.config import is_ssh_session
-
-_MARKDOWN_PARSER = MarkdownIt("gfm-like")
-
-
-def _shared_markdown_parser() -> MarkdownIt:
-    return _MARKDOWN_PARSER
 
 
 def same_content(left: object, right: object) -> bool:
@@ -54,7 +50,7 @@ class PyMarkdown(Markdown):
             markdown,
             classes=classes,
             open_links=False,
-            parser_factory=_shared_markdown_parser,
+            parser_factory=cache(partial(MarkdownIt, "gfm-like")),
         )
 
     def on_mount(self) -> None:

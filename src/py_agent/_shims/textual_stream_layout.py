@@ -1,20 +1,11 @@
-"""SHIM(textual): Keep streaming layout O(visible) and avoid echo reflows in Textual 8.2.
+"""SHIM(textual): Use Textual's visible reflow for streamed changes at a fixed screen size.
 
-Two gaps in Textual 8.2.0 make every streamed height change scale linearly with total
-transcript history and run multiple redundant full-tree layouts:
-1. `Compositor.reflow` runs `_arrange_root(..., visible_only=False)` across every off-screen
-   widget even when the screen size did not change, and forgets to clear
-   `_full_map_invalidated` after setting `_full_map`, causing the immediately following paint
-   to rebuild `_full_map` a second time.
-2. `Screen._refresh_layout` calls `Widget._size_updated(..., layout=True)`, which assigns the
-   `layout=True` reactive `virtual_size` on every resized widget and schedules a second,
-   zero-change echo `_refresh_layout` on the next idle tick.
+Textual 8.2 limits reflow to visible widgets when scrolling, but walks the entire
+transcript on a layout change. Adapt the scroll path to return the show, hide and
+resize events expected by Screen, keeping off-screen geometry available on demand.
+A full layout on resize also marks the recomputed map valid to avoid a second pass.
 
-`StreamingCompositor` does visible-only incremental reflow on same-size updates (leaving
-on-demand `full_map` lazy for off-screen lookups such as prompt navigation) and clears
-`_full_map_invalidated` on full reflows. `StreamingScreen` clears the echo layout flag on
-widgets whose scrollbar visibility did not change during `_refresh_layout`.
-
+Retire once Textual supports incremental layout on content changes.
 Remove when: review-by: 2027-06-01
 """
 
@@ -35,7 +26,7 @@ def _layout_pending(widget: Widget) -> bool:
 
 
 class StreamingCompositor(Compositor):
-    """Compositor that performs O(visible) same-size reflows and clears map invalidation."""
+    """Use the visible scroll path for same-size layout updates."""
 
     @override
     def find_widget(self, widget: Widget) -> MapGeometry:
@@ -63,87 +54,31 @@ class StreamingCompositor(Compositor):
             result = super().reflow(parent, size)
             self._full_map_invalidated = False
             return result
-        return self._reflow_same_size(parent, size)
-
-    def _reflow_same_size(self, parent: Widget, size: Size) -> ReflowResult:
-        self._cuts = None
-        self._layers = None
-        self._layers_visible = None
-        self._visible_widgets = None
-        self._full_map_invalidated = True
-        self.root = parent
-        self.size = size
-
-        old_map = self._visible_map if self._visible_map is not None else self._full_map
-        old_widgets = old_map.keys()
-
-        new_map, widgets = self._arrange_root(parent, size, visible_only=True)
-        new_widgets = new_map.keys()
-
-        shown_widgets = new_widgets - old_widgets
-        hidden_widgets = {
+        if self._visible_map is None:
+            self._visible_map = self._full_map
+        previous = self._visible_map
+        widgets = self.widgets
+        shown = super().reflow_visible(parent, size)
+        hidden = {
             widget
-            for widget in self.widgets - widgets
+            for widget in widgets - self.widgets
             if not widget.is_mounted or not widget.display
         }
-
-        self._visible_map = new_map
-        self.widgets = widgets
-
-        changes = new_map.items() ^ old_map.items()
-        common_widgets = old_widgets & new_widgets
-
-        screen_region = size.region
-        if screen_region not in self._dirty_regions:
-            regions = {
-                region
-                for region in (
-                    geometry.clip.intersection(geometry.region) for _, geometry in changes
-                )
-                if region
-            }
-            self._dirty_regions.update(regions)
-
-        resized_widgets = {
+        current = self._visible_map
+        resized = {
             widget
-            for widget, (region, *_) in changes
-            if widget in common_widgets and old_map[widget].region.size != region.size
+            for widget in previous.keys() & current.keys()
+            if previous[widget].region.size != current[widget].region.size
         }
-        return ReflowResult(
-            hidden=hidden_widgets,
-            shown=shown_widgets,
-            resized=resized_widgets,
-        )
+        return ReflowResult(hidden=hidden, shown=shown, resized=resized)
 
 
 class StreamingScreen(Screen[object]):
-    """Default screen backed by `StreamingCompositor` without echo `virtual_size` reflows."""
+    """Default screen backed by StreamingCompositor."""
 
     def __init__(self, *, screen_id: str | None = None) -> None:
         super().__init__(id=screen_id)
         self._compositor = StreamingCompositor()
-
-    @override
-    def _refresh_layout(self, size: Size | None = None, scroll: bool = False) -> None:
-        clean_before: set[Widget] = set()
-        prev_scroll: dict[Widget, tuple[bool, bool]] = {}
-        for widget, _ in self._compositor.layers:
-            if not _layout_pending(widget):
-                clean_before.add(widget)
-            if widget.is_scrollable:
-                prev_scroll[widget] = (
-                    widget.show_vertical_scrollbar,
-                    widget.show_horizontal_scrollbar,
-                )
-        super()._refresh_layout(size=size, scroll=scroll)
-        for widget, _ in self._compositor.layers:
-            if widget not in clean_before or not _layout_pending(widget):
-                continue
-            if widget.is_scrollable:
-                current = (widget.show_vertical_scrollbar, widget.show_horizontal_scrollbar)
-                if prev_scroll.get(widget) != current:
-                    continue
-            vars(widget)["_layout_required"] = False
 
 
 class StreamingApp(App[str | None]):

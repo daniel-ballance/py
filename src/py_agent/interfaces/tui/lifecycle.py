@@ -27,6 +27,7 @@ from py_agent.interfaces.tui.selection import (
     create_session_state,
 )
 from py_agent.interfaces.tui.session_ops import (
+    REASONING_ORDER,
     CompletionCatalog,
     refresh_effort_completions,
     refresh_slash_completions,
@@ -273,17 +274,6 @@ def handle_mouse_release(app: App[str | None], widget: Widget | None) -> str | N
     return selected if selected is not None and len(selected) > 0 else None
 
 
-_THINKING_BORDER_CLASSES: tuple[str, ...] = (
-    "thinking-off",
-    "thinking-minimal",
-    "thinking-low",
-    "thinking-medium",
-    "thinking-high",
-    "thinking-xhigh",
-    "thinking-max",
-)
-
-
 def scroll_transcript(transcript: TranscriptScroll, direction: str) -> None:
     """Scroll the transcript viewport by page or to its top/bottom bounds."""
     if direction == "page_up":
@@ -334,9 +324,8 @@ def refresh_tui_chrome(
     composer.placeholder = composer_hint(
         bindings, composer.content_size.width, running=state.turn_state.is_active
     )
-    active_cls = f"thinking-{state.reasoning_label}"
-    for cls in _THINKING_BORDER_CLASSES:
-        composer.set_class(cls == active_cls, cls)
+    for level in REASONING_ORDER:
+        composer.set_class(level == state.reasoning_label, f"thinking-{level}")
     app.query_one("#pending-queue-strip", PendingQueueStrip).update_queue(
         list(state.queued_prompts),
         list(state.steering.values()),
