@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from ag_ui.core import AssistantMessage, UserMessage
 from pydantic_ai import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
@@ -161,8 +162,12 @@ async def test_cancelled_turn_keeps_its_partial_reply_for_resume_and_the_model(
             assert runtime.cancel("t")
             await task
         snapshot = await runtime.load_messages_snapshot("t")
-        texts = [getattr(message, "content", None) for message in snapshot.messages]
-        assert texts[-2:] == ["long please", "Partial answer. "]
+        texts = [
+            message.content
+            for message in snapshot.messages
+            if isinstance(message, (UserMessage, AssistantMessage))
+        ]
+        assert texts == ["long please", "Partial answer. "]
         async for _ in runtime.run_stream(RunRequest(thread_id="t", prompt="go on")):
             pass
         assert "Partial answer. " in seen[-1]

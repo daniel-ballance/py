@@ -24,6 +24,16 @@ from py_agent.core.session.store import load_thread_history
 from py_agent.plugins.tool_activity import CODE_GROUP, CodeCall
 from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL
 
+_META_RUN_KINDS: frozenset[str] = frozenset({"rename", "delete"})
+
+
+async def _latest_content_run(store: StepStore, thread_id: str) -> RunRecord | None:
+    runs = await store.list_runs(conversation_id=thread_id)
+    for record in reversed(runs):
+        if record.metadata.get("kind") not in _META_RUN_KINDS:
+            return record
+    return None
+
 
 @dataclass
 class PartialTurn:
@@ -53,8 +63,12 @@ class PartialTurn:
 
     async def save(self, store: StepStore, thread_id: str, prompt: str) -> None:
         if self.interrupted:
-            runs = await store.list_runs(conversation_id=thread_id)
-            snapshot = await store.latest_snapshot(run_id=runs[-1].run_id, include_interrupted=True)
+            latest_run = await _latest_content_run(store, thread_id)
+            snapshot = (
+                await store.latest_snapshot(run_id=latest_run.run_id, include_interrupted=True)
+                if latest_run is not None
+                else None
+            )
             if snapshot is not None and snapshot.state == "interrupted":
                 messages = repair_messages(snapshot.messages)
                 matched = [
@@ -71,13 +85,29 @@ class PartialTurn:
         await save_interrupted_reply(store, thread_id, prompt, "".join(self.chunks))
 
 
-async def save_interrupted_reply(store: StepStore, thread_id: str, prompt: str, text: str) -> bool:
-    """Checkpoint the partial reply after its prompt.
+async def _already_persisted_reply(store: StepStore, thread_id: str, stripped: str) -> bool:
+    latest_run = await _latest_content_run(store, thread_id)
+    if latest_run is None:
+        return False
+    snapshot = await store.latest_snapshot(run_id=latest_run.run_id, include_interrupted=True)
+    if snapshot is None or snapshot.state != "complete" or len(snapshot.messages) == 0:
+        return False
+    last = snapshot.messages[-1]
+    if not isinstance(last, ModelResponse) or last.state != "interrupted":
+        return False
+    persisted = "".join(part.content for part in last.parts if isinstance(part, TextPart)).strip()
+    return persisted == stripped
 
-    Step persistence only checkpoints a run once it has a model response, so a turn cancelled
-    mid-stream may have saved its prompt (a later turn) or nothing at all (the first turn).
+
+async def save_interrupted_reply(store: StepStore, thread_id: str, prompt: str, text: str) -> bool:
+    """Checkpoint the partial reply after its prompt when frontier capture did not save it.
+
+    With frontier capture enabled, a cancelled turn may already have persisted its prompt and
+    streamed partial reply on the interrupted run; skip writing a duplicate synthetic run when
+    that reply is already present.
     """
-    if len(text.strip()) == 0:
+    stripped = text.strip()
+    if len(stripped) == 0 or await _already_persisted_reply(store, thread_id, stripped):
         return False
     history = list(await load_thread_history(store, thread_id) or [])
     if not history or not isinstance(history[-1], ModelRequest):
