@@ -380,3 +380,20 @@ async def test_table_rebuilds_on_incompatible_blocks_and_missing_cells(tmp_path:
         )
         await pilot.pause()
         assert not view.query(PyMarkdownFence)
+
+
+@pytest.mark.tui
+async def test_offscreen_lookup_cannot_leave_a_stale_spinner_row(tmp_path: Path):
+    app = _app(tmp_path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        indicator = app.query_one(WorkingIndicator)
+        indicator.start("Responding")
+        await pilot.pause()
+        compositor = app.screen._compositor
+        region = indicator.region
+        assert region.height == 1
+        indicator.stop()
+        assert indicator not in compositor.full_map
+        result = compositor.reflow(app.screen, app.screen.size)
+        assert indicator in result.hidden
+        assert any(dirty.overlaps(region) for dirty in compositor._dirty_regions)

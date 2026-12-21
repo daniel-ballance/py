@@ -12,7 +12,7 @@ Remove when: review-by: 2027-06-01
 from typing import override
 
 from textual import errors
-from textual._compositor import Compositor, MapGeometry, ReflowResult
+from textual._compositor import Compositor, CompositorMap, MapGeometry, ReflowResult
 from textual.app import App
 from textual.geometry import Size
 from textual.screen import Screen
@@ -27,6 +27,15 @@ def _layout_pending(widget: Widget) -> bool:
 
 class StreamingCompositor(Compositor):
     """Use the visible scroll path for same-size layout updates."""
+
+    @property
+    @override
+    def full_map(self) -> CompositorMap:
+        """Preserve the last drawn regions while answering off-screen geometry requests."""
+        visible = self._visible_map
+        geometry = super().full_map
+        self._visible_map = visible
+        return geometry
 
     @override
     def find_widget(self, widget: Widget) -> MapGeometry:

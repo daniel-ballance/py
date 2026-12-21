@@ -161,7 +161,9 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             pane_turn1 = wait_for_pane_text(session, "TOOL_RESULT: hello.py prints 42.")
             captures.append("=== TURN 1 (TOOL + STREAM) ===\n" + pane_turn1)
             send_tmux_line(session, "Follow up question")
-            pane_turn2 = wait_for_pane_text(session, "final quote")
+            pane_turn2 = wait_for_pane_text(
+                session, "final quote", "idle", absent=("esc to cancel", "Responding ·")
+            )
             assert "ECHO_OK:" in pane_turn2, pane_turn2
             for rendered in ("• first row", "• last row", "final quote"):
                 assert pane_turn2.count(rendered) == 1, pane_turn2

@@ -219,14 +219,18 @@ class WelcomeBanner(Static):
 
     can_focus = False
 
-    def __init__(self, workspace: str) -> None:
+    def __init__(
+        self, workspace: str, *, width: int | None = None, keys: Keybindings = DEFAULTS
+    ) -> None:
         super().__init__(
-            build_welcome_content(workspace=workspace, skills=(), plugins=()),
+            build_welcome_content(
+                workspace=workspace, skills=(), plugins=(), width=width, keys=keys
+            ),
             id="welcome-banner",
             classes="welcome-banner",
             markup=False,
         )
-        self.keybindings = DEFAULTS
+        self.keybindings = keys
         self._workspace = workspace
         self._skills: tuple[str, ...] = ()
         self._plugins: tuple[str, ...] = ()

@@ -165,10 +165,12 @@ class PyApp(StreamingApp, inherit_bindings=False):
             await self._handle_slash_command(raw_command)
 
     def compose(self) -> ComposeResult:
-        banner = WelcomeBanner(str(self._settings.resolved_workspace))
-        banner.keybindings = self._settings.keybindings
         with TranscriptScroll():
-            yield banner
+            yield WelcomeBanner(
+                str(self._settings.resolved_workspace),
+                width=self.size.width,
+                keys=self._settings.keybindings,
+            )
         yield from (self._jump_to_end, self._working_indicator, self._pending_queue)
         yield from (self._extensions.panels, self._slash_menu)
         yield Composer(slash_menu=self._slash_menu, workspace=self._settings.resolved_workspace)
