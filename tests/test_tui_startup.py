@@ -23,12 +23,14 @@ from textual.widgets import Input, OptionList
 from py_agent.config import PySettings
 from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.model_modal import ModelPickerModal
+from py_agent.interfaces.tui.runtime_boot import DeferredRuntime
 from py_agent.interfaces.tui.widgets import (
     AssistantMessageView,
     Composer,
     UserMessageCard,
     WelcomeBanner,
 )
+from py_agent.plugins import PluginRegistry
 from py_agent.protocol import (
     CompactionSummary,
     ForkResult,
@@ -542,3 +544,38 @@ async def test_uncached_model_selection_and_cycling_share_startup_discovery(tmp_
             await asyncio.wait_for(pending, timeout=2)
             assert app._state.model == "claude:c"
             assert runtime.catalog.model_calls == 1
+
+
+async def test_picker_accepts_filter_and_escape_before_runtime_then_selects(tmp_path: Path) -> None:
+    runtime = _GatedRuntime(cached=[_model("claude:a")])
+    settings = PySettings(workspace=tmp_path, enabled_plugins=(), model="claude:a")
+    boot = asyncio.Event()
+
+    async def load():
+        await boot.wait()
+        return runtime, settings, PluginRegistry()
+
+    app = PyApp(DeferredRuntime(load), settings)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.press("d", "ctrl+l", "a")
+        assert app.screen.query_one("#model-search", Input).value == "a"
+        await pilot.press("escape")
+        composer = app.query_one(Composer)
+        assert composer.text == "d"
+        assert app.focused is composer
+        await pilot.press("ctrl+l", "c", "l", "a", "u", "d", "e", ":", "c")
+        search = app.screen.query_one("#model-search", Input)
+        assert search.value == "claude:c"
+        boot.set()
+        await asyncio.wait_for(runtime.catalog.models_started.wait(), timeout=2)
+        await pilot.pause()
+        assert search.value == "claude:c"
+        assert app.focused is search
+        runtime.catalog.models_gate.set()
+        await pilot.pause()
+        assert search.value == "claude:c"
+        await pilot.press("enter")
+        assert app._state.model == "claude:c"
+        assert runtime.catalog.model_calls == 1
+        assert composer.text == "d"
+        assert app.focused is composer

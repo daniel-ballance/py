@@ -10,7 +10,6 @@ Remove when: review-by: 2027-06-01
 """
 
 from textual.content import Content
-from textual.css.query import NoMatches
 from textual.widgets._markdown import (
     MarkdownBlock,
     MarkdownBlockQuote,
@@ -156,14 +155,11 @@ class StreamingTable(MarkdownTable):
     async def _update_from_block(self, block: MarkdownBlock) -> None:
         if isinstance(block, StreamingTable) and await self._extend_table(block):
             return
-        await super()._update_from_block(block)
+        await super(MarkdownTable, self)._update_from_block(block)
 
     async def _extend_table(self, incoming: StreamingTable) -> bool:
-        try:
-            table_content = self.query_one(MarkdownTableContent)
-        except NoMatches:
-            return False
-        if not table_content.rows or not self._rows:
+        table_content = self.query_one_optional(MarkdownTableContent)
+        if table_content is None or not self._rows:
             return False
         new_headers, new_rows = incoming.table_data()
         if len(new_headers) != len(self._headers) or len(new_rows) < len(self._rows):

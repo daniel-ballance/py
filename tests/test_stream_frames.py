@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic_ai.models.test import TestModel as LocalModel
 from textual.widgets import Label, Markdown, Static
+from textual.widgets.markdown import MarkdownBlock
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
@@ -343,3 +344,39 @@ async def test_streaming_layout_stays_visible_only_and_preserves_scroll_and_resi
         await pilot.pause()
         assert full_reflows > before_resize
         assert transcript.scroll_y >= transcript.max_scroll_y - 0.5
+
+
+def test_thinking_text_arriving_before_mount_is_visible():
+    thinking = ThinkingBlock()
+    thinking.append_delta("First words")
+    assert str(thinking.render()) == "First words"
+
+
+@pytest.mark.tui
+async def test_table_rebuilds_on_incompatible_blocks_and_missing_cells(tmp_path: Path):
+    app = _app(tmp_path)
+    async with app.run_test(size=(80, 32)) as pilot:
+        view = PyMarkdown()
+        await app.query_one("#transcript").mount(view)
+        header = "| A | B |\n| --- | --- |\n"
+        body = header + "| old | values |\n"
+        await view.append(header)
+        await view.append("| old | values |\n")
+        await pilot.pause()
+        assert len(view.query(".cell.row1")) == 2
+        for replacement in (body.replace("A", "New"), "| One |\n| --- |\n| data |", body):
+            incoming = view._build_from_source(replacement)[0]
+            await view.query_one(MarkdownBlock)._update_from_block(incoming)
+            await pilot.pause()
+            assert view.children[0] is incoming
+        await view.query_one(".cell.row1").remove()
+        incoming = view._build_from_source(body)[0]
+        await view.query_one(MarkdownBlock)._update_from_block(incoming)
+        await pilot.pause()
+        assert len(view.query(".cell.row1")) == 2
+        await view.update("```python\nx = 1\n```")
+        await view.query_one(PyMarkdownFence)._update_from_block(
+            view._build_from_source("plain")[0]
+        )
+        await pilot.pause()
+        assert not view.query(PyMarkdownFence)

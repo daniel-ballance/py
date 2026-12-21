@@ -102,6 +102,13 @@ def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
         subprocess.run(["tmux", "send-keys", "-t", session, "-l", "early draft"], check=True)
         typed = wait_for_pane_text(session, "early draft")
         captures.append("=== EARLY TYPED ===\n" + typed)
+        subprocess.run(["tmux", "send-keys", "-t", session, "C-l"], check=True)
+        wait_for_pane_text(session, "Select Model")
+        subprocess.run(["tmux", "send-keys", "-t", session, "-l", "earlyfilter"], check=True)
+        filtered = wait_for_pane_text(session, "earlyfilter")
+        assert "Select Model" in filtered, filtered
+        captures.append("=== EARLY FILTER ===\n" + filtered)
+        subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
         subprocess.run(
             ["tmux", "resize-window", "-t", session, "-x", "44", "-y", "30"],
             check=True,

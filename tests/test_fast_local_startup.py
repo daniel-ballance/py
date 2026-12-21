@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from ag_ui.core import BaseEvent, RunStartedEvent
 from pydantic_ai import ModelMessage
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -22,7 +23,7 @@ from py_agent.interfaces.tui.composer import Composer
 from py_agent.interfaces.tui.runtime_boot import DeferredRuntime
 from py_agent.interfaces.tui.widgets import UserMessageCard
 from py_agent.plugins import PluginRegistry
-from py_agent.protocol import AgentRuntime
+from py_agent.protocol import AgentRuntime, RunRequest
 
 
 def _make_local_runtime(
@@ -410,3 +411,107 @@ async def test_early_bang_shell_runs_before_runtime_boot_finishes(tmp_path: Path
         assert "PREBOOT_SHELL_OK" in app._bang.prepend_to_prompt("follow")
         release.set()
         assert await app._startup.wait()
+
+
+def test_fresh_cli_boot_delivers_ready_session_and_resume_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def drive(app: PyApp) -> str | None:
+        async def ready() -> str | None:
+            async with app.run_test(size=(100, 30)) as pilot:
+                assert await asyncio.wait_for(app._startup.wait(), timeout=5)
+                await pilot.pause()
+                session_id = app._turn_state.session_id
+                assert session_id
+                app.exit(session_id)
+            return app.return_value
+
+        return asyncio.run(ready())
+
+    monkeypatch.setattr(PyApp, "run", drive)
+    assert main(["-m", "test", "-w", str(tmp_path), "--no-trust"]) == 0
+    assert "py " in capsys.readouterr().out
+
+
+@pytest.mark.tui
+async def test_preboot_shortcuts_and_commands_remain_responsive(tmp_path: Path) -> None:
+    boot = asyncio.Event()
+    settings = PySettings(
+        workspace=tmp_path, enabled_plugins=(), model="test", reasoning_effort=True
+    )
+
+    async def load():
+        await boot.wait()
+        return _make_local_runtime(tmp_path, [])
+
+    app = PyApp(DeferredRuntime(load), settings)
+    async with app.run_test(size=(100, 30)) as pilot:
+        assert app._state.reasoning_label == "medium"
+        with pytest.raises(RuntimeError, match="still starting"):
+            _ = app.runtime
+        with pytest.raises(RuntimeError, match="before runtime"):
+            app._extensions.configure(None, settings)
+        initial = app._state.tools_expanded, app._state.thinking_collapsed
+        await pilot.press("ctrl+o", "ctrl+t", "escape")
+        assert app._state.tools_expanded != initial[0]
+        assert app._state.thinking_collapsed != initial[1]
+        await app.action_shortcut("page_up")
+        await app.action_shortcut("reasoning")
+        app._on_composer_copy_last()
+        await app._on_composer_dequeue()
+        app.run_palette_command("/help")
+        await pilot.press("x")
+        assert app.query_one(Composer).text == "x"
+        assert not app._startup.is_ready
+        boot.set()
+        assert await asyncio.wait_for(app._startup.wait(), timeout=5)
+        await pilot.pause()
+        assert app.query_one(Composer).text == "x"
+
+
+@pytest.mark.tui
+async def test_palette_exit_cancels_boot_even_if_loader_returns(tmp_path: Path) -> None:
+    started = asyncio.Event()
+    runtime, settings, plugins = _make_local_runtime(tmp_path, [])
+
+    async def load():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            return runtime, settings, plugins
+
+    app = PyApp(DeferredRuntime(load), settings)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        app.run_palette_command("/quit")
+        await pilot.pause()
+    assert app._runtime is None
+    assert not app._startup.runtime_entered
+
+
+@pytest.mark.tui
+async def test_exit_cancels_turn_before_releasing_runtime(tmp_path: Path) -> None:
+    busy, stopped = asyncio.Event(), asyncio.Event()
+
+    class Busy(LocalRuntime):
+        async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
+            try:
+                yield RunStartedEvent(thread_id=request.thread_id, run_id="active")
+                busy.set()
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+    settings = PySettings(workspace=tmp_path, enabled_plugins=(), model="test")
+    runtime = Busy(settings)
+    app = PyApp(runtime, settings)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.press("x", "enter")
+        await asyncio.wait_for(busy.wait(), timeout=2)
+        await pilot.press("ctrl+c", "ctrl+c")
+    assert stopped.is_set()
+    assert app._active_task is not None
+    assert app._active_task.done()
+    assert app._active_task.exception() is None
+    assert not app._startup.runtime_entered

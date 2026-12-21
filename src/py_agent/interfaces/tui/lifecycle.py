@@ -178,25 +178,26 @@ async def execute_turn(runner: TurnRunner, transcript: VerticalScroll, prompt: T
         runner.append_error(f"Run failed: {exc}")
     finally:
         runner.indicator.stop()
-        await runner.stream.finalize()
-        settle_unfinished_tool_cards(transcript)
-        st = runner.state
-        cancelled = was_cancelled or st.turn_state.phase == TurnPhase.CANCELLING
-        if cancelled:
-            runner.append_notice(INTERRUPTED_NOTICE)
-        handoff_steers(st)
-        if st.turn_state.is_active:
-            st.turn_state = finish_turn(
-                st.turn_state,
-                input_delta=runner.stream.input_tokens,
-                output_delta=runner.stream.output_tokens,
-            )
-        runner.refresh_status()
-        pending_reload = runner.stream.pending_reload if not cancelled and not failed else None
-        if pending_reload is not None:
-            runner.handle_reload(pending_reload)
-        elif not cancelled and not failed and len(st.queued_prompts) > 0:
-            runner.drain_queue()
+        if transcript.is_attached:
+            await runner.stream.finalize()
+            settle_unfinished_tool_cards(transcript)
+            st = runner.state
+            cancelled = was_cancelled or st.turn_state.phase == TurnPhase.CANCELLING
+            if cancelled:
+                runner.append_notice(INTERRUPTED_NOTICE)
+            handoff_steers(st)
+            if st.turn_state.is_active:
+                st.turn_state = finish_turn(
+                    st.turn_state,
+                    input_delta=runner.stream.input_tokens,
+                    output_delta=runner.stream.output_tokens,
+                )
+            runner.refresh_status()
+            pending_reload = runner.stream.pending_reload if not cancelled and not failed else None
+            if pending_reload is not None:
+                runner.handle_reload(pending_reload)
+            elif not cancelled and not failed and len(st.queued_prompts) > 0:
+                runner.drain_queue()
 
 
 @dataclass(slots=True)
@@ -322,7 +323,7 @@ def refresh_tui_chrome(
     bindings = composer.keybindings
     app.query_one(WorkingIndicator).interrupt_key = label(bindings, INTERRUPT, first=True).lower()
     composer.placeholder = composer_hint(
-        bindings, composer.content_size.width, running=state.turn_state.is_active
+        bindings, composer.content_size.width or app.size.width, running=state.turn_state.is_active
     )
     for level in REASONING_ORDER:
         composer.set_class(level == state.reasoning_label, f"thinking-{level}")

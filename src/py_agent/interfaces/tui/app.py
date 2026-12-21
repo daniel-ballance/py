@@ -87,7 +87,8 @@ class PyApp(StreamingApp, inherit_bindings=False):
         self._pending_queue = PendingQueueStrip()
         self._status_bar = self._extensions.status_bar()
         self._startup = DeferredStartup(loader, self._build_startup_host())
-        self._modal_controller: TuiModalController | None = self._build_modals() if eager else None
+        if eager is not None:
+            self._build_modals()
 
     def _append_error(self, text: str) -> None:
         self._append_notice(text, is_error=True)
@@ -116,8 +117,8 @@ class PyApp(StreamingApp, inherit_bindings=False):
             on_error=self._on_startup_error,
         )
 
-    def _build_modals(self) -> TuiModalController:
-        return self._startup.build_modals(
+    def _build_modals(self) -> None:
+        self._startup.build_modals(
             reset_session=self._reset_session_buffers,
             on_session_selected=self._on_tree_branch_selected,
             start_turn=lambda p, d: self._start_prompt_turn(p, display_text=d),
@@ -137,7 +138,7 @@ class PyApp(StreamingApp, inherit_bindings=False):
 
     @property
     def _modals(self) -> TuiModalController:
-        return self._startup.require(self._modal_controller)
+        return self._startup.require(self._startup.modals)
 
     @property
     def runtime(self) -> AgentRuntime:
@@ -154,10 +155,13 @@ class PyApp(StreamingApp, inherit_bindings=False):
         if not self._startup.is_ready and is_immediate_exit_command(raw_command):
             self.exit(self._state.turn_state.session_id or None)
             return
-        self.call_later(self._run_ready_slash_command, raw_command)
+        if self._startup.is_ready:
+            self.call_later(self._handle_slash_command, raw_command)
+        else:
+            self.run_worker(self._run_ready_slash_command(raw_command))
 
     async def _run_ready_slash_command(self, raw_command: str) -> None:
-        if self._startup.is_ready or (await self._startup.wait() and self._runtime is not None):
+        if await self._startup.wait():
             await self._handle_slash_command(raw_command)
 
     def compose(self) -> ComposeResult:
@@ -175,7 +179,7 @@ class PyApp(StreamingApp, inherit_bindings=False):
     ) -> None:
         self._runtime, self._settings, self._plugins = runtime, settings, plugins
         self._extensions.attach_runtime(runtime)
-        self._modal_controller = self._build_modals()
+        self._build_modals()
 
     def _on_startup_error(self, exc: BaseException) -> None:
         self.startup_error = exc
@@ -185,8 +189,8 @@ class PyApp(StreamingApp, inherit_bindings=False):
         await self._startup.mount()
 
     def _run_post_hydration_hooks(self) -> None:
-        if self._open_session_picker and self._modal_controller is not None:
-            self.call_later(self._modal_controller.open_session_picker)
+        if self._open_session_picker:
+            self.call_later(self._modals.open_session_picker)
         elif self._startup_prompt is not None and len(self._startup_prompt.strip()) > 0:
             prompt, self._startup_prompt = self._startup_prompt, None
             self.call_later(self._start_prompt_turn, prompt, display_text=prompt)
@@ -216,12 +220,10 @@ class PyApp(StreamingApp, inherit_bindings=False):
         self._startup.handle_cancel()
 
     async def action_shortcut(self, name: str) -> None:
-        if self._modal_controller is None:
-            if self._startup.handle_preboot_shortcut(name):
-                return
-            if not await self._startup.wait() or self._modal_controller is None:
-                return
-        await self._modal_controller.dispatch_shortcut(name, on_cancel=self.action_cancel_run)
+        if self._startup.is_ready:
+            await self._modals.dispatch_shortcut(name, on_cancel=self.action_cancel_run)
+        else:
+            await self._startup.preboot_shortcut(name)
 
     def _reset_session_buffers(self) -> None:
         self._bang.clear_context()
@@ -267,10 +269,10 @@ class PyApp(StreamingApp, inherit_bindings=False):
 
     @on(Composer.CopyLastRequested)
     def _on_composer_copy_last(self) -> None:
-        if self._modal_controller is None:
+        if not self._startup.is_ready:
             self._append_notice("No assistant response to copy yet.", is_error=True)
             return
-        self._modal_controller.copy_last_response()
+        self._modals.copy_last_response()
 
     @on(Composer.ScrollRequested)
     def _on_composer_scroll(self, message: Composer.ScrollRequested) -> None:
@@ -302,8 +304,6 @@ class PyApp(StreamingApp, inherit_bindings=False):
         self._active_task = asyncio.create_task(self._execute_turn(prompt))
 
     async def _handle_slash_command(self, raw_input: str) -> None:
-        if self._modal_controller is None:
-            return
         action = await self._commands.dispatch(
             raw_input,
             runtime=self.runtime,
@@ -311,17 +311,13 @@ class PyApp(StreamingApp, inherit_bindings=False):
             current_thread_id=self._state.turn_state.session_id,
             is_active=self._state.turn_state.is_active,
         )
-        await apply_command_action(
-            self._modal_controller.build_command_callbacks(), action, raw_input
-        )
+        await apply_command_action(self._modals.build_command_callbacks(), action, raw_input)
 
     def _on_tree_branch_selected(self, selected_thread: str | None) -> None:
         if selected_thread is not None and selected_thread != self._state.turn_state.session_id:
             self.call_later(self._handle_slash_command, f"/resume {selected_thread}")
 
     async def _execute_turn(self, prompt: TurnPrompt) -> None:
-        if self._modal_controller is None:
-            return
         runner = TurnRunner(
             self.runtime,
             self._state,
@@ -331,10 +327,11 @@ class PyApp(StreamingApp, inherit_bindings=False):
             self._append_error,
             self._refresh_status,
             lambda: self.call_later(self._drain_next_queued_prompt),
-            self._modal_controller.schedule_self_reload,
+            self._modals.schedule_self_reload,
         )
         await execute_turn(runner, self.query_one("#transcript", TranscriptScroll), prompt)
-        await self._extensions.panels.refresh_views("py.workspace")
+        if not self._startup.unmounting:
+            await self._extensions.panels.refresh_views("py.workspace")
 
     async def _drain_next_queued_prompt(self) -> None:
         if not self._state.turn_state.is_active and len(self._state.queued_prompts) > 0:

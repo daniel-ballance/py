@@ -4,7 +4,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from py_agent.config import PySettings
+from py_agent.config import PySettings, reasoning_level_to_label
 from py_agent.config.providers import canonical_model_spec
 from py_agent.interfaces.tui.chrome import reasoning_label_to_level
 from py_agent.interfaces.tui.file_index import FilePrompt, TurnPrompt
@@ -95,7 +95,7 @@ class TuiSessionState:
 
 def create_session_state(settings: PySettings, thread_id: str | None) -> TuiSessionState:
     """Initialize interactive TUI session state from settings and an optional thread ID."""
-    reasoning = "off" if settings.reasoning_effort is False else str(settings.reasoning_effort)
+    reasoning = reasoning_level_to_label(settings.reasoning_effort)
     return TuiSessionState(
         turn_state=TurnState(session_id=thread_id if thread_id is not None else ""),
         model=settings.model,

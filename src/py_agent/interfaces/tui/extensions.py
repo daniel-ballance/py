@@ -80,6 +80,9 @@ class TuiExtensions:
         self._prepared = candidate.inventory, exts
 
     def configure(self, plugins: PluginRegistry | None, settings: PySettings) -> None:
+        if self._runtime is None:
+            msg = "Cannot configure TUI extensions before runtime is attached."
+            raise RuntimeError(msg)
         registry = resolve_registry(settings, plugins)
         registry.validate_reload = self._prepare
         prepared, self._prepared = self._prepared, None
@@ -88,9 +91,6 @@ class TuiExtensions:
             if prepared is not None and prepared[0] is registry.inventory
             else registry.tui_extensions(settings)
         )
-        if self._runtime is None:
-            msg = "Cannot configure TUI extensions before runtime is attached."
-            raise RuntimeError(msg)
         info = self._runtime.session_info(self._state.turn_state.session_id)
         exts.append(self.panels.extension(info.panels))
         self._commands.set_contributions(exts)

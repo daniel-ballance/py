@@ -10,8 +10,8 @@ TARGETS = (
     "py_agent.plugins.workspace_files.x__resolve_workspace_file__mutmut_*",
     "py_agent.config.loader.x__merge_config_layers__mutmut_*",
     "py_agent.config.loader.x__merge_nested_tables__mutmut_*",
-    "py_agent.plugins.builtin.background_compaction.*_Prepared*splice__mutmut_*",
-    "py_agent.plugins.builtin.permissions.*Policy*resolve__mutmut_*",
+    "py_agent.plugins.builtin.background_compaction*.*_Prepared*splice__mutmut_*",
+    "py_agent.plugins.builtin.permissions*.*Policy*resolve__mutmut_*",
 )
 
 

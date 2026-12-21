@@ -213,7 +213,9 @@ only_mutate = [
     "src/py_agent/protocol/lifecycle.py",
     "src/py_agent/plugins/workspace_files.py",
     "src/py_agent/plugins/builtin/permissions.py",
+    "src/py_agent/plugins/builtin/permissions_policy.py",
     "src/py_agent/plugins/builtin/background_compaction.py",
+    "src/py_agent/plugins/builtin/background_compaction_runner.py",
     "src/py_agent/config/loader.py",
 ]
 process_isolation = "forkserver"
@@ -295,7 +297,7 @@ gates = ["conformance"]
 
 [[tool.slop-guard-verification.areas]]
 id = "permissions"
-paths = ["src/py_agent/config", "src/py_agent/plugins/approvals.py", "src/py_agent/plugins/builtin/permissions.py", "src/py_agent/plugins/builtin/approvals.py", "tests/test_permissions.py", "tests/test_project_trust.py"]
+paths = ["src/py_agent/config", "src/py_agent/plugins/approvals.py", "src/py_agent/plugins/builtin/permissions.py", "src/py_agent/plugins/builtin/permissions_policy.py", "src/py_agent/plugins/builtin/approvals.py", "tests/test_permissions.py", "tests/test_project_trust.py"]
 tests = ["test_global_policy_survives_trusted_configuration_and_reload", "test_workspace_cannot_grant_itself_trust_or_move_the_root", "test_remote_tool_approval"]
 
 [[tool.slop-guard-verification.areas]]
@@ -320,8 +322,8 @@ profile_checks = { providers = ["live_provider_subscriptions"] }
 
 [[tool.slop-guard-verification.areas]]
 id = "compaction"
-paths = ["src/py_agent/plugins/builtin/background_compaction.py", "src/py_agent/core/agent/context.py", "tests/test_background_compaction.py",
-    "src/py_agent/plugins/builtin/recall.py", "src/py_agent/plugins/builtin/recall_store.py", "src/py_agent/plugins/recall_view.py",
+paths = ["src/py_agent/plugins/builtin/background_compaction.py", "src/py_agent/plugins/builtin/background_compaction_runner.py", "src/py_agent/core/agent/context.py", "tests/test_background_compaction.py",
+    "src/py_agent/plugins/builtin/recall.py", "src/py_agent/plugins/builtin/recall_capability.py", "src/py_agent/plugins/builtin/recall_store.py", "src/py_agent/plugins/recall_view.py",
     "tests/test_recall.py", "tests/test_recall_view.py", "verification/live/compaction_driver.py", "verification/live/recall_driver.py"]
 tests = ["test_switching_models_invalidates_ready_candidate", "test_active_cutover_keeps_code_mode_pair", "test_two_portable_summaries_restore_the_original_messages", "test_prepare_again_after_a_dense_portable_summary", "test_steering_survives_successive_summaries_without_tool_output", "test_escape_during_adoption_preserves_prior_history",
     "test_recall_survives_compaction_restart_and_branch_boundaries", "test_recall_remote_and_acp_replay", "test_recall_ctrl_o_and_replay",
@@ -533,7 +535,7 @@ scenarios = [
     "Check a provider thinking heading for literal Markdown markers and verify Ctrl+T hides and restores its text.",
     "Resize to 60x18 and check the complete emblem, shortcuts, composer hint, thinking levels and scoped model choices.",
     "Launch py in a terminal narrower than 50 columns and confirm the startup emblem stays whole while the hints reflow beside or below it.",
-    "Launch fresh local py in a real PTY, type into the composer immediately before deferred runtime boot settles, verify typed input survives hydration and resizes, and verify early prompt submission runs once and missing sign-in exits cleanly.",
+    "Launch fresh local py in a real PTY, type into the composer immediately before deferred runtime boot settles, verify typed input survives Ctrl+L search, Escape, hydration and resizes, and verify early prompt submission runs once and missing sign-in exits cleanly.",
 ]
 
 [[tool.slop-guard-verification.areas]]

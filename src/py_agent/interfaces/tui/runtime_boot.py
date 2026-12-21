@@ -26,6 +26,7 @@ from py_agent.interfaces.tui.extensions import TuiExtensions
 from py_agent.interfaces.tui.file_index import TurnPrompt
 from py_agent.interfaces.tui.indicators import WorkingIndicator
 from py_agent.interfaces.tui.lifecycle import TranscriptScroll
+from py_agent.interfaces.tui.model_modal import ModelPickerModal, ModelSelectionResult
 from py_agent.interfaces.tui.selection import TuiSessionState
 from py_agent.interfaces.tui.shell_exec import BangShellBuffer
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, build_slash_command_specs
@@ -85,12 +86,13 @@ class DeferredStartup:
         self.pending: deque[Composer.Submitted] = deque()
         self.error: BaseException | None = None
         self.runtime_entered = False
+        self.modals: TuiModalController | None = None
         self.catalogs: TuiStartupHydrator
         self.unmounting = False
 
     @property
     def is_ready(self) -> bool:
-        return self._ready.is_set()
+        return self._ready.is_set() and self.error is None and not self.unmounting
 
     @staticmethod
     def require[T](value: T | None) -> T:
@@ -101,7 +103,7 @@ class DeferredStartup:
 
     async def wait(self) -> bool:
         await self._ready.wait()
-        return self.error is None and not self.unmounting
+        return self.is_ready
 
     async def mount(self) -> None:
         """Mount composer immediately for deferred boot, or hydrate eagerly if runtime exists."""
@@ -121,27 +123,22 @@ class DeferredStartup:
         self._ready.set()
 
     def _start_task(self) -> None:
-        if self.unmounting or self._task is not None or self._loader is None:
-            return
-        self._task = self._host.app.run_worker(self._run(), group="local-startup")
+        self._task = self._host.app.run_worker(
+            self._run(self.require(self._loader)), group="local-startup"
+        )
 
-    async def _run(self) -> None:
-        loader, h = self._loader, self._host
-        if loader is None:
-            return
+    async def _run(self, loader: RuntimeLoader) -> None:
+        h = self._host
         try:
             runtime, settings, plugins = await loader()
-            if self.unmounting:
-                return
+            self._check_running()
             await runtime.__aenter__()
             h.runtime, h.settings, h.plugins = runtime, settings, plugins
             self.runtime_entered = True
             h.on_runtime_attached(runtime, settings, plugins)
-            if self.unmounting:
-                return
+            self._check_running()
             await self._hydrate(focus_composer=False)
-            if self.unmounting:
-                return
+            self._check_running()
             self._ready.set()
             if self.pending:
                 h.indicator.stop()
@@ -155,6 +152,11 @@ class DeferredStartup:
             self.error = exc
             self._ready.set()
             h.on_error(exc)
+
+    def _check_running(self) -> None:
+        """Do not continue if a loader or runtime suppressed cancellation on exit."""
+        if self.unmounting or not self._host.app.is_running:
+            raise asyncio.CancelledError
 
     def configure(self, settings: PySettings) -> None:
         h = self._host
@@ -201,6 +203,8 @@ class DeferredStartup:
             if h.runtime is not None:
                 h.runtime.cancel(h.state.turn_state.session_id)
             active_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await active_task
         if self.runtime_entered and h.runtime is not None:
             await h.runtime.__aexit__(None, None, None)
             self.runtime_entered = False
@@ -254,11 +258,32 @@ class DeferredStartup:
     def refresh_chrome(self) -> None:
         refresh_app_chrome(self._chrome(), pending_count=len(self.pending))
 
-    def handle_preboot_shortcut(self, name: str) -> bool:
+    async def preboot_shortcut(self, name: str) -> None:
+        """Keep the app message pump available for input while the runtime is loading."""
+        h = self._host
         if name == "cancel":
             self.handle_cancel()
-            return True
-        return handle_preboot_shortcut(self._chrome(), name)
+        elif name == "model":
+            state = h.state
+            picker = ModelPickerModal(None, state.model, scoped_models=state.scoped_models)
+            await h.app.push_screen(picker, self._model_choice)
+            picker.run_worker(self._load_picker(picker))
+        elif not handle_preboot_shortcut(self._chrome(), name):
+            h.app.run_worker(self._deferred_shortcut(name))
+
+    async def _load_picker(self, picker: ModelPickerModal) -> None:
+        if await self.wait():
+            if self._host.state.models_cache:
+                picker.set_models(self._host.state.models_cache)
+            await self.catalogs.populate_picker(picker)
+
+    def _model_choice(self, choice: ModelSelectionResult | None) -> None:
+        if choice is not None:
+            self.require(self.modals).on_model_picked(choice)
+
+    async def _deferred_shortcut(self, name: str) -> None:
+        if await self.wait():
+            await self.require(self.modals).dispatch_shortcut(name, on_cancel=self.handle_cancel)
 
     def build_modals(
         self,
@@ -267,7 +292,7 @@ class DeferredStartup:
         on_session_selected: Callable[[str | None], None],
         start_turn: Callable[[TurnPrompt, str], Awaitable[None]],
         reload_extensions: Callable[[], PySettings],
-    ) -> TuiModalController:
+    ) -> None:
         h = self._host
         self.catalogs = TuiStartupHydrator(
             CatalogHost(
@@ -281,7 +306,7 @@ class DeferredStartup:
                 h.extensions.panels.refresh_views,
             )
         )
-        return TuiModalController(
+        self.modals = TuiModalController(
             ModalHost(
                 app=h.app,
                 runtime=self.require(h.runtime),

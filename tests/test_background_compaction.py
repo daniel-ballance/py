@@ -6,6 +6,7 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx2
 import pytest
@@ -31,6 +32,7 @@ from py_agent.core.agent.native_history import restore_history
 from py_agent.core.session import LocalRuntime, create_step_store, load_thread_history
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.plugins import IndependentSessions
+from py_agent.plugins.builtin import background_compaction_runner as runner
 from py_agent.plugins.builtin.background_compaction import BackgroundCompaction, BackgroundOptions
 from py_agent.protocol import BackgroundCompactionStats, RunRequest, SteerRequest
 from py_agent.providers.claude import ClaudeModel
@@ -557,3 +559,23 @@ async def test_prepare_again_after_a_dense_portable_summary(
         result = await _turn(runtime, "adopt again")
         assert result[-1] == {"status": "finished", "handler": "summarizing", "background": True}
         assert _stats(runtime).applied == 2
+
+
+async def test_incomplete_and_unattributed_summaries_are_never_reused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def no_source(*_args, **_kwargs):
+        return SimpleNamespace(compactions=[SimpleNamespace(summarized=None)])
+
+    monkeypatch.setattr(runner.Agent, "compact_history", no_source)
+    model = _Native()
+    worker = BackgroundCompaction(
+        BackgroundOptions(), context.build_compaction_capability(speculative=True)
+    )
+    worker.offer("chat", model, [ModelResponse(parts=[TextPart("partial")], state="incomplete")])
+    assert worker.stats("chat").state == "idle"
+    worker.offer("chat", model, [ModelRequest(parts=[UserPromptPart("ready")])])
+    assert worker.stats("chat").state == "preparing"
+    await asyncio.wait_for(worker._jobs["chat"].task, timeout=3)
+    assert worker.stats("chat").state == "idle"
+    await worker.close()

@@ -35,6 +35,7 @@ from py_agent.interfaces.tui.session_ops import (
 )
 from py_agent.interfaces.tui.tool_card import ToolCallCard
 from py_agent.interfaces.tui.widgets import StatusBar, SystemNoticeCard
+from py_agent.plugins.builtin.self_reload import SelfReload
 from py_agent.protocol import (
     EVENT_RELOAD_REQUESTED,
     ConcurrentRunError,
@@ -428,3 +429,11 @@ async def test_tui_self_reload_restart_handoff(tmp_path: Path) -> None:
         await pilot.pause()
         decoded = decode_restart_handoff(restart_app.return_value)
         assert decoded == (tid, "resume after exec")
+
+
+def test_blank_self_reload_continuation_does_not_enqueue():
+    requests: list[ReloadRequest] = []
+    tool = SelfReload(enqueue=requests.append).get_toolset().tools["self_reload"]
+    with pytest.raises(ValueError, match="non-empty continuation"):
+        tool.function_schema.function(continuation="    ")
+    assert not requests

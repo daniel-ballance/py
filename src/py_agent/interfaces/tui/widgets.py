@@ -271,7 +271,7 @@ class StatusBar(Static):
         badges = tuple(
             extra for provider in self._plugin_items if len(extra := provider().strip()) > 0
         )
-        outer_w = self.outer_size.width
+        outer_w = self.outer_size.width or (self.app.size.width if self.is_mounted else 0)
         width = max(outer_w - self.styles.gutter.width, outer_w - 4, 40)
         fallback_fraction = (
             snapshot.context_percent / 100.0 if snapshot.context_percent is not None else None

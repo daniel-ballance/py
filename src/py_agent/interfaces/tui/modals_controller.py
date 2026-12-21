@@ -161,10 +161,10 @@ class TuiModalController:
             initial_query=initial_query,
             fast_mode=st.fast_mode,
         )
-        await self._host.app.push_screen(modal, self._on_model_picked)
+        await self._host.app.push_screen(modal, self.on_model_picked)
         modal.run_worker(self._host.startup.populate_picker(modal))
 
-    def _on_model_picked(self, result: ModelSelectionResult | None) -> None:
+    def on_model_picked(self, result: ModelSelectionResult | None) -> None:
         if result is None:
             return
         state = self._host.state
