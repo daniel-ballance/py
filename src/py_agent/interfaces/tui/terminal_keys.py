@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from enum import StrEnum
 
-from py_agent._shims.textual_ansi_keys import extra_ansi_sequence
+from py_agent._shims.textual.ansi_keys import extra_ansi_sequence
 
 
 class _LegacyKey(StrEnum):

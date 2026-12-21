@@ -10,7 +10,7 @@ from textual.app import ComposeResult, SystemCommand
 from textual.binding import BindingType
 from textual.screen import Screen
 
-from py_agent._shims.textual_stream_layout import StreamingApp
+from py_agent._shims.textual.stream_layout import StreamingApp
 from py_agent.config import PySettings
 from py_agent.interfaces.tui import steering
 from py_agent.interfaces.tui.boot_chrome import is_immediate_exit_command

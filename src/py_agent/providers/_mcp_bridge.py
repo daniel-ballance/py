@@ -16,11 +16,11 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from py_agent._shims.bridge_runtime import (
+from py_agent._shims.fastmcp.tools import (
     BridgedToolOutput,
     create_bridged_fastmcp_tool,
-    disable_uvicorn_signal_handlers,
 )
+from py_agent._shims.uvicorn.signals import disable_uvicorn_signal_handlers
 from py_agent.providers._bridge_turns import BridgeTurnCoordinator
 
 SHUTDOWN_TIMEOUT_SECONDS = 3.0

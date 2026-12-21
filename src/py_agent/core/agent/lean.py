@@ -15,10 +15,10 @@ from pydantic_ai.tools import ToolDefinition
 from pydantic_ai_harness import ToolOutputLimits
 from pydantic_ai_harness.tool_output_limits import Band, Spill, Truncate, WorkspaceOverflowStore
 
-from py_agent._shims.code_mode_description import BriefRunCode
-from py_agent._shims.code_mode_output import CODE_TOOL, PlainCodeOutput
-from py_agent._shims.code_mode_spill_reader import FileReadSpills
-from py_agent._shims.harness_shell_text import compact_shell_text, is_complete_result
+from py_agent._shims.pydantic_ai_harness.code_mode_description import BriefRunCode
+from py_agent._shims.pydantic_ai_harness.code_mode_output import CODE_TOOL, PlainCodeOutput
+from py_agent._shims.pydantic_ai_harness.code_mode_spill_reader import FileReadSpills
+from py_agent._shims.pydantic_ai_harness.shell_text import compact_shell_text, is_complete_result
 from py_agent.config import PySettings
 from py_agent.plugins.state_workspace import StateWorkspace
 

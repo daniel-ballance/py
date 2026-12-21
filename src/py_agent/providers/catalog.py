@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 
-from py_agent._shims.pydantic_ai_private import lookup_context_window
+from py_agent._shims.pydantic_ai_slim.private import lookup_context_window
 from py_agent.config import PySettings, configured_api_providers
 from py_agent.config.providers import canonical_model_spec, price_provider
 from py_agent.providers.discovery import (

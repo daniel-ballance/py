@@ -18,7 +18,7 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import ToolDefinition
 
-from py_agent._shims.code_mode_output import CODE_TOOL
+from py_agent._shims.pydantic_ai_harness.code_mode_output import CODE_TOOL
 
 _MODULES = re.compile(
     r"\*\*Importable standard library modules\*\*: (?P<names>(?:`[\w.]+`(?:, )?)+)\."

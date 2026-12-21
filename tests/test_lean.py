@@ -23,9 +23,12 @@ from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai.usage import RunUsage
 from pydantic_ai_harness import FileSystem
 
-from py_agent._shims.code_mode_catalog import SlimReturnSchemas, slim_return_schema
-from py_agent._shims.code_mode_output import PlainCodeOutput, plain_code_output
-from py_agent._shims.harness_shell_text import compact_shell_text
+from py_agent._shims.pydantic_ai_harness.code_mode_catalog import (
+    SlimReturnSchemas,
+    slim_return_schema,
+)
+from py_agent._shims.pydantic_ai_harness.code_mode_output import PlainCodeOutput, plain_code_output
+from py_agent._shims.pydantic_ai_harness.shell_text import compact_shell_text
 from py_agent.config import PySettings
 from py_agent.core.agent.lean import CompactShellResults
 from py_agent.core.session import LocalRuntime

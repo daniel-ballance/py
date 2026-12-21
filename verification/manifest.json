@@ -13,7 +13,7 @@
       "covered_sha256": {
         "src/py_agent/interfaces/tui/widgets.py": "a2670eb69397d8ecd4179890cd1dafd605cb09e848022e82dd7d10ca9f479798",
         "src/py_agent/protocol/lifecycle.py": "f0ac69863c1fe8e81bfc34b64b5ead8fc672011f15e41572b6c05d22429ab780",
-        "src/py_agent/interfaces/tui/indicators.py": "71031fc491dc671977c0a4000af821c01687ddcc896e567b82a9ee11411ed908",
+        "src/py_agent/interfaces/tui/indicators.py": "30dd0013661b29a8f344997f61220a81dd424e85bc062a10293498ae4d58e1f0",
         "scripts/check.py": "a206e4fa440617e8b2f33da7f31a6cd99366497f8089edc3eb8d903c7a547dbf",
         "scripts/guard.py": "f6bba5c433067554fe14b252821204afa4c63ce2dcba63680724fcd1e85eed34",
         "verification/run_tla.py": "259ee1b561dbeed0d1eaa0d2e78c04665581c9811eeda3749b125ae4b56bf9fa",

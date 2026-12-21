@@ -5,8 +5,8 @@ from time import monotonic
 
 from pydantic_ai.messages import ToolCallPart, ToolReturn, ToolReturnPart
 
-from py_agent._shims.harness_file_text import is_missing_path
-from py_agent._shims.harness_shell_text import final_exit_code
+from py_agent._shims.pydantic_ai_harness.file_text import is_missing_path
+from py_agent._shims.pydantic_ai_harness.shell_text import final_exit_code
 from py_agent.plugins.recall_view import RECALL_TOOLS, recall_details
 from py_agent.plugins.tool_activity import (
     CODE_GROUP,

@@ -6,7 +6,7 @@ from pydantic_ai.profiles import ModelProfile, merge_profile
 from pydantic_ai.profiles.google import google_model_profile
 from pydantic_ai.providers import Provider
 
-from py_agent._shims.pydantic_ai_private import lookup_context_window
+from py_agent._shims.pydantic_ai_slim.private import lookup_context_window
 from py_agent.config import PySettings
 from py_agent.providers.google_ai.auth import (
     PROVIDER_NAME,

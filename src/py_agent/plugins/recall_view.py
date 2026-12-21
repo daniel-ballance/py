@@ -4,8 +4,8 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 
-from py_agent._shims.conversation_search_text import hit_body, search_hits
-from py_agent._shims.harness_file_text import drop_leading_banner
+from py_agent._shims.pydantic_ai_harness.conversation_search_text import hit_body, search_hits
+from py_agent._shims.pydantic_ai_harness.file_text import drop_leading_banner
 from py_agent.plugins.tool_activity import CodeCall, output_digest
 
 HISTORY = "search_conversation_history"

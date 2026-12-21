@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic_ai.exceptions import UserError
 
-from py_agent._shims.bridge_runtime import has_antigravity_auth_dir
+from py_agent._shims.antigravity_cli.bridge import has_antigravity_auth_dir
 from py_agent.config import PySettings, stripped_env
 
 PROVIDER_NAME = "google-ai"

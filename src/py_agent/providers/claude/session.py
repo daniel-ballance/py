@@ -17,8 +17,8 @@ from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.settings import ModelSettings
 lazy from claude_agent_sdk import ClaudeSDKClient, ClaudeSDKError
 
-from py_agent._shims.claude_sdk import ClaudeOptionsSpec, build_claude_agent_options
-from py_agent._shims.pydantic_ai_private import Hasher, digest_history
+from py_agent._shims.claude_agent_sdk.cli import ClaudeOptionsSpec, build_claude_agent_options
+from py_agent._shims.pydantic_ai_slim.private import Hasher, digest_history
 from py_agent.providers._bridge_interrupt import InterruptibleTurnMixin
 from py_agent.providers._common import (
     bridge_tool_definitions,

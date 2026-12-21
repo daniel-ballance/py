@@ -32,7 +32,7 @@ from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.native_tools import WebFetchTool, WebSearchTool
 from pydantic_ai.settings import ModelSettings
 
-from py_agent._shims.pydantic_ai_parts_manager import ModelResponsePartsManager
+from py_agent._shims.pydantic_ai_slim.parts_manager import ModelResponsePartsManager
 from py_agent.config import PySettings
 from py_agent.providers.claude.auth import is_claude_authenticated, resolve_claude_binary
 from py_agent.providers.claude.auth import subprocess_env as claude_subprocess_env

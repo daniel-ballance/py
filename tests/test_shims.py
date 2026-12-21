@@ -16,30 +16,33 @@ from pydantic_ai_harness.tool_output_limits import Band, LocalFileOverflowStore,
 from textual.content import Content, Span
 from textual.style import Style
 
-from py_agent._shims.code_mode_catalog import (
+from py_agent._shims.pydantic_ai_harness.code_mode_catalog import (
     SHELL_DESCRIPTION,
     catalog_description,
     plain_description,
     slim_tool_definition,
 )
-from py_agent._shims.code_mode_description import brief_run_code_description
-from py_agent._shims.code_mode_spill_reader import FileReadSpills, point_hint_at_read_file
-from py_agent._shims.conversation_search_text import hit_body, search_hits
-from py_agent._shims.harness_file_text import (
+from py_agent._shims.pydantic_ai_harness.code_mode_description import brief_run_code_description
+from py_agent._shims.pydantic_ai_harness.code_mode_spill_reader import (
+    FileReadSpills,
+    point_hint_at_read_file,
+)
+from py_agent._shims.pydantic_ai_harness.conversation_search_text import hit_body, search_hits
+from py_agent._shims.pydantic_ai_harness.file_text import (
     drop_content_hash,
     drop_leading_banner,
     is_missing_path,
     read_banner_path,
 )
-from py_agent._shims.harness_shell_text import (
+from py_agent._shims.pydantic_ai_harness.shell_text import (
     compact_shell_text,
     final_exit_code,
     is_shell_handle_line,
     split_shell_result,
 )
-from py_agent._shims.model_http_error_text import parse_model_http_error
-from py_agent._shims.textual_ansi_keys import extra_ansi_sequence
-from py_agent._shims.textual_osc8_links import add_osc8_links
+from py_agent._shims.pydantic_ai_slim.model_http_error_text import parse_model_http_error
+from py_agent._shims.textual.ansi_keys import extra_ansi_sequence
+from py_agent._shims.textual.osc8_links import add_osc8_links
 from py_agent.config import PySettings
 from py_agent.plugins.workspace import host_shell
 

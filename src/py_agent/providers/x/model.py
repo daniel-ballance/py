@@ -18,7 +18,7 @@ from pydantic_ai.profiles.openai import OpenAIModelProfile
 from pydantic_ai.providers import Provider
 from pydantic_ai.settings import ModelSettings
 
-from py_agent._shims.pydantic_ai_private import (
+from py_agent._shims.pydantic_ai_slim.private import (
     disable_responses_websocket,
     serialize_x_native_tools,
 )

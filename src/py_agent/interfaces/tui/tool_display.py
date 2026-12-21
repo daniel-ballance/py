@@ -3,9 +3,9 @@
 import json
 import re
 
-from py_agent._shims.harness_file_text import drop_content_hash, read_banner_path
-from py_agent._shims.harness_shell_text import is_shell_handle_line
-from py_agent._shims.model_http_error_text import parse_model_http_error
+from py_agent._shims.pydantic_ai_harness.file_text import drop_content_hash, read_banner_path
+from py_agent._shims.pydantic_ai_harness.shell_text import is_shell_handle_line
+from py_agent._shims.pydantic_ai_slim.model_http_error_text import parse_model_http_error
 from py_agent.interfaces.tui.hotkeys import shortcut
 from py_agent.interfaces.tui.indicators import parse_json_mapping, unwrap_code_mode_output
 

@@ -22,8 +22,8 @@ from pydantic_ai.providers import Provider
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext
 
-from py_agent._shims.pydantic_ai_parts_manager import PartsStreamedResponse
-from py_agent._shims.pydantic_ai_private import AnyRunContext
+from py_agent._shims.pydantic_ai_slim.parts_manager import PartsStreamedResponse
+from py_agent._shims.pydantic_ai_slim.private import AnyRunContext
 from py_agent.providers._common import extract_instructions
 
 

@@ -28,8 +28,8 @@ from pydantic_ai_harness.step_persistence import StepStore
 from pydantic_ai_harness.work_log import InMemoryWorkLogStore
 lazy from pydantic_ai_harness.sub_agents import DelegationTasks, SubAgents
 
-from py_agent._shims.code_mode_catalog import SlimReturnSchemas
-from py_agent._shims.sqlite_step_wal import SessionWalAnchor
+from py_agent._shims.pydantic_ai_harness.code_mode_catalog import SlimReturnSchemas
+from py_agent._shims.pydantic_ai_harness.sqlite_step_wal import SessionWalAnchor
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import CodeModeActivityCapability
 from py_agent.core.agent.context import build_background, context_capabilities

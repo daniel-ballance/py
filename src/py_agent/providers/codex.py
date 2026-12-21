@@ -6,7 +6,7 @@ import httpx2
 lazy from pydantic_ai.providers.openai_codex import OpenAICodexProvider
 
 from py_agent.config.paths import resolve_codex_home
-lazy from py_agent._shims.codex_loopback import loopback_codex_client
+lazy from py_agent._shims.pydantic_ai_slim.codex_loopback import loopback_codex_client
 
 
 def codex_auth_file() -> Path:

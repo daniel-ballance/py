@@ -7,7 +7,7 @@ lazy from pydantic_ai.capabilities import LocalWorkspace
 lazy from pydantic_ai_harness import FileSystem
 
 from py_agent.config import PySettings
-lazy from py_agent._shims.shell_jobs import StateShell
+lazy from py_agent._shims.pydantic_ai_harness.shell_jobs import StateShell
 lazy from py_agent.plugins.state_workspace import StateWorkspace
 
 

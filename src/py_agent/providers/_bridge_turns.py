@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 
-from py_agent._shims.bridge_runtime import strip_synthetic_tool_summary
+from py_agent._shims.antigravity_cli.bridge import strip_synthetic_tool_summary
 from py_agent.providers._common import ToolResultPayload
 
 type _CallKey = tuple[str, str]

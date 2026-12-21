@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.models.openai_codex import OpenAICodexModel
 
-from py_agent._shims.codex_loopback import LoopbackHttp
+from py_agent._shims.pydantic_ai_slim.codex_loopback import LoopbackHttp
 from py_agent.config import PySettings
 from py_agent.providers import check_provider_status, resolve_model
 from py_agent.providers.codex import codex_provider

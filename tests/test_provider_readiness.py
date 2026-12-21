@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from pydantic_ai.exceptions import UserError
 
-from py_agent._shims import optional_packages
+from py_agent._shims.python_stdlib import optional_packages
 from py_agent.config import PySettings
 from py_agent.providers import (
     JsonCredentialStore,

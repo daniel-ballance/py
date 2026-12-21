@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pydantic_ai.messages import ModelMessage, ModelResponse
 lazy from claude_agent_sdk import get_session_info, get_session_messages
 
-from py_agent._shims.pydantic_ai_private import response_digest_matches
+from py_agent._shims.pydantic_ai_slim.private import response_digest_matches
 
 SESSION_ID_KEY = "claude_session_id"
 MESSAGE_UUID_KEY = "claude_message_uuid"

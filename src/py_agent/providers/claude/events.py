@@ -16,7 +16,7 @@ lazy from claude_agent_sdk import (
     ToolUseBlock,
 )
 
-from py_agent._shims.pydantic_ai_parts_manager import ModelResponsePartsManager
+from py_agent._shims.pydantic_ai_slim.parts_manager import ModelResponsePartsManager
 from py_agent.providers.claude.settings import CLAUDE_TOOL_TO_NATIVE_KIND
 
 

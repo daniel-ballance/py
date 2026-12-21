@@ -24,7 +24,10 @@ from pydantic_ai.native_tools import WebSearchTool
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import ToolDefinition
 
-from py_agent._shims.bridge_runtime import match_bridged_tool_name, strip_synthetic_tool_summary
+from py_agent._shims.antigravity_cli.bridge import (
+    match_bridged_tool_name,
+    strip_synthetic_tool_summary,
+)
 from py_agent.config import PySettings
 from py_agent.providers.google_ai.acp_config import (
     ACPThinkingOption,

@@ -7,9 +7,9 @@ from textual.content import Content
 from textual.widgets import Markdown, Static
 from textual.widgets.markdown import MarkdownBlock
 
-from py_agent._shims.textual_markdown_fence import PyMarkdownFence, parse_fence_language
-from py_agent._shims.textual_markdown_stream import STREAM_BLOCKS
-from py_agent._shims.textual_osc8_links import add_osc8_links
+from py_agent._shims.textual.markdown_fence import PyMarkdownFence, parse_fence_language
+from py_agent._shims.textual.markdown_stream import STREAM_BLOCKS
+from py_agent._shims.textual.osc8_links import add_osc8_links
 from py_agent.config import is_ssh_session
 
 

@@ -32,8 +32,8 @@ from pydantic_ai_harness.shell._events import (
 )
 from pydantic_ai_harness.shell._jobs import Job
 
-from py_agent._shims.shell_jobs import StateShell
-from py_agent._shims.shell_local_launch import (
+from py_agent._shims.pydantic_ai_harness.shell_jobs import StateShell
+from py_agent._shims.pydantic_ai_harness.shell_local_launch import (
     FastLocalJobWorkspace,
     is_local_posix_workspace,
     rewrite_local_launch_command,

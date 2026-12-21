@@ -41,7 +41,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.tools import ToolDefinition
 
-from py_agent._shims.bridge_runtime import BridgedToolOutput, create_bridged_fastmcp_tool
+from py_agent._shims.fastmcp.tools import BridgedToolOutput, create_bridged_fastmcp_tool
 from py_agent.providers._common import MAX_BRIDGED_IMAGE_BYTES, serialize_tool_return
 from py_agent.providers._history_seed import (
     SEED_MAX_CHARS,

@@ -16,7 +16,10 @@ from pydantic_ai.workspaces import LocalWorkspaceBackend, Workspace
 from pydantic_ai_harness._workspace import metadata_dir, restrict_metadata_dir
 from pydantic_ai_harness.shell import Shell, ShellToolset
 
-from py_agent._shims.shell_local_launch import FastLocalJobWorkspace, is_local_posix_workspace
+from py_agent._shims.pydantic_ai_harness.shell_local_launch import (
+    FastLocalJobWorkspace,
+    is_local_posix_workspace,
+)
 
 _JOB_TOOLS = frozenset({"shell", "start_command", "check_command", "stop_command"})
 

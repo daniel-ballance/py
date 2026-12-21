@@ -8,7 +8,10 @@ from pydantic_ai.messages import FinishReason
 from pydantic_ai.native_tools import WebSearchTool
 from pydantic_ai.usage import RequestUsage
 
-from py_agent._shims.bridge_runtime import match_bridged_tool_name, strip_synthetic_tool_summary
+from py_agent._shims.antigravity_cli.bridge import (
+    match_bridged_tool_name,
+    strip_synthetic_tool_summary,
+)
 
 _AGY_WEB_SEARCH_TOOL_NAMES: frozenset[str] = frozenset({"search_web", "web_search"})
 _ACP_STOP_REASON_MAP: dict[str, FinishReason] = {

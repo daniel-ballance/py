@@ -14,8 +14,8 @@ from pydantic_ai.messages import ModelMessage, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai_harness.step_persistence import InMemoryStepStore, SqliteStepStore
 
-from py_agent._shims import sqlite_step_wal as wal_mod
-from py_agent._shims.sqlite_step_wal import SessionWalAnchor
+from py_agent._shims.pydantic_ai_harness import sqlite_step_wal as wal_mod
+from py_agent._shims.pydantic_ai_harness.sqlite_step_wal import SessionWalAnchor
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.protocol import RunRequest

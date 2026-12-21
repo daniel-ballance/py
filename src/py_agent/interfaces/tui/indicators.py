@@ -17,7 +17,7 @@ from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Static
 
-from py_agent._shims.harness_shell_text import split_shell_result
+from py_agent._shims.pydantic_ai_harness.shell_text import split_shell_result
 from py_agent.interfaces.tui.hotkeys import shortcut
 
 SPINNER_FRAMES: tuple[str, ...] = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")

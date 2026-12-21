@@ -12,7 +12,7 @@ from pydantic_ai.settings import ModelSettings
 lazy import acp
 lazy from acp import schema
 
-from py_agent._shims.bridge_runtime import spawn_acp_agent_process
+from py_agent._shims.agent_client_protocol.runtime import spawn_acp_agent_process
 
 
 class ACPSessionResponse(Protocol):

@@ -17,7 +17,7 @@ lazy from claude_agent_sdk import (
     UserMessage,
 )
 
-from py_agent._shims.pydantic_ai_private import Hasher, response_digest
+from py_agent._shims.pydantic_ai_slim.private import Hasher, response_digest
 from py_agent.providers._bridged_model import BridgedAgentModel, BridgedStreamedResponse
 from py_agent.providers.catalog import CLAUDE_DEFAULT_MODELS
 from py_agent.providers.claude.continuity import (

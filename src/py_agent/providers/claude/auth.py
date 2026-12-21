@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic_ai.exceptions import UserError
 
-from py_agent._shims.claude_sdk import CLAUDE_API_KEY_ENV_VARS, find_bundled_claude_cli
+from py_agent._shims.claude_agent_sdk.cli import CLAUDE_API_KEY_ENV_VARS, find_bundled_claude_cli
 from py_agent.config import PySettings, stripped_env
 
 PROVIDER_NAME = "claude"

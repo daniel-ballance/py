@@ -12,7 +12,7 @@ lazy import openai
 lazy from pydantic_ai.models.openai import OpenAIResponsesModelSettings
 lazy from pydantic_ai.models.openai_codex import OpenAICodexModel
 
-from py_agent._shims.optional_packages import has_top_level_package
+from py_agent._shims.python_stdlib.optional_packages import has_top_level_package
 from py_agent.config import PySettings
 from py_agent.config.providers import ChatGPTOverride, canonical_model_spec, canonical_provider
 from py_agent.providers._storage import JsonCredentialStore

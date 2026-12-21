@@ -8,7 +8,7 @@ from pathlib import Path
 from acp import stdio_streams
 from acp.experimental import AgentProtocolRouter
 
-from py_agent._shims.bridge_runtime import acp_v1_handler
+from py_agent._shims.agent_client_protocol.runtime import acp_v1_handler
 from py_agent.interfaces.acp.agent import AcpAgent, Host, Sessions
 from py_agent.interfaces.acp.v1 import LegacyAgent
 

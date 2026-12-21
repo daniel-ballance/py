@@ -13,8 +13,8 @@ lazy import claude_agent_sdk
 lazy import openai
 lazy from acp import schema
 
-from py_agent._shims.bridge_runtime import spawn_acp_agent_process
-from py_agent._shims.claude_sdk import build_claude_discovery_options
+from py_agent._shims.agent_client_protocol.runtime import spawn_acp_agent_process
+from py_agent._shims.claude_agent_sdk.cli import build_claude_discovery_options
 from py_agent.config import PySettings, is_offline_models_mode, resolve_py_home
 from py_agent.providers.metadata import (
     DiscoveredModel,
