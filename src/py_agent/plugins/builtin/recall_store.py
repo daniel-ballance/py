@@ -7,8 +7,10 @@ from contextlib import closing
 from pathlib import Path
 
 from pydantic import TypeAdapter
-from pydantic_ai.messages import ModelMessage, ModelResponse
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolReturnPart
 from pydantic_ai_harness.work_log import InMemoryWorkLogStore, WorkLogEntry, WorkLogRecord
+
+from py_agent.plugins.session_write import commit_if_permitted
 
 type _Calls = set[tuple[str | None, str]]
 
@@ -63,7 +65,9 @@ class SqliteWorkLog:
             return [_ENTRY.validate_python({**json.loads(text), "seq": n}) for n, text in rows]
 
     async def inherit(self, source: str, target: str, calls: _Calls) -> None:
-        await asyncio.to_thread(self._inherit, source, target, calls)
+        await commit_if_permitted(
+            target, lambda: asyncio.to_thread(self._inherit, source, target, calls)
+        )
 
     def _inherit(self, source: str, target: str, calls: _Calls) -> None:
         """Clone the selected calls in one transaction without loading the entire log."""
@@ -79,7 +83,7 @@ class SqliteWorkLog:
             )
 
     async def discard(self, thread: str) -> None:
-        await asyncio.to_thread(self._discard, thread)
+        await commit_if_permitted(thread, lambda: asyncio.to_thread(self._discard, thread))
 
     def _discard(self, thread: str) -> None:
         """Py keeps run tombstones, so the Harness run-deletion trigger does not fire."""
@@ -114,14 +118,33 @@ async def discard_log(log: Log, thread: str) -> None:
         log.discard(thread)
 
 
+def _is_interrupted_return(part: ToolReturnPart) -> bool:
+    meta = part.metadata if isinstance(part.metadata, dict) else {}
+    return (
+        meta.get("pydantic_ai_synthesized_tool_return") is True
+        or meta.get("py.tool_outcome") == "interrupted"
+    )
+
+
+def _completed_calls(history: list[ModelMessage]) -> _Calls:
+    """Collect only real completed tool calls, excluding unanswered or synthesized crash parts."""
+    open_calls: dict[str, str | None] = {}
+    completed: _Calls = set()
+    for message in history:
+        if isinstance(message, ModelResponse):
+            open_calls.update({call.tool_call_id: message.run_id for call in message.tool_calls})
+            continue
+        for part in message.parts:
+            if isinstance(part, ToolReturnPart) and part.tool_call_id in open_calls:
+                run_id = open_calls.pop(part.tool_call_id)
+                if not _is_interrupted_return(part):
+                    completed.add((run_id, part.tool_call_id))
+    return completed
+
+
 async def inherit_log(log: Log, source: str, target: str, history: list[ModelMessage]) -> None:
     """Match both run and outer call IDs since a provider can reuse IDs in later turns."""
-    calls = {
-        (message.run_id, call.tool_call_id)
-        for message in history
-        if isinstance(message, ModelResponse)
-        for call in message.tool_calls
-    }
+    calls = _completed_calls(history)
     if isinstance(log, SqliteWorkLog):
         await log.inherit(source, target, calls)
         return

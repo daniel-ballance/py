@@ -1,64 +1,41 @@
 """In-process AG-UI 1.0 session runtime backed by Pydantic AI and StepPersistence."""
 
-from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager
+from contextvars import ContextVar
 from types import TracebackType
 from typing import Self
 from uuid import uuid4
 
-from ag_ui.core import BaseEvent, EventType, MessagesSnapshotEvent
-from pydantic_ai import Agent, ModelMessage, UsageLimits
+from ag_ui.core import BaseEvent, MessagesSnapshotEvent
+from pydantic_ai import Agent
 from pydantic_ai.models import Model
 from pydantic_ai_harness.step_persistence import StepStore
 
+from py_agent import protocol
 from py_agent.config import PySettings
 from py_agent.core.agent import build_agent
 from py_agent.core.agent.builder import AgentBindings
 from py_agent.core.agent.diagnostics import SessionDiagnosticsStore
 from py_agent.core.agent.native_history import restore_transcript
 from py_agent.core.agent.providers import ProviderBindings
-from py_agent.core.session.agui import (
-    AG_UI_PROTOCOL_VERSION,
-    PyAGUIAdapter,
-    build_run_input,
-    dump_snapshot,
-)
+from py_agent.core.session import compaction, reload, store, turn
+from py_agent.core.session.agui import dump_snapshot
+from py_agent.core.session.branching import ForkContext, fork_session_checkpoint
+from py_agent.core.session.checkpoints import latest_checkpoint_ref
 from py_agent.core.session.costs import SessionCosts
+from py_agent.core.session.guarded_store import create_runtime_stores, has_session_db
 from py_agent.core.session.info import SessionInfoInputs, build_session_info
-from py_agent.core.session.interrupted import PartialTurn
-from py_agent.core.session.previews import index_steer
-from py_agent.core.session.reload import (
-    LocalRuntimeCatalog,
-    SelfReloadQueue,
-    rebuild_settings_and_plugins,
-    reload_summary,
-)
+from py_agent.core.session.reload import rebuild_settings_and_plugins
 from py_agent.core.session.steering import LocalTurnControl
-from py_agent.core.session.store import (
-    compact_thread_history,
-    create_step_store,
-    delete_thread,
-    fork_thread_history,
-    load_thread_history,
-    rename_thread,
-    summarize_sessions,
-)
+from py_agent.core.session.store import compact_thread_history, delete_thread, load_thread_history
 from py_agent.core.session.turn_models import TurnModels
-from py_agent.core.session.writers import SessionWriters
+from py_agent.core.session.writer_recovery import RecoveryContext, recover_if_abandoned
+from py_agent.core.session.writers import WriterLease
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.builtin import resolve_registry
-from py_agent.plugins.builtin.recall_store import Log, discard_log, session_log
+from py_agent.plugins.builtin.recall_store import session_log
 from py_agent.plugins.builtin.skills import SkillIndex
-from py_agent.plugins.registry import panel_specs
-from py_agent.protocol import (
-    CompactionSummary,
-    ForkResult,
-    ReloadSummary,
-    RunRequest,
-    SessionInfo,
-    SessionSummary,
-    SkillSummary,
-)
 
 
 class LocalRuntime(LocalTurnControl):
@@ -74,29 +51,72 @@ class LocalRuntime(LocalTurnControl):
         allow_self_reload: bool = True,
     ) -> None:
         super().__init__()
-        self._settings = settings
-        self._plugins = resolve_registry(settings, plugins)
-        self._explicit_model = model
-        self._allow_self_reload = allow_self_reload
-        self._entered = False
-        self._reload_queue = SelfReloadQueue()
-        self._step_store = step_store if step_store is not None else create_step_store(settings)
-        self._session_db = str(settings.resolved_session_db) if step_store is None else None
-        self._writers = SessionWriters(self._step_store, self._session_db)
+        self._settings, self._plugins = settings, resolve_registry(settings, plugins)
+        self._explicit_model, self._allow_self_reload = model, allow_self_reload
+        self._entered, self._instance_id = False, uuid4().hex
+        self._reload_queue = reload.SelfReloadQueue()
+        self._interactions = reload.InteractiveTurns()
+        self._step_store, self._raw_step_store, self._session_db, self._writers = (
+            create_runtime_stores(settings, step_store)
+        )
         self._work_log = session_log(self._session_db)
         self._diagnostics = SessionDiagnosticsStore()
         self._bindings, self._agent = self._construct_agent(settings, self._plugins)
         self._skills = SkillIndex(settings, self._plugins)
         self._override_models = TurnModels(self._bindings, explicit=model is not None)
-        self._thread_labels: dict[str, str] = {}
-        self._previews: dict[str, str] = {}
+        self._thread_labels, self._previews = dict[str, str](), dict[str, str]()
         self._costs = SessionCosts(self._session_db)
-        self._catalog = LocalRuntimeCatalog(
-            is_busy=self._writers.busy,
-            get_bindings=lambda: self._bindings,
-            rename_fn=self._rename_session_impl,
-            delete_fn=self._delete_session_impl,
-            reload_fn=self._reload_impl,
+        self._compaction_permit: ContextVar[WriterLease | None] = ContextVar(
+            "py_compact", default=None
+        )
+        self._catalog = reload.LocalRuntimeCatalog(
+            reload.CatalogHooks(
+                self._is_local_busy,
+                lambda: self._bindings,
+                self._rename_session_impl,
+                self._delete_session_impl,
+                self._reload_impl,
+                lambda tid: turn.exclusive_write_scope(
+                    self._claim_env(), tid, kind="panel", clear_pending=False
+                ),
+                lambda tid: latest_checkpoint_ref(
+                    self._raw_step_store, tid, session_db=self._session_db
+                ),
+                lambda tid, cp, lbl: fork_session_checkpoint(
+                    self._fork_context(), tid, checkpoint=cp, label=lbl
+                ),
+            ),
+            interactions=self._interactions,
+        )
+
+    def _claim_env(self) -> turn.ExclusiveClaimEnv:
+        rec = RecoveryContext(
+            self._step_store,
+            self._raw_step_store,
+            self._writers,
+            self._instance_id,
+            self._bindings.sessions,
+        )
+        return turn.ExclusiveClaimEnv(rec, self._active_permits)
+
+    def _turn_context(self) -> turn.TurnContext:
+        return turn.TurnContext(
+            self._settings,
+            self._plugins,
+            self._bindings,
+            self._agent,
+            self._step_store,
+            self._raw_step_store,
+            self._writers,
+            self._instance_id,
+            self._override_models,
+            self._reload_queue,
+            self._interactions,
+            self._costs,
+            self._turns,
+            self._active_permits,
+            self._catalog.model_entries,
+            load_thread_history,
         )
 
     def _construct_agent(
@@ -106,6 +126,7 @@ class LocalRuntime(LocalTurnControl):
             ProviderBindings(settings, plugins),
             diagnostics=self._diagnostics,
             work_log=self._work_log,
+            recall_store=self._raw_step_store,
             session_database=self._session_db,
             request_reload=self._reload_queue.enqueue if self._allow_self_reload else None,
         )
@@ -131,10 +152,14 @@ class LocalRuntime(LocalTurnControl):
         exc_tb: TracebackType | None,
         /,
     ) -> None:
-        """Exit the underlying Pydantic AI agent and close cached override models."""
-        cleanup = self._cleanup()
-        self._entered = False
-        await cleanup.__aexit__(exc_type, exc_val, exc_tb)
+        """Exit the underlying agent, close models, and release abandoned permits."""
+        cleanup, self._entered = self._cleanup(), False
+        try:
+            await cleanup.__aexit__(exc_type, exc_val, exc_tb)
+        finally:
+            for permit in list(self._active_permits.values()):
+                await self._writers.release(permit, clear_pending=False)
+            self._active_permits.clear()
 
     def _cleanup(self) -> AsyncExitStack:
         cleanup = AsyncExitStack()
@@ -144,7 +169,7 @@ class LocalRuntime(LocalTurnControl):
         cleanup.push_async_callback(self._bindings.close)
         return cleanup
 
-    def session_info(self, thread_id: str) -> SessionInfo:
+    def session_info(self, thread_id: str) -> protocol.SessionInfo:
         """Return runtime status and model-specific reasoning levels for interface chrome."""
         return build_session_info(
             thread_id,
@@ -161,68 +186,20 @@ class LocalRuntime(LocalTurnControl):
             ),
         )
 
-    async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
+    async def run_stream(self, request: protocol.RunRequest, /) -> AsyncIterator[BaseEvent]:
         """Run one agent turn on the thread and yield AG-UI 1.0 events."""
         thread = request.thread_id
-        async with AsyncExitStack() as resources:
-            resources.enter_context(self._writers.claim(thread, run=True))
-            resolved = await self._override_models.for_turn(
-                request, default_model=self._agent.model, catalog=self._catalog.model_entries
-            )
-            resources.enter_context(self._bindings.owners.turn(thread))
-            finished, partial = False, PartialTurn()
-            steering = self._open_turn(request, self._settings)
-            try:
-                async with self._bindings.wal.initial_read():
-                    history = await load_thread_history(self._step_store, thread)
-                await resources.enter_async_context(self._bindings.wal.hold())
-                turn = self._catalog.start_interaction(thread) if request.interactive else None
-                panels = tuple(p.events for p in panel_specs(self._plugins).values() if p.events)
-                adapter = PyAGUIAdapter(
-                    interaction=turn,
-                    agent=self._agent,
-                    run_input=await build_run_input(request, self._settings.resolved_workspace),
-                    ag_ui_version=AG_UI_PROTOCOL_VERSION,
-                    include_usage=True,
-                    panel_events=panels,
-                )
-                turn_caps = turn.capabilities(self._plugins, self._settings) if turn else ()
-                capabilities = [*turn_caps, steering]
-                raw_stream = adapter.run_stream(
-                    conversation_id=thread,
-                    message_history=history,
-                    model=resolved.model,
-                    model_settings=resolved.model_settings,
-                    usage_limits=UsageLimits(request_limit=self._settings.request_limit),
-                    cancellation_token=steering.token,
-                    capabilities=capabilities,
-                )
-                if turn is not None and self._bindings.interactive_approvals:
-                    raw_stream = turn.with_approvals(raw_stream)
-                async for event in self._reload_queue.iter_bound(thread, raw_stream):
-                    partial.observe(event)
-                    finished = event.type == EventType.RUN_FINISHED and not steering.token.cancelled
-                    if ev := self._reload_queue.event_for(thread, event, steering.token):
-                        yield ev
-                    if finished and steering.delivered is not None:
-                        await index_steer(self._step_store, thread, steering.delivered)
-                    yield steering.project(event)
-            finally:
-                try:
-                    if steering.token.cancelled:
-                        run_id = self._bindings.owners.run_id(thread)
-                        await partial.save(self._step_store, thread, request.prompt, run_id=run_id)
-                finally:
-                    if not finished:
-                        self._bindings.discard_compaction(thread)
-                    self._catalog.end_interaction(thread)
-                    self._reload_queue.discard(thread)
-                    del self._turns[thread]
-                    await self._costs.refresh(self._step_store, thread, turn_ended=True)
+        self._require_idle(thread, run=True)
+        steering = self._open_turn(request, self._settings)
+        async with aclosing(turn.execute_turn(self._turn_context(), request, steering)) as events:
+            async for event in events:
+                yield event
 
-    async def list_sessions(self) -> list[SessionSummary]:
+    async def list_sessions(self) -> list[protocol.SessionSummary]:
+        if not await has_session_db(self._session_db):
+            return []
         async with self._bindings.wal.initial_read():
-            sessions = await summarize_sessions(self._step_store, previews=self._previews)
+            sessions = await store.summarize_sessions(self._raw_step_store, previews=self._previews)
         self._thread_labels.update({s.thread_id: s.label for s in sessions if s.label is not None})
         return sessions
 
@@ -232,12 +209,30 @@ class LocalRuntime(LocalTurnControl):
 
     async def load_messages_snapshot(self, thread_id: str) -> MessagesSnapshotEvent:
         """Convert persisted thread history into an AG-UI 1.0 MessagesSnapshotEvent."""
+        if not await has_session_db(self._session_db):
+            return dump_snapshot([])
+        if not self._is_local_busy(thread_id):
+            await recover_if_abandoned(self._claim_env().recovery, thread_id)
         if thread_id not in self._thread_labels:
             await self.list_sessions()
-        history = await load_thread_history(self._step_store, thread_id)
+        history = await load_thread_history(self._raw_step_store, thread_id)
         if thread_id not in self._turns:
-            await self._costs.refresh(self._step_store, thread_id)
-        return dump_snapshot(await restore_transcript(self._step_store, history or []))
+            await self._costs.refresh(self._raw_step_store, thread_id)
+        return dump_snapshot(await restore_transcript(self._raw_step_store, history or []))
+
+    @asynccontextmanager
+    async def _compaction_scope(self, thread_id: str) -> AsyncGenerator[WriterLease]:
+        self._require_idle(thread_id)
+        async with turn.compaction_write_scope(
+            self._claim_env(), thread_id, self._compacting, self._compaction_permit
+        ) as permit:
+            yield permit
+
+    @asynccontextmanager
+    async def enter_compaction(self, thread_id: str) -> AsyncGenerator[None]:
+        """Acquire exclusive compaction ownership before emitting interface progress."""
+        async with self._compaction_scope(thread_id):
+            yield
 
     async def compact_session(
         self,
@@ -247,73 +242,86 @@ class LocalRuntime(LocalTurnControl):
         focus: str | None = None,
         model_override: str | None = None,
         fast_mode: bool | None = None,
-    ) -> CompactionSummary:
-        """Exclusive with turns and reloads, including over HTTP."""
-        with self._writers.claim(thread_id):
-            self._bindings.discard_compaction(thread_id)
-            override = model_override if model_override != self._settings.model else None
-            active_model = await self._override_models.acquire(override, fast_mode=fast_mode)
-            summary = await compact_thread_history(
+    ) -> protocol.CompactionSummary:
+        """Exclusive with turns and reloads, including across processes and over HTTP."""
+        async with AsyncExitStack() as stack:
+            permit = self._compaction_permit.get()
+            if permit is None or permit.thread_id != thread_id:
+                permit = await stack.enter_async_context(self._compaction_scope(thread_id))
+            env = compaction.CompactionRequestEnv(
                 self._step_store,
-                thread_id,
-                model=active_model or self._agent.model or self._settings.model,
-                keep_recent_messages=keep_recent_messages,
-                focus=focus,
-                extensions=self._bindings.sessions,
+                self._bindings,
+                self._override_models,
+                self._settings.model,
+                self._agent.model,
+                compact_thread_history,
             )
+            opts = compaction.CompactionRunOptions(
+                keep_recent_messages, focus, model_override, fast_mode
+            )
+            summary = await compaction.run_fenced_compaction(env, thread_id, permit, options=opts)
             if summary.compacted:
                 self._diagnostics.mark_compacted(thread_id)
             return summary
 
+    def _fork_context(self) -> ForkContext:
+        log = self._work_log if "recall" in self._plugins.names else None
+        return ForkContext(
+            self._step_store,
+            self._raw_step_store,
+            self._writers,
+            self._instance_id,
+            self._bindings.sessions,
+            log,
+            self._is_local_busy,
+        )
+
     async def fork_session(
-        self,
-        thread_id: str,
-        *,
-        run_id: str | None = None,
-        label: str | None = None,
-    ) -> ForkResult:
+        self, thread_id: str, *, run_id: str | None = None, label: str | None = None
+    ) -> protocol.ForkResult:
         """Fork a persisted session checkpoint into a new child branch thread."""
-
-        async def initialize(target: str, messages: list[ModelMessage]) -> Log | None:
-            current = run_id is None and not self._writers.busy(thread_id)
-            for extension in self._bindings.sessions:
-                await extension.fork_session(thread_id, target, messages, current=current)
-            return self._work_log if "recall" in self._plugins.names else None
-
-        return await fork_thread_history(
-            self._step_store, thread_id, run_id=run_id, label=label, initialize=initialize
+        return await fork_session_checkpoint(
+            self._fork_context(), thread_id, run_id=run_id, label=label
         )
 
     def list_skills(self) -> list[str]:
         return list(self._skills.names)
 
-    async def list_skill_summaries(self) -> list[SkillSummary]:
+    async def list_skill_summaries(self) -> list[protocol.SkillSummary]:
         return await self._skills.summaries()
 
     async def render_skill_prompt(self, skill_name: str, arguments: str = "") -> str:
         return await self._skills.render(skill_name, arguments)
 
-    async def _rename_session_impl(self, thread_id: str, label: str) -> SessionSummary:
-        summary = await rename_thread(self._step_store, thread_id, label)
+    async def _rename_session_impl(self, thread_id: str, label: str) -> protocol.SessionSummary:
+        summary = await store.rename_thread(self._raw_step_store, thread_id, label)
         if summary.label is not None:
             self._thread_labels[thread_id] = summary.label
         return summary
 
     async def _delete_session_impl(self, thread_id: str) -> bool:
-        with self._writers.claim(thread_id):
+        self._require_idle(thread_id)
+        async with turn.exclusive_write_scope(
+            self._claim_env(), thread_id, kind="delete", clear_pending=True
+        ):
             self._bindings.discard_thread(thread_id)
             self._thread_labels.pop(thread_id, None)
             await self._costs.discard(thread_id)
             self._override_models.observed.pop(thread_id, None)
-            deleted = await delete_thread(self._step_store, thread_id)
-            if deleted:
-                await discard_log(self._work_log, thread_id)
-                for extension in self._bindings.sessions:
-                    await extension.delete_session(thread_id)
-            return deleted
+            return await store.delete_thread_and_state(
+                self._step_store,
+                thread_id,
+                work_log=self._work_log,
+                extensions=self._bindings.sessions,
+                delete_fn=delete_thread,
+            )
 
-    async def _reload_impl(self) -> ReloadSummary:
-        with self._writers.reload():
+    async def _reload_impl(self) -> protocol.ReloadSummary:
+        if self._reloading or self._turns or self._compacting or self._active_permits:
+            msg = "Cannot reload while an agent run is active."
+            raise protocol.ConcurrentRunError(msg)
+        self._reloading = True
+        try:
             new_settings, new_plugins = rebuild_settings_and_plugins(self._settings, self._plugins)
             bindings, new_agent = self._construct_agent(new_settings, new_plugins)
             new_overrides = TurnModels(bindings, explicit=self._explicit_model is not None)
@@ -328,9 +336,11 @@ class LocalRuntime(LocalTurnControl):
             self._override_models = new_overrides
             await cleanup.aclose()
             info, models = self.session_info(""), await self._catalog.list_models()
-            return reload_summary(info, len(models), new_settings, changes)
+            return reload.reload_summary(info, len(models), new_settings, changes)
+        finally:
+            self._reloading = False
 
     @property
-    def catalog(self) -> LocalRuntimeCatalog:
+    def catalog(self) -> reload.LocalRuntimeCatalog:
         """Return the model-discovery and session-metadata collaborator."""
         return self._catalog

@@ -87,12 +87,17 @@ class _FaultyRuntime:
 
     async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
         self.received_prompts.append(request.prompt)
+        if self._raise_on_stream is not None:
+            self.started.set()
+            if self._gate is not None:
+                await self._gate.wait()
+            raise self._raise_on_stream
+        if len(self._events) > 0:
+            yield self._events[0]
         self.started.set()
         if self._gate is not None:
             await self._gate.wait()
-        if self._raise_on_stream is not None:
-            raise self._raise_on_stream
-        for ev in self._events:
+        for ev in self._events[1:]:
             yield ev
 
     async def steer(self, thread_id: str, request: object) -> bool:

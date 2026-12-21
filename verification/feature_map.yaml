@@ -67,6 +67,12 @@ flows:
     description: "Run a priced turn and require the footer to show the session's API-rate spend marked (sub). After a scripted summary omits OSPREY, load recall on demand and look it up from a restarted fork at 60x18. Check the collapsed recall header and Ctrl+O excerpt live and on replay. Verify foreground progress with a blocked background worker, summary adoption, one quiet notice, BLUEBIRD recall from the summary, a speculative read_file in run_code, /session compaction cache-drop attribution and speculative read counts with a quiet footer at 60x18, and full restart replay. Check /session database wrapping and single-cell plan markers. Verify distinct single-line Gemini variants in the model picker, composer viewport bounds and complete idle hints at 60x18, check thinking headings, Ctrl+T show/hide and equal-count /compact feedback, and render visual proof SVGs for idle, active tool stream, open modal, and compact 60x18 TUI states."
     proof: "tui_idle_compact.svg, tui_stream_tools_wide.svg, tui_modal_model.svg, and tui_compact_60x18.svg verified with expected markers; footer_session_cost and the compaction driver's worker_pending, adopted, recall, searched_after_loss, recall_cards and session_diagnostics results recorded in report.json"
 
+  - id: tui_session_writer_fork
+    kind: tui
+    entrypoint: "Built-wheel writer_driver.py running cross-process SQLite LocalRuntime writer lock and RemoteHttpRuntime 409 busy /compact in Textual Pilot"
+    description: "Hold an active session writer in a separate built-wheel OS process on a shared SQLite database, submit a prompt from a second TUI client on the same thread, verify admission fails before mounting a duplicate user card and opens BusySessionModal, confirm Escape stays and restores the draft, then choose Fork checkpoint and run to fork the pinned settled checkpoint and complete the child turn while the parent writer finishes cleanly. Also verify /compact over RemoteHttpRuntime against a busy thread opens BusySessionModal and forks then compacts the child thread."
+    proof: "local_cross_process and remote_http_compact fork lineage and holder_exit_code recorded in report.json"
+
   - id: live_tachyon_profile
     kind: profile
     entrypoint: "python -m profiling.sampling run --async-aware --flamegraph"

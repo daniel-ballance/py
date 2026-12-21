@@ -279,8 +279,12 @@ class RemoteHttpRuntime(RemoteTurnControl):
             f"/sessions/{quote_segment(thread_id)}/fork",
             json={"run_id": run_id, "label": label},
         )
+        if resp.status_code == HTTP_CONFLICT:
+            raise ConcurrentRunError(error_detail(resp, "Session busy."))
         if resp.status_code == HTTP_NOT_FOUND:
             raise LookupError(error_detail(resp, f"No checkpoint found for '{thread_id}'."))
+        if resp.status_code >= HTTP_BAD_REQUEST:
+            raise ValueError(error_detail(resp, f"Failed to fork session '{thread_id}'."))
         resp.raise_for_status()
         return ForkResult.model_validate(resp.json())
 

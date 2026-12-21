@@ -3,7 +3,7 @@
 from typing import TYPE_CHECKING
 
 lazy from pydantic_ai_harness import Planning
-lazy from pydantic_ai_harness.planning import SqlitePlanStore
+lazy from pydantic_ai_harness.planning import PlanStore
 
 from py_agent.config.state import plan_database
 from py_agent.plugins.builtin.plan_view import render_tasks
@@ -25,7 +25,7 @@ class PlanPlugin(PyPlugin):
     def agent_capability(self, ctx: PluginContext) -> CoreCapability:
         db_path = plan_database(ctx.settings)
 
-        def _resolve_store(run_ctx: RunContext[None]) -> SqlitePlanStore:
+        def _resolve_store(run_ctx: RunContext[None]) -> PlanStore:
             return open_plan_store(db_path, run_ctx.conversation_id or "default")
 
         return Planning(store_resolver=_resolve_store)

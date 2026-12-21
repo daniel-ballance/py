@@ -8,11 +8,16 @@ from py_agent.interfaces.tui.chrome.plugin_view import inspect_plugins
 from py_agent.interfaces.tui.keys.hotkeys import format_hotkeys_reference
 from py_agent.interfaces.tui.modals.model_modal import ModelSelectionResult
 from py_agent.interfaces.tui.session.extensions import index_commands
+from py_agent.interfaces.tui.session.history_commands import (
+    BusyCompaction,
+    execute_compact,
+    execute_fork,
+    format_fork_notice,
+)
 from py_agent.interfaces.tui.session.ops import (
     HELP_BUILTIN_LINES,
     apply_reasoning_command,
     apply_theme_command,
-    format_compaction_notice,
 )
 from py_agent.plugins import SlashCommand, TuiExtension
 from py_agent.plugins.inventory import PluginInventory
@@ -50,6 +55,7 @@ class CommandAction:
     trigger_reload: bool = False
     clear_transcript: bool = False
     should_quit: bool = False
+    busy_compaction: BusyCompaction | None = None
 
 
 class SlashCommandRouter:
@@ -261,18 +267,11 @@ class SlashCommandRouter:
         thread_id: str,
         label: str,
     ) -> CommandAction:
-        if len(thread_id) == 0:
-            return CommandAction(notice="No active session to fork.", is_error=True)
-        try:
-            result = await runtime.fork_session(thread_id, label=label if len(label) > 0 else None)
-        except LookupError as exc:
-            return CommandAction(notice=str(exc), is_error=True)
-        suffix = f" [{result.label}]" if result.label is not None else ""
+        result, error = await execute_fork(runtime, thread_id, label)
+        if result is None:
+            return CommandAction(notice=error, is_error=True)
         return CommandAction(
-            notice=(
-                f"Forked {result.parent_thread_id} -> {result.thread_id}{suffix} "
-                f"({result.message_count} messages)"
-            ),
+            notice=format_fork_notice(result),
             new_thread_id=result.thread_id,
             hydrate_thread=True,
             clear_transcript=True,
@@ -281,19 +280,8 @@ class SlashCommandRouter:
     async def _handle_compact(
         self, runtime: AgentRuntime, thread_id: str, focus: str, model: str | ModelSelectionResult
     ) -> CommandAction:
-        if len(thread_id) == 0:
-            return CommandAction(notice="No active session to compact.", is_error=True)
-        try:
-            choice = ModelSelectionResult(model) if isinstance(model, str) else model
-            summary = await runtime.compact_session(
-                thread_id,
-                focus=focus or None,
-                model_override=choice.spec or None,
-                fast_mode=choice.fast_mode,
-            )
-        except (ValueError, RuntimeError, OSError) as exc:
-            return CommandAction(notice=f"Compaction failed: {exc}", is_error=True)
-        return CommandAction(notice=format_compaction_notice(summary))
+        notice, is_error, busy = await execute_compact(runtime, thread_id, focus, model)
+        return CommandAction(notice=notice, is_error=is_error, busy_compaction=busy)
 
     async def _format_sessions(self, runtime: AgentRuntime) -> CommandAction:
         sessions = await runtime.list_sessions()

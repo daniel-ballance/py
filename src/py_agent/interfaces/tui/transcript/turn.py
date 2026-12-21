@@ -1,4 +1,4 @@
-"""Streaming AG-UI turn execution, event context isolation, and tool-card settlement."""
+"""Streaming AG-UI turn execution, admission handoff, context isolation, and tool settlement."""
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
@@ -28,12 +28,24 @@ from py_agent.interfaces.tui.transcript.stream import TranscriptStreamController
 from py_agent.protocol import (
     ACTIVITY_CONTEXT_USAGE,
     AgentRuntime,
+    ConcurrentRunError,
     ReloadRequest,
+    RunRequest,
     TurnPhase,
     finish_turn,
 )
 
 INTERRUPTED_NOTICE = "Interrupted"
+STREAM_END = object()
+
+
+@dataclass(slots=True)
+class AdmittedStream:
+    """An already-admitted AG-UI stream together with its prefetched first event."""
+
+    request: RunRequest
+    first_event: BaseEvent | object
+    stream: AsyncIterator[BaseEvent]
 
 
 @dataclass(slots=True)
@@ -51,6 +63,23 @@ class TurnRunner:
     handle_reload: Callable[[ReloadRequest], None]
 
 
+async def close_event_stream(stream: AsyncIterator[BaseEvent]) -> None:
+    """Close an async-generator event stream cleanly when abandoning or finishing it."""
+    aclose = getattr(stream, "aclose", None)
+    if aclose is not None:
+        await aclose()
+
+
+async def _iter_admitted(admitted: AdmittedStream) -> AsyncIterator[BaseEvent]:
+    try:
+        if isinstance(admitted.first_event, BaseEvent):
+            yield admitted.first_event
+        async for event in admitted.stream:
+            yield event
+    finally:
+        await close_event_stream(admitted.stream)
+
+
 def settle_unfinished_tool_cards(transcript: Widget) -> None:
     """Stop the clock on calls a cancelled or failed turn never got a result for."""
     for card in transcript.query(ToolCallCard):
@@ -66,14 +95,32 @@ async def _filter_turn_events(
     choice: TurnChoice,
 ) -> AsyncIterator[BaseEvent]:
     submitted = canonical_model_spec(choice.spec)
-    async for event in events:
-        if (
-            isinstance(event, ActivitySnapshotEvent)
-            and event.activity_type == ACTIVITY_CONTEXT_USAGE
-            and (choice.use_once or canonical_model_spec(state.model) != submitted)
-        ):
-            continue
-        yield event
+    try:
+        async for event in events:
+            if (
+                isinstance(event, ActivitySnapshotEvent)
+                and event.activity_type == ACTIVITY_CONTEXT_USAGE
+                and (choice.use_once or canonical_model_spec(state.model) != submitted)
+            ):
+                continue
+            yield event
+    finally:
+        await close_event_stream(events)
+
+
+def _open_turn_events(
+    runner: TurnRunner,
+    transcript: VerticalScroll,
+    prompt: SubmittedPrompt,
+    admitted: AdmittedStream | None,
+) -> AsyncIterator[BaseEvent]:
+    st = runner.state
+    if admitted is None:
+        request = build_run_request(st, prompt)
+        request.run_id = st.active_run_id = uuid4().hex
+        return interactive_events(runner.runtime, request, transcript, runner.indicator.set_phase)
+    st.active_run_id = admitted.request.run_id
+    return _iter_admitted(admitted)
 
 
 async def _finalize_turn(
@@ -106,7 +153,11 @@ async def _finalize_turn(
 
 
 async def execute_turn(
-    runner: TurnRunner, transcript: VerticalScroll, prompt: SubmittedPrompt
+    runner: TurnRunner,
+    transcript: VerticalScroll,
+    prompt: SubmittedPrompt,
+    *,
+    admitted: AdmittedStream | None = None,
 ) -> None:
     """Execute one streaming turn and finalize TurnState, reload handoff, and queue draining."""
     st = runner.state
@@ -126,10 +177,8 @@ async def execute_turn(
 
     was_cancelled, failed = False, False
     try:
-        request = build_run_request(st, prompt)
-        request.run_id = st.active_run_id = uuid4().hex
         events = _filter_turn_events(
-            interactive_events(runner.runtime, request, transcript, runner.indicator.set_phase),
+            _open_turn_events(runner, transcript, prompt, admitted),
             state=st,
             choice=choice,
         )
@@ -142,6 +191,9 @@ async def execute_turn(
         )
     except asyncio.CancelledError:
         was_cancelled = True
+    except ConcurrentRunError as exc:
+        failed = True
+        runner.append_error(f"Session ownership lost: {exc}")
     except (RuntimeError, OSError, ValueError, LookupError) as exc:
         failed = True
         runner.append_error(f"Run failed: {exc}")

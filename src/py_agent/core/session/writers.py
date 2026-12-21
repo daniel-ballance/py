@@ -11,6 +11,9 @@ file are outside this in-process runtime guard; cross-process and multi-store
 coordination is tracked separately.
 """
 
+import asyncio
+import os
+import subprocess
 import threading
 import weakref
 from collections.abc import Generator
@@ -18,6 +21,23 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from pydantic_ai_harness.step_persistence.conversations import process_running
+
+from py_agent.core.session.writer_leases import (
+    AbandonedOwner,
+    ClaimHandle,
+    ClaimOutcome,
+    PendingRecovery,
+    WriterCoordinator,
+    WriterLease,
+    WriterOwner,
+    build_lease,
+    check_not_nested_gate,
+    claim_shielded,
+    commit_gate_scope,
+    drain_shielded,
+    new_operation_ids,
+)
 from py_agent.protocol import ConcurrentRunError
 
 
@@ -114,3 +134,99 @@ class SessionWriters:
         finally:
             with _LOCK:
                 self._reloading = False
+
+
+class _LiveRegistry:
+    """Process-local, fork-safe registry tracking active same-PID writer claims."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._pid = os.getpid()
+        self._claims: weakref.WeakValueDictionary[tuple[str, str], ClaimHandle] = (
+            weakref.WeakValueDictionary()
+        )
+
+    def _reset_if_forked(self) -> None:
+        current_pid = os.getpid()
+        if current_pid != self._pid:
+            self._claims.clear()
+            self._pid = current_pid
+
+    def register(self, instance_id: str, claim_id: str) -> ClaimHandle:
+        key = (instance_id, claim_id)
+        handle = ClaimHandle(key, self.unregister)
+        with self._lock:
+            self._reset_if_forked()
+            self._claims[key] = handle
+        return handle
+
+    def unregister(self, instance_id: str, claim_id: str) -> None:
+        key = (instance_id, claim_id)
+        with self._lock:
+            self._reset_if_forked()
+            self._claims.pop(key, None)
+
+    def is_live(self, instance_id: str, claim_id: str) -> bool:
+        key = (instance_id, claim_id)
+        with self._lock:
+            self._reset_if_forked()
+            return key in self._claims
+
+
+_REGISTRY = _LiveRegistry()
+
+
+def register_live_claim(instance_id: str, claim_id: str) -> ClaimHandle:
+    """Register an active same-PID writer claim and return its strong handle."""
+    return _REGISTRY.register(instance_id, claim_id)
+
+
+def unregister_live_claim(instance_id: str, claim_id: str) -> None:
+    """Remove a same-PID writer claim from the live process registry."""
+    _REGISTRY.unregister(instance_id, claim_id)
+
+
+def is_local_claim_live(instance_id: str, claim_id: str) -> bool:
+    """Return True when the given same-PID claim handle is still live."""
+    return _REGISTRY.is_live(instance_id, claim_id)
+
+
+async def is_owner_live(owner: WriterOwner) -> bool:
+    """Determine whether an active owner is still live without any inactivity timeout."""
+    if (
+        owner.instance_id is None
+        or owner.claim_id is None
+        or owner.pid is None
+        or owner.run_id is None
+    ):
+        return False
+    if owner.pid == os.getpid():
+        return is_local_claim_live(owner.instance_id, owner.claim_id)
+    if owner.pid <= 0 or owner.claimed_at is None:
+        return True
+    try:
+        return bool(await asyncio.to_thread(process_running, owner.pid, since=owner.claimed_at))
+    except OSError, ValueError, RuntimeError, subprocess.SubprocessError:
+        return True
+
+
+__all__ = [
+    "AbandonedOwner",
+    "ClaimHandle",
+    "ClaimOutcome",
+    "PendingRecovery",
+    "SessionWriters",
+    "WriterCoordinator",
+    "WriterLease",
+    "WriterOwner",
+    "build_lease",
+    "check_not_nested_gate",
+    "claim_shielded",
+    "commit_gate_scope",
+    "drain_shielded",
+    "is_local_claim_live",
+    "is_owner_live",
+    "new_operation_ids",
+    "register_live_claim",
+    "unregister_live_claim",
+]

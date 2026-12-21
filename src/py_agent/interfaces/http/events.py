@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing
 from functools import partial
 from http import HTTPStatus
 
@@ -25,26 +26,55 @@ from py_agent.protocol import (
 KEEPALIVE_SECONDS = 15.0
 
 
+async def _wait_with_keepalive(
+    stream: AsyncIterator[BaseEvent],
+) -> AsyncGenerator[str | BaseEvent | None]:
+    pending = asyncio.ensure_future(anext(stream, None))
+    try:
+        while not pending.done():
+            done, _ = await asyncio.wait({pending}, timeout=KEEPALIVE_SECONDS)
+            if not done:
+                yield ": waiting for answer\n\n"
+        yield pending.result()
+    finally:
+        if not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+
+
+async def _stream_encoded(
+    stream: AsyncIterator[BaseEvent], event: BaseEvent | None, encoder: EventEncoder
+) -> AsyncGenerator[str]:
+    while event is not None:
+        yield encoder.encode(event)
+        if not isinstance(event, CustomEvent) or event.name not in (
+            EVENT_QUESTION,
+            EVENT_APPROVAL,
+        ):
+            event = await anext(stream, None)
+            continue
+        next_event: BaseEvent | None = None
+        async with aclosing(_wait_with_keepalive(stream)) as wait_stream:
+            async for item in wait_stream:
+                if isinstance(item, str):
+                    yield item
+                else:
+                    next_event = item
+        event = next_event
+
+
 async def encode_events(
     stream: AsyncIterator[BaseEvent], event: BaseEvent | None, encoder: EventEncoder
 ) -> AsyncGenerator[str]:
-    """Send SSE comments during a user wait without extending ordinary model timeouts."""
-    while event is not None:
-        yield encoder.encode(event)
-        if not isinstance(event, CustomEvent) or event.name not in (EVENT_QUESTION, EVENT_APPROVAL):
-            event = await anext(stream, None)
-            continue
-        pending = asyncio.ensure_future(anext(stream, None))
-        try:
-            while not pending.done():
-                done, _ = await asyncio.wait({pending}, timeout=KEEPALIVE_SECONDS)
-                if not done:
-                    yield ": waiting for answer\n\n"
-            event = pending.result()
-        finally:
-            if not pending.done():
-                pending.cancel()
-                await asyncio.gather(pending, return_exceptions=True)
+    """Send SSE comments during a user wait and always close the runtime stream on exit."""
+    try:
+        async with aclosing(_stream_encoded(stream, event, encoder)) as encoded:
+            async for chunk in encoded:
+                yield chunk
+    finally:
+        aclose = getattr(stream, "aclose", None)
+        if callable(aclose):
+            await aclose()
 
 
 def reply_routes(runtime: AgentRuntime) -> list[Route]:

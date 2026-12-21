@@ -239,7 +239,7 @@ protected_paths = [
     "verification/live/tui_visual_flows.py", "verification/live/compaction_driver.py",
     "verification/live/recall_driver.py", "verification/live/loopback_driver.py",
     "verification/live/queue_flows.py", "verification/live/diff_review_flows.py",
-    "verification/live/queue_edits.py",
+    "verification/live/queue_edits.py", "verification/live/writer_driver.py",
     "verification/manifest.json", "verification/proofs/test_z3_lifecycle_proofs.py",
     "verification/run_tla.py", "verification/tla", "verification/turns.json",
     "tests/test_decisions.py", "tests/test_session_resume.py",
@@ -286,7 +286,7 @@ tests = ["test_spill_readers_remain_without_file_access", "test_shell_jobs_use_p
 
 [[tool.slop-guard-verification.areas]]
 id = "sessions"
-paths = ["src/py_agent/core/session", "src/py_agent/_shims/pydantic_ai_harness/sqlite_step_wal.py", "tests/test_session_wal.py", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_turn_models_lifecycle.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/test_session_titles.py", "tests/test_session_costs.py", "tests/test_session_diagnostics.py", "tests/properties", "src/py_agent/config/state.py", "tests/test_session_location.py", "tests/test_recovery_reconcile.py", "tests/test_recovery_crash.py", "tests/test_recovery_replay.py", "tests/test_recovery_cancellation.py", "tests/test_once_protocol.py", "tests/test_once_runtime.py"]
+paths = ["src/py_agent/core/session", "src/py_agent/_shims/pydantic_ai_harness/sqlite_step_wal.py", "tests/test_session_wal.py", "tests/test_session_writers.py", "tests/test_session_writer_lifecycle.py", "tests/test_session_writer_coordination.py", "tests/test_session_recovery.py", "tests/test_session_fork_checkpoints.py", "tests/test_session_transports.py", "verification/live/writer_driver.py", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_turn_models_lifecycle.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/test_session_titles.py", "tests/test_session_costs.py", "tests/test_session_diagnostics.py", "tests/properties", "src/py_agent/config/state.py", "tests/test_session_location.py", "tests/test_recovery_reconcile.py", "tests/test_recovery_crash.py", "tests/test_recovery_replay.py", "tests/test_recovery_cancellation.py", "tests/test_once_protocol.py", "tests/test_once_runtime.py"]
 tests = [
     "test_override_model_enters_once_across_turns_and_exits_once",
     "test_startup_is_lazy_and_active_turn_holds_unpinned_wal_until_end",
@@ -305,7 +305,7 @@ tests = [
     "test_context_window_speed_and_injected_default_validation", "test_window_cache_isolation_lifecycle_and_compaction_non_leak",
     "test_rejection_cancel_non_leak_parallel_threads_and_acp",
 ]
-checks = ["headless_cli_print_and_json", "built_wheel_cli_smoke", "tui_approvals_questions_and_cancel"]
+checks = ["headless_cli_print_and_json", "built_wheel_cli_smoke", "tui_approvals_questions_and_cancel", "tui_session_writer_fork"]
 gates = ["conformance"]
 
 [[tool.slop-guard-verification.areas]]
@@ -377,6 +377,7 @@ paths = [
     "tests/test_narrow_layout.py",
     "src/py_agent/interfaces/tui/modals/model_choices.py",
     "src/py_agent/interfaces/tui/modals/session_modal.py",
+    "src/py_agent/interfaces/tui/modals/busy_modal.py",
     "src/py_agent/interfaces/tui/modals/tree_modal.py",
     "src/py_agent/interfaces/tui/modals/controller.py",
     "src/py_agent/interfaces/tui/session/ops.py",
@@ -551,7 +552,11 @@ paths = [
     "src/py_agent/interfaces/tui/session/diagnostics.py",
     "src/py_agent/interfaces/tui/session/export.py",
     "src/py_agent/interfaces/tui/chrome/indicators.py",
+    "src/py_agent/interfaces/tui/session/busy.py",
+    "src/py_agent/interfaces/tui/session/history_commands.py",
+    "src/py_agent/interfaces/tui/session/submission.py",
     "src/py_agent/interfaces/tui/transcript/lifecycle.py",
+    "src/py_agent/interfaces/tui/transcript/turn.py",
     "src/py_agent/interfaces/tui/transcript/markdown_view.py",
     "src/py_agent/interfaces/tui/chrome/panels.py",
     "src/py_agent/interfaces/tui/chrome/plugin_view.py",
@@ -587,12 +592,15 @@ paths = [
     "src/py_agent/interfaces/tui/transcript/turn.py",
     "tests/test_ui_review_fixes.py",
     "tests/test_fast_local_startup.py",
+    "tests/test_busy_tui.py",
+    "tests/test_busy_submission.py",
+    "verification/live/writer_driver.py",
     "tests/test_session_diagnostics.py",
     "tests/test_once_tui_runtime.py",
 ]
 needs = ["transport", "sessions"]
 tests = ["test_editable_picker_during_discovery_and_escape", "test_composer_ready_and_input_preserved_while_catalogs_blocked", "test_delayed_model_refresh_preserves_deliberate_user_choices", "test_reload_cancels_and_invalidates_stale_mount_hydration", "test_unmount_cancels_blocked_startup_tasks_before_runtime_exit", "test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context", "test_keyed_tool_echoes_keep_script_fields_and_errors", "test_pilot_remote_http_picker_tool_run_and_default_followup", "test_one_shot_context_usage_isolation_and_ordinary_update", "test_terminal_outcomes_never_leak_once_to_next_prompt_or_compact[success]", "test_terminal_outcomes_never_leak_once_to_next_prompt_or_compact[value_error]", "test_deferred_startup_preserves_early_submission_choice_and_preboot_clear_once"]
-checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery", "tui_approvals_questions_and_cancel"]
+checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery", "tui_approvals_questions_and_cancel", "tui_session_writer_fork"]
 scenarios = [
     "Append text to bullets, numbered items and quotes. Check their final rows match a full render without duplicates.",
     "Verify single-cell plan, model and running markers and hanging indents in /session at 60 columns.",
@@ -619,6 +627,7 @@ scenarios = [
     "Stream a table of 300 rows while typing in the composer and check the first words appear at once and every keystroke echoes without a visible stall.",
     "Ask for thirty numbers one per line and check each number is on its own line, and that scrolling up four rows and back down four rows clears the jump row.",
     "Launch fresh local py in a real PTY, type a draft before the first frame and verify every character reaches the composer, verify typed input survives Ctrl+L search while discovery completes, Escape, hydration and resizes, and verify early prompt submission runs once and missing sign-in exits cleanly.",
+    "Hold an active writer on a shared session in another process, verify a second TUI client opens BusySessionModal without mounting a duplicate user card, restores the draft on Stay, forks the pinned settled checkpoint on Fork checkpoint and run, and supports Fork checkpoint and compact on busy /compact.",
 ]
 
 [[tool.slop-guard-verification.areas]]

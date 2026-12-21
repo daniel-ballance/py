@@ -95,6 +95,7 @@ class AgentBindings:
     interactive_approvals: bool = False
     built_reasoning_label: str = "off"
     work_log: Log = field(default_factory=InMemoryWorkLogStore)
+    recall_store: StepStore | None = None
     owners: TurnOwnership = field(default_factory=TurnOwnership)
     extensions: dict[str, SessionExtension] = field(default_factory=dict)
     session_database: InitVar[str | None] = None
@@ -223,7 +224,7 @@ def build_capabilities(
     host = active.configure(settings, registry, selected_model)
     plugin_caps = registry.agent_capabilities(settings, agent=host)
     redirect_types = redirect_capability_types(plugin_caps)
-    plugin_caps.extend(_recall(registry, step_store, active.work_log))
+    plugin_caps.extend(_recall(registry, active.recall_store or step_store, active.work_log))
     policies = active.bind_capabilities(plugin_caps, host)
     observer = active.tools
     observer.delegation = "subagents" in registry.names

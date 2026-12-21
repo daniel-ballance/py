@@ -181,6 +181,12 @@ class _Dialogs:
         self.dialog = None
 
 
+async def _close_stream(stream: AsyncIterator[BaseEvent]) -> None:
+    aclose = getattr(stream, "aclose", None)
+    if aclose is not None:
+        await aclose()
+
+
 async def interactive_events(
     runtime: AgentRuntime,
     request: RunRequest,
@@ -190,12 +196,17 @@ async def interactive_events(
     """Only a connected interface with a reply channel advertises interactive tools."""
     catalog = runtime.catalog
     if not isinstance(catalog, (SessionQuestions, SessionApprovals)):
-        async for event in runtime.run_stream(request):
-            yield event
+        raw = runtime.run_stream(request)
+        try:
+            async for event in raw:
+                yield event
+        finally:
+            await _close_stream(raw)
         return
     dialogs = _Dialogs(runtime, catalog, request.thread_id, transcript)
+    raw = runtime.run_stream(request.model_copy(update={"interactive": True}))
     try:
-        async for event in runtime.run_stream(request.model_copy(update={"interactive": True})):
+        async for event in raw:
             if isinstance(event, CustomEvent) and event.name == EVENT_APPROVAL:
                 dialogs.pending.append(ApprovalRequest.model_validate(event.value))
                 dialogs.show_next()
@@ -208,6 +219,7 @@ async def interactive_events(
                 continue
             yield event
     finally:
+        await _close_stream(raw)
         dialogs.close()
     if dialogs.error is not None:
         raise dialogs.error

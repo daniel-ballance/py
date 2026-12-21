@@ -249,9 +249,17 @@ async def test_slash_diff_review_clean_invalid_discard_and_60x18_layout(tmp_path
             assert app.query_one("#composer", Composer).text == ""
 
 
+async def _wait_for_active(app: PyApp, pilot, started: asyncio.Event) -> None:
+    await asyncio.wait_for(started.wait(), 5)
+    for _ in range(50):
+        if app._state.turn_state.is_active:
+            return
+        await pilot.pause(0.02)
+
+
 @pytest.mark.tui
 async def test_active_held_turn_steer_followup_attachments_and_turn_finish(
-    tmp_path: Path,
+    tmp_path: Path, streaming_asgi_transport
 ) -> None:
     repo = _init_repo(
         tmp_path,
@@ -281,13 +289,13 @@ async def test_active_held_turn_steer_followup_attachments_and_turn_finish(
 
     settings = PySettings(workspace=repo, enabled_plugins=("git",))
     async with LocalRuntime(settings, model=FunctionModel(stream_function=held_stream)) as runtime:
-        transport = httpx2.ASGITransport(app=create_http_app(runtime))
+        transport = streaming_asgi_transport(create_http_app(runtime))
         remote = RemoteHttpRuntime("http://test", transport=transport)
         app = PyApp(remote, PySettings(workspace=tmp_path, no_plugins=True), thread_id="main")
         async with app.run_test(size=(120, 40)) as pilot:
             await app.workers.wait_for_complete()
             await app._start_prompt_turn("initial turn", display_text="initial turn")
-            await asyncio.wait_for(started.wait(), 5)
+            await _wait_for_active(app, pilot, started)
             assert app._state.turn_state.is_active
 
             await app._handle_slash_command("/diff review")

@@ -6,7 +6,7 @@ from typing import TextIO
 from ag_ui.core import RunErrorEvent
 
 from py_agent.interfaces.cli.answers import PlainAnswerRenderer
-from py_agent.protocol import AgentRuntime, RunRequest
+from py_agent.protocol import AgentRuntime, ConcurrentRunError, RunRequest
 
 
 async def _stream_events(
@@ -42,13 +42,18 @@ async def run_headless_stream(
     """Stream one prompt over an already-entered AG-UI runtime."""
     out = stdout if stdout is not None else sys.stdout
     err = stderr if stderr is not None else sys.stderr
-    wrote_text, exit_code = await _stream_events(
-        runtime,
-        request,
-        json_events=json_events,
-        out=out,
-        err=err,
-    )
+    try:
+        wrote_text, exit_code = await _stream_events(
+            runtime,
+            request,
+            json_events=json_events,
+            out=out,
+            err=err,
+        )
+    except ConcurrentRunError as exc:
+        err.write(f"Error: {exc}\n")
+        err.flush()
+        return 1
     if not json_events and wrote_text:
         out.write("\n")
         out.flush()

@@ -15,8 +15,8 @@ from py_agent.interfaces.acp.config import Controls, commands
 from py_agent.interfaces.acp.content import Block, mcp_configs
 from py_agent.interfaces.acp.events import Projection
 from py_agent.interfaces.acp.interaction import Peer
-from py_agent.interfaces.acp.session import Session
-from py_agent.protocol import AgentRuntime, CachedModels, SessionSummary
+from py_agent.interfaces.acp.session import BUSY, Session
+from py_agent.protocol import AgentRuntime, CachedModels, ConcurrentRunError, SessionSummary
 
 
 class Host(Protocol):
@@ -113,9 +113,10 @@ class Sessions:
         ):
             raise RequestError.resource_not_found(thread)
         if isinstance(request, acp.ForkSessionRequest):
-            if thread in self.active:
-                self.get(thread).require_idle()
-            return (await runtime.fork_session(thread)).thread_id
+            try:
+                return (await runtime.fork_session(thread)).thread_id
+            except LookupError as exc:
+                raise RequestError(-32602, str(exc)) from exc
         return thread
 
     async def listing(self, cwd: str | None) -> acp.ListSessionsResponse:
@@ -146,18 +147,20 @@ class Sessions:
             if thread in self.active:
                 session = self.get(thread)
                 session.require_idle()
-                del self.active[thread]
                 try:
                     await session.runtime.catalog.delete_session(thread)
-                finally:
-                    await session.close()
+                except ConcurrentRunError as exc:
+                    raise RequestError(-32600, BUSY) from exc
+                del self.active[thread]
+                await session.close()
             else:
                 root = self.roots.get(thread) or self.root(None)
                 async with self.host.runtime(root, {}) as runtime:
-                    if (
-                        not await runtime.catalog.delete_session(thread)
-                        and thread not in self.roots
-                    ):
+                    try:
+                        deleted = await runtime.catalog.delete_session(thread)
+                    except ConcurrentRunError as exc:
+                        raise RequestError(-32600, BUSY) from exc
+                    if not deleted and thread not in self.roots:
                         raise RequestError.resource_not_found(thread)
             self.roots.pop(thread, None)
 
@@ -261,7 +264,10 @@ class AcpAgent:
     async def prompt(
         self, session_id: str, prompt: Sequence[Block], **_metadata: object
     ) -> acp.PromptResponse:
-        message_id, _ = self.sessions.get(session_id).start(prompt)
+        session = self.sessions.get(session_id)
+        message_id, _ = session.start(prompt)
+        if session.admitted is not None:
+            await session.admitted
         return acp.PromptResponse(message_id=message_id)
 
     async def cancel_session(self, session_id: str, **_metadata: object) -> None:
