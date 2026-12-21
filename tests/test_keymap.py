@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 from pydantic_ai.models.test import TestModel as LocalModel
-from textual.widgets import OptionList, Static
+from textual.widgets import OptionList, Static, TextArea
 
 from py_agent.config import PySettings
 from py_agent.config.keybindings import (
@@ -23,12 +23,13 @@ from py_agent.interfaces.tui.chrome.indicators import JumpToEndBar, render_unifi
 from py_agent.interfaces.tui.chrome.panels import DiffNotice, PanelDetail
 from py_agent.interfaces.tui.input.composer import Composer
 from py_agent.interfaces.tui.keys.hotkeys import format_hotkeys_reference
-from py_agent.interfaces.tui.keys.key_dispatch import _scope, _translate
+from py_agent.interfaces.tui.keys.key_dispatch import _QUEUE_EDIT_KEYS, _scope, _translate
 from py_agent.interfaces.tui.modals.model_modal import (
     ModelPickerModal,
     ScopedModelsModal,
     ThinkingPickerModal,
 )
+from py_agent.interfaces.tui.modals.queue_modal import QueueModal
 from py_agent.interfaces.tui.modals.session_modal import SessionPickerModal
 from py_agent.interfaces.tui.modals.tree_modal import SessionTreeModal
 from py_agent.interfaces.tui.tools.code_output import numbered_diff
@@ -118,6 +119,32 @@ async def test_editor_remaps_and_history(tmp_path: Path):
         await pilot.press("f12")
 
 
+async def _assert_queue_modal_scopes(app: PyApp, pilot) -> None:
+    app._state.enqueue_prompt("alpha", "alpha")
+    app._state.enqueue_prompt("beta", "beta")
+    app.push_screen(
+        QueueModal(
+            app._state,
+            refresh_status=app._refresh_status,
+            append_notice=app._append_notice,
+        )
+    )
+    await pilot.pause()
+    assert _scope(app.screen) == SELECTION_KEYS
+    await pilot.press("f8", "f11")
+    await pilot.pause()
+    assert _scope(app.screen) == _QUEUE_EDIT_KEYS
+    assert "F5 newline" in str(app.screen.query_one("#queue-hint", Static).content)
+    editor = app.screen.query_one("#queue-editor", TextArea)
+    await pilot.press("f5", "f9")
+    editor.insert("line2")
+    assert editor.text == "beta\nline2"
+    await pilot.press("f10", "f10")
+    await pilot.pause()
+    assert not isinstance(app.screen, QueueModal)
+    app._state.queued_prompts.clear()
+
+
 @pytest.mark.tui
 async def test_modal_and_editor_scopes(tmp_path: Path, monkeypatch):
     keys = {
@@ -136,6 +163,7 @@ async def test_modal_and_editor_scopes(tmp_path: Path, monkeypatch):
         "tui.select.up": "f9",
         "tui.select.cancel": "f10",
         "tui.select.confirm": "f11",
+        "tui.input.newLine": "f5",
         "app.session.rename": "f6",
     }
     app = _configured(tmp_path, keys)
@@ -181,6 +209,7 @@ async def test_modal_and_editor_scopes(tmp_path: Path, monkeypatch):
         await pilot.pause()
         await pilot.press("f4", "f3", "f5", "f8", "f6", "f7", "f6", "f2")
         assert answers[-1] == ["test:two", "test:one"]
+        await _assert_queue_modal_scopes(app, pilot)
         area = app.query_one(Composer)
         await pilot.press("slash", "h", "o", "t", "k", "e", "y", "s", "f11")
         assert not area.text

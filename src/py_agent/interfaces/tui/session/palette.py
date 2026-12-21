@@ -45,6 +45,7 @@ _BUILTIN_PALETTE_SPECS: tuple[tuple[str, str, str], ...] = (
     ("New session", "Start a fresh session thread", "/new"),
     ("Fork session", "Fork the active session into a new child branch", "/fork"),
     ("Session tree", "Browse and switch between forked session branches", "/tree"),
+    ("Manage queued follow-ups", "Inspect, edit, or remove queued follow-ups (/queue)", "/queue"),
     ("Compact session", "Clear older tool outputs in the active session", "/compact"),
     ("Clear transcript", "Clear visible transcript widgets", "/clear"),
 )

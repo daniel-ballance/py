@@ -9,6 +9,7 @@ from textual.events import Resize
 from textual.widgets import Static
 
 from py_agent.interfaces.tui.input.file_index import extract_at_token, fuzzy_filter_paths
+from py_agent.interfaces.tui.input.pending import PendingPrompt
 from py_agent.interfaces.tui.input.slash_render import render_menu
 from py_agent.plugins import (
     PromptHook,
@@ -58,7 +59,10 @@ BUILTIN_SLASH_SPECS: tuple[SlashCommandSpec, ...] = (
     ),
     SlashCommandSpec("/tree", "Open the interactive session branch tree"),
     SlashCommandSpec(
-        "/queue", "Inspect or clear queued follow-ups", takes_arg=True, usage="/queue [clear]"
+        "/queue",
+        "Inspect, edit, or clear queued follow-ups",
+        takes_arg=True,
+        usage="/queue [clear]",
     ),
     SlashCommandSpec(
         "/compact", "Compact conversation history", takes_arg=True, usage="/compact [focus]"
@@ -143,17 +147,17 @@ def build_slash_command_specs(
     return specs
 
 
-def format_queue_notice(queued_prompts: Iterable[tuple[object, str]]) -> str:
+def format_queue_notice(queued_prompts: Iterable[PendingPrompt]) -> str:
     """Format queued follow-up prompts for `/queue` inspection."""
     items = list(queued_prompts)
     if len(items) == 0:
         return "Follow-up queue is empty."
     lines = ["Queued follow-up prompts:"]
-    lines.extend(f"  {idx}. {display}" for idx, (_prompt, display) in enumerate(items, start=1))
+    lines.extend(f"  {idx}. {item.display}" for idx, item in enumerate(items, start=1))
     return "\n".join(lines)
 
 
-def apply_queue_command[T](queued_prompts: deque[tuple[T, str]], *, clear: bool) -> str:
+def apply_queue_command(queued_prompts: deque[PendingPrompt], *, clear: bool) -> str:
     """Clear or format the follow-up queue and return the notice text."""
     if clear:
         count = len(queued_prompts)

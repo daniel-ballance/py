@@ -19,6 +19,7 @@ from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.chrome.banner import WelcomeBanner
 from py_agent.interfaces.tui.chrome.indicators import PendingQueueStrip, WorkingIndicator
 from py_agent.interfaces.tui.input.file_index import FilePrompt
+from py_agent.interfaces.tui.input.pending import PendingPrompt
 from py_agent.interfaces.tui.input.steering import next_prompt
 from py_agent.interfaces.tui.keys.terminal_keys import terminal_keys
 from py_agent.interfaces.tui.session.selection import create_session_state
@@ -220,10 +221,10 @@ def test_late_steers_precede_file_followups():
     state = create_session_state(settings, "t")
     state.queued_prompts.extend(
         [
-            ("a", "a"),
-            ("b", "b"),
-            (FilePrompt("see @a", ("a",)), "see @a"),
-            (FilePrompt("and @b", ("b", "a")), "and @b"),
+            PendingPrompt("a", "a"),
+            PendingPrompt("b", "b"),
+            PendingPrompt(FilePrompt("see @a", ("a",)), "see @a"),
+            PendingPrompt(FilePrompt("and @b", ("b", "a")), "and @b"),
         ]
     )
     state.missed_steers = 2

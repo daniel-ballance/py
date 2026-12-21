@@ -239,6 +239,7 @@ protected_paths = [
     "verification/live/tui_visual_flows.py", "verification/live/compaction_driver.py",
     "verification/live/recall_driver.py", "verification/live/loopback_driver.py",
     "verification/live/queue_flows.py", "verification/live/diff_review_flows.py",
+    "verification/live/queue_edits.py",
     "verification/manifest.json", "verification/proofs/test_z3_lifecycle_proofs.py",
     "verification/run_tla.py", "verification/tla", "verification/turns.json",
     "tests/test_decisions.py", "tests/test_session_resume.py",
@@ -373,6 +374,9 @@ paths = [
     "tests/test_suspend_sessions.py",
     "tests/test_tui_modals.py",
     "tests/test_tree_keybindings.py",
+    "src/py_agent/interfaces/tui/modals/queue_modal.py",
+    "tests/test_queue_modal.py",
+    "tests/test_queue_modal_races.py",
 ]
 needs = ["sessions"]
 tests = ["test_resume_active_thread_keeps_turn_and_pending_context",
@@ -381,7 +385,19 @@ tests = ["test_resume_active_thread_keeps_turn_and_pending_context",
     "test_optional_suspend_help",
     "test_suspend_binding", "test_session_shortcuts[ctrl+p-ctrl+backspace]",
     "test_session_shortcuts[f6-f7]",
-    "test_tree_duplicate_views", "test_tree_conflicts", "test_tree_shortcuts[default]", "test_tree_shortcuts[custom]"]
+    "test_tree_duplicate_views", "test_tree_conflicts", "test_tree_shortcuts[default]", "test_tree_shortcuts[custom]",
+    "test_queue_modal_edit_middle_of_three_in_both_modes[one-at-a-time]",
+    "test_queue_modal_edit_middle_of_three_in_both_modes[all]",
+    "test_queue_modal_identical_prompts_cancel_and_remove_to_empty",
+    "test_queue_modal_multiline_brackets_blank_validation_and_f1_paste",
+    "test_queue_modal_steers_readonly_handoff_and_zero_steer_calls",
+    "test_queue_modal_narrow_layout_remapped_keys_and_esc_keeps_run_active",
+    "test_delivery_race_saves_revision_to_composer_with_no_duplicate[one-at-a-time]",
+    "test_delivery_race_saves_revision_to_composer_with_no_duplicate[all]",
+    "test_stale_unchanged_save_and_esc_discard_leave_composer_untouched",
+    "test_non_claimed_disappearance_via_queue_clear",
+    "test_pre_sync_stale_selection_before_enter_and_delete",
+    "test_non_editable_generated_prompt_and_defensive_noops"]
 checks = ["tui_pty_modals_model_session_tree", "tui_svg_state_gallery"]
 scenarios = [
     "Check that /tree shows the latest prompt alongside the original and a stable key for repeated titles after resizing.",
@@ -390,6 +406,7 @@ scenarios = [
     "Open F1, verify Py commands are immediately discoverable, and search for a session by prompt or ID.",
     "Search /resume by first prompt at 60x18, verify run count and local time, then switch from a fork to its parent with Up and Enter in /tree.",
     "Launch py in a real terminal, open /model, /sessions, and /tree, verify filtering, selection, and Escape dismissal restore composer focus cleanly.",
+    "Open /queue with queued follow-ups (and optional read-only steers), edit or remove individual items by stable ID under default and remapped keys, cancel with Escape without interrupting the active run, and stash stale revisions in the composer without duplicate sends during delivery races.",
 ]
 
 [[tool.slop-guard-verification.areas]]
@@ -421,6 +438,9 @@ paths = [
     "src/py_agent/interfaces/tui/transcript/sources.py",
     "tests/test_tui_editor_autocomplete.py",
     "tests/test_track1_power.py",
+    "src/py_agent/interfaces/tui/input/pending.py",
+    "verification/live/queue_edits.py",
+    "tests/test_pending_prompts.py",
 ]
 needs = ["transport"]
 tests = ["test_late_bang_output_stays_with_originating_session",
@@ -450,7 +470,14 @@ tests = ["test_late_bang_output_stays_with_originating_session",
     "test_all_action_names_and_conflicts", "test_editor_remaps_and_history",
     "test_modal_and_editor_scopes", "test_remapped_tool_and_panel_hints",
     "test_interactive_terminal_key_lifetime", "test_attachment_server_restart_and_acp_replay",
-    "test_replay_preserves_literal_markup_and_multimodal_parts"]
+    "test_replay_preserves_literal_markup_and_multimodal_parts",
+    "test_pending_prompt_identity_and_plain_revision",
+    "test_pending_prompt_revise_preserves_prefix_and_file_references",
+    "test_pending_prompt_non_editable_generated_payloads",
+    "test_session_state_followup_helpers_isolate_late_steers_and_identical_items",
+    "test_next_prompt_claims_records_and_respects_delivery_mode[one-at-a-time]",
+    "test_next_prompt_claims_records_and_respects_delivery_mode[all]",
+    "test_handoff_withdraw_and_queue_notice_clear_race_safety"]
 checks = ["tui_pty_composer_slash_and_at_files", "tui_pty_turn_stream_and_tools"]
 scenarios = [
     "Keep search through terminal blur and update the count for a streamed reply without navigation.",
@@ -465,6 +492,7 @@ scenarios = [
     "Enter steers the next model request during a tool or text. Alt+Enter queues a separate turn. Esc restores both pending drafts.",
     "Check that a two-line indented !printf result preserves the first line indentation alongside the second.",
     "Drive / slash autocomplete, @file fuzzy attachment, !cmd, and !!cmd interactively in py and confirm clean transcript rendering and focus.",
+    "In tmux --connect, open /queue during an active turn to edit one of two duplicate follow-ups with a leading slash and @alpha.txt attachment, cancel an edit with Escape, remove a third follow-up, and recover a delivery-race edit into the composer without duplicate send.",
 ]
 
 [[tool.slop-guard-verification.areas]]

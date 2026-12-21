@@ -7,6 +7,7 @@ from py_agent.config import PySettings, resolve_config_target, update_theme
 from py_agent.config.providers import canonical_model_spec
 from py_agent.interfaces.tui.input.steering import queue_notice
 from py_agent.interfaces.tui.modals.model_modal import resolve_model_query
+from py_agent.interfaces.tui.modals.queue_modal import QueueModal
 from py_agent.interfaces.tui.modals.tree_modal import SessionTreeModal
 from py_agent.interfaces.tui.session.commands import (
     CommandAction,
@@ -61,6 +62,7 @@ class CommandCallbacks:
     refresh_status: Callable[[], None]
     reset_session: Callable[[], None]
     open_tree: Callable[[SessionTreeModal], None]
+    open_queue: Callable[[QueueModal], None]
     ensure_models: Callable[[], Awaitable[list[ModelCatalogEntry]]]
     open_model_picker: Callable[[str], Awaitable[None]]
     open_scoped_models: Callable[[], Awaitable[None]]
@@ -179,6 +181,16 @@ async def _handle_modal_or_utility(cb: CommandCallbacks, action: CommandAction) 
     return handled
 
 
+async def _handle_queue_action(cb: CommandCallbacks, *, clear: bool) -> None:
+    st = cb.state
+    cb.append_notice(await queue_notice(cb.runtime, st, clear=clear))
+    cb.refresh_status()
+    if not clear and len(st.editable_followups()) > 0:
+        cb.open_queue(
+            QueueModal(st, refresh_status=cb.refresh_status, append_notice=cb.append_notice)
+        )
+
+
 def _handle_reasoning_action(cb: CommandCallbacks, raw: str) -> None:
     cleaned = raw.strip().lower()
     if cleaned in {"show", "hide"}:
@@ -217,8 +229,7 @@ async def _apply_immediate(cb: CommandCallbacks, action: CommandAction) -> bool:
                 )
             )
     elif action.show_queue:
-        cb.append_notice(await queue_notice(cb.runtime, st, clear=action.clear_queue))
-        cb.refresh_status()
+        await _handle_queue_action(cb, clear=action.clear_queue)
     elif action.new_reasoning is not None:
         _handle_reasoning_action(cb, action.new_reasoning)
     elif action.new_theme is not None:

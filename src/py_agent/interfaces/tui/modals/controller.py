@@ -29,6 +29,7 @@ from py_agent.interfaces.tui.modals.model_modal import (
     ThinkingSelectionResult,
     cycle_scoped_model,
 )
+from py_agent.interfaces.tui.modals.queue_modal import open_or_sync_queue
 from py_agent.interfaces.tui.modals.session_modal import session_picker
 from py_agent.interfaces.tui.modals.tree_modal import SessionTreeModal
 from py_agent.interfaces.tui.session.actions import CommandCallbacks
@@ -51,12 +52,7 @@ from py_agent.interfaces.tui.transcript.stream import TranscriptStreamController
 from py_agent.interfaces.tui.transcript.widgets import SessionStatsCard
 from py_agent.plugins import TuiExtension
 from py_agent.plugins.inventory import PluginInventory
-from py_agent.protocol import (
-    AgentRuntime,
-    ReloadRequest,
-    ReloadSummary,
-    switch_session,
-)
+from py_agent.protocol import AgentRuntime, ReloadRequest, ReloadSummary, switch_session
 
 
 @dataclass(slots=True)
@@ -332,6 +328,7 @@ class TuiModalController:
             refresh_status=h.refresh_status,
             reset_session=h.reset_session,
             open_tree=_open_tree,
+            open_queue=lambda modal: open_or_sync_queue(h.app, modal),
             ensure_models=h.startup.refresh_models,
             open_model_picker=self.open_model_picker,
             open_scoped_models=self.open_scoped_models,

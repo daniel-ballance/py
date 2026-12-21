@@ -13,6 +13,7 @@ from py_agent.config.keybindings import (
     DEFAULTS,
     EDITOR_KEYS,
     MODEL_KEYS,
+    NEWLINE,
     SEARCH,
     SELECTION_KEYS,
     SESSION_KEYS,
@@ -26,6 +27,7 @@ from py_agent.interfaces.tui.modals.model_modal import (
     ScopedModelsModal,
     ThinkingPickerModal,
 )
+from py_agent.interfaces.tui.modals.queue_modal import QueueModal
 from py_agent.interfaces.tui.modals.session_modal import SessionPickerModal
 from py_agent.interfaces.tui.modals.tree_modal import SessionTreeModal
 from py_agent.interfaces.tui.review.modal import DiffReview
@@ -34,6 +36,10 @@ from py_agent.interfaces.tui.transcript.search import SearchInput
 
 _EDIT_MODAL_KEYS: dict[str, tuple[str, ...]] = {
     action: SELECTION_KEYS[action] for action in ("tui.select.confirm", "tui.select.cancel")
+}
+_QUEUE_EDIT_KEYS: dict[str, tuple[str, ...]] = {
+    **_EDIT_MODAL_KEYS,
+    NEWLINE: COMPOSER_KEYS[NEWLINE],
 }
 _MODAL_EXTRA_KEYS: tuple[tuple[type[Screen], dict[str, tuple[str, ...]]], ...] = (
     (SessionPickerModal, SESSION_KEYS),
@@ -46,6 +52,8 @@ _MODAL_EXTRA_KEYS: tuple[tuple[type[Screen], dict[str, tuple[str, ...]]], ...] =
 def _scope(screen: Screen) -> dict[str, tuple[str, ...]]:
     if isinstance(screen, DiffReview) and screen.editing:
         return _EDIT_MODAL_KEYS
+    if isinstance(screen, QueueModal) and screen.editing:
+        return _QUEUE_EDIT_KEYS
     if isinstance(screen, SessionTreeModal) and not screen.editing:
         return SELECTION_KEYS | TREE_KEYS
     for modal_type, extra in _MODAL_EXTRA_KEYS:
