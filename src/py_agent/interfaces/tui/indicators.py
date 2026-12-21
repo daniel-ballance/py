@@ -299,8 +299,9 @@ class PendingQueueStrip(Static):
         visible = steering[:1] if queued else steering
         items = [*visible, *queued]
         if len(items) == 0:
-            self.display = False
-            self.update("")
+            if self.display or self.content:
+                self.display = False
+                self.update("")
             return
         rows: list[Content] = []
         for idx, (raw, display) in enumerate(items[:MAX_QUEUE_PREVIEW_ITEMS], start=1):

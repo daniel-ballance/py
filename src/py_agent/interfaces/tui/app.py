@@ -6,10 +6,11 @@ from collections.abc import Iterable
 from typing import ClassVar
 
 from textual import events, on
-from textual.app import App, ComposeResult, SystemCommand
+from textual.app import ComposeResult, SystemCommand
 from textual.binding import BindingType
 from textual.screen import Screen
 
+from py_agent._shims.textual_stream_layout import StreamingApp
 from py_agent.config import PySettings
 from py_agent.interfaces.tui import steering
 from py_agent.interfaces.tui.actions import (
@@ -38,11 +39,7 @@ from py_agent.interfaces.tui.shell_exec import BangShellBuffer
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
 from py_agent.interfaces.tui.startup import StartupHost, TuiStartupHydrator
 from py_agent.interfaces.tui.stream import TranscriptStreamController
-from py_agent.interfaces.tui.widgets import (
-    SystemNoticeCard,
-    UserMessageCard,
-    WelcomeBanner,
-)
+from py_agent.interfaces.tui.widgets import SystemNoticeCard, UserMessageCard, WelcomeBanner
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import AgentRuntime, TurnPhase, TurnState, request_cancel, start_turn
 from py_agent.protocol.runtime import CachedSessionInfo
@@ -50,13 +47,13 @@ from py_agent.protocol.runtime import CachedSessionInfo
 CTRL_C_EXIT_WINDOW_SECONDS = 1.0
 
 
-class PyApp(App[str | None], inherit_bindings=False):
+class PyApp(StreamingApp, inherit_bindings=False):
     """Interactive Textual TUI driven strictly by AG-UI 1.0 events."""
 
     TITLE = "Py"
     CSS_PATH = "styles.tcss"
     COMMAND_PALETTE_BINDING = "f1"
-    COMMANDS = App.COMMANDS | {PyCommandProvider}
+    COMMANDS = StreamingApp.COMMANDS | {PyCommandProvider}
     BINDINGS: ClassVar[list[BindingType]] = PY_APP_BINDINGS
 
     def __init__(

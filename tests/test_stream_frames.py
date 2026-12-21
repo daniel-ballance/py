@@ -10,8 +10,16 @@ from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.indicators import WorkingIndicator
-from py_agent.interfaces.tui.markdown_view import PyMarkdown
-from py_agent.interfaces.tui.widgets import STREAM_FRAME_SECONDS, AssistantMessageView
+from py_agent.interfaces.tui.lifecycle import TranscriptScroll
+from py_agent.interfaces.tui.markdown_view import PyMarkdown, PyMarkdownFence
+from py_agent.interfaces.tui.split_cards import CodeModeCard, NestedCard
+from py_agent.interfaces.tui.thinking_view import ThinkingBlock
+from py_agent.interfaces.tui.tool_card import ToolCallCard
+from py_agent.interfaces.tui.widgets import (
+    STREAM_FRAME_SECONDS,
+    AssistantMessageView,
+    UserMessageCard,
+)
 
 
 def _app(tmp_path: Path) -> PyApp:
@@ -121,3 +129,217 @@ async def test_streamed_fence_updates_language_and_code(tmp_path: Path):
         assert header.display
         assert str(header.render()) == "python"
         assert "print(1)" in str(view.query_one("#code-content", Label).render())
+
+
+@pytest.mark.tui
+async def test_same_height_markdown_and_fence_updates_skip_layout_and_rehighlight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    app = _app(tmp_path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        view = PyMarkdown()
+        await app.query_one("#transcript").mount(view)
+        await view.append("hello")
+        await pilot.pause()
+
+        para = view.children[0]
+        layouts: list[bool] = []
+        orig_refresh = para.refresh
+
+        def spy_refresh(*regions, **flags):
+            layouts.append(flags.get("layout", False))
+            return orig_refresh(*regions, **flags)
+
+        para.refresh = spy_refresh
+        await view.append(" world")
+        await pilot.pause()
+        assert layouts == [False]
+        assert str(para.render()) == "hello world"
+
+        layouts.clear()
+        await view.append(" " + ("wrap " * 25))
+        await pilot.pause()
+        assert any(layouts)
+
+        await view.append("\n\n```python\nx = 1")
+        await pilot.pause()
+        fence = view.query_one(PyMarkdownFence)
+        code_label = fence.query_one("#code-content", Label)
+        code_layouts: list[bool] = []
+        orig_label_refresh = code_label.refresh
+
+        def spy_label(*regions, **flags):
+            code_layouts.append(flags.get("layout", False))
+            return orig_label_refresh(*regions, **flags)
+
+        code_label.refresh = spy_label
+        await view.append(" + 2")
+        await pilot.pause()
+        assert code_layouts == [False]
+        assert "x = 1 + 2" in str(code_label.render())
+
+        highlight_calls = 0
+        orig_highlight = PyMarkdownFence.highlight
+
+        def spy_highlight(code: str, language: str, *args: bool, **kwargs: bool):
+            nonlocal highlight_calls
+            highlight_calls += 1
+            return orig_highlight(code, language, *args, **kwargs)
+
+        monkeypatch.setattr(fence, "highlight", spy_highlight)
+        fence.notify_style_update()
+        assert highlight_calls == 0
+        app.theme = "textual-light"
+        await pilot.pause()
+        assert highlight_calls >= 1
+
+
+@pytest.mark.tui
+async def test_streaming_table_reuses_trailing_row_cells_and_matches_full_render(tmp_path: Path):
+    app = _app(tmp_path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        streamed = PyMarkdown()
+        full = Markdown()
+        await app.query_one("#transcript").mount(streamed, full)
+        chunks = [
+            "| Col A | Col B |\n| --- | --- |\n| r1a | r1b |\n| r2a | ",
+            "r2b",
+            " |\n| r3a | r3b |",
+        ]
+        await streamed.append(chunks[0])
+        await pilot.pause()
+        row2_cells = list(streamed.query(".cell.row2"))
+        assert len(row2_cells) == 2
+
+        await streamed.append(chunks[1])
+        await pilot.pause()
+        assert list(streamed.query(".cell.row2")) == row2_cells
+
+        await streamed.append(chunks[2])
+        await full.update("".join(chunks))
+        await pilot.pause()
+        assert _rendered(streamed) == _rendered(full)
+
+
+@pytest.mark.tui
+async def test_thinking_block_batches_deltas_and_skips_hidden_updates(tmp_path: Path):
+    app = _app(tmp_path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        transcript = app.query_one("#transcript")
+        hidden = ThinkingBlock(hidden=True)
+        visible = ThinkingBlock(hidden=False)
+        await transcript.mount(hidden, visible)
+        await pilot.pause()
+
+        hidden_updates = 0
+        orig_hidden_update = hidden.update
+
+        def spy_hidden(content="", *, layout=True):
+            nonlocal hidden_updates
+            hidden_updates += 1
+            return orig_hidden_update(content, layout=layout)
+
+        hidden.update = spy_hidden
+        for piece in ("first ", "second ", "third"):
+            hidden.append_delta(piece)
+        assert hidden_updates == 0
+        hidden.finish()
+        assert hidden_updates == 1
+        assert "Thought" in str(hidden.render())
+        hidden.set_hidden(hidden=False)
+        assert str(hidden.render()) == "first second third"
+
+        visible.append_delta("alpha ")
+        visible.append_delta("beta")
+        assert visible._flush_timer is not None
+        await pilot.pause(STREAM_FRAME_SECONDS * 3)
+        assert str(visible.render()) == "alpha beta"
+        visible.append_delta(" gamma")
+        visible.finish()
+        assert str(visible.render()) == "alpha beta gamma"
+
+
+@pytest.mark.tui
+async def test_tool_card_elapsed_ticks_and_compact_nested_read_skip_layout(tmp_path: Path):
+    app = _app(tmp_path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        transcript = app.query_one("#transcript")
+        card = ToolCallCard("shell", "call-1")
+        group = CodeModeCard("code-1", expanded=False, renderers={})
+        await transcript.mount(card, group)
+        await pilot.pause()
+
+        footer_layouts: list[bool] = []
+        orig_footer_refresh = card._footer_view.refresh
+
+        def spy_footer(*regions, **flags):
+            footer_layouts.append(flags.get("layout", False))
+            return orig_footer_refresh(*regions, **flags)
+
+        card._footer_view.refresh = spy_footer
+        card._tick_elapsed()
+        assert footer_layouts == [False]
+        card.set_result("ok")
+
+        payload = {
+            "parentCallId": "code-1",
+            "toolCallId": "nc-1",
+            "order": 0,
+            "toolName": "read_file",
+            "summary": "read_file(path='a.py')",
+            "status": "finished",
+            "cardArgs": {"path": "a.py"},
+            "cardOutput": "line 1\nline 2\n",
+        }
+        group.record_nested_activity(payload["summary"], "finished", payload)
+        await pilot.pause()
+        nested = group.query_one(NestedCard)
+        assert nested._result_view.display is False
+        group.set_expanded(expanded=True)
+        await pilot.pause()
+        assert nested._result_view.display is True
+
+
+@pytest.mark.tui
+async def test_streaming_layout_stays_visible_only_and_preserves_scroll_and_resize(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    app = _app(tmp_path)
+    async with app.run_test(size=(80, 20)) as pilot:
+        transcript = app.query_one("#transcript", TranscriptScroll)
+        first = UserMessageCard("first prompt")
+        await transcript.mount(first)
+        for idx in range(18):
+            await transcript.mount(Static(f"history line {idx}\n" * 3, markup=False))
+        reply = AssistantMessageView()
+        await transcript.mount(reply)
+        await pilot.pause()
+        assert transcript.max_scroll_y > 10
+        assert transcript.scroll_y >= transcript.max_scroll_y - 0.5
+
+        full_reflows = 0
+        orig_arrange = app.screen._compositor._arrange_root
+
+        def spy_arrange(root, size, *args, **kwargs):
+            nonlocal full_reflows
+            visible_only = args[0] if args else kwargs.get("visible_only", True)
+            if not visible_only:
+                full_reflows += 1
+            return orig_arrange(root, size, *args, **kwargs)
+
+        monkeypatch.setattr(app.screen._compositor, "_arrange_root", spy_arrange)
+        for step in range(4):
+            await reply.append_delta(f"Line {step} streamed text.\n\n")
+            await pilot.pause(STREAM_FRAME_SECONDS * 2)
+        await reply.finish()
+        await pilot.pause()
+        assert full_reflows == 0
+        assert transcript.scroll_y >= transcript.max_scroll_y - 0.5
+
+        assert first.virtual_region.y >= 0
+        assert full_reflows >= 1
+        before_resize = full_reflows
+        await pilot.resize_terminal(60, 20)
+        await pilot.pause()
+        assert full_reflows > before_resize
+        assert transcript.scroll_y >= transcript.max_scroll_y - 0.5

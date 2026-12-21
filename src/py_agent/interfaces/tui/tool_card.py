@@ -2,6 +2,7 @@
 
 import time
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 from ag_ui.core import ContentPart
@@ -22,6 +23,7 @@ from py_agent.interfaces.tui.indicators import (
     styled,
     truncate_preview,
 )
+from py_agent.interfaces.tui.markdown_view import update_static
 from py_agent.interfaces.tui.tool_display import (
     ERROR_OUTCOMES,
     QUESTION_TOOLS,
@@ -69,14 +71,13 @@ class ToolCallCard(Vertical):
         super().__init__(classes="tool-card")
         self.tool_name, self.tool_call_id = tool_name, tool_call_id
         self._custom_renderer, self._started_at = custom_renderer, time.monotonic()
-        self._done, self._has_error, self._expanded = False, False, not collapsed
-        self._declined = False
+        self._done = self._has_error = self._declined = False
+        self._expanded = not collapsed
         self._args_chunks: list[str] = []
-        self._raw_args = ""
+        self._raw_args = self._full_result = ""
         self._parsed_args: dict[str, object] = {}
         self._activities: list[_NestedActivity] = []
         self._activity_lines: list[str] = []
-        self._full_result = ""
         self._change: PanelChange | None = None
         self._elapsed_timer: Timer | None = None
         hdr = build_header_content(tool_name, "", expanded=self._expanded)
@@ -94,13 +95,8 @@ class ToolCallCard(Vertical):
         return f"Tool: {self.tool_name} ({'done' if self._done else 'running…'})"
 
     def compose(self) -> ComposeResult:
-        yield from (
-            self._header_view,
-            self._activity_view,
-            self._change_view,
-            self._result_view,
-            self._footer_view,
-        )
+        views = (self._header_view, self._activity_view, self._change_view, self._result_view)
+        yield from (*views, self._footer_view)
 
     def on_mount(self) -> None:
         if not self._done and self._elapsed_timer is None:
@@ -120,29 +116,30 @@ class ToolCallCard(Vertical):
             return
         elapsed = format_elapsed(time.monotonic() - self._started_at)
         label = f"codemode · {elapsed}" if self.tool_name == "run_code" else f"Elapsed {elapsed}"
-        self._footer_view.update(styled(label, "#565f89"))
+        update_static(self._footer_view, styled(label, "#565f89"))
 
     def append_args(self, delta: str) -> None:
         self._args_chunks.append(delta)
 
-    def _render_header(self) -> None:
+    def _header_content(self) -> Content:
         if self._custom_renderer is not None:
             custom = self._custom_renderer(self.tool_name, self._parsed_args)
             if custom is not None and len(custom) > 0:
-                self._header_view.update(styled(custom, "bold #7aa2f7"))
-                return
+                return styled(custom, "bold #7aa2f7")
         code_is_the_only_detail = len(self._activities) == 0
         nested_only = self.tool_name == "run_code" and not code_is_the_only_detail
         self.set_class(nested_only and not self._expanded, "nested-only")
         self._header_view.display = not (nested_only and not self._expanded)
-        self._header_view.update(
-            build_header_content(
-                self.tool_name,
-                self._raw_args,
-                expanded=self._expanded,
-                code_preview=code_is_the_only_detail,
-            )
+        return build_header_content(
+            self.tool_name,
+            self._raw_args,
+            expanded=self._expanded,
+            code_preview=code_is_the_only_detail,
+            parsed=self._parsed_args,
         )
+
+    def _render_header(self) -> None:
+        update_static(self._header_view, self._header_content())
 
     async def finalize_args(self) -> None:
         """Render the formatted tool header and any argument-driven diff or code preview."""
@@ -203,7 +200,7 @@ class ToolCallCard(Vertical):
         ):
             self._result_view.display = self._expanded
         self._activity_view.display = True
-        self._activity_view.update(Content("\n").join(rows))
+        update_static(self._activity_view, Content("\n").join(rows))
 
     def set_result(
         self,
@@ -226,24 +223,26 @@ class ToolCallCard(Vertical):
         shell_err = exit_code is not None and exit_code != 0
         non_shell_err = self.tool_name not in {"shell", *QUESTION_TOOLS} and detect_tool_error(raw)
         self._has_error = is_error or shell_err or non_shell_err or outcome in ERROR_OUTCOMES
-        self._render_header()
-        self._render_body()
-        self._render_activities()
         self._declined = self.tool_name in QUESTION_TOOLS and is_declined_answer(raw)
-        if metadata is not None:
-            self._restore_annotations(metadata)
-        missing = any(item.status == "missing" for item in self._activities)
-        if (outcome == "interrupted" or self._declined or missing) and not self._has_error:
-            self.add_class("tool-neutral")
-        else:
-            self.add_class("tool-error" if self._has_error else "tool-done")
-        footer = self._footer_text(exit_code if shell_err else None, replayed=replayed)
-        self._footer_view.update(footer)
-        self._footer_view.display = len(footer) > 0 and not self._declined
-        if outcome == "interrupted":
-            self.append_footer_note("interrupted")
-        self._compact_result()
-        self._render_change()
+        with self.app.batch_update() if self.is_mounted else nullcontext():
+            self._render_header()
+            self._render_body()
+            self._render_activities()
+            if metadata is not None:
+                self._restore_annotations(metadata)
+            missing = any(item.status == "missing" for item in self._activities)
+            neutral = not self._has_error and (
+                outcome == "interrupted" or self._declined or missing
+            )
+            tone = "tool-neutral" if neutral else ("tool-error" if self._has_error else "tool-done")
+            self.add_class(tone)
+            footer = self._footer_text(exit_code if shell_err else None, replayed=replayed)
+            update_static(self._footer_view, footer)
+            self._footer_view.display = len(footer) > 0 and not self._declined
+            if outcome == "interrupted":
+                self.append_footer_note("interrupted")
+            self._compact_result()
+            self._render_change()
 
     def _footer_text(self, exit_code: int | None, *, replayed: bool) -> Content:
         status = f"Exit {exit_code}" if exit_code is not None else "Error"
@@ -296,21 +295,22 @@ class ToolCallCard(Vertical):
             self.remove_class("nested-only")
             self._header_view.display = True
             marker = "▾" if self._expanded else "▸"
-            self._header_view.update(styled(f"{marker} {change.summary}", "bold #7aa2f7"))
+            update_static(self._header_view, styled(f"{marker} {change.summary}", "bold #7aa2f7"))
             self._footer_view.display = self._activity_view.display = False
             self._result_view.display = self._expanded
-            self._result_view.update(Content(change.detail))
+            update_static(self._result_view, Content(change.detail))
         else:
             self._change_view.display = True
-            self._change_view.update(
-                Content(change.summary + ("\n" + change.detail if self._expanded else ""))
+            update_static(
+                self._change_view,
+                Content(change.summary + ("\n" + change.detail if self._expanded else "")),
             )
 
     def append_footer_note(self, note: str) -> None:
         """Append a subtle muted suffix to the tool card's footer line."""
         existing = str(self._footer_view.render())
         text = f"{existing} · {note}" if len(existing) > 0 else note
-        self._footer_view.update(styled(text, "#565f89"))
+        update_static(self._footer_view, styled(text, "#565f89"))
 
     def set_expanded(self, *, expanded: bool) -> bool:
         """Set output mode and return the prior state for temporary expansion."""
@@ -330,14 +330,10 @@ class ToolCallCard(Vertical):
             body = render_result_body(self.tool_name, self._full_result, p, expanded=exp, err=err)
         if body is not None:
             self._result_view.display = True
-            self._result_view.update(body)
+            update_static(self._result_view, body)
 
     def on_click(self) -> None:
-        if (
-            self._change is not None
-            or self._result_view.display
-            or self.tool_name in {"run_code", "shell"}
-        ):
+        if self._change or self._result_view.display or self.tool_name in {"run_code", "shell"}:
             self.set_expanded(expanded=not self._expanded)
 
 

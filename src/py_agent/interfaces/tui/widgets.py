@@ -16,7 +16,7 @@ from py_agent.interfaces.tui.chrome import (
     build_footer_content,
 )
 from py_agent.interfaces.tui.composer import Composer, format_paste_marker
-from py_agent.interfaces.tui.markdown_view import PyMarkdown, add_osc8_links
+from py_agent.interfaces.tui.markdown_view import PyMarkdown, add_osc8_links, update_static
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, SlashCommandSpec
 from py_agent.interfaces.tui.tool_card import (
     MAX_ACTIVITY_LINES,
@@ -271,7 +271,8 @@ class StatusBar(Static):
         badges = tuple(
             extra for provider in self._plugin_items if len(extra := provider().strip()) > 0
         )
-        width = max(self.content_size.width, self.size.width - 4, 40)
+        outer_w = self.outer_size.width
+        width = max(outer_w - self.styles.gutter.width, outer_w - 4, 40)
         fallback_fraction = (
             snapshot.context_percent / 100.0 if snapshot.context_percent is not None else None
         )
@@ -299,4 +300,4 @@ class StatusBar(Static):
             ),
             width=width,
         )
-        self.update(footer)
+        update_static(self, footer)

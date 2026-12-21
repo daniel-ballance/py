@@ -3,6 +3,7 @@
 import json
 import time
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 
 from ag_ui.core import ContentPart
 from pydantic import ValidationError
@@ -12,6 +13,7 @@ from textual.events import Click
 from py_agent.interfaces.tui.code_output import numbered_diff, script_output
 from py_agent.interfaces.tui.hotkeys import shortcut
 from py_agent.interfaces.tui.indicators import format_elapsed, highlight_python_code, styled
+from py_agent.interfaces.tui.markdown_view import update_static
 from py_agent.interfaces.tui.tool_card import ToolCallCard
 from py_agent.interfaces.tui.tool_format import (
     format_tool_result_content,
@@ -43,25 +45,25 @@ class NestedCard(ToolCallCard):
         self.row = row
         self._parsed_args = dict(row.card_args)
         self._raw_args = json.dumps(row.card_args)
-        if row.status == "started":
-            self._render_header()
-            self._footer_view.display = False
-        else:
-            self.set_result(
-                row.card_output,
-                is_error=row.missing or row.status == "failed",
-                outcome=row.status,
-                replayed=True,
-            )
-            if row.missing or str(self._footer_view.render()) == "Error":
+        with self.app.batch_update() if self.is_mounted else nullcontext():
+            if row.status == "started":
+                self._render_header()
                 self._footer_view.display = False
-            if row.missing:
-                self.remove_class("tool-error")
-                self.add_class("tool-neutral")
+            else:
+                self.set_result(
+                    row.card_output,
+                    is_error=row.missing or row.status == "failed",
+                    outcome=row.status,
+                    replayed=True,
+                )
+                if row.missing or str(self._footer_view.render()) == "Error":
+                    self._footer_view.display = False
+                if row.missing:
+                    self.remove_class("tool-error")
+                    self.add_class("tool-neutral")
 
     def _render_header(self) -> None:
-        super()._render_header()
-        title = self._header_view.content
+        title = self._header_content()
         if not self.row.card_args and (
             self._custom_renderer is None or self.row.summary != f"{self.tool_name}()"
         ):
@@ -85,24 +87,11 @@ class NestedCard(ToolCallCard):
             lines = heading.split()
             lines[0] += styled(f" · {duration}", "#7a83a9")
             heading = Content("\n").join(lines)
-        self._header_view.update(Content.assemble(marker, heading))
+        update_static(self._header_view, Content.assemble(marker, heading))
 
     def _render_body(self) -> None:
         if self.row.status == "interrupted":
             return
-        if self.tool_name == "shell" and self._expanded and self._full_result:
-            self._result_view.display = True
-            self._result_view.update(Content(self._full_result[-MAX_CALL_OUTPUT:]))
-            return
-        if self.tool_name == "edit_file" and not self._has_error:
-            body = numbered_diff(self.row.diff, expanded=self._expanded)
-            if not body:
-                body = nested_edit_body(nested_edit_lines(self.row.edits), expanded=self._expanded)
-            if body:
-                self._result_view.update(body)
-                self._result_view.display = True
-                return
-        super()._render_body()
         compact = (
             self.tool_name in ("read_file", *RECALL_TOOLS)
             and not self._expanded
@@ -111,16 +100,31 @@ class NestedCard(ToolCallCard):
         self.set_class(compact, "compact-read")
         if compact:
             self._result_view.display = False
+            return
+        if self.tool_name == "shell" and self._expanded and self._full_result:
+            self._result_view.display = True
+            update_static(self._result_view, Content(self._full_result[-MAX_CALL_OUTPUT:]))
+            return
+        if self.tool_name == "edit_file" and not self._has_error:
+            body = numbered_diff(self.row.diff, expanded=self._expanded)
+            if not body:
+                body = nested_edit_body(nested_edit_lines(self.row.edits), expanded=self._expanded)
+            if body:
+                self._result_view.display = True
+                update_static(self._result_view, body)
+                return
+        super()._render_body()
 
     def _render_change(self) -> None:
         super()._render_change()
         if self._change is not None and self._change.compact and not self._has_error:
             marker = "▾" if self._expanded else "▸"
-            self._header_view.update(
+            update_static(
+                self._header_view,
                 Content.assemble(
                     styled("✓ ", "#9ece6a"),
                     styled(f"{marker} {self._change.summary}", "bold #7aa2f7"),
-                )
+                ),
             )
 
     def _compact_result(self) -> None:
@@ -161,8 +165,9 @@ class CodeModeCard(ToolCallCard):
         except ValidationError:
             return
         self._rows[row.tool_call_id] = row
-        self._sync_children()
-        self._render_header()
+        with self.app.batch_update() if self.is_mounted else nullcontext():
+            self._sync_children()
+            self._render_header()
 
     def _sync_children(self) -> None:
         ordered = sorted(self._rows.values(), key=lambda item: item.order)
@@ -182,18 +187,22 @@ class CodeModeCard(ToolCallCard):
             before = child
         keys = {row.tool_call_id for row in shown}
         for key, child in self._children_by_id.items():
-            child.display = key in keys
+            visible = key in keys
+            if child.display != visible:
+                child.display = visible
         extra = len(ordered) - len(shown)
-        self._activity_view.display = extra > 0
+        if self._activity_view.display != (extra > 0):
+            self._activity_view.display = extra > 0
         if extra:
             hidden = ordered[len(shown) :]
             failed = sum(row.status == "failed" or row.missing for row in hidden)
             note = f" · {failed} failed" if failed else ""
-            self._activity_view.update(
+            update_static(
+                self._activity_view,
                 styled(
                     f"… +{extra} more calls{note} · {shortcut('app.tools.expand').lower()}",
                     "#7a83a9",
-                )
+                ),
             )
 
     def _render_header(self) -> None:
@@ -215,7 +224,7 @@ class CodeModeCard(ToolCallCard):
         code = self._parsed_args.get("code")
         if self._expanded and isinstance(code, str):
             content = Content.assemble(content, "\n", highlight_python_code(code))
-        self._header_view.update(content)
+        update_static(self._header_view, content)
 
     def _render_change(self) -> None:
         if self._rows and self._change is not None and self._change.compact:
@@ -264,37 +273,39 @@ class CodeModeCard(ToolCallCard):
             else:
                 self._elapsed = group.elapsed
                 self._rows.update((row.tool_call_id, row) for row in group.calls)
-        if self._rows:
-            for key, row in self._rows.items():
-                if row.status == "started":
-                    self._rows[key] = row.model_copy(update={"status": "interrupted"})
-            self._sync_children()
-            metadata = {ACTIVITY_PANEL_CHANGE: data.get(ACTIVITY_PANEL_CHANGE)}
-            if self._elapsed is None:
-                self._elapsed = time.monotonic() - self._started_at
-            if outcome == "interrupted":
-                content = ""
-            else:
-                content = script_output(
-                    format_tool_result_content(content),
-                    sorted(self._rows.values(), key=lambda item: item.order),
-                )
-        super().set_result(
-            content, is_error=is_error, metadata=metadata, replayed=replayed, outcome=outcome
-        )
-        if self._rows:
-            self._footer_view.display = False
+        with self.app.batch_update() if self.is_mounted else nullcontext():
+            if self._rows:
+                for key, row in self._rows.items():
+                    if row.status == "started":
+                        self._rows[key] = row.model_copy(update={"status": "interrupted"})
+                self._sync_children()
+                metadata = {ACTIVITY_PANEL_CHANGE: data.get(ACTIVITY_PANEL_CHANGE)}
+                if self._elapsed is None:
+                    self._elapsed = time.monotonic() - self._started_at
+                if outcome == "interrupted":
+                    content = ""
+                else:
+                    content = script_output(
+                        format_tool_result_content(content),
+                        sorted(self._rows.values(), key=lambda item: item.order),
+                    )
+            super().set_result(
+                content, is_error=is_error, metadata=metadata, replayed=replayed, outcome=outcome
+            )
+            if self._rows:
+                self._footer_view.display = False
 
     def _render_body(self) -> None:
         super()._render_body()
         if self._rows and self._full_result:
             title = "Script error" if self._has_error else "Script output"
             body = Content(self._full_result) if self._expanded else self._result_view.content
-            self._result_view.update(
+            update_static(
+                self._result_view,
                 Content.assemble(
                     styled(title + "\n", "#7a83a9"),
                     body if isinstance(body, Content) else str(body),
-                )
+                ),
             )
 
 

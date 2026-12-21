@@ -121,10 +121,15 @@ def _code_or_shell_header(
 
 
 def build_header_content(
-    tool_name: str, raw_args: str, *, expanded: bool = False, code_preview: bool = True
+    tool_name: str,
+    raw_args: str,
+    *,
+    expanded: bool = False,
+    code_preview: bool = True,
+    parsed: dict[str, object] | None = None,
 ) -> Content:
     """Build the styled header block for Code Mode, shell, FS, subagent, or generic tools."""
-    parsed = parse_json_mapping(raw_args)
+    parsed = parse_json_mapping(raw_args) if parsed is None else parsed
     if (fs_hdr := _fs_header(tool_name, parsed)) is not None:
         return fs_hdr
     if tool_name in {"run_code", "shell"}:

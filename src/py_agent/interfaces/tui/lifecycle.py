@@ -65,9 +65,19 @@ class TranscriptScroll(VerticalScroll):
 
     def __init__(self, *, widget_id: str = "transcript") -> None:
         super().__init__(id=widget_id)
-        self._follow_bottom = True
-        self._auto_scrolling = False
-        self._jump_visible = False
+        self._follow_bottom, self._auto_scrolling = True, False
+        self._jump_visible = self._bottom_anchored = False
+
+    def _set_bottom_anchor(self, *, anchored: bool, force: bool = False) -> None:
+        if not force and anchored == self._bottom_anchored:
+            return
+        self._bottom_anchored, self._auto_scrolling = anchored, True
+        try:
+            self.anchor(anchored)
+        finally:
+            self._auto_scrolling = False
+        if anchored and self.max_scroll_y > 0 and self.scroll_y < self.max_scroll_y - 0.5:
+            self._scroll_immediate(self.max_scroll_y, force=True)
 
     def _sync_jump_indicator(self) -> None:
         should_show = self.max_scroll_y > 0 and not self._follow_bottom
@@ -78,12 +88,7 @@ class TranscriptScroll(VerticalScroll):
     def snap_to_bottom(self) -> None:
         """Re-engage bottom following and jump to the end when scrollable."""
         self._follow_bottom = True
-        if self.max_scroll_y > 0:
-            self._auto_scrolling = True
-            try:
-                self.scroll_end(animate=False)
-            finally:
-                self._auto_scrolling = False
+        self._set_bottom_anchor(anchored=self.max_scroll_y > 0, force=self.max_scroll_y > 0)
         self._sync_jump_indicator()
 
     def watch_scroll_y(self, old_value: float, new_value: float) -> None:
@@ -91,10 +96,8 @@ class TranscriptScroll(VerticalScroll):
         super().watch_scroll_y(old_value, new_value)
         if self._auto_scrolling:
             return
-        if self.max_scroll_y <= 0:
-            self._follow_bottom = True
-        else:
-            self._follow_bottom = new_value >= self.max_scroll_y - 0.5
+        self._follow_bottom = self.max_scroll_y <= 0 or new_value >= self.max_scroll_y - 0.5
+        self._set_bottom_anchor(anchored=self.max_scroll_y > 0 and self._follow_bottom)
         self._sync_jump_indicator()
 
     def on_resize(self, event: Resize) -> None:
@@ -105,15 +108,23 @@ class TranscriptScroll(VerticalScroll):
         else:
             self._sync_jump_indicator()
 
+    def _scroll_immediate(self, y: float, *, force: bool = False) -> None:
+        self._auto_scrolling = True
+        try:
+            self.scroll_to(y=y, animate=False, immediate=True, force=force, release_anchor=False)
+        finally:
+            self._auto_scrolling = False
+
     def watch_virtual_size(self, old_value: Size, new_value: Size) -> None:
         """Keep the viewport pinned to new streamed content only when following the bottom."""
         _ = (old_value, new_value)
-        if self._follow_bottom and self.max_scroll_y > 0:
-            self._auto_scrolling = True
-            try:
-                self.scroll_to(y=self.max_scroll_y, animate=False, immediate=True, force=True)
-            finally:
-                self._auto_scrolling = False
+        max_y = self.max_scroll_y
+        if max_y <= 0:
+            self._set_bottom_anchor(anchored=False)
+            if self.scroll_y != 0:
+                self._scroll_immediate(0)
+        elif self._follow_bottom and (not self._bottom_anchored or self.scroll_y < max_y - 0.5):
+            self._set_bottom_anchor(anchored=True, force=True)
         self._sync_jump_indicator()
 
 

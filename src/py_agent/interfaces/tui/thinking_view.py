@@ -5,13 +5,16 @@ from typing import Protocol
 
 from textual.app import App
 from textual.content import Content
+from textual.timer import Timer
 from textual.widgets import Static
 
 from py_agent.config import PySettings, resolve_config_target, update_hide_thinking
 from py_agent.interfaces.tui.hotkeys import shortcut
 from py_agent.interfaces.tui.indicators import styled
+from py_agent.interfaces.tui.markdown_view import update_static
 
 _HEADING = re.compile(r"^\*\*([^*\n]+)\*\*$", re.MULTILINE)
+_THINKING_FRAME_SECONDS = 0.05
 
 
 class _ThinkingState(Protocol):
@@ -32,7 +35,16 @@ class ThinkingBlock(Static):
         self._chunks: list[str] = [initial_text] if len(initial_text) > 0 else []
         self._done = len(initial_text) > 0
         self._hidden = hidden
+        self._flush_timer: Timer | None = None
         self._refresh_view()
+
+    def on_unmount(self) -> None:
+        self._stop_flush_timer()
+
+    def _stop_flush_timer(self) -> None:
+        if self._flush_timer is not None:
+            self._flush_timer.stop()
+            self._flush_timer = None
 
     @property
     def full_text(self) -> str:
@@ -45,20 +57,32 @@ class ThinkingBlock(Static):
         return self._hidden
 
     def append_delta(self, delta: str) -> None:
-        """Append a streamed reasoning text delta and update the view."""
+        """Append a streamed reasoning text delta and batch mounted repaints per frame."""
         if len(delta) == 0:
             return
         self._chunks.append(delta)
+        if self._hidden:
+            return
+        if not self.is_mounted:
+            self._refresh_view()
+            return
+        if self._flush_timer is None:
+            self._flush_timer = self.set_timer(_THINKING_FRAME_SECONDS, self._flush_view)
+
+    def _flush_view(self) -> None:
+        self._flush_timer = None
         self._refresh_view()
 
     def finish(self) -> None:
         """Mark the reasoning stream complete and refresh the display."""
+        self._stop_flush_timer()
         self._done = True
         self._refresh_view()
 
     def set_hidden(self, *, hidden: bool) -> None:
         """Toggle between Pi-style 1-line collapsed label and inline dim-italic prose."""
         if self._hidden != hidden:
+            self._stop_flush_timer()
             self._hidden = hidden
             self._refresh_view()
 
@@ -67,20 +91,21 @@ class ThinkingBlock(Static):
         self.set_hidden(hidden=not self._hidden)
 
     def _refresh_view(self) -> None:
-        text = self.full_text.strip()
         if self._hidden:
             label = "Thought" if self._done else "Thinking…"
-            self.update(
+            update_static(
+                self,
                 Content.assemble(
                     styled(label, "italic #6e779c"),
                     styled(f" ({shortcut('app.thinking.toggle').lower()} to show)", "#565f89"),
-                )
+                ),
             )
             return
+        text = self.full_text.strip()
         if len(text) == 0:
-            self.update(styled("Thinking…", "italic #6e779c"))
+            update_static(self, styled("Thinking…", "italic #6e779c"))
             return
-        self.update(styled(_HEADING.sub(r"\1", text), "italic #7a84a8"))
+        update_static(self, styled(_HEADING.sub(r"\1", text), "italic #7a84a8"))
 
 
 def set_thinking_hidden(
