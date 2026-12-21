@@ -2,25 +2,22 @@
 
 import asyncio
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
 
 from acp import RequestError
 from acp.experimental.v2 import schema as acp
 
 from py_agent.config.providers import canonical_provider, model_provider
 from py_agent.interfaces.acp.names import model_name
-from py_agent.protocol import AgentRuntime, ModelCatalogEntry, SessionInfo, parse_reasoning_level
+from py_agent.protocol import (
+    AgentRuntime,
+    ModelCatalogEntry,
+    SessionInfo,
+    parse_reasoning_level,
+)
 
 type Option = acp.SelectSessionConfigOption | acp.BooleanSessionConfigOption
 DISCOVERY_SECONDS = 5
 T3_FAST_MODE_ID = "fastMode"
-
-
-@runtime_checkable
-class CachedModels(Protocol):
-    """Optional fast path for local catalogs that also support live refresh."""
-
-    def cached_models(self) -> list[ModelCatalogEntry] | None: ...
 
 
 @dataclass

@@ -303,12 +303,12 @@ tests = ["test_install_manage_and_remove_in_an_isolated_py_environment", "test_n
 
 [[tool.slop-guard-verification.areas]]
 id = "providers"
-paths = ["src/py_agent/providers", "src/py_agent/_shims", "tests/test_shims.py", "src/py_agent/core/agent/providers.py", "tests/test_provider_discovery.py", "tests/test_provider_claude.py", "tests/test_provider_bridge_continuity.py", "tests/test_codex_backend.py"]
+paths = ["src/py_agent/providers", "src/py_agent/_shims", "tests/test_shims.py", "src/py_agent/core/agent/providers.py", "tests/test_provider_readiness.py", "tests/test_provider_discovery.py", "tests/test_provider_claude.py", "tests/test_provider_bridge_continuity.py", "tests/test_codex_backend.py"]
 tests = [
     "test_provider_switch_replays_history_in_runtime", "test_native_compaction_focus_and_fork_across_providers",
     "test_steer_interrupts_in_place_and_keeps_the_claude_session", "test_a_new_process_resumes_the_saved_session_instead_of_replaying",
     "test_a_cancelled_acp_prompt_keeps_the_antigravity_session", "test_history_replay_is_bounded_and_keeps_the_summary_and_latest_prompt",
-    "test_sign_in_follows_codex_home", "test_a_configured_backend_carries_every_codex_model", "test_loopback_gateway_gets_signed_requests_over_plain_http", "test_only_the_gateway_origin_skips_tls",
+    "test_readiness_and_cached_catalog_do_not_import_optional_sdks", "test_sign_in_follows_codex_home", "test_a_configured_backend_carries_every_codex_model", "test_loopback_gateway_gets_signed_requests_over_plain_http", "test_only_the_gateway_origin_skips_tls",
 ]
 scenarios = [
     "When real subscription credentials are signed in, run scripts/guard.py verify --profile providers to exercise live model discovery, Code Mode, compaction, delegation, cancel that keeps the backend session, restart that resumes the saved Claude Code session, and web fetch.",
@@ -480,6 +480,7 @@ paths = [
     "src/py_agent/interfaces/tui/panels.py",
     "src/py_agent/interfaces/tui/plugin_view.py",
     "src/py_agent/interfaces/tui/selection.py",
+    "src/py_agent/interfaces/tui/startup.py",
     "src/py_agent/interfaces/tui/stream.py",
     "src/py_agent/interfaces/tui/split_cards.py",
     "src/py_agent/interfaces/tui/code_output.py",
@@ -490,6 +491,7 @@ paths = [
     "src/py_agent/interfaces/tui/tool_format.py",
     "src/py_agent/interfaces/tui/widgets.py",
     "tests/test_tui.py",
+    "tests/test_tui_startup.py",
     "tests/test_tui_visual_polish.py",
     "tests/test_tui_glyphs.py",
     "tests/test_split_cards.py",
@@ -502,7 +504,7 @@ paths = [
     "tests/test_ui_review_fixes.py",
 ]
 needs = ["transport", "sessions"]
-tests = ["test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context", "test_keyed_tool_echoes_keep_script_fields_and_errors"]
+tests = ["test_composer_ready_and_input_preserved_while_catalogs_blocked", "test_delayed_model_refresh_preserves_deliberate_user_choices", "test_reload_cancels_and_invalidates_stale_mount_hydration", "test_unmount_cancels_blocked_startup_tasks_before_runtime_exit", "test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context", "test_keyed_tool_echoes_keep_script_fields_and_errors"]
 checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery"]
 scenarios = [
     "Append text to bullets, numbered items and quotes. Check their final rows match a full render without duplicates.",

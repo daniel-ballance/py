@@ -13,13 +13,11 @@ from textual.screen import Screen
 from py_agent.config import PySettings
 from py_agent.interfaces.tui import steering
 from py_agent.interfaces.tui.actions import (
-    MountContext,
     TranscriptScroll,
     TurnRunner,
     apply_command_action,
     execute_turn,
     handle_mouse_release,
-    hydrate_mounted_session,
 )
 from py_agent.interfaces.tui.commands import SlashCommandRouter
 from py_agent.interfaces.tui.composer import Composer
@@ -38,6 +36,7 @@ from py_agent.interfaces.tui.palette import PY_APP_BINDINGS, PyCommandProvider
 from py_agent.interfaces.tui.session_ops import edit_text_in_external_editor
 from py_agent.interfaces.tui.shell_exec import BangShellBuffer
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu
+from py_agent.interfaces.tui.startup import StartupHost, TuiStartupHydrator
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.widgets import (
     SystemNoticeCard,
@@ -74,7 +73,7 @@ class PyApp(App[str | None], inherit_bindings=False):
         self._runtime, self._settings, self._plugins = runtime, settings, plugins
         self._state = create_session_state(settings, thread_id)
         self._queued_prompts = self._state.queued_prompts
-        self._bang = BangShellBuffer()
+        self._bang, self._slash_menu = BangShellBuffer(), SlashCommandMenu()
         self._initial_thread_requested = thread_id is not None and len(thread_id.strip()) > 0
         self._open_session_picker, self._runtime_entered = open_session_picker, False
         self._startup_prompt: str | None = None
@@ -82,14 +81,24 @@ class PyApp(App[str | None], inherit_bindings=False):
         self._last_ctrl_c_at: float | None = None
         self._stream, self._commands = TranscriptStreamController(), SlashCommandRouter()
         self._key_router = KeyRouter(self, self.action_ctrl_c, self.run_palette_command)
-        self._slash_menu = SlashCommandMenu()
         self._extensions = TuiExtensions(
             runtime, self._state, self._stream, self._commands, self._refresh_status
         )
         self._contributions = self._extensions.contributions
         self._jump_to_end, self._working_indicator = JumpToEndBar(), WorkingIndicator()
-        self._pending_queue = PendingQueueStrip()
-        self._status_bar = self._extensions.status_bar()
+        self._pending_queue, self._status_bar = PendingQueueStrip(), self._extensions.status_bar()
+        self._startup = TuiStartupHydrator(
+            StartupHost(
+                self,
+                self._runtime,
+                self._state,
+                self._stream,
+                self._slash_menu,
+                self._contributions,
+                self._refresh_status,
+                self._extensions.panels.refresh_views,
+            )
+        )
         self._modals = self._build_modals()
 
     def _build_modals(self) -> TuiModalController:
@@ -110,6 +119,7 @@ class PyApp(App[str | None], inherit_bindings=False):
                 start_turn=lambda p, d: self._start_prompt_turn(p, display_text=d),
                 reload_extensions=self._reload_tui_extensions,
                 client_inventory=lambda: self._commands.client_inventory,
+                startup=self._startup,
             )
         )
 
@@ -154,23 +164,12 @@ class PyApp(App[str | None], inherit_bindings=False):
         transcript.can_focus = False
         composer = self.query_one("#composer", Composer)
         composer.set_workspace(self._settings.resolved_workspace, self._runtime.catalog)
-        await hydrate_mounted_session(
-            MountContext(
-                runtime=self._runtime,
-                settings=self._settings,
-                state=self._state,
-                stream=self._stream,
-                transcript=transcript,
-                banner=self.query_one("#welcome-banner", WelcomeBanner),
-                slash_menu=self._slash_menu,
-                available_themes=list(self.available_themes),
-                contributions=self._contributions,
-                initial_thread_requested=self._initial_thread_requested,
-            )
+        await self._startup.mount(
+            self._settings,
+            transcript,
+            self.query_one("#welcome-banner", WelcomeBanner),
+            initial_thread_requested=self._initial_thread_requested,
         )
-        await self._extensions.panels.refresh_views()
-        self._refresh_status()
-        composer.focus()
         if self._open_session_picker:
             self.call_later(self._modals.open_session_picker)
         elif self._startup_prompt is not None and len(self._startup_prompt.strip()) > 0:
@@ -191,6 +190,7 @@ class PyApp(App[str | None], inherit_bindings=False):
         self._working_indicator.stop()
         if self._plugins is not None:
             self._plugins.validate_reload = None
+        await self._startup.cancel_all()
         if self._active_task is not None and not self._active_task.done():
             self._runtime.cancel(self._state.turn_state.session_id)
             self._active_task.cancel()

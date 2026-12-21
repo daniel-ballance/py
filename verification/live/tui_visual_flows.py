@@ -39,8 +39,25 @@ async def run() -> None:
 
     settings = PySettings(workspace=ws, enabled_plugins=(), session_db=ws / ".py" / "app.db")
     runtime = LocalRuntime(settings, model=FunctionModel(stream_function=slow_stream))
+    models_gate = asyncio.Event()
+    orig_list_models = runtime.catalog.list_models
+
+    async def gated_list_models():
+        await models_gate.wait()
+        return await orig_list_models()
+
+    runtime.catalog.list_models = gated_list_models
     app = PyApp(runtime, settings)
     async with app.run_test(size=(100, 30)) as pilot:
+        composer = app.query_one("#composer", Composer)
+        assert composer.has_focus, "composer must focus while model discovery is blocked"
+        await pilot.press("h", "i")
+        await pilot.pause()
+        assert composer.text == "hi"
+        models_gate.set()
+        await pilot.pause()
+        assert composer.text == "hi"
+        composer.clear_input()
         approval_req = ApprovalRequest(
             id="apr-1",
             agent="py",
@@ -147,6 +164,7 @@ async def run() -> None:
 
     payload = {
         "passed": True,
+        "non_blocking_mount": True,
         "approval_allow": True,
         "approval_deny": True,
         "approval_diff": True,

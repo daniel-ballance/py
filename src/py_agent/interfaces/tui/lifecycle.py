@@ -16,7 +16,7 @@ from textual.widget import Widget
 from py_agent.config import PySettings, is_ssh_session
 from py_agent.config.keybindings import DEQUEUE, INTERRUPT
 from py_agent.interfaces.tui.composer import Composer, write_system_clipboard
-from py_agent.interfaces.tui.file_index import TurnPrompt, runtime_paths
+from py_agent.interfaces.tui.file_index import TurnPrompt
 from py_agent.interfaces.tui.hotkeys import composer_hint, label
 from py_agent.interfaces.tui.indicators import PendingQueueStrip, WorkingIndicator
 from py_agent.interfaces.tui.panels import DiffNotice
@@ -40,7 +40,9 @@ from py_agent.interfaces.tui.widgets import StatusBar, WelcomeBanner
 from py_agent.plugins import TuiExtension
 from py_agent.protocol import (
     AgentRuntime,
+    CachedModels,
     ReloadRequest,
+    SessionInfo,
     TurnPhase,
     finish_turn,
     switch_session,
@@ -201,8 +203,8 @@ class MountContext:
     initial_thread_requested: bool
 
 
-async def hydrate_mounted_session(ctx: MountContext) -> None:
-    """Populate initial session metadata, model catalog, completions, banner, and history."""
+async def hydrate_mounted_session(ctx: MountContext) -> SessionInfo:
+    """Seed immediate session state, cached models, baseline UI, and history at mount."""
     st = ctx.state
     info = ctx.runtime.session_info(st.turn_state.session_id)
     if len(info.model) > 0:
@@ -211,27 +213,27 @@ async def hydrate_mounted_session(ctx: MountContext) -> None:
     st.reasoning_label = st.base_reasoning_label = info.reasoning_effort
     st.session_label = info.session_label
     st.scoped_models = tuple(ctx.settings.scoped_models)
-    st.models_cache = await ctx.runtime.catalog.list_models()
+    catalog = ctx.runtime.catalog
+    cached = catalog.cached_models() if isinstance(catalog, CachedModels) else None
+    if cached is not None:
+        st.models_cache = cached
     st.on_levels_changed = partial(refresh_effort_completions, ctx.slash_menu)
     st.select(st.model, ctx.stream)
-    st.workspace_files = await runtime_paths(ctx.runtime.catalog)
-    skills = await ctx.runtime.list_skill_summaries()
-    sessions = await ctx.runtime.list_sessions()
     ctx.slash_menu.set_commands(
-        build_slash_command_specs(ctx.contributions, skills, skills_enabled=info.skills_enabled)
+        build_slash_command_specs(ctx.contributions, (), skills_enabled=info.skills_enabled)
     )
     refresh_slash_completions(
         ctx.slash_menu,
         CompletionCatalog(
             models=st.models_cache,
             available_themes=ctx.available_themes,
-            sessions=sessions,
-            workspace_files=st.workspace_files,
+            sessions=(),
+            workspace_files=(),
         ),
     )
     ctx.banner.refresh_banner(
         workspace=info.workspace,
-        files=st.workspace_files,
+        files=(),
         skills=ctx.runtime.list_skills(),
         plugins=[row.name for row in info.plugin_inventory if row.state == "enabled"],
     )
@@ -239,6 +241,7 @@ async def hydrate_mounted_session(ctx: MountContext) -> None:
         st.turn_state = switch_session(st.turn_state, await ctx.runtime.new_session())
     elif ctx.initial_thread_requested:
         await ctx.stream.hydrate_thread(ctx.runtime, st.turn_state.session_id, ctx.transcript)
+    return info
 
 
 def handle_mouse_release(app: App[str | None], widget: Widget | None) -> str | None:

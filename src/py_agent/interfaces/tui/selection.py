@@ -74,6 +74,24 @@ class TuiSessionState:
         if self.on_levels_changed is not None:
             self.on_levels_changed(self.reasoning_levels)
 
+    def apply_models_catalog(
+        self, models: list[ModelCatalogEntry], stream: TranscriptStreamController
+    ) -> None:
+        """Apply a refreshed model catalog without overwriting deliberate user choices."""
+        self.models_cache = models
+        entry = self.selected
+        if entry is None:
+            return
+        window = entry.context_window
+        if stream.context_fraction is None and window != stream.context_window_tokens:
+            stream.context_window_tokens = window
+        self.reasoning_levels = tuple(entry.reasoning_levels)
+        self.reasoning_label = clamp_reasoning_label(self.reasoning_label, self.reasoning_levels)
+        if self.fast_mode is True and entry.fast_supported is False:
+            self.fast_mode = None
+        if self.on_levels_changed is not None:
+            self.on_levels_changed(self.reasoning_levels)
+
 
 def create_session_state(settings: PySettings, thread_id: str | None) -> TuiSessionState:
     """Initialize interactive TUI session state from settings and an optional thread ID."""

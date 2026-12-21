@@ -24,6 +24,13 @@ from py_agent.protocol.models import (
 
 
 @runtime_checkable
+class CachedModels(Protocol):
+    """Optional fast path for local catalogs that also support live refresh."""
+
+    def cached_models(self) -> list[ModelCatalogEntry] | None: ...
+
+
+@runtime_checkable
 class CachedSessionInfo(Protocol):
     """A client whose cached session details can change between turns."""
 

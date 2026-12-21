@@ -11,12 +11,12 @@ from acp.experimental import v2
 from acp.experimental.v2 import schema as acp
 
 from py_agent.config import McpServerConfig
-from py_agent.interfaces.acp.config import CachedModels, Controls, commands
+from py_agent.interfaces.acp.config import Controls, commands
 from py_agent.interfaces.acp.content import Block, mcp_configs
 from py_agent.interfaces.acp.events import Projection
 from py_agent.interfaces.acp.interaction import Peer
 from py_agent.interfaces.acp.session import Session
-from py_agent.protocol import AgentRuntime, SessionSummary
+from py_agent.protocol import AgentRuntime, CachedModels, SessionSummary
 
 
 class Host(Protocol):

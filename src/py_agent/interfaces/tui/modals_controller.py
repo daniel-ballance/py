@@ -43,6 +43,7 @@ from py_agent.interfaces.tui.session_ops import (
     refresh_slash_completions,
 )
 from py_agent.interfaces.tui.slash_menu import SlashCommandMenu, build_slash_command_specs
+from py_agent.interfaces.tui.startup import TuiStartupHydrator
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.thinking_view import set_thinking_hidden, toggle_all_thinking
 from py_agent.interfaces.tui.tree_modal import SessionTreeModal
@@ -77,6 +78,7 @@ class ModalHost:
     start_turn: Callable[[str, str], Awaitable[None]]
     reload_extensions: Callable[[], PySettings]
     client_inventory: Callable[[], PluginInventory | None]
+    startup: TuiStartupHydrator
 
 
 class TuiModalController:
@@ -140,7 +142,7 @@ class TuiModalController:
         """Cycle forward or backward through configured scoped models."""
         st = self._host.state
         if len(st.models_cache) == 0:
-            st.models_cache = await self._host.runtime.catalog.list_models()
+            st.models_cache = await self._host.startup.refresh_models()
         target = cycle_scoped_model(st.model, st.models_cache, st.scoped_models, delta=delta)
         if target is None:
             self._host.append_error("No models available to cycle.")
@@ -152,7 +154,7 @@ class TuiModalController:
     async def open_model_picker(self, initial_query: str = "") -> None:
         """Open the fuzzy `/model` picker modal."""
         st = self._host.state
-        st.models_cache = await self._host.runtime.catalog.list_models()
+        st.models_cache = await self._host.startup.refresh_models()
         modal = ModelPickerModal(
             st.models_cache,
             st.model,
@@ -180,7 +182,7 @@ class TuiModalController:
     async def open_scoped_models(self) -> None:
         """Open the `/scoped-models` multi-select cycle configurator."""
         st = self._host.state
-        st.models_cache = await self._host.runtime.catalog.list_models()
+        st.models_cache = await self._host.startup.refresh_models()
         modal = ScopedModelsModal(st.models_cache, st.scoped_models)
         self._host.app.push_screen(modal, self._on_scoped_saved)
 
@@ -227,6 +229,7 @@ class TuiModalController:
         self._host.app.push_screen(modal, self._host.on_session_selected)
 
     async def perform_reload(self) -> ReloadSummary | None:
+        await self._host.startup.invalidate()
         before = self._host.client_inventory()
         try:
             summary = await self._host.runtime.catalog.reload()
@@ -329,6 +332,7 @@ class TuiModalController:
             refresh_status=h.refresh_status,
             reset_session=h.reset_session,
             open_tree=_open_tree,
+            ensure_models=h.startup.refresh_models,
             open_model_picker=self.open_model_picker,
             open_scoped_models=self.open_scoped_models,
             open_thinking_picker=self.open_thinking_picker,

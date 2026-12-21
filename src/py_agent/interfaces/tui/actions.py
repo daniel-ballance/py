@@ -34,7 +34,13 @@ from py_agent.interfaces.tui.session_ops import (
 from py_agent.interfaces.tui.steering import queue_notice
 from py_agent.interfaces.tui.stream import TranscriptStreamController
 from py_agent.interfaces.tui.tree_modal import SessionTreeModal
-from py_agent.protocol import AgentRuntime, LifecycleError, ReloadSummary, switch_session
+from py_agent.protocol import (
+    AgentRuntime,
+    LifecycleError,
+    ModelCatalogEntry,
+    ReloadSummary,
+    switch_session,
+)
 from py_agent.protocol.runtime import CachedSessionInfo
 
 
@@ -55,6 +61,7 @@ class CommandCallbacks:
     refresh_status: Callable[[], None]
     reset_session: Callable[[], None]
     open_tree: Callable[[SessionTreeModal], None]
+    ensure_models: Callable[[], Awaitable[list[ModelCatalogEntry]]]
     open_model_picker: Callable[[str], Awaitable[None]]
     open_scoped_models: Callable[[], Awaitable[None]]
     open_thinking_picker: Callable[[], None]
@@ -82,7 +89,7 @@ async def _handle_model_action(cb: CommandCallbacks, query: str) -> None:
         await cb.open_model_picker("")
         return
     if len(st.models_cache) == 0:
-        st.models_cache = await cb.runtime.catalog.list_models()
+        st.models_cache = await cb.ensure_models()
     exact, matches = resolve_model_query(cleaned, st.models_cache)
     if exact is not None:
         st.select(exact.spec, cb.stream)

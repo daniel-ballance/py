@@ -50,6 +50,7 @@ from py_agent.protocol.models import (
 )
 from py_agent.protocol.runtime import (
     AgentRuntime,
+    CachedModels,
     RuntimeCatalog,
     SessionApprovals,
     SessionPanels,
@@ -70,6 +71,7 @@ __all__ = [
     "ApprovalReply",
     "ApprovalRequest",
     "BackgroundCompactionStats",
+    "CachedModels",
     "CompactionSummary",
     "ConcurrentRunError",
     "ForkResult",
