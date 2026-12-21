@@ -70,22 +70,26 @@ class _Model(FunctionModel):
             ),
         )
         self.instructions = ""
+        self.history: list[ModelMessage] = []
 
     async def stream(
         self, messages: list[ModelMessage], info: AgentInfo
     ) -> AsyncIterator[str | DeltaToolCalls]:
         self.instructions = info.instructions or ""
-        part = next((p for p in messages[-1].parts if isinstance(p, UserPromptPart)), None)
-        if (
-            isinstance(part, UserPromptPart)
-            and isinstance(part.content, str)
-            and part.content.startswith("run: ")
-        ):
-            yield {
-                0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": part.content[5:]}))
-            }
-        else:
+        self.history = messages
+        loaded = any(
+            isinstance(p, ToolReturnPart) and p.tool_name == "load_capability"
+            for p in messages[-1].parts
+        )
+        asked = messages[-3 if loaded else -1].parts
+        prompt = next((str(p.content) for p in asked if isinstance(p, UserPromptPart)), "")
+        code = prompt.removeprefix("run: ")
+        if code == prompt:
             yield "Done"
+        elif loaded or "await read_file" in code:
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": code}))}
+        else:
+            yield {0: DeltaToolCall(name="load_capability", json_args='{"id": "recall"}')}
 
     async def compact_messages(
         self, request_context: ModelRequestContext, *, instructions: str | None = None
@@ -109,7 +113,19 @@ async def _turn(runtime: AgentRuntime, thread: str, prompt: str) -> list[BaseEve
 
 async def _call(runtime: AgentRuntime, thread: str, code: str) -> str:
     events = await _turn(runtime, thread, "run: " + code)
-    return next(str(e.content) for e in events if isinstance(e, ToolCallResultEvent))
+    return [str(e.content) for e in events if isinstance(e, ToolCallResultEvent)][-1]
+
+
+async def test_recall_tools_load_on_demand(tmp_path: Path) -> None:
+    model = _Model()
+    async with LocalRuntime(PySettings(workspace=tmp_path), model=model) as runtime:
+        info = runtime.session_info("a")
+        assert "recall" in info.deferred_capabilities
+        assert not set(RECALL_TOOLS).intersection(info.nested_tool_names)
+        await _turn(runtime, "a", "codename BLUEBIRD")
+        assert "search_conversation_history" not in model.instructions
+        assert "BLUEBIRD" in await _call(runtime, "a", _HISTORY)
+        assert "search_conversation_history" in model.instructions + str(model.history)
 
 
 @pytest.mark.integration
@@ -120,9 +136,7 @@ async def test_recall_survives_compaction_restart_and_branch_boundaries(tmp_path
     path = tmp_path / "data"
     path.write_text("pollen saffron")
     async with LocalRuntime(settings, model=model) as runtime:
-        assert set(RECALL_TOOLS) <= set(runtime.session_info("a").nested_tool_names)
         await _turn(runtime, "a", "codename BLUEBIRD")
-        assert "search_conversation_history" in model.instructions
         assert await _call(runtime, "a", _READ) == "42"
         assert (await runtime.compact_session("a")).compacted
         selected = (await store.list_runs(conversation_id="a"))[-1].run_id
@@ -156,7 +170,7 @@ async def test_recall_survives_compaction_restart_and_branch_boundaries(tmp_path
         assert not json.loads(await _call(runtime, "other", _LOG))["matches"]
     disabled = PySettings(workspace=tmp_path, disabled_plugins=("recall",))
     async with LocalRuntime(disabled, model=_Model()) as runtime:
-        assert not set(RECALL_TOOLS).intersection(runtime.session_info(child).nested_tool_names)
+        assert "recall" not in runtime.session_info(child).deferred_capabilities
         assert await runtime.catalog.delete_session(child)
     with closing(sqlite3.connect(settings.resolved_session_db)) as db:
         for key in ("a", child):
@@ -207,7 +221,7 @@ async def test_recall_remote_and_acp_replay(tmp_path: Path) -> None:
         isinstance(e, ActivitySnapshotEvent) and e.content.get("summary") == row.summary
         for e in events
     )
-    saved = next(m for m in snap.messages if isinstance(m, ToolMessage))
+    saved = [m for m in snap.messages if isinstance(m, ToolMessage)][-1]
     assert (saved.metadata or {})[CODE_GROUP] == group.model_dump()
     projection = Projection(tmp_path)
     streamed = [update for e in events for update in projection.event(e)]

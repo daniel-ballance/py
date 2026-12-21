@@ -30,7 +30,7 @@ from py_agent.config import PySettings
 from py_agent.core.agent.lean import CompactShellResults
 from py_agent.core.session import LocalRuntime
 from py_agent.core.session.store import create_step_store, load_thread_history
-from py_agent.plugins.builtin.recall import SEARCH_DESCRIPTION
+from py_agent.plugins.builtin.recall import RECALL_DESCRIPTION, SEARCH_DESCRIPTION
 from py_agent.protocol import RunRequest
 
 HANDLES = (
@@ -175,4 +175,5 @@ async def test_lean_requests_end_to_end(tmp_path: Path):
     assert [part.content for part in stored] == [{"output": sent.content}]
     assert "media_type: str" in catalogs[0]
     assert "Identifier for the binary content" not in catalogs[0]
-    assert SEARCH_DESCRIPTION in catalogs[0]
+    assert SEARCH_DESCRIPTION not in catalogs[0]
+    assert RECALL_DESCRIPTION in catalogs[0]

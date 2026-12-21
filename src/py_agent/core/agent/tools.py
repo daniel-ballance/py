@@ -10,8 +10,6 @@ from pydantic_ai_harness import Skills
 from pydantic_ai_harness.sub_agents import DelegationTasks
 
 from py_agent.config import PySettings
-from py_agent.plugins.builtin.recall import RecallInstructions
-from py_agent.plugins.recall_view import RECALL_TOOLS
 
 
 @dataclass
@@ -34,8 +32,6 @@ def initial_inventory(
     (tools.nested if settings.fold_shell_into_code_mode else tools.declared).extend(
         settings.shell_tools
     )
-    if any(isinstance(cap, RecallInstructions) for cap in capabilities):
-        tools.nested.extend(RECALL_TOOLS)
     tools.deferred = [cap.id for cap in capabilities if cap.defer_loading and cap.id is not None]
     if tools.deferred or any(isinstance(cap, Skills) for cap in capabilities):
         tools.declared.append("load_capability")

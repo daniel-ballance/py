@@ -1,8 +1,13 @@
 """Recover exact details from one conversation, including results omitted by Code Mode."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
-from pydantic_ai.capabilities import AbstractCapability, ValidatedToolArgs, WrapToolExecuteHandler
+from pydantic_ai.capabilities import (
+    AbstractCapability,
+    CombinedCapability,
+    ValidatedToolArgs,
+    WrapToolExecuteHandler,
+)
 from pydantic_ai.messages import (
     BaseToolCallPart,
     BaseToolReturnPart,
@@ -149,6 +154,33 @@ class PublicWorkLog(WorkLog[None]):
         )
 
 
+class RecordingWorkLog(PublicWorkLog):
+    """Record from the first turn; the tools that read the log load on demand with `recall`."""
+
+    def get_toolset(self) -> None:
+        return None
+
+    def reader_toolset(self) -> AgentToolset[None] | None:
+        return super().get_toolset()
+
+
+@dataclass
+class WorkLogReader(AbstractCapability[None]):
+    """Expose `search_work_log` and `read_work_log` over the log a `RecordingWorkLog` keeps."""
+
+    log: RecordingWorkLog
+
+    def get_toolset(self) -> AgentToolset[None] | None:
+        return self.log.reader_toolset()
+
+
+RECALL_ID = "recall"
+RECALL_DESCRIPTION = (
+    "Search this conversation's earlier messages and tool results, including details a "
+    "summary dropped. Load it before saying something was not provided."
+)
+
+
 class RecallPlugin(PyPlugin):
     name = "recall"
     description = "Search earlier messages and tool results in this session."
@@ -161,10 +193,16 @@ class RecallPlugin(PyPlugin):
             if isinstance(store, SqliteStepStore) and isinstance(log, SqliteWorkLog)
             else PublicSnapshots(store)
         )
+        recorder = RecordingWorkLog(log, record_text=False)
+        search = BriefConversationSearch(
+            source, scope="conversation", max_matches=5, context_lines=0, add_instructions=False
+        )
         return [
-            BriefConversationSearch(
-                source, scope="conversation", max_matches=5, context_lines=0, add_instructions=False
+            recorder,
+            CombinedCapability(
+                [search, WorkLogReader(recorder), RecallInstructions()],
+                id=RECALL_ID,
+                description=RECALL_DESCRIPTION,
+                defer_loading=True,
             ),
-            PublicWorkLog(log, record_text=False),
-            RecallInstructions(),
         ]

@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx2
 from acp.experimental.v2 import schema as acp
 from ag_ui.core import ActivitySnapshotEvent, RunFinishedEvent, ToolCallResultEvent, ToolMessage
-from pydantic_ai.messages import UserPromptPart
+from pydantic_ai.messages import ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
 from py_agent.config import PySettings
@@ -45,14 +45,34 @@ app.run(transport="stdio", show_banner=False)
 """
 
 
+_RECALL = ("search_conversation_history", "search_work_log", "read_work_log")
+
+
+def loads(parts):
+    return any(isinstance(p, ToolReturnPart) and p.tool_name == "load_capability" for p in parts)
+
+
+def run_code(code):
+    return {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": code}))}
+
+
 async def respond(messages, info):
+    """Load recall on demand, as a model reading the deferred catalog would, then run the script."""
     _ = info
+    if loads(messages[-1].parts):
+        prompt = next(p.content for p in messages[-3].parts if isinstance(p, UserPromptPart))
+        yield run_code(_SCRIPTS[prompt])
+        return
     part = next((p for p in messages[-1].parts if isinstance(p, UserPromptPart)), None)
-    if part is not None and isinstance(part.content, str) and part.content in _SCRIPTS:
-        args = json.dumps({"code": _SCRIPTS[part.content]})
-        yield {0: DeltaToolCall(name="run_code", json_args=args)}
-    else:
+    if part is None or not isinstance(part.content, str) or part.content not in _SCRIPTS:
         yield "done"
+        return
+    code = _SCRIPTS[part.content]
+    loaded = any(loads(m.parts) for m in messages)
+    if any(name in code for name in _RECALL) and not loaded:
+        yield {0: DeltaToolCall(name="load_capability", json_args='{"id": "recall"}')}
+    else:
+        yield run_code(code)
 
 
 class Host:
@@ -79,8 +99,7 @@ async def turn(remote, thread, prompt):
 
 
 def result(events):
-    (event,) = [e for e in events if isinstance(e, ToolCallResultEvent)]
-    return event
+    return [e for e in events if isinstance(e, ToolCallResultEvent)][-1]
 
 
 async def plant(remote, thread, codename, invoice):

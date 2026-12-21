@@ -65,6 +65,12 @@ class GatedModel(FunctionModel):
 
 
 class RecallModel(GatedModel):
+    @asynccontextmanager
+    async def request_stream(self, *args, **kwargs):
+        """Report real usage: loading recall mid-turn must not cross the gated threshold."""
+        async with super(GatedModel, self).request_stream(*args, **kwargs) as response:
+            yield response
+
     async def compact_messages(self, request_context, *, instructions=None):
         assert instructions is None
         assert "OSPREY" in str(request_context.messages)
@@ -79,7 +85,10 @@ class RecallModel(GatedModel):
         )
         if isinstance(part, UserPromptPart) and part.content == "What was the codename?":
             assert "OSPREY" not in str(messages)
-            assert "search_conversation_history" in info.instructions
+            assert "search_conversation_history" not in info.instructions
+            yield {0: DeltaToolCall(name="load_capability", json_args='{"id": "recall"}')}
+        elif isinstance(part, ToolReturnPart) and part.tool_name == "load_capability":
+            assert "search_conversation_history" in str(messages[-1])
             code = 'await search_conversation_history(query="codename")'
             yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": code}))}
         elif isinstance(part, ToolReturnPart):
@@ -116,7 +125,7 @@ async def recall_after_loss() -> dict[str, dict[str, str]]:
                 view = card.query_one(".tool-result", Static)
                 assert not view.display
                 assert header.startswith(f"✓ {row.summary}"), header
-                assert row.summary == 'recall "codename" · 1 match', row
+                assert row.summary == 'recall "codename" · 2 matches', row
                 assert app.query(AssistantMessageView).last().full_text == "OSPREY"
                 await pilot.press("ctrl+o")
                 await pilot.pause()
