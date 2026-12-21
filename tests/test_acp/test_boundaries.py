@@ -245,7 +245,8 @@ async def test_v1_turn_error_and_unadvertised_compaction(tmp_path, agent):
         assert not any("compactionId" in u for u in wire.updates)
 
 
-async def test_acp_compact_distinguishes_not_smaller_from_noop(tmp_path, agent):
+async def test_acp_compact_distinguishes_not_smaller_from_noop(tmp_path, agent, monkeypatch):
+    monkeypatch.setenv("PY_MODEL_OVERRIDES", '{"sample:a": {"context_window": 100}}')
     async with agent(tmp_path) as wire:
         thread = (await wire.rpc("session/new", cwd=str(tmp_path)))["sessionId"]
 
@@ -286,5 +287,5 @@ async def test_acp_compact_distinguishes_not_smaller_from_noop(tmp_path, agent):
         assert [u["status"] for u in compacted] == ["in_progress", "completed"]
         assert compacted[0]["compactionId"] == compacted[1]["compactionId"]
         assert compacted[1]["summary"] == [
-            {"type": "text", "text": "History compacted to 9 messages."}
+            {"type": "text", "text": "History compacted to 3 messages."}
         ]

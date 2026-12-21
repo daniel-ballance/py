@@ -12,6 +12,7 @@ import httpx2
 import pytest
 from ag_ui.core import ActivitySnapshotEvent, EventType
 from pydantic import ValidationError
+from pydantic_ai import Agent
 from pydantic_ai.capabilities import CompactionModelRequest, CompactionRequest
 from pydantic_ai.messages import (
     CompactionPart,
@@ -25,10 +26,12 @@ from pydantic_ai.models import Model, ModelRequestContext, ModelRequestParameter
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.usage import RequestUsage
+from pydantic_ai_harness.compaction import estimate_message_tokens
+from pydantic_ai_harness.step_persistence import InMemoryStepStore
 
 from py_agent.config import PySettings
 from py_agent.core.agent import context
-from py_agent.core.agent.native_history import restore_history
+from py_agent.core.agent.native_history import archive_prefix, restore_history
 from py_agent.core.session import LocalRuntime, create_step_store, load_thread_history
 from py_agent.interfaces.http import RemoteHttpRuntime, create_http_app
 from py_agent.plugins import IndependentSessions
@@ -329,44 +332,50 @@ def _request(model: Model, history: list[ModelMessage]) -> CompactionRequest:
 
 @pytest.mark.parametrize("change", ["none", "prefix", "model", "focus", "short"])
 async def test_portable_summary_requires_exact_prefix_and_same_model(change: str) -> None:
-    def summary(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    def summary(_m: list[ModelMessage], _i: AgentInfo) -> ModelResponse:
         return ModelResponse(parts=[TextPart("portable summary")])
 
-    model = FunctionModel(summary)
+    profile = ModelProfile(context_window=16_000)
+    model = FunctionModel(summary, profile=profile)
     worker = BackgroundCompaction(
-        BackgroundOptions(),
-        context.build_compaction_capability(speculative=True),
+        BackgroundOptions(), context.build_compaction_capability(speculative=True)
     )
-    history: list[ModelMessage] = []
-    for turn in range(5 if change == "short" else 20):
-        history.extend(
-            [
-                ModelRequest(parts=[UserPromptPart(str(turn))]),
-                ModelResponse(parts=[TextPart("answer " * 100)]),
-            ]
+    history: list[ModelMessage] = [
+        m
+        for t in range(5 if change == "short" else 20)
+        for m in (
+            ModelRequest(parts=[UserPromptPart(str(t))]),
+            ModelResponse(parts=[TextPart("answer " * 100)]),
         )
+    ]
     worker.offer("chat", model, history)
-    async with asyncio.timeout(3):
-        while True:
-            if worker.stats("chat").state != "preparing":
-                break
-            await asyncio.sleep(0)
+    await asyncio.wait_for(worker._jobs["chat"].task, timeout=3)
     request = _request(model, history)
-    if change == "short":
-        assert worker.stats("chat").state == "idle"
-    else:
-        assert worker.stats("chat").state == "ready"
+    assert worker.stats("chat").state == ("idle" if change == "short" else "ready")
     if change == "prefix":
         request.messages[0] = ModelRequest(parts=[UserPromptPart("edited")])
-    if change == "model":
-        request = _request(FunctionModel(summary), history)
-    if change == "focus":
+    elif change == "model":
+        request = _request(FunctionModel(summary, profile=profile), history)
+    elif change == "focus":
         request.focus = "keep decisions"
     result = worker.take("chat", request)
     if change == "none":
         assert result is not None
         assert "portable summary" in str(result.messages[0])
-        assert result.messages[1:] == request.messages[-17:]
+        toks = estimate_message_tokens(history)
+        cut = max(i for i in range(len(history)) if sum(toks[i:]) >= 1_600)
+        assert sum(toks[cut:]) >= 1_600
+        assert sum(toks[cut + 1 :]) < 1_600
+        assert result.messages[1:] == request.messages[cut:]
+        cap, store = context.build_compaction_capability(), InMemoryStepStore()
+        man = await Agent(model, capabilities=[cap]).compact_history(list(history), reason="manual")
+        aut = await Agent(model, capabilities=[cap]).compact_history(
+            list(history), reason="threshold"
+        )
+        assert man.all_messages()[1:] == aut.all_messages()[1:] == result.messages[1:-1]
+        assert not await store.list_runs()
+        await archive_prefix(store, request.messages, result)
+        assert len(await store.list_runs()) == 1
     else:
         assert result is None
     await worker.close()

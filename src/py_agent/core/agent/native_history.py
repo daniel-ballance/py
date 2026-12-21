@@ -1,5 +1,6 @@
 """Reconstruct full transcripts and restore incompatible provider-native summaries."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from uuid import uuid4
 
@@ -42,6 +43,7 @@ def _prepare_archive(
     part: CompactionPart,
     *,
     retain_excerpts: bool,
+    surviving: Sequence[ModelMessage] = (),
 ) -> PrefixArchive:
     key = f"py-context-{uuid4().hex}"
     part.metadata = {
@@ -50,7 +52,7 @@ def _prepare_archive(
         "py_replaced_parts": sum(len(m.parts) for m in replacement),
     }
     if retain_excerpts and isinstance(part.content, str):
-        _retain_excerpts(part, original)
+        _retain_excerpts(part, original, surviving)
     return PrefixArchive(run_id=key, messages=list(original))
 
 
@@ -67,7 +69,8 @@ async def archive_prefix(
         original,
         replacement,
         result.part,
-        retain_excerpts=result.handler == "summarizing",
+        retain_excerpts=result.handler in ("summarizing", "sliding_window"),
+        surviving=result.messages,
     )
     await archive.save(store)
 
@@ -103,24 +106,30 @@ def prepare_manual_archive(
     replacement = candidate[: len(candidate) - kept]
     retain_excerpts = (
         isinstance(candidate[holder_index], ModelRequest)
-        and part.kind == "summary"
+        and part.kind in ("summary", "truncation")
         and part.provider_name is None
         and isinstance(part.content, str)
     )
-    return _prepare_archive(original, replacement, part, retain_excerpts=retain_excerpts)
-
-
-def _retain_excerpts(part: CompactionPart, original: list[ModelMessage]) -> None:
-    """Keep bounded user corrections that summaries of tool batches can overlook."""
-    previous = (
-        next((p.metadata for m in original for p in m.parts if isinstance(p, CompactionPart)), None)
-        or {}
+    return _prepare_archive(
+        original, replacement, part, retain_excerpts=retain_excerpts, surviving=candidate
     )
-    opening = previous.get("py_opening") or first_prompt(original)
-    steers = list(previous.get("py_steers", []))
+
+
+def _latest_compaction_metadata(messages: Sequence[ModelMessage]) -> dict[str, object]:
+    """Return metadata from the newest CompactionPart in a replaced prefix."""
+    for message in reversed(messages):
+        for part in reversed(message.parts):
+            if isinstance(part, CompactionPart) and part.metadata is not None:
+                return part.metadata
+    return {}
+
+
+def _collect_steers(original: Sequence[ModelMessage], prior: Sequence[object]) -> list[str]:
+    """Collect up to three deduplicated recent mid-turn user corrections."""
+    steers = [item for item in prior if isinstance(item, str)]
     seen: set[str] = set()
     for message in original:
-        during_tool = any(isinstance(p, ToolReturnPart) for p in message.parts)
+        during_tool = any(isinstance(part, ToolReturnPart) for part in message.parts)
         for prompt in message.parts:
             if not isinstance(prompt, UserPromptPart):
                 continue
@@ -130,11 +139,40 @@ def _retain_excerpts(part: CompactionPart, original: list[ModelMessage]) -> None
                 steers.append(text)
             if message.run_id is not None:
                 seen.add(message.run_id)
-    part.metadata = {**(part.metadata or {}), "py_opening": opening, "py_steers": steers[-3:]}
+    return list(reversed(dict.fromkeys(reversed(steers))))[-3:]
+
+
+def _visible_prompts(messages: Sequence[ModelMessage]) -> set[str]:
+    """Collect prompt previews already visible verbatim in the compacted history."""
+    visible: set[str] = set()
+    for message in messages:
+        for part in message.parts:
+            if (
+                isinstance(part, UserPromptPart)
+                and (text := prompt_preview(part.content)) is not None
+            ):
+                visible.add(text)
+    return visible
+
+
+def _retain_excerpts(
+    part: CompactionPart,
+    original: list[ModelMessage],
+    surviving: Sequence[ModelMessage] = (),
+) -> None:
+    """Keep bounded user corrections that summaries of tool batches can overlook."""
+    previous = _latest_compaction_metadata(original)
+    raw_opening = previous.get("py_opening")
+    opening = raw_opening if isinstance(raw_opening, str) else first_prompt(original)
+    raw_steers = previous.get("py_steers")
+    prior_steers = raw_steers if isinstance(raw_steers, list) else []
+    recent_steers = _collect_steers(original, prior_steers)
+    part.metadata = {**(part.metadata or {}), "py_opening": opening, "py_steers": recent_steers}
+    visible = _visible_prompts(surviving)
     excerpts = [
         text
-        for text in (opening, *steers[-3:])
-        if isinstance(text, str) and text not in str(part.content)
+        for text in dict.fromkeys((opening, *recent_steers))
+        if isinstance(text, str) and text not in str(part.content) and text not in visible
     ]
     if excerpts:
         quoted = " ".join(f"“{text}”" for text in excerpts)

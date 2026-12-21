@@ -1,6 +1,7 @@
 """Deterministic regression tests for manual compaction size checking."""
 
 import pytest
+from pydantic_ai import ModelAPIError
 from pydantic_ai.messages import (
     CompactionPart,
     ModelMessage,
@@ -12,6 +13,7 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.usage import RequestUsage
 from pydantic_ai_harness.step_persistence import ContinuableSnapshot, InMemoryStepStore, RunRecord
 
@@ -32,11 +34,19 @@ def _pairs(count: int, *, user: str = "ask ", reply: str = "reply ") -> list[Mod
     ]
 
 
-def _summary_model(text: str) -> FunctionModel:
+def _summary_model(text: str, *, context_window: int | None = 260) -> FunctionModel:
     def _respond(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
         return ModelResponse(parts=[TextPart(text)])
 
-    return FunctionModel(_respond)
+    profile = ModelProfile(context_window=context_window) if context_window is not None else None
+    return FunctionModel(_respond, profile=profile)
+
+
+def _sliding_model(*, context_window: int = 50) -> FunctionModel:
+    def _fail(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        raise ModelAPIError(model_name="test-summary", message="summary unavailable")
+
+    return FunctionModel(_fail, profile=ModelProfile(context_window=context_window))
 
 
 async def _seed(store: InMemoryStepStore, thread_id: str, messages: list[ModelMessage]) -> None:
@@ -232,7 +242,7 @@ async def test_sliding_window_rejects_tiny_and_accepts_large_pairs(
     await _seed(store, "sw", history)
     before_runs = await store.list_runs()
 
-    result = await compact_thread_history(store, "sw", model=_summary_model("unused"))
+    result = await compact_thread_history(store, "sw", model=_sliding_model())
 
     assert result.compacted is expected_compacted
     loaded = await load_thread_history(store, "sw")
@@ -336,3 +346,54 @@ async def test_ordinary_noop_on_empty_and_short_history(messages: list[ModelMess
     assert result.estimated_tokens_before is None
     assert result.estimated_tokens_candidate is None
     assert await store.list_runs() == before_runs
+
+
+async def test_manual_sliding_window_retains_steer_excerpts_without_duplicating_opening() -> None:
+    store = InMemoryStepStore()
+    history: list[ModelMessage] = [
+        ModelRequest(parts=[UserPromptPart("BLUEBIRD_OPENING")], run_id="r0"),
+        ModelResponse(
+            parts=[ToolCallPart(tool_name="run_code", args="{}", tool_call_id="c0")], run_id="r0"
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart(tool_name="run_code", content="data " * 120, tool_call_id="c0"),
+                UserPromptPart("CANARY_STEER"),
+            ],
+            run_id="r0",
+        ),
+        ModelResponse(parts=[TextPart("done " * 120)], run_id="r0"),
+        *_pairs(5, user="step " * 60, reply="resp " * 60),
+    ]
+    await _seed(store, "sw-excerpts", history)
+
+    result = await compact_thread_history(
+        store, "sw-excerpts", model=_sliding_model(context_window=2_000)
+    )
+
+    assert result.compacted is True
+    assert result.skip_reason is None
+    assert result.estimated_tokens_before is not None
+    assert result.estimated_tokens_candidate is not None
+    assert result.estimated_tokens_candidate < result.estimated_tokens_before
+    loaded = await load_thread_history(store, "sw-excerpts")
+    assert loaded is not None
+    note = next(
+        part
+        for msg in loaded
+        for part in msg.parts
+        if isinstance(part, CompactionPart) and isinstance(part.content, str)
+    )
+    assert note.kind == "truncation"
+    assert note.metadata is not None
+    assert note.metadata["py_opening"] == "BLUEBIRD_OPENING"
+    assert note.metadata["py_steers"] == ["CANARY_STEER"]
+    assert isinstance(note.content, str)
+    assert "CANARY_STEER" in note.content
+    assert "BLUEBIRD_OPENING" not in note.content
+    assert any(
+        isinstance(part, UserPromptPart) and part.content == "BLUEBIRD_OPENING"
+        for msg in loaded
+        for part in msg.parts
+    )
+    assert [m.parts for m in await restore_transcript(store, loaded)] == [m.parts for m in history]

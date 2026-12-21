@@ -45,11 +45,11 @@ def _pairs(count: int, *, user: str = "ask ", reply: str = "reply ") -> list[Mod
     ]
 
 
-def _summary_model(text: str) -> FunctionModel:
+def _summary_model(text: str, *, context_window: int = 260) -> FunctionModel:
     def _respond(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
         return ModelResponse(parts=[TextPart(text)])
 
-    return FunctionModel(_respond)
+    return FunctionModel(_respond, profile=ModelProfile(context_window=context_window))
 
 
 async def _seed(store: StepStore, thread_id: str, messages: list[ModelMessage]) -> None:
@@ -101,8 +101,11 @@ class _NativeCompactionModel(FunctionModel):
 
 
 class _ForeignModel(FunctionModel):
-    def __init__(self, summary_text: str) -> None:
-        super().__init__(lambda _m, _i: ModelResponse(parts=[TextPart(summary_text)]))
+    def __init__(self, summary_text: str, *, context_window: int = 260) -> None:
+        super().__init__(
+            lambda _m, _i: ModelResponse(parts=[TextPart(summary_text)]),
+            profile=ModelProfile(context_window=context_window),
+        )
 
     @property
     def system(self) -> str:

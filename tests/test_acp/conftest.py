@@ -17,6 +17,7 @@ _PLUGIN = """
 import asyncio
 import json
 import os
+from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from py_agent.plugins import PyPlugin, ProviderExtension
 from py_agent.protocol import ModelCatalogEntry
@@ -49,7 +50,9 @@ def resolve(name, profile):
         else:
             yield name + ' '
             yield 'answer'
-    return FunctionModel(stream_function=respond)
+    def summarize(messages, info):
+        return ModelResponse(parts=[TextPart('compact summary')])
+    return FunctionModel(summarize, stream_function=respond, profile=profile)
 
 class Provider(PyPlugin):
     name='sample'

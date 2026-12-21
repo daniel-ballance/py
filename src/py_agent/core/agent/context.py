@@ -13,11 +13,9 @@ from pydantic_ai.capabilities import (
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model, ModelRequestContext
 from pydantic_ai_harness.compaction import (
-    DEFAULT_CONTEXT_WINDOW,
     ClearToolResults,
     FallbackCompaction,
     ReportContextUsage,
-    SlidingWindowCompaction,
     SummarizingCompaction,
     estimate_context_tokens,
 )
@@ -28,6 +26,11 @@ from py_agent.core.agent.clamp import ClampLongParts
 from py_agent.core.agent.native_history import (
     archive_prefix,
     restore_history,
+)
+from py_agent.core.agent.recent_context import (
+    WindowedSliding,
+    WindowedSummary,
+    active_context_window,
 )
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.builtin.background_compaction import (
@@ -47,10 +50,10 @@ def build_compaction_capability(
     """Use the serving model's on-demand API when available, then portable strategies."""
     strategies: list[AbstractCapability[None]] = [
         NativeCompaction(),
-        SummarizingCompaction(keep_messages=16),
+        WindowedSummary(),
     ]
     if not speculative:
-        strategies.append(SlidingWindowCompaction(keep_messages=8))
+        strategies.append(WindowedSliding())
     strategy: FallbackCompaction[None] = FallbackCompaction(fallback_chain=strategies)
     if store is not None:
         return SessionCompaction(wrapped=strategy, extensions=(), store=store)
@@ -85,7 +88,7 @@ class ContextThresholds(AbstractCapability[None]):
     async def prepare_model_request(
         self, ctx: RunContext[None], request_context: ModelRequestContext
     ) -> ModelRequestContext:
-        window = request_context.model.context_window or DEFAULT_CONTEXT_WINDOW
+        window = active_context_window(request_context.model)
         used = estimate_context_tokens(
             request_context.messages,
             model_request_parameters=request_context.model_request_parameters,
@@ -143,7 +146,7 @@ class ContextThresholds(AbstractCapability[None]):
         if bg.stats(ctx.conversation_id).state != "idle":
             return result
         history = result.all_messages()
-        window = ctx.model.context_window or DEFAULT_CONTEXT_WINDOW
+        window = active_context_window(ctx.model)
         if estimate_context_tokens(history) * 100 >= window * bg.options.prepare_at:
             bg.offer(ctx.conversation_id, ctx.model, history)
         return result
