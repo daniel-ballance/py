@@ -1,5 +1,10 @@
 """Resolve turn and manual compaction overrides without sharing premium and standard clients."""
 
+import asyncio
+from contextlib import AsyncExitStack
+from types import TracebackType
+from typing import Self
+
 from pydantic_ai import ModelSettings
 from pydantic_ai.models import Model, infer_model
 
@@ -22,9 +27,55 @@ class TurnModels:
         self.built_efforts = bindings.providers.wire_efforts(bindings.providers.settings.model)
         self.observed: dict[str, str] = {}
         self.cache: dict[tuple[object, ...], Model] = {}
+        self._lock = asyncio.Lock()
+        self._stack: AsyncExitStack | None = None
+        self._entered_ids: set[int] = set()
 
-    def for_turn(self, request: RunRequest) -> Model | str | None:
-        model = self.resolve(request.model_override, fast_mode=request.fast_mode)
+    async def __aenter__(self) -> Self:
+        async with self._lock:
+            if self._stack is None:
+                self._stack = AsyncExitStack()
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+        /,
+    ) -> None:
+        async with self._lock:
+            stack = self._stack
+            self._stack = None
+            self._entered_ids.clear()
+            self.cache.clear()
+        if stack is not None:
+            await stack.__aexit__(exc_type, exc_val, exc_tb)
+
+    async def _enter_locked(self, model: Model) -> None:
+        stack = self._stack
+        model_id = id(model)
+        if stack is None or model_id in self._entered_ids:
+            return
+        try:
+            await stack.enter_async_context(model)
+        except BaseException:
+            for key in [k for k, cached in self.cache.items() if cached is model]:
+                del self.cache[key]
+            raise
+        self._entered_ids.add(model_id)
+
+    async def acquire(self, override: str | None, *, fast_mode: bool | None) -> Model | str | None:
+        if self._stack is None:
+            return self.resolve(override, fast_mode=fast_mode)
+        async with self._lock:
+            model = self.resolve(override, fast_mode=fast_mode)
+            if isinstance(model, Model):
+                await self._enter_locked(model)
+            return model
+
+    async def for_turn(self, request: RunRequest) -> Model | str | None:
+        model = await self.acquire(request.model_override, fast_mode=request.fast_mode)
         spec = canonical_model_spec(
             request.model_override or self.bindings.providers.settings.model
         )

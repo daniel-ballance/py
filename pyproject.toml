@@ -278,8 +278,9 @@ tests = ["test_spill_readers_remain_without_file_access", "test_shell_jobs_use_p
 
 [[tool.slop-guard-verification.areas]]
 id = "sessions"
-paths = ["src/py_agent/core/session", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/test_session_titles.py", "tests/test_session_costs.py", "tests/properties", "src/py_agent/config/state.py", "tests/test_session_location.py"]
+paths = ["src/py_agent/core/session", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_turn_models_lifecycle.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/test_session_titles.py", "tests/test_session_costs.py", "tests/properties", "src/py_agent/config/state.py", "tests/test_session_location.py"]
 tests = [
+    "test_override_model_enters_once_across_turns_and_exits_once",
     "test_persisted_session_titles_survive_restart",
     "test_lifetime_cost_survives_compaction_without_double_counting",
     "test_runtime_reports_parent_cost_after_turns_and_on_resume",

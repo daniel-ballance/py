@@ -1,6 +1,7 @@
 """In-process AG-UI 1.0 session runtime backed by Pydantic AI and StepPersistence."""
 
 from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack
 from types import TracebackType
 from typing import Self
 from uuid import uuid4
@@ -11,10 +12,7 @@ from pydantic_ai.models import Model
 from pydantic_ai_harness.step_persistence import StepStore
 
 from py_agent.config import PySettings
-from py_agent.core.agent import (
-    build_agent,
-    discover_agent_specs,
-)
+from py_agent.core.agent import build_agent, discover_agent_specs
 from py_agent.core.agent.builder import AgentBindings
 from py_agent.core.agent.native_history import restore_transcript
 from py_agent.core.agent.providers import ProviderBindings
@@ -116,6 +114,7 @@ class LocalRuntime(LocalTurnControl):
     async def __aenter__(self) -> Self:
         """Enter the underlying Pydantic AI agent to reuse provider HTTP clients."""
         await self._agent.__aenter__()
+        await self._override_models.__aenter__()
         self._entered = True
         return self
 
@@ -127,12 +126,17 @@ class LocalRuntime(LocalTurnControl):
         /,
     ) -> None:
         """Exit the underlying Pydantic AI agent and close cached override models."""
-        await self._bindings.close()
-        for override_model in self._override_models.cache.values():
-            await override_model.__aexit__(exc_type, exc_val, exc_tb)
-        self._override_models.cache.clear()
+        cleanup = self._cleanup()
         self._entered = False
-        await self._agent.__aexit__(exc_type, exc_val, exc_tb)
+        await cleanup.__aexit__(exc_type, exc_val, exc_tb)
+
+    def _cleanup(self) -> AsyncExitStack:
+        cleanup = AsyncExitStack()
+        if self._entered:
+            cleanup.push_async_exit(self._agent.__aexit__)
+        cleanup.push_async_exit(self._override_models.__aexit__)
+        cleanup.push_async_callback(self._bindings.close)
+        return cleanup
 
     def session_info(self, thread_id: str) -> SessionInfo:
         """Return runtime status and model-specific reasoning levels for interface chrome."""
@@ -197,7 +201,7 @@ class LocalRuntime(LocalTurnControl):
             raw_stream = adapter.run_stream(
                 conversation_id=request.thread_id,
                 message_history=history,
-                model=self._override_models.for_turn(request),
+                model=await self._override_models.for_turn(request),
                 model_settings=turn_settings(request),
                 usage_limits=UsageLimits(request_limit=self._settings.request_limit),
                 cancellation_token=steering.token,
@@ -258,15 +262,11 @@ class LocalRuntime(LocalTurnControl):
         self._bindings.discard_compaction(thread_id)
         try:
             override = model_override if model_override != self._settings.model else None
-            model = (
-                self._override_models.resolve(override, fast_mode=fast_mode)
-                or self._agent.model
-                or self._settings.model
-            )
+            model = await self._override_models.acquire(override, fast_mode=fast_mode)
             return await compact_thread_history(
                 self._step_store,
                 thread_id,
-                model=model,
+                model=model or self._agent.model or self._settings.model,
                 keep_recent_messages=keep_recent_messages,
                 focus=focus,
                 extensions=self._bindings.sessions,
@@ -328,19 +328,16 @@ class LocalRuntime(LocalTurnControl):
             raise ConcurrentRunError(msg)
         new_settings, new_plugins = rebuild_settings_and_plugins(self._settings, self._plugins)
         bindings, new_agent = self._construct_agent(new_settings, new_plugins)
+        new_overrides = TurnModels(bindings, explicit=self._explicit_model is not None)
         if self._entered:
             await new_agent.__aenter__()
+            await new_overrides.__aenter__()
         changes = new_plugins.inventory.changes_from(self._plugins.inventory)
-        old_agent = self._agent
-        await self._bindings.close()
+        cleanup = self._cleanup()
         self._plugins.adopt(new_plugins, new_settings)
         self._settings, self._bindings, self._agent = new_settings, bindings, new_agent
-        self._skills = SkillIndex(new_settings, new_plugins)
-        for override_model in self._override_models.cache.values():
-            await override_model.__aexit__(None, None, None)
-        self._override_models = TurnModels(bindings, explicit=self._explicit_model is not None)
-        if self._entered:
-            await old_agent.__aexit__(None, None, None)
+        self._skills, self._override_models = SkillIndex(new_settings, new_plugins), new_overrides
+        await cleanup.aclose()
         info, models = self.session_info(""), await self._catalog.list_models()
         return reload_summary(info, len(models), new_settings, changes)
 
