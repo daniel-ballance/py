@@ -34,6 +34,7 @@ TOOL_ENTRY_MAX_CHARS = 8_000
 TEXT_ENTRY_MAX_CHARS = 16_000
 
 _SUMMARY_PREFIX = "Conversation summary: "
+_RECOVERY_RUN_ID_KEY = "py.recovery_run_id"
 
 
 def clip(text: str, limit: int) -> str:
@@ -125,6 +126,14 @@ def last_response_index(messages: Sequence[ModelMessage], provider_name: str) ->
     return None
 
 
+def _should_render_delta(msg: ModelMessage, provider_name: str) -> bool:
+    if isinstance(msg, ModelRequest):
+        return True
+    if msg.provider_name is not None and msg.provider_name != provider_name:
+        return True
+    return isinstance(msg.metadata, dict) and msg.metadata.get(_RECOVERY_RUN_ID_KEY) is not None
+
+
 def render_turn_prompt(
     messages: Sequence[ModelMessage],
     *,
@@ -142,9 +151,7 @@ def render_turn_prompt(
         return latest
     entries: list[str] = []
     for msg in messages[since + 1 : -1]:
-        if isinstance(msg, ModelRequest) or (
-            msg.provider_name is not None and msg.provider_name != provider_name
-        ):
+        if _should_render_delta(msg, provider_name):
             entries.extend(history_entries(msg))
     final = messages[-1]
     if isinstance(final, ModelRequest):

@@ -1,5 +1,6 @@
 """Agent construction, compaction, skills catalog, and capability composition for Py."""
 
+import os
 from dataclasses import InitVar, dataclass, field, replace
 
 from pydantic_ai import Agent, RunContext
@@ -86,6 +87,11 @@ class ParentSteps(StepPersistence[None]):
     """Managed children have their own Harness history outside the session picker."""
 
     delegation: bool = False
+    capture_frontier: bool = True
+
+    async def before_run(self, ctx: RunContext[None]) -> None:
+        self.metadata = {**self.metadata, "owner_pid": str(os.getpid())}
+        await super().before_run(ctx)
 
     async def for_run(self, ctx: RunContext[None]) -> AbstractCapability[None]:
         if self.delegation and DelegationTasks.child_id() is not None:

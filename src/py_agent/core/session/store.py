@@ -14,8 +14,6 @@ from pydantic_ai_harness.step_persistence import (
     RunRecord,
     SqliteStepStore,
     StepStore,
-    continue_run,
-    fork_run,
 )
 
 from py_agent.config import PySettings
@@ -27,6 +25,7 @@ from py_agent.core.agent.context import (
 )
 from py_agent.core.agent.native_history import restore_history, restore_transcript
 from py_agent.core.session.previews import SessionTitles, prompt_titles
+from py_agent.core.session.recovery import resolve_thread_history
 from py_agent.plugins.builtin.recall_store import Log, inherit_log
 from py_agent.plugins.session import SessionExtension
 from py_agent.protocol import CompactionSummary, ForkResult, SessionSummary
@@ -41,16 +40,9 @@ async def load_thread_history(
     store: StepStore,
     thread_id: str,
 ) -> list[ModelMessage] | None:
-    """Load the latest settled message history for a conversation thread."""
-    runs = await store.list_runs(conversation_id=thread_id)
-    if len(runs) == 0:
-        return None
-    for record in reversed(runs):
-        try:
-            return await continue_run(store, run_id=record.run_id)
-        except LookupError:
-            continue
-    return None
+    """Load the latest settled or recovered message history for a conversation thread."""
+    resolved = await resolve_thread_history(store, thread_id)
+    return resolved[1] if resolved is not None else None
 
 
 def _tool_returns(messages: list[ModelMessage]) -> list[ToolReturnPart]:
@@ -170,15 +162,16 @@ async def _resolve_fork_source(
         if record is None or record.conversation_id != thread_id:
             msg = "No matching checkpoint in this conversation."
             raise LookupError(msg)
-        return run_id, await fork_run(store, run_id=run_id)
-    runs = await store.list_runs(conversation_id=thread_id)
-    for record in reversed(runs):
-        try:
-            return record.run_id, await fork_run(store, run_id=record.run_id)
-        except LookupError:
-            continue
-    msg = f"No persisted checkpoint found to fork for session '{thread_id}'."
-    raise LookupError(msg)
+        resolved = await resolve_thread_history(store, thread_id, up_to_run_id=run_id)
+        if resolved is None or resolved[0] != run_id:
+            msg = "No matching checkpoint in this conversation."
+            raise LookupError(msg)
+        return resolved
+    resolved = await resolve_thread_history(store, thread_id)
+    if resolved is None:
+        msg = f"No persisted checkpoint found to fork for session '{thread_id}'."
+        raise LookupError(msg)
+    return resolved
 
 
 async def fork_thread_history(
