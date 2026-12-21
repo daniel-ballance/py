@@ -42,6 +42,7 @@ from py_agent.core.session.store import (
     summarize_sessions,
 )
 from py_agent.core.session.turn_models import TurnModels, turn_settings
+from py_agent.core.session.writers import SessionWriters
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.builtin import resolve_registry
 from py_agent.plugins.builtin.recall_store import Log, discard_log, session_log
@@ -49,7 +50,6 @@ from py_agent.plugins.builtin.skills import SkillIndex
 from py_agent.plugins.registry import panel_specs
 from py_agent.protocol import (
     CompactionSummary,
-    ConcurrentRunError,
     ForkResult,
     ReloadSummary,
     RunRequest,
@@ -80,6 +80,7 @@ class LocalRuntime(LocalTurnControl):
         self._reload_queue = SelfReloadQueue()
         self._step_store = step_store if step_store is not None else create_step_store(settings)
         self._session_db = str(settings.resolved_session_db) if step_store is None else None
+        self._writers = SessionWriters(self._step_store, self._session_db)
         self._work_log = session_log(self._session_db)
         self._bindings, self._agent = self._construct_agent(settings, self._plugins)
         self._skills = SkillIndex(settings, self._plugins)
@@ -88,7 +89,7 @@ class LocalRuntime(LocalTurnControl):
         self._previews: dict[str, str] = {}
         self._costs = SessionCosts(self._session_db)
         self._catalog = LocalRuntimeCatalog(
-            is_busy=lambda thread: thread in self._turns or thread in self._compacting,
+            is_busy=self._writers.busy,
             get_bindings=lambda: self._bindings,
             rename_fn=self._rename_session_impl,
             delete_fn=self._delete_session_impl,
@@ -173,17 +174,15 @@ class LocalRuntime(LocalTurnControl):
     async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
         """Run one agent turn on the thread and yield AG-UI 1.0 events."""
         thread = request.thread_id
-        if thread in self._turns or thread in self._compacting:
-            msg = f"Thread '{thread}' already has an active run."
-            raise ConcurrentRunError(msg)
-        self._turns[thread] = steering = Steering(
-            mode=self._settings.steering_mode,
-            model=request.model_override or self._settings.model,
-            run_id=request.run_id,
-            workspace=self._settings.resolved_workspace,
-        )
-        finished, partial = False, PartialTurn()
         async with AsyncExitStack() as resources:
+            resources.enter_context(self._writers.claim(thread, run=True))
+            finished, partial = False, PartialTurn()
+            self._turns[thread] = steering = Steering(
+                mode=self._settings.steering_mode,
+                model=request.model_override or self._settings.model,
+                run_id=request.run_id,
+                workspace=self._settings.resolved_workspace,
+            )
             try:
                 async with self._bindings.wal.initial_read():
                     history = await load_thread_history(self._step_store, thread)
@@ -260,10 +259,8 @@ class LocalRuntime(LocalTurnControl):
         fast_mode: bool | None = None,
     ) -> CompactionSummary:
         """Exclusive with turns and reloads, including over HTTP."""
-        self._require_idle(thread_id)
-        self._compacting.add(thread_id)
-        self._bindings.discard_compaction(thread_id)
-        try:
+        with self._writers.claim(thread_id):
+            self._bindings.discard_compaction(thread_id)
             override = model_override if model_override != self._settings.model else None
             model = await self._override_models.acquire(override, fast_mode=fast_mode)
             return await compact_thread_history(
@@ -274,8 +271,6 @@ class LocalRuntime(LocalTurnControl):
                 focus=focus,
                 extensions=self._bindings.sessions,
             )
-        finally:
-            self._compacting.remove(thread_id)
 
     async def fork_session(
         self,
@@ -287,7 +282,7 @@ class LocalRuntime(LocalTurnControl):
         """Fork a persisted session checkpoint into a new child branch thread."""
 
         async def initialize(target: str, messages: list[ModelMessage]) -> Log | None:
-            current = run_id is None and thread_id not in self._turns
+            current = run_id is None and not self._writers.busy(thread_id)
             for extension in self._bindings.sessions:
                 await extension.fork_session(thread_id, target, messages, current=current)
             return self._work_log if "recall" in self._plugins.names else None
@@ -312,37 +307,36 @@ class LocalRuntime(LocalTurnControl):
         return summary
 
     async def _delete_session_impl(self, thread_id: str) -> bool:
-        self._require_idle(thread_id)
-        self._bindings.discard_compaction(thread_id)
-        self._thread_labels.pop(thread_id, None)
-        await self._costs.discard(thread_id)
-        self._override_models.observed.pop(thread_id, None)
-        self._bindings.tools.by_thread.pop(thread_id, None)
-        deleted = await delete_thread(self._step_store, thread_id)
-        if deleted:
-            await discard_log(self._work_log, thread_id)
-            for extension in self._bindings.sessions:
-                await extension.delete_session(thread_id)
-        return deleted
+        with self._writers.claim(thread_id):
+            self._bindings.discard_compaction(thread_id)
+            self._thread_labels.pop(thread_id, None)
+            await self._costs.discard(thread_id)
+            self._override_models.observed.pop(thread_id, None)
+            self._bindings.tools.by_thread.pop(thread_id, None)
+            deleted = await delete_thread(self._step_store, thread_id)
+            if deleted:
+                await discard_log(self._work_log, thread_id)
+                for extension in self._bindings.sessions:
+                    await extension.delete_session(thread_id)
+            return deleted
 
     async def _reload_impl(self) -> ReloadSummary:
-        if self._turns or self._compacting:
-            msg = "Cannot reload while an agent run is active."
-            raise ConcurrentRunError(msg)
-        new_settings, new_plugins = rebuild_settings_and_plugins(self._settings, self._plugins)
-        bindings, new_agent = self._construct_agent(new_settings, new_plugins)
-        new_overrides = TurnModels(bindings, explicit=self._explicit_model is not None)
-        if self._entered:
-            await new_agent.__aenter__()
-            await new_overrides.__aenter__()
-        changes = new_plugins.inventory.changes_from(self._plugins.inventory)
-        cleanup = self._cleanup()
-        self._plugins.adopt(new_plugins, new_settings)
-        self._settings, self._bindings, self._agent = new_settings, bindings, new_agent
-        self._skills, self._override_models = SkillIndex(new_settings, new_plugins), new_overrides
-        await cleanup.aclose()
-        info, models = self.session_info(""), await self._catalog.list_models()
-        return reload_summary(info, len(models), new_settings, changes)
+        with self._writers.reload():
+            new_settings, new_plugins = rebuild_settings_and_plugins(self._settings, self._plugins)
+            bindings, new_agent = self._construct_agent(new_settings, new_plugins)
+            new_overrides = TurnModels(bindings, explicit=self._explicit_model is not None)
+            if self._entered:
+                await new_agent.__aenter__()
+                await new_overrides.__aenter__()
+            changes = new_plugins.inventory.changes_from(self._plugins.inventory)
+            cleanup = self._cleanup()
+            self._plugins.adopt(new_plugins, new_settings)
+            self._settings, self._bindings, self._agent = new_settings, bindings, new_agent
+            self._skills = SkillIndex(new_settings, new_plugins)
+            self._override_models = new_overrides
+            await cleanup.aclose()
+            info, models = self.session_info(""), await self._catalog.list_models()
+            return reload_summary(info, len(models), new_settings, changes)
 
     @property
     def catalog(self) -> LocalRuntimeCatalog:
