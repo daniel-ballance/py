@@ -1,4 +1,9 @@
-"""A single ACP session owns its runtime, selection and foreground turn."""
+"""A single ACP session owns its runtime, selection and foreground turn.
+
+A session accepts its next prompt from the moment it reports idle. A prompt that still
+overlaps a turn is refused with the wording ACP clients such as T3 Code recognise as a
+busy agent and retry, instead of failing the user's message.
+"""
 
 import asyncio
 import logging
@@ -18,6 +23,8 @@ from py_agent.interfaces.acp.events import Projection, Update, usage
 from py_agent.interfaces.acp.interaction import Peer, interact
 from py_agent.protocol import AgentRuntime, RunRequest
 
+BUSY = "Agent is already processing a prompt in this session."
+
 
 @dataclass
 class Session:
@@ -29,6 +36,7 @@ class Session:
     task: asyncio.Task[acp.IdleSessionStateUpdate] | None = None
     cancelled: bool = False
     started: bool = False
+    busy: bool = False
     discovery: asyncio.Task[None] | None = None
 
     def refresh_models(self, provider: str | None) -> None:
@@ -52,8 +60,8 @@ class Session:
         await self.client.session_update(self.thread, update)
 
     def require_idle(self) -> None:
-        if self.task is not None and not self.task.done():
-            raise RequestError(-32600, "Session already has an active turn.")
+        if self.busy and self.task is not None and not self.task.done():
+            raise RequestError(-32600, BUSY)
 
     def start(
         self, blocks: Sequence[Block]
@@ -63,6 +71,7 @@ class Session:
         request = make_request(self.controls, blocks, message_id=message_id)
         echo = acp.UserMessageUpdate(message_id=message_id, content=list(blocks))
         self.cancelled = self.started = False
+        self.busy = True
         self.task = asyncio.create_task(self._drive(request, echo))
         return message_id, self.task
 
@@ -109,10 +118,13 @@ class Session:
             self.started = False
         if self.cancelled:
             idle = acp.IdleSessionStateUpdate(stop_reason="cancelled")
-        for update in projection.finish(
-            "cancelled" if idle.stop_reason == "cancelled" else "failed"
-        ):
-            await self.send(update)
+        try:
+            for update in projection.finish(
+                "cancelled" if idle.stop_reason == "cancelled" else "failed"
+            ):
+                await self.send(update)
+        finally:
+            self.busy = False
         await self.send(idle)
         return idle
 

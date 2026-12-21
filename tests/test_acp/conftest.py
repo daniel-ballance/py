@@ -16,11 +16,13 @@ from py_agent.interfaces.acp import serve_connection
 _PLUGIN = """
 import asyncio
 import json
+import os
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from py_agent.plugins import PyPlugin, ProviderExtension
 from py_agent.protocol import ModelCatalogEntry
 
 print("A plugin wrote to stdout")
+os.write(1, b"A plugin wrote to descriptor 1\\n")
 
 async def models(force):
     return [ModelCatalogEntry(spec='sample:'+key, provider='sample', model_id=key,
