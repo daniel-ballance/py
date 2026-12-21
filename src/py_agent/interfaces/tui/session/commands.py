@@ -12,6 +12,7 @@ from py_agent.interfaces.tui.session.ops import (
     HELP_BUILTIN_LINES,
     apply_reasoning_command,
     apply_theme_command,
+    format_compaction_notice,
 )
 from py_agent.plugins import SlashCommand, TuiExtension
 from py_agent.plugins.inventory import PluginInventory
@@ -292,22 +293,7 @@ class SlashCommandRouter:
             )
         except (ValueError, RuntimeError, OSError) as exc:
             return CommandAction(notice=f"Compaction failed: {exc}", is_error=True)
-        if not summary.compacted:
-            return CommandAction(
-                notice=(
-                    f"Session {thread_id} is already compact ({summary.messages_before} messages)."
-                )
-            )
-        if summary.messages_before == summary.messages_after:
-            return CommandAction(
-                notice=f"Context compacted. Kept {summary.messages_after} messages."
-            )
-        return CommandAction(
-            notice=(
-                f"Compacted {thread_id} from {summary.messages_before} "
-                f"to {summary.messages_after} messages."
-            )
-        )
+        return CommandAction(notice=format_compaction_notice(summary))
 
     async def _format_sessions(self, runtime: AgentRuntime) -> CommandAction:
         sessions = await runtime.list_sessions()

@@ -1,12 +1,13 @@
 """Reconstruct full transcripts and restore incompatible provider-native summaries."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from uuid import uuid4
 
 from pydantic_ai.capabilities import CompactionResult
 from pydantic_ai.messages import (
     CompactionPart,
     ModelMessage,
+    ModelRequest,
     ModelResponse,
     ToolReturnPart,
     UserPromptPart,
@@ -19,6 +20,40 @@ from py_agent.core.agent.preview import first_prompt, prompt_preview
 _ARCHIVE_KEY = "py_compaction_source"
 
 
+@dataclass(frozen=True, slots=True)
+class PrefixArchive:
+    """Staged prefix archive ready to commit once a manual compaction is accepted."""
+
+    run_id: str
+    messages: list[ModelMessage]
+
+    async def save(self, store: StepStore) -> None:
+        await store.register_run(
+            RunRecord(run_id=self.run_id, metadata={"kind": "compaction_source"})
+        )
+        await store.save_snapshot(
+            ContinuableSnapshot(run_id=self.run_id, step_index=0, messages=self.messages)
+        )
+
+
+def _prepare_archive(
+    original: list[ModelMessage],
+    replacement: list[ModelMessage],
+    part: CompactionPart,
+    *,
+    retain_excerpts: bool,
+) -> PrefixArchive:
+    key = f"py-context-{uuid4().hex}"
+    part.metadata = {
+        **(part.metadata or {}),
+        _ARCHIVE_KEY: key,
+        "py_replaced_parts": sum(len(m.parts) for m in replacement),
+    }
+    if retain_excerpts and isinstance(part.content, str):
+        _retain_excerpts(part, original)
+    return PrefixArchive(run_id=key, messages=list(original))
+
+
 async def archive_prefix(
     store: StepStore, messages: list[ModelMessage], result: CompactionResult
 ) -> None:
@@ -27,16 +62,52 @@ async def archive_prefix(
         return
     kept = len(result.messages) - result.kept_from
     original = messages[: len(messages) - kept]
-    key = f"py-context-{uuid4().hex}"
-    await store.register_run(RunRecord(run_id=key, metadata={"kind": "compaction_source"}))
-    await store.save_snapshot(ContinuableSnapshot(run_id=key, step_index=0, messages=original))
-    result.part.metadata = {
-        **(result.part.metadata or {}),
-        _ARCHIVE_KEY: key,
-        "py_replaced_parts": sum(len(m.parts) for m in result.messages[: result.kept_from]),
-    }
-    if result.handler == "summarizing" and isinstance(result.part.content, str):
-        _retain_excerpts(result.part, original)
+    replacement = result.messages[: result.kept_from]
+    archive = _prepare_archive(
+        original,
+        replacement,
+        result.part,
+        retain_excerpts=result.handler == "summarizing",
+    )
+    await archive.save(store)
+
+
+def prepare_manual_archive(
+    history: list[ModelMessage], candidate: list[ModelMessage]
+) -> PrefixArchive | None:
+    """Stage archive metadata and retained excerpts for a completed manual candidate.
+
+    Uses the latest ``CompactionPart`` because Harness strategies decline when an earlier
+    compaction falls inside the kept tail, so the newest part is the one this pass created.
+    """
+    found = next(
+        (
+            (index, part)
+            for index in range(len(candidate) - 1, -1, -1)
+            for part in reversed(candidate[index].parts)
+            if isinstance(part, CompactionPart)
+        ),
+        None,
+    )
+    if found is None:
+        return None
+    holder_index, part = found
+    kept = 0
+    while (
+        len(candidate) - 1 - kept > holder_index
+        and kept < len(history)
+        and candidate[len(candidate) - 1 - kept] is history[len(history) - 1 - kept]
+    ):
+        kept += 1
+    original = history[: len(history) - kept]
+    replacement = candidate[: len(candidate) - kept]
+    retain_excerpts = (
+        isinstance(candidate[holder_index], ModelRequest)
+        and part.kind == "summary"
+        and part.provider_name is None
+        and isinstance(part.content, str)
+    )
+    return _prepare_archive(original, replacement, part, retain_excerpts=retain_excerpts)
 
 
 def _retain_excerpts(part: CompactionPart, original: list[ModelMessage]) -> None:

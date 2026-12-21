@@ -182,11 +182,15 @@ class Session:
             model_override=self.controls.override,
             fast_mode=self.controls.fast,
         )
-        text = (
-            f"History compacted to {summary.messages_after} messages."
-            if summary.compacted
-            else "No compaction needed."
-        )
+        if summary.compacted:
+            text = f"History compacted to {summary.messages_after} messages."
+        elif summary.skip_reason == "not_smaller":
+            text = (
+                "Compaction skipped: the replacement would not reduce estimated context. "
+                "History unchanged."
+            )
+        else:
+            text = "No compaction needed."
         await self.send(
             acp.SessionCompactionUpdate(
                 compaction_id=key, status="completed", summary=[acp.TextContentBlock(text=text)]

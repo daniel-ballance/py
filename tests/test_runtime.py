@@ -73,7 +73,7 @@ async def test_per_turn_request_limit(
 async def test_local_runtime_executes_code_mode_emits_activities_and_compacts(
     tmp_path: Path,
 ) -> None:
-    (tmp_path / "hello.txt").write_text("hello from py workspace\n", encoding="utf-8")
+    (tmp_path / "hello.txt").write_text("hello from py workspace\n" * 32, encoding="utf-8")
 
     async def stream_fn(
         messages: list[ModelMessage],

@@ -97,7 +97,7 @@ async def test_http_server_health_info_and_validation_errors(tmp_path: Path) -> 
 async def test_remote_http_runtime_streams_code_mode_compacts_and_renders_skills(
     tmp_path: Path,
 ) -> None:
-    (tmp_path / "greet.txt").write_text("hello over sse\n", encoding="utf-8")
+    (tmp_path / "greet.txt").write_text("hello over sse\n" * 32, encoding="utf-8")
     skill_dir = tmp_path / ".py" / "skills" / "remote-skill"
     skill_dir.mkdir(parents=True)
     (skill_dir / "SKILL.md").write_text(

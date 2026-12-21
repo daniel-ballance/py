@@ -14,6 +14,7 @@ from py_agent.config import is_ssh_session, resolve_external_editor
 from py_agent.interfaces.tui.input.composer import write_system_clipboard
 from py_agent.interfaces.tui.input.slash_menu import SlashCommandMenu
 from py_agent.protocol import (
+    CompactionSummary,
     ModelCatalogEntry,
     ReloadRequest,
     ReloadSummary,
@@ -271,3 +272,22 @@ def extract_context_usage(content: dict[str, object]) -> tuple[int | None, float
         max(0.0, min(1.0, float(fraction))) if isinstance(fraction, (int, float)) else None
     )
     return resolved_window, resolved_fraction
+
+
+def format_compaction_notice(summary: CompactionSummary) -> str:
+    """Format the TUI notice for a manual compaction result."""
+    if not summary.compacted:
+        if summary.skip_reason == "not_smaller":
+            return (
+                "Compaction skipped: the replacement would not reduce estimated context. "
+                "History unchanged."
+            )
+        return (
+            f"Session {summary.thread_id} is already compact ({summary.messages_before} messages)."
+        )
+    if summary.messages_before == summary.messages_after:
+        return f"Context compacted. Kept {summary.messages_after} messages."
+    return (
+        f"Compacted {summary.thread_id} from {summary.messages_before} "
+        f"to {summary.messages_after} messages."
+    )
