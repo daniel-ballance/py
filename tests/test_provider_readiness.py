@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from pydantic_ai.exceptions import UserError
 
+from py_agent._shims import optional_packages
 from py_agent.config import PySettings
 from py_agent.providers import (
     JsonCredentialStore,
@@ -202,3 +203,18 @@ def test_discover_model_catalog_respects_status_and_unavailable_flag(
     google_entries = [m for m in all_entries if m.provider == "google-ai"]
     assert len(google_entries) > 1
     assert all(m.available is False for m in google_entries)
+
+
+def test_has_top_level_package_probes_without_importing(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert optional_packages.has_top_level_package("definitely_missing_pkg_xyz_987") is False
+    probe_mod = "colorsys"
+    monkeypatch.delitem(sys.modules, probe_mod, raising=False)
+    assert optional_packages.has_top_level_package(probe_mod) is True
+    assert probe_mod not in sys.modules
+
+    def broken_spec(_name: str) -> object:
+        msg = "bad spec"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(optional_packages, "find_spec", broken_spec)
+    assert optional_packages.has_top_level_package(probe_mod) is False
