@@ -4,8 +4,8 @@ import asyncio
 from dataclasses import dataclass, field
 from functools import cached_property
 
-from mcp.types import Tool
 from pydantic_ai.toolsets import FunctionToolset
+lazy from mcp.types import Tool
 
 from py_agent.plugins.builtin.mcp_client import MAX_DISCOVERIES, Server
 from py_agent.plugins.session import SessionExtension

@@ -3,7 +3,8 @@
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Literal
+from types import TracebackType
+from typing import Literal, Self
 
 from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.messages import ModelResponseStreamEvent, NativeToolCallPart, NativeToolReturnPart
@@ -24,6 +25,7 @@ from py_agent.providers.google_ai.events import (
     ToolCallEvent,
     UsageEvent,
 )
+from py_agent.providers.google_ai.launch import discard_warm, prewarm
 from py_agent.providers.google_ai.provider import GoogleAIProvider
 from py_agent.providers.google_ai.session import ACP_SESSION_ID_KEY, AntigravityACPSession
 
@@ -143,6 +145,23 @@ class GoogleAIModel(BridgedAgentModel):
         )
         self._session_provider = resolved_provider
         self._acp_session = session
+
+    async def __aenter__(self) -> Self:
+        """Start the first session's slow steps now, since a prompt usually follows."""
+        prewarm(self._session_provider)
+        return await super().__aenter__()
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None = None,
+        exc_val: BaseException | None = None,
+        exc_tb: TracebackType | None = None,
+    ) -> bool | None:
+        try:
+            await discard_warm(self._session_provider)
+        finally:
+            await super().__aexit__(exc_type, exc_val, exc_tb)
+        return None
 
     def independent_session(self) -> GoogleAIModel:
         """Open a separate subprocess on demand with the same account and model options."""

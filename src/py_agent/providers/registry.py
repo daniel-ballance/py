@@ -25,11 +25,13 @@ lazy from py_agent.providers.claude import (
 lazy from py_agent.providers.claude import login_interactive as claude_login
 lazy from py_agent.providers.codex import codex_auth_file, codex_provider
 lazy from py_agent.providers.google_ai import build_model as build_google_ai_model
+lazy from py_agent.providers.google_ai import close_prewarmed as close_google_ai_prewarmed
 lazy from py_agent.providers.google_ai import (
     has_antigravity_credentials,
     resolve_antigravity_binary,
 )
 lazy from py_agent.providers.google_ai import login_interactive as google_ai_login
+lazy from py_agent.providers.google_ai import prewarm_backend as prewarm_google_ai
 lazy from py_agent.providers.x import account_name as x_account_name
 lazy from py_agent.providers.x import build_model as build_x_model
 lazy from py_agent.providers.x import login_interactive as x_login
@@ -98,6 +100,20 @@ def parse_provider_model(model_ref: str) -> tuple[str, str | None, str] | None:
     clean_profile = profile.strip() if sep and len(profile.strip()) > 0 else None
     prefix = provider.lower()
     return canonical_provider(prefix), clean_profile, model_name.strip()
+
+
+def prewarm_model(settings: PySettings) -> bool:
+    """Start the configured model's backend ahead of its first request, where that pays."""
+    parsed = parse_provider_model(settings.model)
+    if parsed is None or parsed[0] != "google-ai":
+        return False
+    prewarm_google_ai(settings)
+    return True
+
+
+async def close_prewarmed() -> None:
+    """Stop backends that `prewarm_model` started and no request used."""
+    await close_google_ai_prewarmed()
 
 
 def is_custom_subscription_model(model_ref: str) -> bool:

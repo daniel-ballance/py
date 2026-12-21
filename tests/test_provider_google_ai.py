@@ -421,9 +421,7 @@ async def test_google_ai_session_full_turn_lifecycle(
     async def _fake_spawn(client: AntigravityACPClient, *_args: object, **_kwargs: object):
         yield _FakeACPConn(client), None
 
-    monkeypatch.setattr(
-        "py_agent.providers.google_ai.acp_config.spawn_acp_agent_process", _fake_spawn
-    )
+    monkeypatch.setattr("py_agent.providers.google_ai.launch.spawn_acp_agent_process", _fake_spawn)
     provider = GoogleAIProvider(cli_path=fake_agy)
     model = GoogleAIModel("gemini-4-neon", provider=provider)
     req = ModelRequest(parts=[UserPromptPart(content="hello")], conversation_id="conv-g1")

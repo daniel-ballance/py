@@ -1,7 +1,7 @@
 """ACP event translation and tool permission handling for Google Antigravity."""
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, Self
 
 from acp import schema
 from pydantic_ai.messages import FinishReason
@@ -140,6 +140,34 @@ def usage_from_acp(usage: object) -> RequestUsage:
     )
 
 
+class _IdleHost:
+    """Stand in for a session while a warm process has none: accept nothing, allow nothing."""
+
+    server_name = ""
+    allow_native_web_search = False
+
+    @property
+    def registered_tool_names(self) -> set[str]:
+        return set()
+
+    @property
+    def registered_tool_properties(self) -> dict[str, set[str]]:
+        return {}
+
+    def accepts_updates(self, client: AntigravityACPClient, session_id: str) -> bool:
+        _ = (client, session_id)
+        return False
+
+    def expect_bridged_call(self, call_id: str, tool_name: str, args: dict[str, object]) -> None:
+        _ = (call_id, tool_name, args)
+
+    async def enqueue(self, item: QueueItem) -> None:
+        _ = item
+
+
+IDLE_HOST: ACPSessionHost = _IdleHost()
+
+
 class AntigravityACPClient:
     """ACP Client translating Antigravity notifications and permissions to Py."""
 
@@ -148,6 +176,11 @@ class AntigravityACPClient:
         self._emitted_tool_calls: set[str] = set()
         self._emitted_native_calls: set[str] = set()
         self._emitted_native_returns: set[str] = set()
+
+    def bind(self, session: ACPSessionHost) -> Self:
+        """Hand a warm process's client to the session that claimed it."""
+        self._session = session
+        return self
 
     def reset_turn(self) -> None:
         """Clear per-turn emitted tool call tracking sets."""

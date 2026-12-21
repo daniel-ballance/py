@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import contextlib
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ lazy from py_agent.core.session import LocalRuntime, list_persisted_sessions_rea
 lazy from py_agent.interfaces.acp import serve
 lazy from py_agent.providers.catalog import SUBSCRIPTION_MODELS
 lazy from py_agent.providers.metadata import model_id
+lazy from py_agent.providers.registry import close_prewarmed, prewarm_model
 lazy from py_agent.telemetry import TelemetryUnavailableError, configure_telemetry
 
 
@@ -47,6 +49,7 @@ def scope_to_provider(settings: PySettings, provider: str) -> PySettings:
 class AcpHost:
     args: argparse.Namespace
     build_settings: Callable[..., PySettings]
+    prewarmed: bool = False
 
     @property
     def provider(self) -> str | None:
@@ -57,6 +60,16 @@ class AcpHost:
         local = argparse.Namespace(**vars(self.args))
         local.workspace = cwd
         return self.build_settings(local, plugins=plugins)
+
+    def prewarm(self) -> None:
+        """Start the configured model's backend now: a client opens a session to prompt it.
+
+        Settings are read for the launch directory. A session elsewhere that configures the
+        backend differently starts its own, and the unused one is stopped at shutdown.
+        """
+        with contextlib.suppress(OSError, ValueError, UserError):
+            settings = self._settings((self.args.workspace or Path.cwd()).resolve())
+            self.prewarmed = prewarm_model(settings)
 
     async def list_sessions(self, cwd: Path) -> list[SessionSummary]:
         return await list_persisted_sessions_readonly(self._settings(cwd))
@@ -94,6 +107,7 @@ class AcpHost:
             raise RequestError(
                 -32602, "Check the Py model configuration and installed providers."
             ) from exc
+        runtime.catalog.provider = self.provider
         finish_startup()
         return runtime
 
@@ -104,5 +118,20 @@ def run_acp_command(
     if find_spec("acp") is None or find_spec("fastmcp") is None:
         print("Install Py's acp extra or run `uv run --extra acp py acp`.", file=sys.stderr)
         return 1
-    asyncio.run(serve(AcpHost(args, build_settings), version=version, workspace=args.workspace))
+    asyncio.run(_serve(AcpHost(args, build_settings), version))
     return 0
+
+
+def _load_server() -> None:
+    """Import the ACP server on a worker thread, so a warm start's handshake is not held up."""
+    _ = serve
+
+
+async def _serve(host: AcpHost, version: str) -> None:
+    host.prewarm()
+    try:
+        await asyncio.to_thread(_load_server)
+        await serve(host, version=version, workspace=host.args.workspace)
+    finally:
+        if host.prewarmed:
+            await close_prewarmed()

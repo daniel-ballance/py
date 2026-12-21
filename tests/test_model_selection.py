@@ -115,6 +115,18 @@ async def test_live_metadata_and_legacy_ids_share_the_cache(settings: PySettings
     assert claude.daybreak_available is None
 
 
+async def test_a_one_provider_agent_reads_only_that_providers_models(settings: PySettings) -> None:
+    runtime = LocalRuntime(settings, model="test")
+    offered = await runtime.catalog.list_models()
+    runtime.catalog.provider = "claude"
+    scoped = await runtime.catalog.list_models()
+    assert {row.provider for row in offered} > {row.provider for row in scoped} == {"claude"}
+    assert scoped == [row for row in offered if row.provider == "claude"]
+    cached = runtime.catalog.cached_models()
+    assert cached is not None
+    assert [row.spec for row in cached] == [row.spec for row in scoped]
+
+
 async def test_speed_cache_separates_configured_and_selected_requests(
     settings: PySettings,
     monkeypatch: pytest.MonkeyPatch,

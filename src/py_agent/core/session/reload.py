@@ -10,7 +10,7 @@ from ag_ui.core import BaseEvent, CustomEvent, EventType
 from pydantic_ai import CancellationToken
 
 from py_agent.config import PySettings, load_settings
-from py_agent.config.providers import provider_label
+from py_agent.config.providers import canonical_provider, model_provider, provider_label
 from py_agent.core.agent import apply_agent_spec_to_settings, resolve_agent_spec
 from py_agent.core.agent.builder import AgentBindings
 from py_agent.core.agent.providers import reasoning_levels_for
@@ -62,6 +62,7 @@ class LocalRuntimeCatalog:
         delete_fn: Callable[[str], Awaitable[bool]],
         reload_fn: Callable[[], Awaitable[ReloadSummary]],
     ) -> None:
+        self.provider: str | None = None
         self._interactive: dict[str, InteractiveTurn] = {}
         self._is_busy = is_busy
         self._get_bindings = get_bindings
@@ -112,13 +113,20 @@ class LocalRuntimeCatalog:
         msg = f"Unknown session panel: {plugin}"
         raise LookupError(msg)
 
+    def _offered(self, catalog: list[CatalogModel]) -> list[CatalogModel]:
+        """Skip other providers for a one-provider agent: profiling them imports their SDKs."""
+        if self.provider is None:
+            return catalog
+        scope = canonical_provider(self.provider)
+        return [item for item in catalog if model_provider(item.spec) == scope]
+
     def cached_models(self) -> list[ModelCatalogEntry] | None:
         """Read known models locally. Plugins with their own catalogs need live discovery."""
         providers = self._get_bindings().providers
         if any(plugin.models is not None for plugin in providers.custom.values()):
             return None
         catalog = discover_model_catalog(providers.settings, subscriptions=providers.subscriptions)
-        return [_catalog_entry(item) for item in catalog]
+        return [_catalog_entry(item) for item in self._offered(catalog)]
 
     async def list_models(self) -> list[ModelCatalogEntry]:
         """Return selectable models auto-discovered from signed-in providers + API keys."""
@@ -130,7 +138,7 @@ class LocalRuntimeCatalog:
             settings, force_refresh=force, subscriptions=providers.subscriptions
         )
         providers.metadata = {item.spec: item.metadata for item in catalog if item.metadata}
-        by_spec = {item.spec: _catalog_entry(item) for item in catalog}
+        by_spec = {item.spec: _catalog_entry(item) for item in self._offered(catalog)}
         for extension in providers.custom.values():
             if extension.models is not None:
                 for entry in await extension.models(force):

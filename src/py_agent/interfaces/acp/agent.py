@@ -70,11 +70,7 @@ class Sessions:
             if thread in self.active:
                 raise RequestError(-32600, "Session already open.")
             catalog = runtime.catalog
-            cached = (
-                catalog.cached_models()
-                if isinstance(request, acp.NewSessionRequest) and isinstance(catalog, CachedModels)
-                else None
-            )
+            cached = catalog.cached_models() if isinstance(catalog, CachedModels) else None
             controls = (
                 Controls.from_rows(runtime.session_info(thread), cached, self.host.provider)
                 if cached is not None
