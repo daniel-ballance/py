@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from pydantic_ai.models.test import TestModel as LocalModel
+from textual.widgets import Markdown
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
@@ -66,3 +67,39 @@ async def test_spinner_ticks_repaint_without_layout(tmp_path: Path):
         assert layouts == [False]
         assert "Working" in str(indicator.render())
         indicator.stop()
+
+
+@pytest.mark.tui
+async def test_incremental_markdown_keeps_rows_and_matches_full_render(tmp_path: Path):
+    app = _app(tmp_path)
+    async with app.run_test(size=(60, 18)) as pilot:
+        streamed = PyMarkdown()
+        full = Markdown()
+        await app.query_one("#transcript").mount(streamed, full)
+        for prefix, delta, reuse in (
+            ("- one\n- two", " more\n- three", True),
+            ("1. one\n2. two", " more\n3. three", True),
+            ("> quote", " end\n> next", True),
+            ("9. nine", "\n10. ten", False),
+            ("- one", "\n  - nested", False),
+            ("- one\n  - nested", " more", False),
+            ("> quote", "\n>\n> second paragraph", True),
+            ("- one", "\n\n  another paragraph", False),
+        ):
+            await streamed.update("")
+            await streamed.append(prefix)
+            await full.update(prefix + delta)
+            await pilot.pause()
+            row = streamed.children[0].children[0]
+            await streamed.append(delta)
+            await pilot.pause()
+            assert (streamed.children[0].children[0] is row) == reuse
+            assert _rendered(streamed) == _rendered(full)
+
+
+def _rendered(markdown: Markdown) -> list[tuple[str, int, int]]:
+    return [
+        (str(w.render()), w.size.width, w.size.height)
+        for w in markdown.query("*")
+        if not w.children
+    ]

@@ -11,8 +11,10 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from textual.content import Content, Span
+from textual.geometry import Region
 from textual.message import Message
 from textual.timer import Timer
+from textual.widget import Widget
 from textual.widgets import Static
 
 from py_agent._shims.harness_shell_text import split_shell_result
@@ -208,7 +210,7 @@ def detect_tool_error(text: str) -> bool:
     return has_err or parsed.get("is_error") is True or parsed.get("ok") is False
 
 
-class WorkingIndicator(Static):
+class WorkingIndicator(Widget):
     """Compact Braille spinner bar showing active phase, live elapsed time, and cancel hint."""
 
     can_focus = False
@@ -216,7 +218,8 @@ class WorkingIndicator(Static):
     interrupt_key = "esc"
 
     def __init__(self) -> None:
-        super().__init__("", id="working-indicator", markup=False)
+        super().__init__(id="working-indicator")
+        self._frame = Content("")
         self.display = False
         self._phase, self._started_at, self._frame_idx, self._running = "Working", 0.0, 0, False
         self._timer: Timer | None = None
@@ -265,7 +268,15 @@ class WorkingIndicator(Static):
         frame = SPINNER_FRAMES[self._frame_idx]
         s_frame = styled(f"{frame} ", "bold #7aa2f7")
         s_tail = styled(f" · {elapsed} ({self.interrupt_key} to cancel)", "#565f89")
-        self.update(Content.assemble(s_frame, styled(self._phase, "#c0caf5"), s_tail), layout=False)
+        previous = self._frame
+        self._frame = Content.assemble(s_frame, styled(self._phase, "#c0caf5"), s_tail)
+        width = max(previous.cell_length, self._frame.cell_length)
+        if previous.plain[1:] == self._frame.plain[1:]:
+            width = s_frame.cell_length
+        self.refresh(Region(0, 0, width, 1))
+
+    def render(self) -> Content:
+        return self._frame
 
 
 class PendingQueueStrip(Static):

@@ -159,9 +159,8 @@ class SessionStatsCard(SystemNoticeCard):
 class AssistantMessageView(Vertical):
     """Streams assistant Markdown tokens smoothly with OSC 8 link upgrades.
 
-    Deltas reach the Markdown widget at most once per `STREAM_FRAME_SECONDS`. Textual re-parses
-    the last block on every append and rebuilds a list or quote block whole, so per-token appends
-    cost time quadratic in the length of a streaming list.
+    Deltas reach the Markdown widget at most once per `STREAM_FRAME_SECONDS`. Textual reparses
+    the last block on each append. PyMarkdown reuses rows in simple lists and quotes.
     """
 
     can_focus = False

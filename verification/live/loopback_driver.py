@@ -66,6 +66,11 @@ class RequestProbe(FunctionModel):
 
     async def respond(self, messages, info):
         _ = info
+        if self.inputs == ["Follow up question"]:
+            for chunk in ("ECHO_OK:\n\n- first", " row\n- last", " row\n\n> final", " quote"):
+                yield chunk
+                await asyncio.sleep(0.14)
+            return
         yield queue_reply(messages, self.inputs) or tool_reply(messages)
 
 

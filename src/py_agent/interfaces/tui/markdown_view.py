@@ -5,6 +5,7 @@ from textual.widgets import Markdown
 from textual.widgets.markdown import MarkdownBlock
 
 from py_agent._shims.textual_markdown_fence import PyMarkdownFence, parse_fence_language
+from py_agent._shims.textual_markdown_stream import STREAM_BLOCKS
 from py_agent._shims.textual_osc8_links import add_osc8_links
 from py_agent.config import is_ssh_session
 
@@ -13,7 +14,7 @@ class PyMarkdown(Markdown):
     """Markdown widget with OSC 8 hyperlinks and language-labeled fenced code blocks."""
 
     def __init__(self, markdown: str | None = None, *, classes: str | None = None) -> None:
-        self.BLOCKS = {**Markdown.BLOCKS, "fence": PyMarkdownFence}
+        self.BLOCKS = {**Markdown.BLOCKS, **STREAM_BLOCKS, "fence": PyMarkdownFence}
         super().__init__(markdown, classes=classes, open_links=False)
 
     def on_mount(self) -> None:

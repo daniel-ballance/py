@@ -303,7 +303,7 @@ tests = ["test_install_manage_and_remove_in_an_isolated_py_environment", "test_n
 
 [[tool.slop-guard-verification.areas]]
 id = "providers"
-paths = ["src/py_agent/providers", "src/py_agent/_shims", "src/py_agent/core/agent/providers.py", "tests/test_provider_discovery.py", "tests/test_provider_bridge_continuity.py", "tests/test_codex_backend.py"]
+paths = ["src/py_agent/providers", "src/py_agent/_shims", "tests/test_shims.py", "src/py_agent/core/agent/providers.py", "tests/test_provider_discovery.py", "tests/test_provider_bridge_continuity.py", "tests/test_codex_backend.py"]
 tests = [
     "test_provider_switch_replays_history_in_runtime", "test_native_compaction_focus_and_fork_across_providers",
     "test_steer_interrupts_in_place_and_keeps_the_claude_session", "test_a_new_process_resumes_the_saved_session_instead_of_replaying",
@@ -494,6 +494,9 @@ paths = [
     "tests/test_tui_glyphs.py",
     "tests/test_split_cards.py",
     "tests/test_tui_polish_batch.py",
+    "tests/test_stream_frames.py",
+    "src/py_agent/_shims/textual_markdown_stream.py",
+    "src/py_agent/_shims/textual_osc8_links.py",
     "tests/test_hardening_tui.py",
     "tests/test_ux_polish.py",
     "tests/test_ui_review_fixes.py",
@@ -502,6 +505,7 @@ needs = ["transport", "sessions"]
 tests = ["test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context", "test_keyed_tool_echoes_keep_script_fields_and_errors"]
 checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery"]
 scenarios = [
+    "Append text to bullets, numbered items and quotes. Check their final rows match a full render without duplicates.",
     "Verify single-cell plan, model and running markers and hanging indents in /session at 60 columns.",
     "After a priced turn the footer shows the session spend marked (sub); delegate a subagent and check `subagents ▸ N · ✓ N · $x` appears before the run state and its spend joins the total.",
     "Expand a 1,000-line shell result, verify its last line stays visible, and check interrupted calls are explicitly labelled.",
