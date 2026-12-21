@@ -20,7 +20,6 @@ from pydantic_ai_harness import (
     LabelCrossModelHistory,
     RepoContext,
     ReportStaleFiles,
-    Shell,
     StepPersistence,
     WrapUpAtLimits,
 )
@@ -52,7 +51,7 @@ from py_agent.plugins.builtin.skills import skills_enabled
 from py_agent.plugins.contracts import AgentServices, ReloadHandler
 from py_agent.plugins.session import SessionExtension
 from py_agent.plugins.specs import READ_ONLY_FILESYSTEM_TOOLS, resolve_agent_spec
-from py_agent.plugins.workspace import host_file_system, local_workspace
+from py_agent.plugins.workspace import host_file_system, host_shell, local_workspace
 
 
 async def _mark_fold_into_code_mode(
@@ -240,7 +239,7 @@ def build_capabilities(
         SlimReturnSchemas(host_file_system(settings.filesystem_tools)),
         RepoContext(extra_sources=settings.resolved_global_context_files),
         _code_mode(settings, registry, observer, policies, host),
-        *tool_result_capabilities(),
+        *tool_result_capabilities(settings),
         DetectLoops(),
         WrapUpAtLimits(),
         ReportStaleFiles(),
@@ -249,7 +248,7 @@ def build_capabilities(
         Caching(),
     ]
     if len(settings.shell_tools) > 0:
-        shell_cap: AbstractCapability[None] = Shell(tools=settings.shell_tools, denied_commands=[])
+        shell_cap: AbstractCapability[None] = SlimReturnSchemas(host_shell(settings))
         if settings.fold_shell_into_code_mode:
             shell_cap = FoldIntoCodeMode(shell_cap)
         capabilities.insert(2, shell_cap)

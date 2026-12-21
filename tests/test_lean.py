@@ -121,7 +121,6 @@ def test_slim_return_schema():
     assert slim == {
         "$defs": {
             "BinaryContent": {
-                "description": "Binary.",
                 "properties": {"data": {"type": "string"}},
                 "required": ["data"],
             },

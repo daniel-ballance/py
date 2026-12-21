@@ -18,11 +18,12 @@ from pydantic_ai.messages import (
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.profiles import ModelProfile
-from pydantic_ai_harness import CodeMode
+from pydantic_ai_harness import CodeMode, ToolOutputLimits
 from pydantic_ai_harness.compaction import compact_now
 from pydantic_ai_harness.step_persistence import InMemoryStepStore
 
 from py_agent.config import PySettings
+from py_agent.config.paths import workspace_state_dir
 from py_agent.core.agent import build_capabilities, build_compaction_capability
 from py_agent.core.agent.native_history import restore_history
 from py_agent.core.agent.preview import first_prompt
@@ -51,7 +52,9 @@ def test_baseline_and_opt_ins(tmp_path: Path) -> None:
     mode = next(c for c in caps if isinstance(c, CodeMode))
     assert not mode.eager
     assert mode.speculate == ("read_file", "grep")
-    names = {type(c).__name__ for c in caps}
+    names = {type(c).__name__ for c in caps} | {
+        "ToolOutputLimits" for c in caps if isinstance(c, ToolOutputLimits)
+    }
     assert {
         "CodeMode",
         "DetectLoops",
@@ -102,7 +105,7 @@ async def test_code_mode_limits_only_the_outer_result(
             elif len(results) == 3:
                 assert isinstance(part.metadata, dict)
                 handle = part.metadata["overflow_handle"]
-                code = f"await read_tool_result(handle={handle!r}, unit='bytes', limit=50_000)"
+                code = f"await read_file(path={handle!r})"
             else:
                 yield "ok"
                 return
@@ -115,17 +118,22 @@ async def test_code_mode_limits_only_the_outer_result(
         info = runtime.session_info("test")
     assert events[-1].type == EventType.RUN_FINISHED, events[-1]
     assert info.tool_names == ["run_code"]
-    assert set(info.nested_tool_names) == {
-        *settings.filesystem_tools,
-        "shell",
-        "read_tool_result",
-        "grep_tool_result",
-    }
+    assert set(info.nested_tool_names) == {*settings.filesystem_tools, "shell"}
     assert "32000" in results[0]
     assert results[1] == "q" * 63_999
-    assert "read_tool_result" in results[2]
+    assert "Read it with read_file(path=" in results[2]
+    assert "read_tool_result" not in results[2]
     assert len(results[2]) < 64_000
-    assert results[3].endswith("q" * 50_000)
+    assert "line 1 is 64,000 chars" in results[3]
+    assert not (tmp_path / ".pydantic-ai-harness").exists()
+    assert str(workspace_state_dir(tmp_path)) in results[2]
+
+
+def test_spill_readers_remain_without_file_access(tmp_path):
+    settings = PySettings(workspace=tmp_path, filesystem_tools=("list_files",))
+    caps = build_capabilities(settings)
+    limits = next(c for c in caps if isinstance(c, ToolOutputLimits))
+    assert limits.get_toolset() is not None
 
 
 async def test_repair_run_code_envelope(tmp_path: Path) -> None:

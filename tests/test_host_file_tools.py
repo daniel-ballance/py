@@ -13,6 +13,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 from pydantic_ai_harness import FileSystem
 
 from py_agent.config import PySettings
+from py_agent.config.paths import workspace_state_dir
 from py_agent.core.agent import build_capabilities, resolve_agent_spec
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui.indicators import render_unified_diff
@@ -158,3 +159,25 @@ def test_edit_cards_name_absolute_paths_without_a_doubled_slash() -> None:
     inside, _ = render_unified_diff("a\n", "b\n", path="src/app.py")
     assert outside.plain.splitlines()[:2] == ["--- /etc/app.conf", "+++ /etc/app.conf"]
     assert inside.plain.splitlines()[:2] == ["--- a/src/app.py", "+++ b/src/app.py"]
+
+
+async def test_shell_jobs_use_private_state_and_leave_legacy_files_alone(tmp_path: Path) -> None:
+    workspace, _ = _layout(tmp_path)
+    legacy = workspace / ".pydantic-ai-harness"
+    legacy.mkdir()
+    (legacy / "old.log").write_text("old")
+    results: list[str] = []
+    settings = PySettings(workspace=workspace, enabled_plugins=())
+    code = """print(await shell(command="pwd"))
+print(await shell(command="echo background", mode="background"))"""
+    async with LocalRuntime(settings, model=_script(code, results)) as runtime:
+        await _approvals(runtime)
+    state = workspace_state_dir(workspace) / ".pydantic-ai-harness"
+    assert str(workspace) in results[0]
+    assert str(state / "shell") in results[0]
+    assert state.stat().st_mode & 0o777 == 0o700
+    assert list(legacy.iterdir()) == [legacy / "old.log"]
+    assert (legacy / "old.log").read_text() == "old"
+    async with asyncio.timeout(5):
+        while not any("background" in path.read_text() for path in state.rglob("*.log")):
+            await asyncio.sleep(0.02)

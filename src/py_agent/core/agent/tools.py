@@ -27,11 +27,13 @@ def initial_inventory(
     """Preview the baseline until a concrete model request is available."""
     tools = ToolInventory(
         declared=["run_code"],
-        nested=[*settings.filesystem_tools, "read_tool_result", "grep_tool_result"],
+        nested=list(settings.filesystem_tools),
     )
     (tools.nested if settings.fold_shell_into_code_mode else tools.declared).extend(
         settings.shell_tools
     )
+    if "read_file" not in settings.filesystem_tools:
+        tools.nested.extend(("read_tool_result", "grep_tool_result"))
     tools.deferred = [cap.id for cap in capabilities if cap.defer_loading and cap.id is not None]
     if tools.deferred or any(isinstance(cap, Skills) for cap in capabilities):
         tools.declared.append("load_capability")

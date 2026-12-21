@@ -7,6 +7,8 @@ lazy from pydantic_ai.capabilities import LocalWorkspace
 lazy from pydantic_ai_harness import FileSystem
 
 from py_agent.config import PySettings
+from py_agent.config.paths import workspace_state_dir
+lazy from py_agent._shims.shell_jobs import StateShell
 
 
 def local_workspace(
@@ -32,3 +34,12 @@ def host_file_system(tools: Sequence[str]) -> FileSystem[None]:
     depth, so `.git`, `.env`, keys and secrets stay unwritable by these tools wherever they are.
     """
     return FileSystem(root_dir="/", tools=tools)
+
+
+def host_shell(settings: PySettings) -> StateShell:
+    """Keep parent and specialist job logs together, outside the working tree."""
+    return StateShell(
+        state_dir=workspace_state_dir(settings.resolved_workspace),
+        tools=settings.shell_tools,
+        denied_commands=[],
+    )
