@@ -41,8 +41,8 @@ SKILL_LIST_ADAPTER: TypeAdapter[list[SkillSummary]] = TypeAdapter(list[SkillSumm
 DEFAULT_HTTP_TIMEOUT_SECONDS = 120.0
 
 
-def _forwarded_props(request: RunRequest) -> dict[str, str | bool | list[str]]:
-    forwarded: dict[str, str | bool | list[str]] = {
+def _forwarded_props(request: RunRequest) -> dict[str, str | int | bool | list[str]]:
+    forwarded: dict[str, str | int | bool | list[str]] = {
         "interactive": request.interactive,
         "fileReferences": list(request.file_references),
     }
@@ -54,7 +54,19 @@ def _forwarded_props(request: RunRequest) -> dict[str, str | bool | list[str]]:
         forwarded["reasoningEffort"] = (
             "off" if request.reasoning_effort is False else request.reasoning_effort
         )
+    if request.context_window is not None:
+        forwarded["contextWindow"] = request.context_window
     return forwarded
+
+
+async def _check_stream_response(response: httpx2.Response, thread_id: str) -> None:
+    if response.status_code == HTTP_CONFLICT:
+        await response.aread()
+        raise ConcurrentRunError(error_detail(response, f"Active run conflict on '{thread_id}'."))
+    if response.status_code == HTTP_BAD_REQUEST:
+        await response.aread()
+        raise ValueError(error_detail(response, "Invalid turn settings."))
+    response.raise_for_status()
 
 
 class RemoteTurnControl:
@@ -199,12 +211,7 @@ class RemoteHttpRuntime(RemoteTurnControl):
                 json=payload,
                 headers={"Accept": "text/event-stream"},
             ) as response:
-                if response.status_code == HTTP_CONFLICT:
-                    await response.aread()
-                    raise ConcurrentRunError(
-                        error_detail(response, f"Active run conflict on '{request.thread_id}'.")
-                    )
-                response.raise_for_status()
+                await _check_stream_response(response, request.thread_id)
                 async for line in response.aiter_lines():
                     if cancel_event.is_set():
                         break

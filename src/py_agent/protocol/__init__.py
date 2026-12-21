@@ -8,6 +8,12 @@ from py_agent.protocol.answers import (
     is_provisional_text,
     parse_answer_disposition,
 )
+from py_agent.protocol.diagnostics import (
+    CacheDrop,
+    CacheDropReason,
+    CacheStats,
+    WorkDiagnostics,
+)
 from py_agent.protocol.lifecycle import (
     ConcurrentRunError,
     LifecycleError,
@@ -36,9 +42,6 @@ from py_agent.protocol.models import (
     ApprovalReply,
     ApprovalRequest,
     BackgroundCompactionStats,
-    CacheDrop,
-    CacheDropReason,
-    CacheStats,
     CompactionSummary,
     ForkResult,
     JsonValue,
@@ -58,7 +61,6 @@ from py_agent.protocol.models import (
     SessionSummary,
     SkillSummary,
     SteerRequest,
-    WorkDiagnostics,
     parse_reasoning_level,
 )
 from py_agent.protocol.runtime import (
