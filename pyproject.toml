@@ -311,6 +311,7 @@ tests = [
     "test_a_cancelled_acp_prompt_keeps_the_antigravity_session", "test_history_replay_is_bounded_and_keeps_the_summary_and_latest_prompt",
     "test_readiness_and_cached_catalog_do_not_import_optional_sdks", "test_sign_in_follows_codex_home", "test_a_configured_backend_carries_every_codex_model", "test_loopback_gateway_gets_signed_requests_over_plain_http", "test_only_the_gateway_origin_skips_tls",
 ]
+checks = ["built_wheel_cli_smoke"]
 scenarios = [
     "When real subscription credentials are signed in, run scripts/guard.py verify --profile providers to exercise live model discovery, Code Mode, compaction, delegation, cancel that keeps the backend session, restart that resumes the saved Claude Code session, and web fetch.",
 ]

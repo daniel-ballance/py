@@ -15,6 +15,41 @@ MAX_COLD_START_MS = 1000.0
 MIN_FLAMEGRAPH_BYTES = 100
 
 
+def _check_provider_extras(env: BuiltWheelEnv) -> dict[str, int]:
+    """Check missing dependencies before invoking an external CLI."""
+    missing = str(env.tmp_dir / "unused-provider-cli")
+    clean = clean_env(
+        {
+            "HOME": str(env.tmp_dir),
+            "PY_HOME": str(env.tmp_dir / "extras-home"),
+            "PY_CLAUDE_CLI_PATH": missing,
+            "PY_GOOGLE_AI_CLI_PATH": missing,
+        }
+    )
+    exits = {}
+    for name in ("claude", "google-ai"):
+        result = subprocess.run(
+            [str(env.py_bin), "login", name],
+            cwd=env.tmp_dir,
+            env=clean,
+            input="",
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        if (
+            result.returncode != 1
+            or result.stdout
+            or f"uv sync --extra {name}" not in result.stderr
+            or "Traceback" in result.stderr
+        ):
+            msg = f"Expected an installation hint before login: {result!r}"
+            raise AssertionError(msg)
+        exits[name] = result.returncode
+    return exits
+
+
 def _check_acp_entrypoints(env: BuiltWheelEnv) -> dict[str, int]:
     """Check that the base wheel keeps ACP stdout clean without the extra."""
     exits = {}
@@ -170,6 +205,7 @@ def run_cli_smoke(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:
         "skills_found": [line for line in skills.stdout.splitlines() if len(line.strip()) > 0],
         "bad_flag_exit_code": bad.returncode,
         "conflict_flag_exit_code": conflict.returncode,
+        "login_missing_extra_exit_codes": _check_provider_extras(env),
         "acp_missing_extra_exit_codes": _check_acp_entrypoints(env),
         "provider_without_acp_exit_code": _check_provider_requires_acp(env),
         "legacy_sessions_adopted_into": _check_legacy_sessions_adopted(env),

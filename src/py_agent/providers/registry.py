@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings, merge_model_settings
+lazy import acp
+lazy import claude_agent_sdk
+lazy import fastmcp
+lazy import openai
 lazy from pydantic_ai.models.openai import OpenAIResponsesModelSettings
 lazy from pydantic_ai.models.openai_codex import OpenAICodexModel
 
@@ -150,6 +154,7 @@ def resolve_model(
         return canonical_model_spec(model_ref)
     prefix, profile, model_name = parsed
     spec = PROVIDERS[prefix]
+    _require_extra(spec)
     try:
         if prefix == "x":
             return build_x_model(
@@ -165,7 +170,7 @@ def resolve_model(
             )
         return build_google_ai_model(model_name, settings=settings, py_settings=py_settings)
     except ImportError as exc:
-        raise _provider_import_error(prefix, spec, exc) from exc
+        raise _provider_import_error(spec, exc) from exc
 
 
 def _check_codex_status() -> ProviderStatus:
@@ -191,35 +196,44 @@ def _has_extra(prefix: str) -> bool:
     return packages is not None and all(has_top_level_package(name) for name in packages)
 
 
-def _provider_import_error(
-    prefix: str, spec: ProviderSpec, exc: ImportError, *, for_login: bool = False
-) -> UserError:
-    if _has_extra(prefix):
-        msg = (
-            f"Provider `{prefix}` failed to import ({exc}). "
-            f"Reinstall optional dependencies with: uv sync --extra {spec.extra}"
-        )
-        return UserError(msg)
+def _require_extra(spec: ProviderSpec, *, for_login: bool = False) -> None:
+    """Check dependencies before starting a provider CLI or constructing a lazy adapter."""
+    if _has_extra(spec.prefix):
+        return
     if for_login:
         msg = f"Missing `{spec.extra}` extra. Run `uv sync --extra {spec.extra}` first."
-        return UserError(msg)
+    else:
+        msg = (
+            f"Provider `{spec.prefix}` requires optional dependencies. "
+            f"Install them with: uv sync --extra {spec.extra}"
+        )
+    raise UserError(msg)
+
+
+def _verify_imports(prefix: str) -> None:
+    """Only explicit diagnostics and login need to load every SDK for this provider."""
+    if prefix == "x":
+        _ = openai.__name__
+    elif prefix == "claude":
+        _ = (claude_agent_sdk.__name__, fastmcp.__name__)
+    elif prefix == "google-ai":
+        _ = (acp.__name__, fastmcp.__name__)
+
+
+def _provider_import_error(spec: ProviderSpec, exc: ImportError) -> UserError:
     msg = (
-        f"Provider `{prefix}` requires optional dependencies. "
-        f"Install them with: uv sync --extra {spec.extra}"
+        f"Provider `{spec.prefix}` failed to import ({exc}). "
+        f"Reinstall optional dependencies with: uv sync --extra {spec.extra}"
     )
     return UserError(msg)
 
 
 def _check_x_status(store: JsonCredentialStore) -> ProviderStatus:
-    if not _has_extra("x"):
-        return ProviderStatus(prefix="x", installed=False, signed_in=False)
     signed_in = store.has(x_account_name())
     return ProviderStatus(prefix="x", installed=True, signed_in=signed_in)
 
 
 def _check_claude_status(settings: PySettings | None) -> ProviderStatus:
-    if not _has_extra("claude"):
-        return ProviderStatus(prefix="claude", installed=False, signed_in=False)
     try:
         binary = resolve_claude_binary(settings=settings)
         signed_in = is_claude_authenticated(cli_path=binary.path, settings=settings)
@@ -231,8 +245,6 @@ def _check_claude_status(settings: PySettings | None) -> ProviderStatus:
 
 
 def _check_google_ai_status(settings: PySettings | None) -> ProviderStatus:
-    if not _has_extra("google-ai"):
-        return ProviderStatus(prefix="google-ai", installed=False, signed_in=False)
     try:
         binary = resolve_antigravity_binary(settings=settings)
         signed_in = has_antigravity_credentials(cli_path=binary.path, settings=settings)
@@ -248,20 +260,24 @@ def check_provider_status(
     *,
     settings: PySettings | None = None,
     store: JsonCredentialStore | None = None,
+    verify_imports: bool = False,
 ) -> ProviderStatus:
     """Inspect install and sign-in status for one subscription provider lazily."""
-    cred_store = store or JsonCredentialStore()
-    match prefix:
-        case "openai-codex":
-            return _check_codex_status()
-        case "x":
-            return _check_x_status(cred_store)
-        case "claude":
-            return _check_claude_status(settings)
-        case "google-ai":
-            return _check_google_ai_status(settings)
-        case _:
-            return ProviderStatus(prefix=prefix, installed=False, signed_in=False)
+    if prefix == "openai-codex":
+        return _check_codex_status()
+    if not _has_extra(prefix):
+        return ProviderStatus(prefix=prefix, installed=False, signed_in=False)
+    if verify_imports:
+        try:
+            _verify_imports(prefix)
+        except ImportError as exc:
+            error = str(_provider_import_error(PROVIDERS[prefix], exc))
+            return ProviderStatus(prefix=prefix, installed=True, signed_in=False, error=error)
+    if prefix == "x":
+        return _check_x_status(store or JsonCredentialStore())
+    if prefix == "claude":
+        return _check_claude_status(settings)
+    return _check_google_ai_status(settings)
 
 
 async def login_provider(
@@ -279,11 +295,13 @@ async def login_provider(
         supported = ", ".join(sorted(CUSTOM_SUBSCRIPTION_PREFIXES))
         msg = f"Unsupported login provider {target!r}. Supported: {supported}."
         raise UserError(msg)
+    _require_extra(spec, for_login=True)
     try:
+        _verify_imports(key)
         if key == "x":
             return await x_login(profile=profile, store=store, settings=settings)
         if key == "claude":
             return await claude_login(settings=settings)
         return await google_ai_login(settings=settings)
     except ImportError as exc:
-        raise _provider_import_error(key, spec, exc, for_login=True) from exc
+        raise _provider_import_error(spec, exc) from exc

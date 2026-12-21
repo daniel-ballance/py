@@ -101,6 +101,8 @@ print(json.dumps({"statuses": statuses, "catalog_count": len(catalog), "loaded":
     ("prefix", "blocked_pkg", "model_ref"),
     [
         ("google-ai", "acp", "google-ai:gemini-4-neon"),
+        ("google-ai", "fastmcp", "google-ai:gemini-4-neon"),
+        ("claude", "fastmcp", "claude:claude-sonnet-4-6"),
         ("claude", "claude_agent_sdk", "claude:claude-sonnet-4-6"),
         ("x", "openai", "x:grok-4.7"),
     ],
@@ -112,22 +114,6 @@ async def test_missing_extra_reports_not_installed_and_actionable_errors(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def fail_import(*_args: object, **_kwargs: object) -> object:
-        msg = f"No module named {blocked_pkg!r}"
-        raise ModuleNotFoundError(msg)
-
-    builder_attr = {
-        "google-ai": "build_google_ai_model",
-        "claude": "build_claude_model",
-        "x": "build_x_model",
-    }[prefix]
-    login_attr = {
-        "google-ai": "google_ai_login",
-        "claude": "claude_login",
-        "x": "x_login",
-    }[prefix]
-    monkeypatch.setattr(provider_registry, builder_attr, fail_import)
-    monkeypatch.setattr(provider_registry, login_attr, fail_import)
     monkeypatch.setitem(sys.modules, blocked_pkg, None)
     store = JsonCredentialStore(fallback_dir=tmp_path, use_keyring=False)
     status = check_provider_status(prefix, store=store)
@@ -167,13 +153,12 @@ async def test_broken_install_surfaces_underlying_import_error(
         "claude": "build_claude_model",
         "x": "build_x_model",
     }[prefix]
-    login_attr = {
-        "google-ai": "google_ai_login",
-        "claude": "claude_login",
-        "x": "x_login",
-    }[prefix]
     monkeypatch.setattr(provider_registry, builder_attr, broken_import)
-    monkeypatch.setattr(provider_registry, login_attr, broken_import)
+    monkeypatch.setattr(provider_registry, "_verify_imports", broken_import)
+    status = check_provider_status(prefix, verify_imports=True)
+    assert status.installed
+    assert not status.signed_in
+    assert "failed to import" in (status.error or "")
 
     with pytest.raises(
         UserError,

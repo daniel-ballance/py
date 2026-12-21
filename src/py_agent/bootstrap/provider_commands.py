@@ -31,7 +31,7 @@ def print_provider_statuses(
     for prefix, spec in PROVIDERS.items():
         if prefix not in providers.subscriptions:
             continue
-        status = check_provider_status(prefix, settings=settings)
+        status = check_provider_status(prefix, settings=settings, verify_imports=True)
         if status.error is not None:
             state = f"error ({status.error})"
         elif not status.installed:
