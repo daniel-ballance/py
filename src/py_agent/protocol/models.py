@@ -309,3 +309,6 @@ class CompactionSummary(BaseModel):
     messages_after: int
     cleared_tool_returns: int
     compacted: bool
+    skip_reason: Literal["not_smaller"] | None = None
+    estimated_tokens_before: int | None = None
+    estimated_tokens_candidate: int | None = None

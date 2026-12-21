@@ -3,12 +3,11 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TypedDict, Unpack
+from typing import Unpack
 from uuid import uuid4
 
-from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
-from pydantic_ai.models import Model, infer_model
-from pydantic_ai_harness.compaction import ClearToolResults, compact_now
+from pydantic_ai.messages import ModelMessage
+from pydantic_ai.models import Model
 from pydantic_ai_harness.step_persistence import (
     ContinuableSnapshot,
     RunRecord,
@@ -20,15 +19,10 @@ from pydantic_ai_harness.step_persistence import (
 
 from py_agent.config import PySettings
 from py_agent.config.state import saved_session_database, session_database
-from py_agent.core.agent.context import (
-    COMPACTED_TOOL_PLACEHOLDER,
-    SessionCompaction,
-    build_compaction_capability,
-)
-from py_agent.core.agent.native_history import restore_history, restore_transcript
+from py_agent.core.agent.native_history import restore_transcript
+from py_agent.core.session.manual_compaction import ManualOptions, prepare_manual_compaction
 from py_agent.core.session.previews import SessionTitles, prompt_titles
 from py_agent.plugins.builtin.recall_store import Log, inherit_log
-from py_agent.plugins.session import SessionExtension
 from py_agent.protocol import CompactionSummary, ForkResult, SessionSummary
 
 
@@ -51,16 +45,6 @@ async def load_thread_history(
         except LookupError:
             continue
     return None
-
-
-def _tool_returns(messages: list[ModelMessage]) -> list[ToolReturnPart]:
-    return [
-        part
-        for msg in messages
-        if isinstance(msg, ModelRequest)
-        for part in msg.parts
-        if isinstance(part, ToolReturnPart)
-    ]
 
 
 @dataclass(slots=True, frozen=True)
@@ -100,64 +84,30 @@ async def _persist_snapshot(store: StepStore, spec: _SnapshotWrite) -> None:
         )
 
 
-class _CompactionOptions(TypedDict, total=False):
-    keep_recent_messages: int | None
-    focus: str | None
-    extensions: tuple[SessionExtension, ...]
-
-
 async def compact_thread_history(
     store: StepStore,
     thread_id: str,
     *,
     model: Model | str,
-    **options: Unpack[_CompactionOptions],
+    **options: Unpack[ManualOptions],
 ) -> CompactionSummary:
-    """Run the same strategy as automatic compaction and commit only changed histories."""
-    history = await load_thread_history(store, thread_id) or []
-    if history:
-        model = infer_model(model)
-        history = await restore_history(store, history, model)
-    keep_recent_messages = options.get("keep_recent_messages")
-    extensions = options.get("extensions", ())
-    strategy = build_compaction_capability()
-    if keep_recent_messages is not None:
-        recent = history[max(0, len(history) - max(0, keep_recent_messages)) :]
-        strategy = ClearToolResults(
-            keep_pairs=len(_tool_returns(recent)), placeholder=COMPACTED_TOOL_PLACEHOLDER
-        )
-    if extensions or keep_recent_messages is None:
-        strategy = SessionCompaction(
-            wrapped=strategy,
-            extensions=extensions,
-            store=store if keep_recent_messages is None else None,
-        )
-    compacted = (
-        await compact_now(
-            strategy, history, model=model, conversation_id=thread_id, focus=options.get("focus")
-        )
-        if history
-        else history
+    """Run the same strategy as automatic compaction and commit only shrinking histories."""
+    checkpoint = await load_thread_history(store, thread_id) or []
+    decision = await prepare_manual_compaction(store, thread_id, checkpoint, model=model, **options)
+    if not decision.summary.compacted:
+        return decision.summary
+    if decision.archive is not None:
+        await decision.archive.save(store)
+    await _persist_snapshot(
+        store,
+        _SnapshotWrite(
+            run_id=f"py-compact-{uuid4().hex[:12]}",
+            thread_id=thread_id,
+            messages=decision.messages,
+            metadata={"kind": "manual_compaction"},
+        ),
     )
-    if compacted != history:
-        await _persist_snapshot(
-            store,
-            _SnapshotWrite(
-                run_id=f"py-compact-{uuid4().hex[:12]}",
-                thread_id=thread_id,
-                messages=compacted,
-                metadata={"kind": "manual_compaction"},
-            ),
-        )
-    cleared = sum(p.content == COMPACTED_TOOL_PLACEHOLDER for p in _tool_returns(compacted))
-    previous = sum(p.content == COMPACTED_TOOL_PLACEHOLDER for p in _tool_returns(history))
-    return CompactionSummary(
-        thread_id=thread_id,
-        messages_before=len(history),
-        messages_after=len(compacted),
-        cleared_tool_returns=max(0, cleared - previous),
-        compacted=compacted != history,
-    )
+    return decision.summary
 
 
 async def _resolve_fork_source(

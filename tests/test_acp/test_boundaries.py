@@ -243,3 +243,48 @@ async def test_v1_turn_error_and_unadvertised_compaction(tmp_path, agent):
         assert "deliberate failure" in error["message"]
         assert (await wire.prompt(thread, "/compact"))["stopReason"] == "end_turn"
         assert not any("compactionId" in u for u in wire.updates)
+
+
+async def test_acp_compact_distinguishes_not_smaller_from_noop(tmp_path, agent):
+    async with agent(tmp_path) as wire:
+        thread = (await wire.rpc("session/new", cwd=str(tmp_path)))["sessionId"]
+
+        await wire.prompt(thread, "/compact")
+        assert (await wire.idle())["stopReason"] == "end_turn"
+        noop_events = [u for u in wire.updates if "compactionId" in u]
+        assert [u["status"] for u in noop_events] == ["in_progress", "completed"]
+        assert noop_events[0]["compactionId"] == noop_events[1]["compactionId"]
+        assert noop_events[1]["summary"] == [{"type": "text", "text": "No compaction needed."}]
+
+        for _ in range(6):
+            await wire.prompt(thread, "a")
+            assert (await wire.idle())["stopReason"] == "end_turn"
+
+        await wire.prompt(thread, "/compact")
+        assert (await wire.idle())["stopReason"] == "end_turn"
+        skipped = [u for u in wire.updates if "compactionId" in u]
+        assert [u["status"] for u in skipped] == ["in_progress", "completed"]
+        assert skipped[0]["compactionId"] == skipped[1]["compactionId"]
+        assert skipped[1]["summary"] == [
+            {
+                "type": "text",
+                "text": (
+                    "Compaction skipped: the replacement would not reduce estimated context. "
+                    "History unchanged."
+                ),
+            }
+        ]
+
+        long_thread = (await wire.rpc("session/new", cwd=str(tmp_path)))["sessionId"]
+        for i in range(6):
+            await wire.prompt(long_thread, f"turn {i} " + ("details " * 80))
+            assert (await wire.idle())["stopReason"] == "end_turn"
+
+        await wire.prompt(long_thread, "/compact")
+        assert (await wire.idle())["stopReason"] == "end_turn"
+        compacted = [u for u in wire.updates if "compactionId" in u]
+        assert [u["status"] for u in compacted] == ["in_progress", "completed"]
+        assert compacted[0]["compactionId"] == compacted[1]["compactionId"]
+        assert compacted[1]["summary"] == [
+            {"type": "text", "text": "History compacted to 9 messages."}
+        ]

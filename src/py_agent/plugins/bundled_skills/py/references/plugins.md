@@ -100,7 +100,7 @@ Return a `SessionExtension` from `session_extension(ctx)` when the plugin needs 
 - `close()` drains plugin-owned work on shutdown and reload, before releasing model resources.
 - `delete_session(thread_id)` releases state for a deleted conversation.
 - `fork_session(source, target, messages, *, current)` initializes the child before its first checkpoint. For historical forks use the selected messages. Only a current fork can use the parent's live state.
-- `after_compaction(thread, messages, kept_from)` runs when a compacted history is adopted. Insert any missing context before the unchanged tail and return its new start index. Keep the user's request last.
+- `after_compaction(thread, messages, kept_from)` runs while preparing a compacted candidate (including manual candidates that may be discarded if they do not save context), so hooks must stay free of persistent side effects. Insert any missing context before the unchanged tail and return its new start index. Keep the user's request last.
 
 To annotate a tool result, create a `PanelChange(summary=..., detail=..., compact=True)` from `py_agent.protocol` and call `await ctx.emit(PanelChangeEvent.record(part, change))` on its outer `ToolReturnPart` before step persistence. This records the same detail for live display and replay. Keep the default `compact=False` when other actions or output also need to remain visible.
 

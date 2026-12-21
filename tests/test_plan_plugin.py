@@ -283,7 +283,7 @@ async def test_first_change_after_manual_compaction_keeps_step_number(
 ) -> None:
     model = _Model()
     async with LocalRuntime(settings, model=model) as runtime:
-        await _turn(runtime, model, _write())
+        await _turn(runtime, model, f"print('x ' * 250)\n{_write()}" if clear_only else _write())
         result = await runtime.compact_session(
             "main", keep_recent_messages=0 if clear_only else None
         )
