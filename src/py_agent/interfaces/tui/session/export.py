@@ -24,8 +24,9 @@ from py_agent.interfaces.tui.chrome.chrome import (
     shorten_workspace_path,
 )
 from py_agent.interfaces.tui.modals.model_choices import model_details
+from py_agent.interfaces.tui.session.diagnostics import format_diagnostics_lines
 from py_agent.interfaces.tui.tools.card import format_tool_result_content
-from py_agent.protocol import BackgroundCompactionStats, ModelCatalogEntry
+from py_agent.protocol import BackgroundCompactionStats, ModelCatalogEntry, WorkDiagnostics
 from py_agent.protocol.sources import source_text
 
 _HTML_STYLES = """
@@ -72,6 +73,7 @@ class SessionStatsContext:
     tool_notes: Sequence[str] = ()
     deferred_capabilities: Sequence[str] = ()
     background_compaction: BackgroundCompactionStats | None = None
+    diagnostics: Sequence[WorkDiagnostics] = ()
     tools_pending: bool = False
     selection: ModelCatalogEntry | None = None
     fast_requested: bool = False
@@ -120,6 +122,7 @@ def format_session_stats(ctx: SessionStatsContext) -> str:
             f" · discarded {bg.discarded} · in {format_token_count(bg.input_tokens)}"
             f" · out {format_token_count(bg.output_tokens)}"
         )
+    lines.extend(format_diagnostics_lines(ctx.diagnostics))
     if ctx.tools_pending:
         return "\n".join(lines)
     for title, names in (

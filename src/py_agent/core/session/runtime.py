@@ -12,8 +12,9 @@ from pydantic_ai.models import Model
 from pydantic_ai_harness.step_persistence import StepStore
 
 from py_agent.config import PySettings
-from py_agent.core.agent import build_agent, discover_agent_specs
+from py_agent.core.agent import build_agent
 from py_agent.core.agent.builder import AgentBindings
+from py_agent.core.agent.diagnostics import SessionDiagnosticsStore
 from py_agent.core.agent.native_history import restore_transcript
 from py_agent.core.agent.providers import ProviderBindings
 from py_agent.core.session.agui import (
@@ -23,6 +24,7 @@ from py_agent.core.session.agui import (
     dump_snapshot,
 )
 from py_agent.core.session.costs import SessionCosts
+from py_agent.core.session.info import SessionInfoInputs, build_session_info
 from py_agent.core.session.interrupted import PartialTurn
 from py_agent.core.session.previews import index_steer
 from py_agent.core.session.reload import (
@@ -82,6 +84,7 @@ class LocalRuntime(LocalTurnControl):
         self._session_db = str(settings.resolved_session_db) if step_store is None else None
         self._writers = SessionWriters(self._step_store, self._session_db)
         self._work_log = session_log(self._session_db)
+        self._diagnostics = SessionDiagnosticsStore()
         self._bindings, self._agent = self._construct_agent(settings, self._plugins)
         self._skills = SkillIndex(settings, self._plugins)
         self._override_models = TurnModels(self._bindings, explicit=model is not None)
@@ -101,6 +104,7 @@ class LocalRuntime(LocalTurnControl):
     ) -> tuple[AgentBindings, Agent[None, str]]:
         bindings = AgentBindings(
             ProviderBindings(settings, plugins),
+            diagnostics=self._diagnostics,
             work_log=self._work_log,
             session_database=self._session_db,
             request_reload=self._reload_queue.enqueue if self._allow_self_reload else None,
@@ -142,33 +146,19 @@ class LocalRuntime(LocalTurnControl):
 
     def session_info(self, thread_id: str) -> SessionInfo:
         """Return runtime status and model-specific reasoning levels for interface chrome."""
-        specs = discover_agent_specs(self._settings, extra_dirs=self._plugins.agent_dirs)
-        tools = self._bindings.tools.by_thread.get(thread_id, self._bindings.tools.initial)
-        levels = list(self._bindings.providers.reasoning_levels(self._settings.model))
-        effort = self._bindings.built_reasoning_label
-        bg = self._bindings.background
-        return SessionInfo(
-            background_compaction=bg.stats(thread_id) if bg is not None else None,
-            thread_id=thread_id,
-            model=self._settings.model,
-            workspace=str(self._settings.resolved_workspace),
-            session_db=self._session_db,
-            skills_count=len(self._skills.names),
-            skills_enabled=self._skills.enabled,
-            tool_model=self._override_models.observed.get(thread_id),
-            tool_names=tools.declared,
-            nested_tool_names=tools.nested,
-            deferred_capabilities=tools.deferred,
-            native_tool_names=tools.native,
-            tool_notes=tools.notes,
-            plugin_inventory=self._plugins.inventory.rows,
-            reasoning_effort=effort,
-            reasoning_levels=levels,
-            agent_name=self._settings.active_agent or "py",
-            available_agents=[spec.name for spec in specs],
-            session_label=self._thread_labels.get(thread_id),
-            session_cost_usd=self._costs.get(thread_id),
-            panels=panel_specs(self._plugins),
+        return build_session_info(
+            thread_id,
+            SessionInfoInputs(
+                settings=self._settings,
+                plugins=self._plugins,
+                bindings=self._bindings,
+                diagnostics=self._diagnostics,
+                skills=self._skills,
+                session_db=self._session_db,
+                observed_models=self._override_models.observed,
+                thread_labels=self._thread_labels,
+                session_cost_usd=self._costs.get(thread_id),
+            ),
         )
 
     async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
@@ -263,15 +253,18 @@ class LocalRuntime(LocalTurnControl):
         with self._writers.claim(thread_id):
             self._bindings.discard_compaction(thread_id)
             override = model_override if model_override != self._settings.model else None
-            model = await self._override_models.acquire(override, fast_mode=fast_mode)
-            return await compact_thread_history(
+            active_model = await self._override_models.acquire(override, fast_mode=fast_mode)
+            summary = await compact_thread_history(
                 self._step_store,
                 thread_id,
-                model=model or self._agent.model or self._settings.model,
+                model=active_model or self._agent.model or self._settings.model,
                 keep_recent_messages=keep_recent_messages,
                 focus=focus,
                 extensions=self._bindings.sessions,
             )
+            if summary.compacted:
+                self._diagnostics.mark_compacted(thread_id)
+            return summary
 
     async def fork_session(
         self,
@@ -309,11 +302,10 @@ class LocalRuntime(LocalTurnControl):
 
     async def _delete_session_impl(self, thread_id: str) -> bool:
         with self._writers.claim(thread_id):
-            self._bindings.discard_compaction(thread_id)
+            self._bindings.discard_thread(thread_id)
             self._thread_labels.pop(thread_id, None)
             await self._costs.discard(thread_id)
             self._override_models.observed.pop(thread_id, None)
-            self._bindings.tools.by_thread.pop(thread_id, None)
             deleted = await delete_thread(self._step_store, thread_id)
             if deleted:
                 await discard_log(self._work_log, thread_id)

@@ -30,6 +30,7 @@ lazy from pydantic_ai_harness.sub_agents import SubAgents
 from py_agent._shims.pydantic_ai_harness.code_mode_catalog import SlimReturnSchemas
 from py_agent._shims.pydantic_ai_harness.sqlite_step_wal import SessionWalAnchor
 from py_agent.config import PySettings
+from py_agent.core.agent import diagnostics as agent_diagnostics
 from py_agent.core.agent.activity import CodeModeActivityCapability
 from py_agent.core.agent.answer_policy import AnswerPolicyCapability, redirect_capability_types
 from py_agent.core.agent.context import build_background, context_capabilities
@@ -41,7 +42,12 @@ from py_agent.core.agent.reasoning import (
     label_to_reasoning_level,
     reasoning_level_to_label,
 )
-from py_agent.core.agent.tools import ObserveTools, initial_inventory
+from py_agent.core.agent.tools import (
+    InteractiveCapability,
+    ObserveTools,
+    build_code_mode,
+    initial_inventory,
+)
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.approvals import InteractiveApprovals
 from py_agent.plugins.builtin import resolve_registry
@@ -51,7 +57,7 @@ from py_agent.plugins.builtin.recall_store import Log
 from py_agent.plugins.builtin.skills import skills_enabled
 from py_agent.plugins.contracts import AgentServices, ReloadHandler
 from py_agent.plugins.session import SessionExtension
-from py_agent.plugins.specs import READ_ONLY_FILESYSTEM_TOOLS, resolve_agent_spec
+from py_agent.plugins.specs import resolve_agent_spec
 from py_agent.plugins.workspace import host_file_system, host_shell, local_workspace
 
 
@@ -77,14 +83,13 @@ class FoldIntoCodeMode(WrapperCapability[None]):
         return inner
 
 
-class InteractiveCapability(WrapperCapability[None]):
-    """Keep interactive tools callable directly, outside speculative Code Mode."""
-
-
 @dataclass
 class AgentBindings:
     providers: ProviderBindings
     tools: ObserveTools = field(default_factory=ObserveTools)
+    diagnostics: agent_diagnostics.SessionDiagnosticsStore = field(
+        default_factory=agent_diagnostics.SessionDiagnosticsStore
+    )
     request_reload: ReloadHandler | None = None
     background: BackgroundCompaction | None = None
     interactive_approvals: bool = False
@@ -124,9 +129,14 @@ class AgentBindings:
         self, caps: list[AbstractCapability[None]], host: AgentServices
     ) -> list[Permissions[None]]:
         """Wire shared child policy and the optional approval channel once per composition."""
+        child_diag = agent_diagnostics.SessionDiagnosticsCapability(store=self.diagnostics)
         for cap in caps:
-            if host.child_capabilities and isinstance(cap, SubAgents):
-                cap.shared_capabilities = [*cap.shared_capabilities, *host.child_capabilities]
+            if isinstance(cap, SubAgents):
+                cap.shared_capabilities = [
+                    *cap.shared_capabilities,
+                    *host.child_capabilities,
+                    child_diag,
+                ]
         leaves = [leaf for cap in caps for leaf in leaf_capabilities(cap)]
         self.interactive_approvals = any(isinstance(leaf, InteractiveApprovals) for leaf in leaves)
         return [leaf for leaf in leaves if isinstance(leaf, Permissions)]
@@ -142,61 +152,10 @@ class AgentBindings:
         if self.background is not None:
             self.background.discard(thread_id)
 
-
-def _checked_read(policy: Permissions[None], tool: str) -> bool:
-    for rule in (*policy.rules, *policy.managed_rules):
-        if rule.verdict == "allow" or rule.command is not None:
-            continue
-        if (
-            not isinstance(rule.tools, (list, tuple))
-            or tool in rule.tools
-            or "run_code" in rule.tools
-        ):
-            return True
-    return False
-
-
-def _restricted(policy: Permissions[None]) -> bool:
-    return (
-        policy.mode != "full"
-        or policy.max_mode != "full"
-        or bool(policy.protected_paths or policy.protected_commands)
-        or any(rule.verdict != "allow" for rule in (*policy.rules, *policy.managed_rules))
-    )
-
-
-def _code_mode(
-    settings: PySettings,
-    registry: PluginRegistry,
-    observer: ObserveTools,
-    policies: list[Permissions[None]],
-    host: AgentServices,
-) -> CodeMode[None]:
-    eager = any(p.eager_code_mode for p in registry.plugins)
-    read_only = not settings.shell_tools and set(settings.filesystem_tools) <= set(
-        READ_ONLY_FILESYSTEM_TOOLS
-    )
-    if eager and (read_only or any(_restricted(policy) for policy in policies)):
-        host.tool_notes.append(
-            "Eager execution disabled · requires unrestricted tool access (YOLO)."
-        )
-        eager = False
-    speculative = tuple(
-        tool
-        for tool in settings.speculative_tools
-        if tool in settings.filesystem_tools
-        and tool in READ_ONLY_FILESYSTEM_TOOLS
-        and not any(_checked_read(policy, tool) for policy in policies)
-    )
-    return CodeMode(
-        speculate=speculative or None,
-        eager=eager,
-        tools=observer.select,
-        native_capabilities=(
-            InteractiveCapability,
-            *(cls for p in registry.plugins for cls in p.native_capabilities),
-        ),
-    )
+    def discard_thread(self, thread_id: str) -> None:
+        self.discard_compaction(thread_id)
+        self.tools.by_thread.pop(thread_id, None)
+        self.diagnostics.discard(thread_id)
 
 
 def _recall(
@@ -212,7 +171,7 @@ def _base_capabilities(
     code_mode: CodeMode[None],
 ) -> list[AbstractCapability[None]]:
     skill_dirs = settings.skill_roots(registry.skill_dirs) if skills_enabled(registry) else ()
-    return [
+    caps: list[AbstractCapability[None]] = [
         local_workspace(settings, skill_dirs=skill_dirs),
         SlimReturnSchemas(host_file_system(settings.filesystem_tools)),
         RepoContext(extra_sources=settings.resolved_global_context_files),
@@ -223,6 +182,12 @@ def _base_capabilities(
         ReportStaleFiles(),
         LabelCrossModelHistory(),
     ]
+    if len(settings.shell_tools) > 0:
+        shell_cap: AbstractCapability[None] = SlimReturnSchemas(host_shell(settings))
+        if settings.fold_shell_into_code_mode:
+            shell_cap = FoldIntoCodeMode(shell_cap)
+        caps.insert(2, shell_cap)
+    return caps
 
 
 def _persistence_cap(
@@ -262,18 +227,12 @@ def build_capabilities(
     policies = active.bind_capabilities(plugin_caps, host)
     observer = active.tools
     observer.delegation = "subagents" in registry.names
+    code_mode = build_code_mode(settings, registry, observer, policies, host)
     capabilities = [
-        *_base_capabilities(
-            settings, registry, _code_mode(settings, registry, observer, policies, host)
-        ),
+        *_base_capabilities(settings, registry, code_mode),
         *context_capabilities(step_store, active.background, active.sessions),
         Caching(),
     ]
-    if len(settings.shell_tools) > 0:
-        shell_cap: AbstractCapability[None] = SlimReturnSchemas(host_shell(settings))
-        if settings.fold_shell_into_code_mode:
-            shell_cap = FoldIntoCodeMode(shell_cap)
-        capabilities.insert(2, shell_cap)
     active.built_reasoning_label = clamp_reasoning_to_levels(
         active.providers.reasoning_levels(settings.model),
         reasoning_level_to_label(settings.reasoning_effort),
@@ -286,8 +245,8 @@ def build_capabilities(
     capabilities.append(CodeModeActivityCapability(summaries=host.tool_summaries))
     if redirect_types:
         capabilities.append(AnswerPolicyCapability(tracked_types=redirect_types))
-    capabilities.extend(active.sessions)
-    capabilities.append(observer)
+    diag = agent_diagnostics.SessionDiagnosticsCapability(store=active.diagnostics)
+    capabilities.extend((*active.sessions, diag, observer))
     observer.initial = initial_inventory(capabilities, settings)
     observer.initial.notes = host.tool_notes
     return capabilities
@@ -331,3 +290,13 @@ def build_agent(
         instructions=settings.system_instructions,
         capabilities=capabilities,
     )
+
+
+__all__ = [
+    "AgentBindings",
+    "FoldIntoCodeMode",
+    "InteractiveCapability",
+    "ParentSteps",
+    "build_agent",
+    "build_capabilities",
+]

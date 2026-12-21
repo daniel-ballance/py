@@ -141,6 +141,7 @@ async def _emit_session_stats(cb: CommandCallbacks) -> None:
             tool_notes=info.tool_notes,
             deferred_capabilities=info.deferred_capabilities,
             background_compaction=info.background_compaction,
+            diagnostics=info.diagnostics,
         )
     )
     cb.show_stats(stats)
