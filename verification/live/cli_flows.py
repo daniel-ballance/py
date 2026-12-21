@@ -53,7 +53,7 @@ def _check_provider_extras(env: BuiltWheelEnv) -> dict[str, int]:
 def _check_acp_entrypoints(env: BuiltWheelEnv) -> dict[str, int]:
     """Check that the base wheel keeps ACP stdout clean without the extra."""
     exits = {}
-    for command in ("acp", "--acp", "acp --provider claude"):
+    for command in ("acp", "--acp", "acp --provider claude", "acp --without-plugin subagents"):
         result = subprocess.run(
             [str(env.py_bin), *command.split()],
             cwd=env.tmp_dir,
@@ -109,10 +109,10 @@ def _check_telemetry_extra(env: BuiltWheelEnv) -> int:
     return result.returncode
 
 
-def _check_provider_requires_acp(env: BuiltWheelEnv) -> int:
-    """Check that --provider outside ACP fails as a CLI error, not a traceback."""
+def _check_flag_requires_acp(env: BuiltWheelEnv, flag: str, value: str) -> int:
+    """Check that an ACP-only flag outside ACP fails as a CLI error, not a traceback."""
     result = subprocess.run(
-        [str(env.py_bin), "--provider", "claude"],
+        [str(env.py_bin), flag, value],
         cwd=env.tmp_dir,
         env=clean_env(),
         capture_output=True,
@@ -123,10 +123,10 @@ def _check_provider_requires_acp(env: BuiltWheelEnv) -> int:
     if (
         result.returncode != 2
         or result.stdout
-        or "--provider requires acp." not in result.stderr
+        or f"{flag} requires acp." not in result.stderr
         or "Traceback" in result.stderr
     ):
-        msg = f"Expected a --provider validation error on stderr only: {result!r}"
+        msg = f"Expected a {flag} validation error on stderr only: {result!r}"
         raise AssertionError(msg)
     return result.returncode
 
@@ -240,7 +240,10 @@ def run_cli_smoke(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:
         "conflict_flag_exit_code": conflict.returncode,
         "login_missing_extra_exit_codes": _check_provider_extras(env),
         "acp_missing_extra_exit_codes": _check_acp_entrypoints(env),
-        "provider_without_acp_exit_code": _check_provider_requires_acp(env),
+        "provider_without_acp_exit_code": _check_flag_requires_acp(env, "--provider", "claude"),
+        "without_plugin_without_acp_exit_code": _check_flag_requires_acp(
+            env, "--without-plugin", "subagents"
+        ),
         "telemetry_missing_extra_exit_code": _check_telemetry_extra(env),
         "legacy_sessions_adopted_into": _check_legacy_sessions_adopted(env),
     }

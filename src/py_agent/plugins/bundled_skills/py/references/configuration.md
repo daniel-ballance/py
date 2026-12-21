@@ -40,7 +40,7 @@ Declining skips project TOML (including MCP), drop-in plugins, YAML agents and b
 | `enabled_plugins` | `list[str]` | `["git", "skills", "chatgpt", "claude", "google-ai", "x"]` | Replaces the default built-in list. An empty list skips all discovery. |
 | `no_plugins` | `bool` | `false` | Skip built-ins, entry points and drop-ins. The CLI flag `--no-plugins` persists across reloads. |
 | `speculative_tools` | `list[str]` | `["read_file", "list_files", "grep"]` | Subset of these read-only tools that can start during streaming |
-| `disabled_plugins` | `list[str]` | `[]` | Plugin names explicitly disabled (applies to built-in, drop-in, and entry-point plugins) |
+| `disabled_plugins` | `list[str]` | `[]` | Plugin names explicitly disabled (applies to built-in, drop-in, and entry-point plugins). `py acp --without-plugin NAME` adds a name for that ACP process without replacing this list. |
 | `plugins.<name>` | `table` | `{}` | Arbitrary per-plugin configuration exposed as `ctx.config` |
 | `mcp_servers.<name>` | `table` | `{}` | MCP server definitions (`url`, `headers`, `command`, `args`, `env`, `description`, `allowed_tools`) |
 | `skill_dirs` | `list[str]` | `[]` | Extra skill directories prepended ahead of default search paths |
