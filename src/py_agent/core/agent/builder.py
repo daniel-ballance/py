@@ -1,6 +1,6 @@
 """Agent construction, compaction, skills catalog, and capability composition for Py."""
 
-from dataclasses import dataclass, field, replace
+from dataclasses import InitVar, dataclass, field, replace
 
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.capabilities import (
@@ -29,6 +29,7 @@ from pydantic_ai_harness.work_log import InMemoryWorkLogStore
 lazy from pydantic_ai_harness.sub_agents import DelegationTasks, SubAgents
 
 from py_agent._shims.code_mode_catalog import SlimReturnSchemas
+from py_agent._shims.sqlite_step_wal import SessionWalAnchor
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import CodeModeActivityCapability
 from py_agent.core.agent.context import build_background, context_capabilities
@@ -107,6 +108,11 @@ class AgentBindings:
     built_reasoning_label: str = "off"
     work_log: Log = field(default_factory=InMemoryWorkLogStore)
     extensions: dict[str, SessionExtension] = field(default_factory=dict)
+    session_database: InitVar[str | None] = None
+    wal: SessionWalAnchor = field(init=False)
+
+    def __post_init__(self, session_database: str | None) -> None:
+        self.wal = SessionWalAnchor(session_database)
 
     @property
     def sessions(self) -> tuple[SessionExtension, ...]:
@@ -142,6 +148,7 @@ class AgentBindings:
         return [leaf for leaf in leaves if isinstance(leaf, Permissions)]
 
     async def close(self) -> None:
+        await self.wal.aclose()
         for extension in self.sessions:
             await extension.close()
         if self.background is not None:

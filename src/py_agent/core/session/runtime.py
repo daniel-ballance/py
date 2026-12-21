@@ -101,6 +101,7 @@ class LocalRuntime(LocalTurnControl):
         bindings = AgentBindings(
             ProviderBindings(settings, plugins),
             work_log=self._work_log,
+            session_database=self._session_db,
             request_reload=self._reload_queue.enqueue if self._allow_self_reload else None,
         )
         return bindings, build_agent(
@@ -171,67 +172,68 @@ class LocalRuntime(LocalTurnControl):
 
     async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
         """Run one agent turn on the thread and yield AG-UI 1.0 events."""
-        if request.thread_id in self._turns or request.thread_id in self._compacting:
-            msg = f"Thread '{request.thread_id}' already has an active run."
+        thread = request.thread_id
+        if thread in self._turns or thread in self._compacting:
+            msg = f"Thread '{thread}' already has an active run."
             raise ConcurrentRunError(msg)
-        steering = Steering(
+        self._turns[thread] = steering = Steering(
             mode=self._settings.steering_mode,
             model=request.model_override or self._settings.model,
             run_id=request.run_id,
             workspace=self._settings.resolved_workspace,
         )
-        self._turns[request.thread_id] = steering
         finished, partial = False, PartialTurn()
-        try:
-            history = await load_thread_history(self._step_store, request.thread_id)
-            thread = request.thread_id
-            turn = self._catalog.start_interaction(thread) if request.interactive else None
-            adapter = PyAGUIAdapter(
-                interaction=turn,
-                agent=self._agent,
-                run_input=await build_run_input(request, self._settings.resolved_workspace),
-                ag_ui_version=AG_UI_PROTOCOL_VERSION,
-                include_usage=True,
-                panel_events=tuple(
-                    p.events for p in panel_specs(self._plugins).values() if p.events
-                ),
-            )
-            capabilities = turn.capabilities(self._plugins, self._settings) if turn else []
-            capabilities.append(steering)
-            raw_stream = adapter.run_stream(
-                conversation_id=request.thread_id,
-                message_history=history,
-                model=await self._override_models.for_turn(request),
-                model_settings=turn_settings(request),
-                usage_limits=UsageLimits(request_limit=self._settings.request_limit),
-                cancellation_token=steering.token,
-                capabilities=capabilities,
-            )
-            if turn is not None and self._bindings.interactive_approvals:
-                raw_stream = turn.with_approvals(raw_stream)
-            async for event in self._reload_queue.iter_bound(request.thread_id, raw_stream):
-                partial.observe(event)
-                finished = event.type == EventType.RUN_FINISHED and not steering.token.cancelled
-                reload_ev = self._reload_queue.event_for(thread, event, steering.token)
-                if reload_ev is not None:
-                    yield reload_ev
-                if finished and steering.delivered is not None:
-                    await index_steer(self._step_store, thread, steering.delivered)
-                yield steering.project(event)
-        finally:
+        async with AsyncExitStack() as resources:
             try:
-                if steering.token.cancelled:
-                    await partial.save(self._step_store, request.thread_id, request.prompt)
+                async with self._bindings.wal.initial_read():
+                    history = await load_thread_history(self._step_store, thread)
+                await resources.enter_async_context(self._bindings.wal.hold())
+                turn = self._catalog.start_interaction(thread) if request.interactive else None
+                panels = tuple(p.events for p in panel_specs(self._plugins).values() if p.events)
+                adapter = PyAGUIAdapter(
+                    interaction=turn,
+                    agent=self._agent,
+                    run_input=await build_run_input(request, self._settings.resolved_workspace),
+                    ag_ui_version=AG_UI_PROTOCOL_VERSION,
+                    include_usage=True,
+                    panel_events=panels,
+                )
+                capabilities = turn.capabilities(self._plugins, self._settings) if turn else []
+                capabilities.append(steering)
+                raw_stream = adapter.run_stream(
+                    conversation_id=thread,
+                    message_history=history,
+                    model=await self._override_models.for_turn(request),
+                    model_settings=turn_settings(request),
+                    usage_limits=UsageLimits(request_limit=self._settings.request_limit),
+                    cancellation_token=steering.token,
+                    capabilities=capabilities,
+                )
+                if turn is not None and self._bindings.interactive_approvals:
+                    raw_stream = turn.with_approvals(raw_stream)
+                async for event in self._reload_queue.iter_bound(thread, raw_stream):
+                    partial.observe(event)
+                    finished = event.type == EventType.RUN_FINISHED and not steering.token.cancelled
+                    if ev := self._reload_queue.event_for(thread, event, steering.token):
+                        yield ev
+                    if finished and steering.delivered is not None:
+                        await index_steer(self._step_store, thread, steering.delivered)
+                    yield steering.project(event)
             finally:
-                if not finished:
-                    self._bindings.discard_compaction(request.thread_id)
-                self._catalog.end_interaction(request.thread_id)
-                self._reload_queue.discard(request.thread_id)
-                del self._turns[request.thread_id]
-                await self._costs.refresh(self._step_store, request.thread_id)
+                try:
+                    if steering.token.cancelled:
+                        await partial.save(self._step_store, thread, request.prompt)
+                finally:
+                    if not finished:
+                        self._bindings.discard_compaction(thread)
+                    self._catalog.end_interaction(thread)
+                    self._reload_queue.discard(thread)
+                    del self._turns[thread]
+                    await self._costs.refresh(self._step_store, thread)
 
     async def list_sessions(self) -> list[SessionSummary]:
-        sessions = await summarize_sessions(self._step_store, previews=self._previews)
+        async with self._bindings.wal.initial_read():
+            sessions = await summarize_sessions(self._step_store, previews=self._previews)
         self._thread_labels.update({s.thread_id: s.label for s in sessions if s.label is not None})
         return sessions
 
