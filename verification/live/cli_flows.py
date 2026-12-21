@@ -295,7 +295,31 @@ def run_headless_cli_print_and_json(env: BuiltWheelEnv, _artifact_dir: Path) -> 
         if tool_results != 51 or text != "Long turn complete.":
             msg = f"Unexpected long turn: {tool_results} tool results, final text {text!r}"
             raise AssertionError(msg)
-    return {"passed": True, "event_types": types, "tool_results": tool_results}
+    redirect_driver = env.tmp_dir / "redirect_driver.py"
+    shutil.copyfile(ROOT / "verification/live/redirect_driver.py", redirect_driver)
+    redirect_root = env.tmp_dir / "redirect-check"
+    redirect_run = subprocess.run(
+        [
+            str(env.venv_python),
+            "-I",
+            str(redirect_driver),
+            str(env.py_bin),
+            str(redirect_root),
+        ],
+        cwd=env.tmp_dir,
+        env=clean_env({"PY_HOME": str(env.tmp_dir / "redirect-home")}),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=45,
+    )
+    redirect_result = json.loads(redirect_run.stdout)
+    return {
+        "passed": True,
+        "event_types": types,
+        "tool_results": tool_results,
+        "redirect_check": redirect_result,
+    }
 
 
 def run_connected_workspaces(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[str, Any]:

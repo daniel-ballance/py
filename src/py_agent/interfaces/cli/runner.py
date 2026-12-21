@@ -3,34 +3,10 @@
 import sys
 from typing import TextIO
 
-from ag_ui.core import (
-    BaseEvent,
-    RunErrorEvent,
-    TextMessageContentEvent,
-    TextMessageEndEvent,
-)
+from ag_ui.core import RunErrorEvent
 
+from py_agent.interfaces.cli.answers import PlainAnswerRenderer
 from py_agent.protocol import AgentRuntime, RunRequest
-from py_agent.protocol.sources import source_text
-
-
-def _render_text_event(event: BaseEvent, stdout: TextIO, stderr: TextIO) -> tuple[bool, int]:
-    """Render a single AG-UI event for human-readable print mode."""
-    match event:
-        case TextMessageContentEvent(delta=delta):
-            stdout.write(delta)
-            stdout.flush()
-            return True, 0
-        case TextMessageEndEvent(metadata=metadata) if sources := source_text(metadata):
-            stdout.write(sources)
-            stdout.flush()
-            return True, 0
-        case RunErrorEvent(message=message):
-            stderr.write(f"\nError: {message}\n")
-            stderr.flush()
-            return False, 1
-        case _:
-            return False, 0
 
 
 async def _stream_events(
@@ -41,20 +17,18 @@ async def _stream_events(
     out: TextIO,
     err: TextIO,
 ) -> tuple[bool, int]:
-    wrote_text = False
-    exit_code = 0
-    async for event in runtime.run_stream(request.model_copy(update={"interactive": False})):
-        if json_events:
+    if json_events:
+        exit_code = 0
+        async for event in runtime.run_stream(request.model_copy(update={"interactive": False})):
             out.write(event.model_dump_json(by_alias=True) + "\n")
             out.flush()
             if isinstance(event, RunErrorEvent):
                 exit_code = 1
-            continue
-        emitted, code = _render_text_event(event, out, err)
-        wrote_text = wrote_text or emitted
-        if code != 0:
-            exit_code = code
-    return wrote_text, exit_code
+        return False, exit_code
+    renderer = PlainAnswerRenderer(out, err)
+    async for event in runtime.run_stream(request.model_copy(update={"interactive": False})):
+        renderer.handle(event)
+    return renderer.wrote_text, renderer.exit_code
 
 
 async def run_headless_stream(

@@ -1,5 +1,13 @@
 """Protocol package exports."""
 
+from py_agent.protocol.answers import (
+    EVENT_ANSWER,
+    PROVISIONAL_TEXT_KEY,
+    AnswerDisposition,
+    AnswerStatus,
+    is_provisional_text,
+    parse_answer_disposition,
+)
 from py_agent.protocol.lifecycle import (
     ConcurrentRunError,
     LifecycleError,
@@ -63,11 +71,15 @@ __all__ = [
     "ACTIVITY_CODE_MODE_TOOL_IO",
     "ACTIVITY_CONTEXT_USAGE",
     "ACTIVITY_PANEL_CHANGE",
+    "EVENT_ANSWER",
     "EVENT_APPROVAL",
     "EVENT_QUESTION",
     "EVENT_RELOAD_REQUESTED",
     "EVENT_STEERED",
+    "PROVISIONAL_TEXT_KEY",
     "AgentRuntime",
+    "AnswerDisposition",
+    "AnswerStatus",
     "ApprovalReply",
     "ApprovalRequest",
     "BackgroundCompactionStats",
@@ -104,6 +116,8 @@ __all__ = [
     "accumulate_usage",
     "delivery_count",
     "finish_turn",
+    "is_provisional_text",
+    "parse_answer_disposition",
     "parse_reasoning_level",
     "release_steer",
     "request_cancel",

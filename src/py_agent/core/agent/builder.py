@@ -32,6 +32,7 @@ from py_agent._shims.pydantic_ai_harness.code_mode_catalog import SlimReturnSche
 from py_agent._shims.pydantic_ai_harness.sqlite_step_wal import SessionWalAnchor
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import CodeModeActivityCapability
+from py_agent.core.agent.answer_policy import AnswerPolicyCapability, redirect_capability_types
 from py_agent.core.agent.context import build_background, context_capabilities
 from py_agent.core.agent.lean import tool_result_capabilities
 from py_agent.core.agent.preview import first_prompt
@@ -222,6 +223,25 @@ def _recall(
     return plugin.build(store, log) if plugin is not None and store is not None else []
 
 
+def _base_capabilities(
+    settings: PySettings,
+    registry: PluginRegistry,
+    code_mode: CodeMode[None],
+) -> list[AbstractCapability[None]]:
+    skill_dirs = settings.skill_roots(registry.skill_dirs) if skills_enabled(registry) else ()
+    return [
+        local_workspace(settings, skill_dirs=skill_dirs),
+        SlimReturnSchemas(host_file_system(settings.filesystem_tools)),
+        RepoContext(extra_sources=settings.resolved_global_context_files),
+        code_mode,
+        *tool_result_capabilities(settings),
+        DetectLoops(),
+        WrapUpAtLimits(),
+        ReportStaleFiles(),
+        LabelCrossModelHistory(),
+    ]
+
+
 def build_capabilities(
     settings: PySettings,
     *,
@@ -236,25 +256,15 @@ def build_capabilities(
     active = bindings or AgentBindings(ProviderBindings(settings, registry))
     host = active.configure(settings, registry, selected_model)
     plugin_caps = registry.agent_capabilities(settings, agent=host)
+    redirect_types = redirect_capability_types(plugin_caps)
     plugin_caps.extend(_recall(registry, step_store, active.work_log))
     policies = active.bind_capabilities(plugin_caps, host)
     observer = active.tools
     observer.delegation = "subagents" in registry.names
-    capabilities: list[AbstractCapability[None]] = [
-        local_workspace(
-            settings,
-            skill_dirs=settings.skill_roots(registry.skill_dirs)
-            if skills_enabled(registry)
-            else (),
+    capabilities = [
+        *_base_capabilities(
+            settings, registry, _code_mode(settings, registry, observer, policies, host)
         ),
-        SlimReturnSchemas(host_file_system(settings.filesystem_tools)),
-        RepoContext(extra_sources=settings.resolved_global_context_files),
-        _code_mode(settings, registry, observer, policies, host),
-        *tool_result_capabilities(settings),
-        DetectLoops(),
-        WrapUpAtLimits(),
-        ReportStaleFiles(),
-        LabelCrossModelHistory(),
         *context_capabilities(step_store, active.background, active.sessions),
         Caching(),
     ]
@@ -277,6 +287,8 @@ def build_capabilities(
         )
     capabilities.extend(plugin_caps)
     capabilities.append(CodeModeActivityCapability(summaries=host.tool_summaries))
+    if redirect_types:
+        capabilities.append(AnswerPolicyCapability(tracked_types=redirect_types))
     capabilities.extend(active.sessions)
     capabilities.append(observer)
     observer.initial = initial_inventory(capabilities, settings)

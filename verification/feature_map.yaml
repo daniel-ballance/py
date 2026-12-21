@@ -10,8 +10,8 @@ flows:
   - id: headless_cli_print_and_json
     kind: cli
     entrypoint: "py -p TOOL_CHECK --connect and py -p ... --json --connect against loopback built-wheel AG-UI server"
-    description: "Run built-wheel headless print and AG-UI JSONL streaming against a deterministic loopback server. Verify tool output and a final answer after 51 sequential tool calls in one turn."
-    proof: "Assert stdout and final streamed text; record the tool result count and AG-UI RUN_STARTED/RUN_FINISHED event types in report.json"
+    description: "Run built-wheel headless print and AG-UI JSONL streaming against a deterministic loopback server. Verify tool output, a final answer after 51 sequential tool calls in one turn, and RequireVerification redirect handling where plain --connect prints only the final accepted answer while --json --connect preserves provisional and superseded events without leaking internal verification instructions."
+    proof: "Assert stdout and final streamed text; record the tool result count, AG-UI RUN_STARTED/RUN_FINISHED event types, and redirect_check plain/JSON assertions in report.json"
 
   - id: connected_workspaces
     kind: tcp

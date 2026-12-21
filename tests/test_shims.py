@@ -11,7 +11,7 @@ from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import RunUsage
-from pydantic_ai_harness import FileSystem
+from pydantic_ai_harness import FileSystem, RequireVerification
 from pydantic_ai_harness.tool_output_limits import Band, LocalFileOverflowStore, Spill
 from textual.content import Content, Span
 from textual.style import Style
@@ -40,6 +40,7 @@ from py_agent._shims.pydantic_ai_harness.shell_text import (
     is_shell_handle_line,
     split_shell_result,
 )
+from py_agent._shims.pydantic_ai_harness.verification_state import verification_may_redirect
 from py_agent._shims.pydantic_ai_slim.model_http_error_text import parse_model_http_error
 from py_agent._shims.textual.ansi_keys import extra_ansi_sequence
 from py_agent._shims.textual.osc8_links import add_osc8_links
@@ -274,3 +275,45 @@ async def test_file_read_spills_has_no_reader_tools(tmp_path, wrapped):
         )
         == "short"
     )
+
+
+def test_verification_may_redirect_tracks_normal_states():
+    cap = RequireVerification(max_attempts=2)
+    assert not verification_may_redirect(cap, wrapped_up=False)
+    cap._edits = 1
+    assert verification_may_redirect(cap, wrapped_up=False)
+    assert not verification_may_redirect(cap, wrapped_up=True)
+    cap._results = {"pytest": True}
+    assert not verification_may_redirect(cap, wrapped_up=False)
+    cap._results = {"pytest": False}
+    assert verification_may_redirect(cap, wrapped_up=False)
+    cap._results = {}
+    cap._attempts = 1
+    cap._calls = 2
+    cap._calls_at_redirect = 2
+    assert not verification_may_redirect(cap, wrapped_up=False)
+    cap._calls = 3
+    assert verification_may_redirect(cap, wrapped_up=False)
+    cap._attempts = 2
+    assert not verification_may_redirect(cap, wrapped_up=False)
+    zero = RequireVerification(max_attempts=0)
+    zero._edits = 1
+    assert not verification_may_redirect(zero, wrapped_up=False)
+
+
+@pytest.mark.parametrize(
+    ("attr", "bad_value"),
+    [
+        ("_edits", None),
+        ("_edits", True),
+        ("_results", ["pytest"]),
+        ("_results", {"pytest": 1}),
+        ("_attempts", "1"),
+        ("_calls", None),
+        ("_calls_at_redirect", False),
+    ],
+)
+def test_verification_may_redirect_falls_back_conservatively_on_drift(attr, bad_value):
+    cap = RequireVerification(max_attempts=1)
+    setattr(cap, attr, bad_value)
+    assert verification_may_redirect(cap, wrapped_up=True)
