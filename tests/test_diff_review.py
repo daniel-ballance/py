@@ -230,7 +230,25 @@ def test_parse_patch_informational_entries_and_early_hunk_stop() -> None:
         "@@ -1 +1 @@\n"
         "-Subproject commit aaaaaaa\n"
         "+Subproject commit bbbbbbb\n"
-        "diff --git a/empty.txt b/empty.txt\n"
+        "diff --git a/empty_new.txt b/empty_new.txt\n"
+        "new file mode 100644\n"
+        "index 0000000..e69de29\n"
+        "diff --git a/empty_del.txt b/empty_del.txt\n"
+        "deleted file mode 100644\n"
+        "index e69de29..0000000\n"
+        'diff --git "a/dir b/caf\\303\\251 \\"q\\".bin" "b/dir b/caf\\303\\251 \\"q\\".bin"\n'
+        "Binary files differ\n"
+        'diff --git a/plain.bin "b/caf\\303\\251.bin"\n'
+        "Binary files differ\n"
+        'diff --git a/plain2.bin "plain3.bin"\n'
+        "Binary files differ\n"
+        "diff --git a/old_bin.dat b/new_bin.dat\n"
+        "GIT binary patch\n"
+        "diff --git a/dir b/space mode.sh b/dir b/space mode.sh\n"
+        "old mode 100644\n"
+        "new mode 100755\n"
+        'diff --git "unclosed\n'
+        "diff --git malformed\n"
         "diff --git a/bad.py b/bad.py\n"
         "--- a/bad.py\n"
         "+++ b/bad.py\n"
@@ -245,14 +263,27 @@ def test_parse_patch_informational_entries_and_early_hunk_stop() -> None:
     patch = parse_patch(patch_text, staged=False)
     notes = [(f.display_path, f.status_note, len(f.hunks)) for f in patch.files]
     assert ("conflict.py", "combined diff", 0) in notes
-    assert ("", "Binary files a/img.png and b/img.png differ", 0) in notes
-    assert ("", "binary file", 0) in notes
+    assert ("img.png", "Binary files a/img.png and b/img.png differ", 0) in notes
+    assert ("raw.bin", "binary file", 0) in notes
     assert ("new.txt", "renamed without content changes", 0) in notes
-    assert ("", "mode change", 0) in notes
+    assert ("script.sh", "mode change", 0) in notes
     assert ("submod", "submodule change", 0) in notes
     assert ("submod2", "submodule change", 0) in notes
+    assert ("empty_new.txt", "new file", 0) in notes
+    assert ("empty_del.txt", "deleted file", 0) in notes
+    assert ('dir b/café "q".bin', "Binary files differ", 0) in notes
+    assert ("café.bin", "Binary files differ", 0) in notes
+    assert ("plain3.bin", "Binary files differ", 0) in notes
+    assert ("new_bin.dat", "binary file", 0) in notes
+    assert ("dir b/space mode.sh", "mode change", 0) in notes
     assert ("bad.py", "truncated hunk", 1) in notes
     assert ("comb2.py", "combined diff", 0) in notes
+    empty_new = next(f for f in patch.files if f.display_path == "empty_new.txt")
+    empty_del = next(f for f in patch.files if f.display_path == "empty_del.txt")
+    assert empty_new.old_path is None
+    assert empty_new.new_path == "empty_new.txt"
+    assert empty_del.old_path == "empty_del.txt"
+    assert empty_del.new_path is None
 
 
 def test_notes_reconciliation_all_statuses_and_ordering() -> None:
@@ -368,6 +399,57 @@ def test_notes_reconciliation_trivial_duplicate_and_collision_ambiguity() -> Non
         staged=False,
     )
     assert dup_notes.reconcile(incomplete)["unavailable"] == 1
+
+
+def test_stale_note_does_not_match_in_place_edited_line() -> None:
+    before = parse_patch(
+        "diff --git a/src/app.py b/src/app.py\n"
+        "--- a/src/app.py\n"
+        "+++ b/src/app.py\n"
+        "@@ -1,1 +1,2 @@\n"
+        " keep\n"
+        "+foo\n",
+        staged=False,
+    )
+    after = parse_patch(
+        "diff --git a/src/app.py b/src/app.py\n"
+        "--- a/src/app.py\n"
+        "+++ b/src/app.py\n"
+        "@@ -1,1 +1,2 @@\n"
+        " keep\n"
+        "+bar\n",
+        staged=False,
+    )
+    foo_anchor = make_line_anchor(before.files[0], before.files[0].hunks[0], 0, 1, staged=False)
+    bar_anchor = make_line_anchor(after.files[0], after.files[0].hunks[0], 0, 1, staged=False)
+
+    notes = ReviewNotes()
+    notes.upsert(foo_anchor, "comment on foo")
+    counts = notes.reconcile(after)
+    assert counts["stale"] == 1
+    assert notes.get(bar_anchor) is None
+    assert notes.get(foo_anchor) is not None
+
+    patch_rows = build_patch_rows(after, notes)
+    bar_row = next(r for r in patch_rows if r.anchor == bar_anchor)
+    assert "*" not in bar_row.label.plain
+
+    saved_rows = build_note_rows(notes)
+    assert len(saved_rows) == 1
+    saved_anchor = saved_rows[0].anchor
+    assert saved_anchor == foo_anchor
+    updated = notes.upsert(saved_anchor, "revised stale comment")
+    assert updated.text == "revised stale comment"
+    assert updated.status == "stale"
+
+    notes.upsert(bar_anchor, "comment on bar")
+    assert len(notes) == 2
+    assert notes.get(bar_anchor) is not None
+    assert notes.remove(saved_anchor) is True
+    assert len(notes) == 1
+    bar_saved = notes.get(bar_anchor)
+    assert bar_saved is not None
+    assert bar_saved.text == "comment on bar"
 
 
 def test_notes_max_limit_enforced() -> None:

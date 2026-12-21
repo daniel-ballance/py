@@ -4,22 +4,15 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
+from py_agent.interfaces.tui.review.paths import (
+    parse_git_diff_paths,
+    parse_header_path,
+    unquote_path,
+)
+
 TRUNCATION_SENTINEL = "… Git output truncated."
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
-_C_ESCAPES: dict[str, bytes] = {
-    '"': b'"',
-    "\\": b"\\",
-    "a": b"\a",
-    "b": b"\b",
-    "f": b"\f",
-    "n": b"\n",
-    "r": b"\r",
-    "t": b"\t",
-    "v": b"\v",
-}
-_OCTAL_DIGITS = frozenset("01234567")
 _MODE_PREFIXES = ("old mode ", "new mode ", "new file mode ", "deleted file mode ")
-_MIN_QUOTED_LEN = 2
 _COMBINED_HEADER_PARTS = 3
 
 
@@ -118,45 +111,6 @@ class _FileBuilder:
         return None
 
 
-def _decode_c_quoted(body: str) -> str:
-    buf = bytearray()
-    idx = 0
-    length = len(body)
-    while idx < length:
-        ch = body[idx]
-        if ch != "\\" or idx + 1 >= length:
-            buf.extend(ch.encode("utf-8"))
-            idx += 1
-            continue
-        nxt = body[idx + 1]
-        if nxt in _C_ESCAPES:
-            buf.extend(_C_ESCAPES[nxt])
-            idx += 2
-        elif idx + 3 < length and all(c in _OCTAL_DIGITS for c in body[idx + 1 : idx + 4]):
-            buf.append(int(body[idx + 1 : idx + 4], 8) & 0xFF)
-            idx += 4
-        else:
-            buf.extend(nxt.encode("utf-8"))
-            idx += 2
-    return buf.decode("utf-8", errors="replace")
-
-
-def _unquote_path(raw: str) -> str:
-    if len(raw) >= _MIN_QUOTED_LEN and raw[0] == '"' and raw[-1] == '"':
-        return _decode_c_quoted(raw[1:-1])
-    return raw
-
-
-def _parse_header_path(line: str, prefix: str, strip_prefix: str) -> str | None:
-    raw_path = line[len(prefix) :].split("\t", 1)[0]
-    if raw_path == "/dev/null":
-        return None
-    path = _unquote_path(raw_path)
-    if strip_prefix and path.startswith(strip_prefix):
-        return path[len(strip_prefix) :]
-    return path
-
-
 def _is_submodule_hunk(rows: list[PatchRow]) -> bool:
     return bool(rows) and all(
         row.raw.startswith(("-Subproject commit ", "+Subproject commit ")) for row in rows
@@ -210,6 +164,19 @@ def _parse_hunk(lines: list[str], start_idx: int, match: re.Match[str]) -> tuple
     return hunk, idx
 
 
+def _handle_mode_line(builder: _FileBuilder, line: str) -> None:
+    if builder.status_note:
+        return
+    if line.startswith("new file mode "):
+        builder.old_path = None
+        builder.status_note = "new file"
+    elif line.startswith("deleted file mode "):
+        builder.new_path = None
+        builder.status_note = "deleted file"
+    elif line.startswith(_MODE_PREFIXES):
+        builder.status_note = "mode change"
+
+
 def _handle_mode_or_binary(builder: _FileBuilder, line: str) -> None:
     if line.startswith("Binary files ") or line == "GIT binary patch":
         builder.binary = True
@@ -220,20 +187,20 @@ def _handle_mode_or_binary(builder: _FileBuilder, line: str) -> None:
     elif line.endswith(" 160000") and line.startswith((*_MODE_PREFIXES, "index ")):
         builder.submodule = True
         builder.status_note = "submodule change"
-    elif line.startswith(_MODE_PREFIXES) and not builder.status_note:
-        builder.status_note = "mode change"
+    else:
+        _handle_mode_line(builder, line)
 
 
 def _handle_meta_line(builder: _FileBuilder, line: str) -> None:
     if line.startswith("--- "):
-        builder.old_path = _parse_header_path(line, "--- ", "a/")
+        builder.old_path = parse_header_path(line, "--- ", "a/")
     elif line.startswith("+++ "):
-        builder.new_path = _parse_header_path(line, "+++ ", "b/")
+        builder.new_path = parse_header_path(line, "+++ ", "b/")
     elif line.startswith("rename from "):
-        builder.old_path = _unquote_path(line[12:])
+        builder.old_path = unquote_path(line[12:])
         builder.status_note = "renamed without content changes"
     elif line.startswith("rename to "):
-        builder.new_path = _unquote_path(line[10:])
+        builder.new_path = unquote_path(line[10:])
         builder.status_note = "renamed without content changes"
     else:
         _handle_mode_or_binary(builder, line)
@@ -246,7 +213,9 @@ def _start_file(line: str) -> _FileBuilder:
         builder.status_note = "combined diff"
         parts = line.split(" ", 2)
         if len(parts) == _COMBINED_HEADER_PARTS:
-            builder.new_path = _unquote_path(parts[2])
+            builder.new_path = unquote_path(parts[2])
+    elif line.startswith("diff --git "):
+        builder.old_path, builder.new_path = parse_git_diff_paths(line[11:])
     return builder
 
 

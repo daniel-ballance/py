@@ -240,8 +240,12 @@ class ReviewNotes:
     def _find_index(self, anchor: Anchor) -> int | None:
         key = _coord_key(anchor)
         for idx, note in enumerate(self._notes):
-            active = note.current_anchor or note.original_anchor
-            if _coord_key(active) == key:
+            matched = (
+                _coord_key(note.current_anchor) == key
+                if note.current_anchor is not None
+                else anchor == note.original_anchor
+            )
+            if matched:
                 return idx
         return None
 
