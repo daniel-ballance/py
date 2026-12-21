@@ -14,7 +14,7 @@ from pydantic_ai.exceptions import UserError
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from py_agent.bootstrap.cli import build_parser, main
-from py_agent.bootstrap.local_startup import can_defer_local_tui
+from py_agent.bootstrap.local_startup import _preload_local_runtime_modules, can_defer_local_tui
 from py_agent.config import PySettings, load_settings
 from py_agent.config.trust import TrustChoice
 from py_agent.core.session import LocalRuntime, list_persisted_sessions_readonly
@@ -515,3 +515,19 @@ async def test_exit_cancels_turn_before_releasing_runtime(tmp_path: Path) -> Non
     assert app._active_task.done()
     assert app._active_task.exception() is None
     assert not app._startup.runtime_entered
+
+
+def test_codex_preload_imports_the_selected_adapter_without_a_client(tmp_path: Path) -> None:
+    code = """
+import sys
+from py_agent.bootstrap.local_startup import _preload_local_runtime_modules
+_preload_local_runtime_modules("test")
+assert "pydantic_ai.models.openai_codex" not in sys.modules
+_preload_local_runtime_modules("chatgpt:gpt-6.3-astra")
+assert "pydantic_ai.models.openai_codex" in sys.modules
+assert "openai" in sys.modules
+"""
+    env = dict(os.environ, PY_HOME=str(tmp_path / "home"), CODEX_HOME=str(tmp_path / "codex"))
+    subprocess.run([sys.executable, "-c", code], env=env, check=True)
+    assert not (tmp_path / "codex").exists()
+    _preload_local_runtime_modules("openai-codex:gpt-6.3-astra")

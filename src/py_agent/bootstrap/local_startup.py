@@ -1,9 +1,12 @@
-"""Deferred local TUI bootstrap: paint the composer before importing core runtime."""
+"""Deferred local TUI bootstrap: paint the composer while the core runtime imports."""
 
 import argparse
 lazy import asyncio
 
+lazy from pydantic_ai.models.openai_codex import OpenAICodexModel
+
 from py_agent.config import PySettings
+from py_agent.config.providers import model_provider
 lazy from py_agent.bootstrap.commands import finish_tui_exit
 lazy from py_agent.bootstrap.gc_policy import finish_startup
 lazy from py_agent.bootstrap.plugins import load_all_plugins
@@ -38,16 +41,18 @@ def can_defer_local_tui(args: argparse.Namespace) -> bool:
     )
 
 
-def _preload_local_runtime_modules() -> None:
+def _preload_local_runtime_modules(model: str) -> None:
     """Import heavy core/session modules on a worker thread before loop-bound construction."""
     _ = (load_all_plugins, configure_telemetry, LocalRuntime)
+    if model_provider(model) == "openai-codex":
+        _ = OpenAICodexModel
 
 
 def run_deferred_local_tui(args: argparse.Namespace, settings: PySettings) -> int:
     """Launch PyApp immediately while core imports, plugins, and LocalRuntime load."""
 
     async def _boot_local_runtime() -> tuple[AgentRuntime, PySettings, PluginRegistry]:
-        await asyncio.to_thread(_preload_local_runtime_modules)
+        await asyncio.to_thread(_preload_local_runtime_modules, settings.model)
         plugins = PluginRegistry()
         load_all_plugins(plugins, settings)
         configure_telemetry(settings)

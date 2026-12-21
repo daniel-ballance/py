@@ -111,21 +111,16 @@ class DeferredStartup:
         h.app.query_one("#transcript", TranscriptScroll).can_focus = False
         composer = h.app.query_one("#composer", Composer)
         composer.keybindings = h.settings.keybindings
-        if h.runtime is None:
+        if self._loader is not None:
             h.slash_menu.set_commands(build_slash_command_specs((), (), skills_enabled=False))
             h.refresh_status()
             composer.focus()
-            h.app.call_after_refresh(self._start_task)
+            self._task = h.app.run_worker(self._run(self._loader), group="local-startup")
             return
-        await h.runtime.__aenter__()
+        await self.require(h.runtime).__aenter__()
         self.runtime_entered = True
         await self._hydrate(focus_composer=True)
         self._ready.set()
-
-    def _start_task(self) -> None:
-        self._task = self._host.app.run_worker(
-            self._run(self.require(self._loader)), group="local-startup"
-        )
 
     async def _run(self, loader: RuntimeLoader) -> None:
         h = self._host

@@ -105,7 +105,9 @@ def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
         subprocess.run(["tmux", "send-keys", "-t", session, "C-l"], check=True)
         wait_for_pane_text(session, "Select Model")
         subprocess.run(["tmux", "send-keys", "-t", session, "-l", "earlyfilter"], check=True)
-        filtered = wait_for_pane_text(session, "earlyfilter")
+        filtered = wait_for_pane_text(
+            session, "earlyfilter", "No matches", absent=("Loading models",)
+        )
         assert "Select Model" in filtered, filtered
         captures.append("=== EARLY FILTER ===\n" + filtered)
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
