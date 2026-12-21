@@ -24,6 +24,15 @@ _JOB_FILE = re.compile(
 )
 
 
+def is_complete_result(metadata: object) -> bool:
+    """Read the exit and truncation fields used by Shell in ToolReturn metadata."""
+    return (
+        isinstance(metadata, dict)
+        and isinstance(metadata.get("exit_code"), int)
+        and not metadata.get("truncated")
+    )
+
+
 def compact_shell_text(text: str) -> str:
     """Keep a finished command's output and status line, without its log and status file paths."""
     if text.startswith(_TRUNCATED):

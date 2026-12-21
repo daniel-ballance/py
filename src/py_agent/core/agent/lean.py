@@ -18,7 +18,7 @@ from pydantic_ai_harness.tool_output_limits import Band, Spill, Truncate, Worksp
 from py_agent._shims.code_mode_description import BriefRunCode
 from py_agent._shims.code_mode_output import CODE_TOOL, PlainCodeOutput
 from py_agent._shims.code_mode_spill_reader import FileReadSpills
-from py_agent._shims.harness_shell_text import compact_shell_text
+from py_agent._shims.harness_shell_text import compact_shell_text, is_complete_result
 from py_agent.config import PySettings
 from py_agent.plugins.state_workspace import StateWorkspace
 
@@ -47,9 +47,7 @@ class CompactShellResults(AbstractCapability[None]):
             return result
         if not isinstance(result, ToolReturn) or not isinstance(result.return_value, str):
             return result
-        metadata = result.metadata if isinstance(result.metadata, dict) else {}
-        exit_code = metadata.get("exit_code")
-        if not isinstance(exit_code, int) or metadata.get("truncated"):
+        if not is_complete_result(result.metadata):
             return result
         return replace(result, return_value=compact_shell_text(result.return_value))
 
