@@ -99,6 +99,9 @@ def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
         initial = wait_for_pane_text(session, "esc interrupt")
         _assert_emblem_whole(initial)
         captures.append("=== INITIAL (120x40) ===\n" + initial)
+        subprocess.run(["tmux", "send-keys", "-t", session, "-l", "early draft"], check=True)
+        typed = wait_for_pane_text(session, "early draft")
+        captures.append("=== EARLY TYPED ===\n" + typed)
         subprocess.run(
             ["tmux", "resize-window", "-t", session, "-x", "44", "-y", "30"],
             check=True,
@@ -107,15 +110,19 @@ def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
         time.sleep(0.25)
         narrow = wait_for_pane_text(session, "ctrl+c twice quit")
         _assert_emblem_whole(narrow)
+        assert "early draft" in narrow, narrow
         captures.append("=== NARROW (44x30) ===\n" + narrow)
         subprocess.run(["tmux", "resize-window", "-t", session, "-x", "60", "-y", "18"], check=True)
         time.sleep(0.25)
         compact = wait_for_pane_text(session, "f1 palette")
         _assert_emblem_whole(compact)
         assert "! shell" in compact, compact
+        assert "early draft" in compact, compact
         captures.append("=== COMPACT STARTUP ===\n" + compact)
         subprocess.run(["tmux", "resize-window", "-t", session, "-x", "90", "-y", "30"], check=True)
         time.sleep(0.25)
+        subprocess.run(["tmux", "send-keys", "-t", session, "C-c"], check=True)
+        time.sleep(0.15)
         send_tmux_line(session, "/help")
         captures.append(
             "=== RESIZE (90x30) + /help ===\n" + wait_for_pane_text(session, "/sessions")

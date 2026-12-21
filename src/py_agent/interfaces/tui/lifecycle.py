@@ -319,12 +319,12 @@ def settle_unfinished_tool_cards(transcript: Widget) -> None:
 def refresh_tui_chrome(
     *,
     app: App[str | None],
-    runtime: AgentRuntime,
+    info: SessionInfo,
+    pending_count: int,
     state: TuiSessionState,
     stream: TranscriptStreamController,
 ) -> None:
     """Synchronize composer borders, pending queue strip, and footer telemetry."""
-    info = runtime.session_info(state.turn_state.session_id)
     if state.session_label is not None and info.session_label != state.session_label:
         info = info.model_copy(update={"session_label": state.session_label})
     composer = app.query_one("#composer", Composer)
@@ -348,6 +348,6 @@ def refresh_tui_chrome(
             info=info,
             model=state.model,
             reasoning=state.reasoning_label + (" · Fast*" if state.fast_requested else ""),
-            queued_count=len(state.queued_prompts),
+            queued_count=len(state.queued_prompts) + pending_count,
         )
     )

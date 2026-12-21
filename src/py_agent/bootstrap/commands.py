@@ -239,6 +239,26 @@ def exec_restart_handoff(
     return asyncio.run(_run_child())
 
 
+def finish_tui_exit(
+    args: argparse.Namespace,
+    settings: PySettings,
+    resumed_id: str | None,
+) -> int:
+    """Handle restart handoff or print resume hint after PyApp exits."""
+    restart = decode_restart_handoff(resumed_id)
+    if restart is not None:
+        return exec_restart_handoff(
+            restart[0],
+            restart[1],
+            workspace=settings.resolved_workspace,
+            connect_url=args.connect_url,
+            flags=[*_restart_flags(args), "--trust" if settings.project_trusted else "--no-trust"],
+        )
+    if isinstance(resumed_id, str) and len(resumed_id) > 0:
+        print(f"\n{format_resume_hint(resumed_id, connect_url=args.connect_url)}")
+    return 0
+
+
 def run_interactive_tui(
     args: argparse.Namespace,
     runtime: AgentRuntime,
@@ -260,18 +280,7 @@ def run_interactive_tui(
     finish_startup()
     with terminal_keys():
         resumed_id = app.run()
-    restart = decode_restart_handoff(resumed_id)
-    if restart is not None:
-        return exec_restart_handoff(
-            restart[0],
-            restart[1],
-            workspace=settings.resolved_workspace,
-            connect_url=args.connect_url,
-            flags=[*_restart_flags(args), "--trust" if settings.project_trusted else "--no-trust"],
-        )
-    if isinstance(resumed_id, str) and len(resumed_id) > 0:
-        print(f"\n{format_resume_hint(resumed_id, connect_url=args.connect_url)}")
-    return 0
+    return finish_tui_exit(args, settings, resumed_id)
 
 
 def validate_args(args: argparse.Namespace) -> str | None:

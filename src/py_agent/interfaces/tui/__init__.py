@@ -1,10 +1,10 @@
 """Textual TUI interface exports."""
 
-from py_agent.interfaces.tui.app import PyApp
-from py_agent.interfaces.tui.commands import CommandAction, SlashCommandRouter
-from py_agent.interfaces.tui.palette import PyCommandProvider
-from py_agent.interfaces.tui.session_ops import decode_restart_handoff
-from py_agent.interfaces.tui.tree_modal import SessionTreeModal
+lazy from py_agent.interfaces.tui.app import PyApp
+lazy from py_agent.interfaces.tui.commands import CommandAction, SlashCommandRouter
+lazy from py_agent.interfaces.tui.palette import PyCommandProvider
+lazy from py_agent.interfaces.tui.session_ops import decode_restart_handoff
+lazy from py_agent.interfaces.tui.tree_modal import SessionTreeModal
 
 __all__ = [
     "CommandAction",

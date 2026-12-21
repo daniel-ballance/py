@@ -92,7 +92,10 @@ class PluginPanels(Static):
     """Keep plain-text panels and badges scoped to the selected thread."""
 
     def __init__(
-        self, runtime: AgentRuntime, thread: Callable[[], str], refresh_status: Callable[[], None]
+        self,
+        runtime: AgentRuntime | None,
+        thread: Callable[[], str],
+        refresh_status: Callable[[], None],
     ) -> None:
         super().__init__("", id="plugin-panels", markup=False)
         self.display = False
@@ -123,6 +126,10 @@ class PluginPanels(Static):
 
     def cost(self) -> float:
         return sum(view.cost_usd for view in self._views.values())
+
+    def attach_runtime(self, runtime: AgentRuntime) -> None:
+        """Bind the live runtime once deferred local startup finishes."""
+        self._runtime = runtime
 
     def configure(self, specs: dict[str, PanelSpec]) -> None:
         self._specs = specs
@@ -164,7 +171,7 @@ class PluginPanels(Static):
     async def _invoke(self, name: str, argument: str, *, command: str = "") -> str | None:
         specs = self._specs
         spec = specs.get(name)
-        if spec is None:
+        if spec is None or self._runtime is None:
             return None
         catalog = self._runtime.catalog
         thread = self._thread()

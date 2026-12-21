@@ -48,7 +48,7 @@ def index_commands(contributions: Sequence[TuiExtension]) -> dict[str, SlashComm
 class TuiExtensions:
     def __init__(
         self,
-        runtime: AgentRuntime,
+        runtime: AgentRuntime | None,
         state: TuiSessionState,
         stream: TranscriptStreamController,
         commands: SlashCommandRouter,
@@ -63,11 +63,17 @@ class TuiExtensions:
         self.panels = PluginPanels(runtime, lambda: state.turn_state.session_id, refresh)
         stream.on_activity = self.panels.refresh_views
 
+    def attach_runtime(self, runtime: AgentRuntime) -> None:
+        """Bind the live runtime once deferred local startup finishes."""
+        self._runtime = runtime
+        self.panels.attach_runtime(runtime)
+
     def _prepare(self, candidate: PluginRegistry, settings: PySettings) -> None:
         """Check command ownership before swapping registries. Run TUI factories only once."""
         exts = candidate.tui_extensions(settings)
-        if isinstance(self._runtime.catalog, CachedSessionInfo):
-            panels = self._runtime.session_info(self._state.turn_state.session_id).panels
+        runtime = self._runtime
+        if runtime is not None and isinstance(runtime.catalog, CachedSessionInfo):
+            panels = runtime.session_info(self._state.turn_state.session_id).panels
         else:
             panels = panel_specs(candidate)
         index_commands([*exts, self.panels.extension(panels)])
@@ -82,6 +88,9 @@ class TuiExtensions:
             if prepared is not None and prepared[0] is registry.inventory
             else registry.tui_extensions(settings)
         )
+        if self._runtime is None:
+            msg = "Cannot configure TUI extensions before runtime is attached."
+            raise RuntimeError(msg)
         info = self._runtime.session_info(self._state.turn_state.session_id)
         exts.append(self.panels.extension(info.panels))
         self._commands.set_contributions(exts)

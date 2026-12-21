@@ -66,6 +66,7 @@ class TuiStartupHydrator:
         banner: WelcomeBanner,
         *,
         initial_thread_requested: bool,
+        focus_composer: bool,
     ) -> None:
         """Seed immediate mount state, focus the composer, then launch background hydration."""
         h = self._host
@@ -84,7 +85,8 @@ class TuiStartupHydrator:
             )
         )
         h.refresh_status()
-        h.app.query_one("#composer", Composer).focus()
+        if focus_composer or (len(h.app.screen_stack) == 1 and h.app.focused is None):
+            h.app.query_one("#composer", Composer).focus()
         generation = self._generation
         self._models = h.app.run_worker(self._refresh_models(generation), group=_STARTUP_GROUP)
         for job in (

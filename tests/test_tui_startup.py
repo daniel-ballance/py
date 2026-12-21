@@ -407,7 +407,7 @@ async def test_model_picker_coalesces_in_flight_discovery_and_errors_keep_cache(
         await pilot.pause()
         assert [m.spec for m in failing_app._state.models_cache] == ["claude:a"]
         # Empty live refresh also preserves an already-seeded cached catalog.
-        failing_app._startup._apply_models([])
+        failing_app._startup.catalogs._apply_models([])
         assert [m.spec for m in failing_app._state.models_cache] == ["claude:a"]
 
 
@@ -480,7 +480,7 @@ async def test_picker_can_retry_after_failure_and_survive_invalidation(tmp_path:
     async with app.run_test() as pilot:
         await pilot.press("ctrl+l")
         await pilot.pause()
-        await app._startup.invalidate()
+        await app._startup.catalogs.invalidate()
         await pilot.pause()
         assert runtime.catalog.models_cancelled.is_set()
         assert isinstance(app.screen, ModelPickerModal)
@@ -509,7 +509,7 @@ async def test_late_results_from_catalogs_that_ignore_cancellation_are_discarded
     app = PyApp(runtime, settings)
     async with app.run_test() as pilot:
         await pilot.pause()
-        await app._startup.invalidate()
+        await app._startup.catalogs.invalidate()
         assert runtime.catalog.models_cancelled.is_set()
         assert runtime.catalog.paths_cancelled.is_set()
         assert runtime.skills_cancelled.is_set()

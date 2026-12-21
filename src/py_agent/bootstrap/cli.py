@@ -25,12 +25,12 @@ lazy from py_agent.bootstrap.commands import (
     validate_args,
 )
 lazy from py_agent.bootstrap.gc_policy import begin_startup, finish_startup
+lazy from py_agent.bootstrap.local_startup import can_defer_local_tui, run_deferred_local_tui
 lazy from py_agent.bootstrap.plugins import load_all_plugins
 lazy from py_agent.bootstrap.trust import add_trust_options, ask_local_trust, interactive_startup
-lazy from py_agent.config import PySettings, load_settings
+lazy from py_agent.config import PySettings, label_to_reasoning_level, load_settings
 lazy from py_agent.core.agent import (
     apply_agent_spec_to_settings,
-    label_to_reasoning_level,
     resolve_agent_spec,
 )
 lazy from py_agent.core.session import LocalRuntime
@@ -265,6 +265,8 @@ def _dispatch_runtime_command(
 def _execute_cli(args: argparse.Namespace) -> int:
     if args.acp:
         return run_acp_command(args, build_settings_from_args, PY_VERSION)
+    if can_defer_local_tui(args):
+        return run_deferred_local_tui(args, build_settings_from_args(args))
     plugins = PluginRegistry()
     settings = build_settings_from_args(args, plugins=plugins)
     configure_telemetry(settings)
