@@ -56,6 +56,7 @@ async def test_connected_prompt_and_client_shell_have_independent_workspaces(
             await app._handle_slash_command("/session")
             await pilot.pause()
             stats = "".join(str(app.query(SystemNoticeCard).last().render()).split())
+            stats = stats.replace("~/", f"{Path.home()}/")
             assert str(server.resolved_session_db) in stats
             assert str(client.resolved_session_db) not in stats
             composer = app.query_one(Composer)
