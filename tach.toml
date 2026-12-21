@@ -43,11 +43,11 @@ depends_on = []
 
 [[modules]]
 path = "py_agent.plugins"
-depends_on = ["py_agent.config", "py_agent.protocol"]
+depends_on = ["py_agent._shims", "py_agent.config", "py_agent.protocol"]
 
 [[modules]]
 path = "py_agent.core.agent"
-depends_on = ["py_agent.config", "py_agent.plugins", "py_agent.providers"]
+depends_on = ["py_agent._shims", "py_agent.config", "py_agent.plugins", "py_agent.providers"]
 
 [[modules]]
 path = "py_agent.core.session"
@@ -67,7 +67,7 @@ depends_on = ["py_agent.config", "py_agent.plugins", "py_agent.protocol"]
 
 [[modules]]
 path = "py_agent.interfaces.tui"
-depends_on = ["py_agent.config", "py_agent.plugins", "py_agent.protocol"]
+depends_on = ["py_agent._shims", "py_agent.config", "py_agent.plugins", "py_agent.protocol"]
 
 [[modules]]
 path = "py_agent.bootstrap"

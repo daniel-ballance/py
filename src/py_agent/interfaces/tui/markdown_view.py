@@ -1,16 +1,13 @@
 """Markdown widget subclass with OSC 8 hyperlinks and fenced code block language headers."""
 
 import ast
-from contextlib import suppress
-from typing import override
 
-from textual.app import ComposeResult
 from textual.content import Content, Span
-from textual.css.query import NoMatches
 from textual.style import Style
-from textual.widgets import Label, Markdown, Static
-from textual.widgets.markdown import MarkdownBlock, MarkdownFence
+from textual.widgets import Markdown
+from textual.widgets.markdown import MarkdownBlock
 
+from py_agent._shims.textual_markdown_fence import PyMarkdownFence, parse_fence_language
 from py_agent.config import is_ssh_session
 
 
@@ -44,46 +41,6 @@ def add_osc8_links(content: Content) -> Content:
     return Content(content.plain, [*content.spans, *extra_spans])
 
 
-def parse_fence_language(info: str) -> str:
-    """Extract the clean language tag from a Markdown code fence info string."""
-    parts = info.strip().split()
-    return parts[0] if len(parts) > 0 else ""
-
-
-class PyMarkdownFence(MarkdownFence):
-    """Fenced code block displaying a subtle language label at the top when specified."""
-
-    @override
-    @classmethod
-    def highlight(
-        cls,
-        code: str,
-        language: str,
-        ansi: bool = False,
-        dark: bool = False,
-    ) -> Content:
-        """Keep rich truecolor syntax highlighting even when PyApp enables ansi_color=True."""
-        _ = ansi
-        return super().highlight(code, language, ansi=False, dark=dark)
-
-    def compose(self) -> ComposeResult:
-        """Yield an optional language header above the syntax-highlighted code content."""
-        lang = parse_fence_language(self.lexer)
-        header = Static(lang, id="code-lang", classes="code-lang-header", markup=False)
-        header.display = len(lang) > 0
-        yield header
-        yield Label(self._highlighted_code, id="code-content", expand=True)
-
-    async def _update_from_block(self, block: MarkdownBlock) -> None:
-        await super()._update_from_block(block)
-        if isinstance(block, MarkdownFence):
-            lang = parse_fence_language(block.lexer)
-            with suppress(NoMatches):
-                header = self.query_one("#code-lang", Static)
-                header.update(lang)
-                header.display = len(lang) > 0
-
-
 class PyMarkdown(Markdown):
     """Markdown widget with OSC 8 hyperlinks and language-labeled fenced code blocks."""
 
@@ -115,3 +72,6 @@ class PyMarkdown(Markdown):
             updated = add_osc8_links(current)
             if updated is not current:
                 block.set_content(updated)
+
+
+__all__ = ["PyMarkdown", "PyMarkdownFence", "add_osc8_links", "parse_fence_language"]

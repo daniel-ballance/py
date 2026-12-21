@@ -46,14 +46,14 @@ class _GoogleAIStreamedResponse(BridgedStreamedResponse):
     ) -> tuple[int, list[ModelResponseStreamEvent]]:
         if isinstance(item, ThoughtChunkEvent):
             events = list(
-                self._parts_manager.handle_thinking_delta(
+                self.parts_manager.handle_thinking_delta(
                     vendor_part_id=("thought", segment), content=item.text
                 )
             )
             return segment, events
         if isinstance(item, TextChunkEvent):
             events = list(
-                self._parts_manager.handle_text_delta(
+                self.parts_manager.handle_text_delta(
                     vendor_part_id=("text", segment), content=item.text
                 )
             )
@@ -65,7 +65,7 @@ class _GoogleAIStreamedResponse(BridgedStreamedResponse):
                 tool_call_id=item.tool_call_id,
                 provider_name=self._provider_name,
             )
-            ev = self._parts_manager.handle_part(
+            ev = self.parts_manager.handle_part(
                 vendor_part_id=f"native-call:{item.tool_call_id}", part=part
             )
             return segment + 1, [ev]
@@ -77,13 +77,13 @@ class _GoogleAIStreamedResponse(BridgedStreamedResponse):
                 outcome="failed" if item.failed else "success",
                 provider_name=self._provider_name,
             )
-            ev = self._parts_manager.handle_part(
+            ev = self.parts_manager.handle_part(
                 vendor_part_id=f"native-ret:{item.tool_call_id}", part=part
             )
             return segment + 1, [ev]
         if isinstance(item, ToolCallEvent):
             events = list(
-                self._parts_manager.handle_tool_call_delta_events(
+                self.parts_manager.handle_tool_call_delta_events(
                     vendor_part_id=item.tool_call_id,
                     tool_name=item.tool_name,
                     args=json.dumps(item.args, ensure_ascii=False),

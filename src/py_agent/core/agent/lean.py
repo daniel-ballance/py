@@ -1,43 +1,24 @@
 """Model-facing token economies that leave what the user sees alone.
 
-Every request re-sends the catalog of sandboxed functions and every earlier tool result, so a few
-tokens of framing in either are paid again on each later step of a conversation. A finished shell
-command's handles are dropped where the tool returns, so history keeps the short form too; the
-plain `run_code` text and the slim catalog types change only what goes to the model.
+Every request re-sends every earlier tool result, so a few tokens of framing in one are paid again
+on each later step of a conversation. A finished shell command's handles are dropped where the
+tool returns, so history keeps the short form too; the plain `run_code` text changes only what
+goes to the model.
 """
 
-import re
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 from pydantic_ai import RunContext, ToolReturn
-from pydantic_ai.capabilities import AbstractCapability, ValidatedToolArgs, WrapperCapability
-from pydantic_ai.messages import (
-    ModelMessage,
-    ModelRequest,
-    ModelRequestPart,
-    ToolCallPart,
-    ToolReturnPart,
-)
-from pydantic_ai.models import ModelRequestContext
-from pydantic_ai.tools import ObjectJsonSchema, ToolDefinition
-from pydantic_ai.toolsets import AbstractToolset, AgentToolset
+from pydantic_ai.capabilities import AbstractCapability, ValidatedToolArgs
+from pydantic_ai.messages import ToolCallPart
+from pydantic_ai.tools import ToolDefinition
 from pydantic_ai_harness import ToolOutputLimits
 from pydantic_ai_harness.tool_output_limits import Band, Spill, Truncate
 
+from py_agent._shims.code_mode_output import CODE_TOOL, PlainCodeOutput
+from py_agent._shims.harness_shell_text import compact_shell_text
+
 SHELL_TOOL = "shell"
-CODE_TOOL = "run_code"
-_TRUNCATED = "[... output truncated"
-_HANDLES = re.compile(
-    r"PID: (\d+) \(supervisor; [^\n]*\)\nOutput: [^\n]*\nStatus: [^\n]*\n"
-    r"(\{\"pid\": \1, \"exit_code\": -?\d+\})\Z"
-)
-
-
-def compact_shell_text(text: str) -> str:
-    """Keep a finished command's output and status line, without its log and status file paths."""
-    if text.startswith(_TRUNCATED):
-        return text
-    return _HANDLES.sub(r"\2", text, count=1)
 
 
 class CompactShellResults(AbstractCapability[None]):
@@ -67,69 +48,6 @@ class CompactShellResults(AbstractCapability[None]):
         if not isinstance(exit_code, int) or metadata.get("truncated"):
             return result
         return replace(result, return_value=compact_shell_text(result.return_value))
-
-
-def _plain_part(part: ModelRequestPart) -> ModelRequestPart:
-    if not isinstance(part, ToolReturnPart) or part.tool_name != CODE_TOOL:
-        return part
-    content = part.content
-    if isinstance(content, dict) and content.keys() == {"output"}:
-        output = content["output"]
-        if isinstance(output, str):
-            return replace(part, content=output)
-    return part
-
-
-def plain_code_output(message: ModelMessage) -> ModelMessage:
-    """Return `message` with each printed-text-only `run_code` result as that text."""
-    if not isinstance(message, ModelRequest):
-        return message
-    parts = [_plain_part(part) for part in message.parts]
-    if all(new is old for new, old in zip(parts, message.parts, strict=True)):
-        return message
-    return replace(message, parts=parts)
-
-
-class PlainCodeOutput(AbstractCapability[None]):
-    """Send a `run_code` result that is only printed text as text, not as a JSON envelope.
-
-    JSON escapes every newline and quote of the printed text. The rewrite runs per attempt, so only
-    the wire request changes: history, the session store and the interfaces keep the envelope that
-    cards and recall read. It is the same on every request, which keeps the cache prefix stable.
-    """
-
-    async def prepare_model_request(
-        self, ctx: RunContext[None], request_context: ModelRequestContext
-    ) -> ModelRequestContext:
-        _ = ctx
-        messages = [plain_code_output(message) for message in request_context.messages]
-        return replace(request_context, messages=messages)
-
-
-def slim_return_schema(schema: ObjectJsonSchema | None) -> ObjectJsonSchema | None:
-    """Reduce the `BinaryContent` type a reader returns to the string fields code can use."""
-    defs = (schema or {}).get("$defs")
-    binary = defs.get("BinaryContent") if isinstance(defs, dict) else None
-    if schema is None or not isinstance(defs, dict) or not isinstance(binary, dict):
-        return schema
-    fields = {name: {"type": "string"} for name in binary.get("required", ())}
-    slim = {**binary, "properties": fields, "required": list(fields)}
-    return {**schema, "$defs": {**defs, "BinaryContent": slim}}
-
-
-async def _slim_returns(ctx: RunContext[None], defs: list[ToolDefinition]) -> list[ToolDefinition]:
-    _ = ctx
-    return [replace(td, return_schema=slim_return_schema(td.return_schema)) for td in defs]
-
-
-@dataclass
-class SlimReturnSchemas(WrapperCapability[None]):
-    """Wrap a capability so the sandbox catalog shows its return types without framework docs."""
-
-    def get_toolset(self) -> AgentToolset[None] | None:
-        """Prepare the wrapped toolset, keeping its tools, kinds and lifecycle hooks."""
-        inner = self.wrapped.get_toolset()
-        return inner.prepared(_slim_returns) if isinstance(inner, AbstractToolset) else inner
 
 
 def tool_result_capabilities() -> list[AbstractCapability[None]]:

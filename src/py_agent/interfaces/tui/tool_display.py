@@ -1,9 +1,11 @@
 """Display-only cleanup of tool results: hide framework plumbing, humanise answers."""
 
-import ast
 import json
 import re
 
+from py_agent._shims.harness_file_text import drop_content_hash, read_banner_path
+from py_agent._shims.harness_shell_text import is_shell_handle_line
+from py_agent._shims.model_http_error_text import parse_model_http_error
 from py_agent.interfaces.tui.hotkeys import shortcut
 from py_agent.interfaces.tui.indicators import parse_json_mapping, unwrap_code_mode_output
 
@@ -16,12 +18,7 @@ _FRAMEWORK_TAGS = re.compile(
 )
 _EXCESS_BLANKS = re.compile(r"\n{3,}")
 _DECLINED_PREFIX = "The user declined to answer."
-_HTTP_ERROR = re.compile(
-    r"status_code: (?P<status>\d+), model_name: [^,]+, body: (?P<body>\{.*\})$"
-)
 _MODEL_CODES = frozenset({"model_not_found", "model_not_supported"})
-_READ_BANNER = re.compile(r"^\[(?P<path>[^|\]]+) \| (?P<size>\d+ lines?) \| hash:[0-9a-f]+\]$")
-_HASH_SUFFIX = re.compile(r"\s*\[hash:[0-9a-f]+\]")
 _ACTIVITY_CALL = re.compile(r"^(?P<name>[a-z_]+)\((?P<arg>.*)\)$", flags=re.DOTALL)
 _ACTIVITY_VERBS = {
     "read_file": "read",
@@ -58,33 +55,22 @@ def run_error_text(message: str) -> str:
 
 def humanize_run_error(message: str) -> str:
     """Lead provider HTTP errors with their own message instead of a raw response dict."""
-    match = _HTTP_ERROR.search(message.strip())
-    if match is None:
+    parsed = parse_model_http_error(message)
+    if parsed is None:
         return message
-    try:
-        body = ast.literal_eval(match["body"])
-    except ValueError, SyntaxError:
-        return message
+    status, body = parsed
     error = body.get("error", body) if isinstance(body, dict) else None
     text = error.get("message") if isinstance(error, dict) else None
     if not isinstance(text, str) or not text.strip():
         return message
     code = error.get("code") if isinstance(error, dict) else None
-    detail = f"{match['status']} {code}" if isinstance(code, str) else match["status"]
+    detail = f"{status} {code}" if isinstance(code, str) else status
     hint = (
         f" · {shortcut('app.model.select').lower()} to pick another model"
         if code in _MODEL_CODES
         else ""
     )
     return f"{text.strip()} ({detail}){hint}"
-
-
-def _is_supervisor_line(stripped: str) -> bool:
-    if stripped.startswith("PID:") and "(supervisor;" in stripped:
-        return True
-    if stripped.startswith(("Output:", "Status:")) and ".pydantic-ai-harness/" in stripped:
-        return True
-    return stripped.startswith("{") and '"exit_code"' in stripped and '"pid"' in stripped
 
 
 def strip_framework_text(text: str) -> str:
@@ -94,9 +80,9 @@ def strip_framework_text(text: str) -> str:
     """
     without_tags = _FRAMEWORK_TAGS.sub("", text)
     kept = [
-        _HASH_SUFFIX.sub("", line)
+        drop_content_hash(line)
         for line in without_tags.splitlines()
-        if not _is_supervisor_line(line.strip()) and _READ_BANNER.match(line.strip()) is None
+        if not is_shell_handle_line(line.strip()) and read_banner_path(line.strip()) is None
     ]
     return _EXCESS_BLANKS.sub("\n\n", "\n".join(kept)).rstrip().lstrip("\n")
 
@@ -127,8 +113,8 @@ def format_question_answers(text: str) -> str:
 def _label_read_banner(text: str) -> str:
     """Keep a read result's path as its first line, so joined files stay told apart."""
     first, _, rest = text.strip("\n").partition("\n")
-    match = _READ_BANNER.match(first.strip())
-    return f"{match['path']}\n{rest}" if match is not None else text
+    path = read_banner_path(first.strip())
+    return f"{path}\n{rest}" if path is not None else text
 
 
 def _text_list(value: object) -> str | None:

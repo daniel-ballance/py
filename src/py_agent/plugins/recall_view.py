@@ -4,6 +4,8 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 
+from py_agent._shims.conversation_search_text import hit_body, search_hits
+from py_agent._shims.harness_file_text import drop_leading_banner
 from py_agent.plugins.tool_activity import CodeCall, output_digest
 
 HISTORY = "search_conversation_history"
@@ -11,9 +13,6 @@ SEARCH = "search_work_log"
 READ = "read_work_log"
 RECALL_TOOLS = (HISTORY, SEARCH, READ)
 _MAX_QUERY = 60
-_POSITION = re.compile(r"^\[\d+\] ")
-_TOOL = re.compile(r"^Tool(?: Call)? \[([^]]+)\]: (.*)", re.DOTALL)
-_HEADER = re.compile(r"^\[[^\n]* \| hash:[^]]+\]\n")
 
 
 def recall_title(name: str, args: Mapping[str, object]) -> str:
@@ -31,11 +30,9 @@ def _count(number: int) -> str:
 
 
 def _snippet(section: str) -> str:
-    text = _POSITION.sub("", section.partition("\n")[2])
-    tool = _TOOL.match(text)
-    if tool is None:
-        return text
-    name, payload = tool.groups()
+    name, payload = hit_body(section)
+    if name is None:
+        return payload
     if payload.startswith(("{", "[")):
         try:
             data = json.loads(payload)
@@ -51,15 +48,14 @@ def _snippet(section: str) -> str:
 
 def recall_details(name: str, result: object) -> tuple[str, str]:
     if name == HISTORY:
-        sections = str(result).partition("\n\n")[2]
-        hits = sections.split("\n\n---\n\n") if sections else []
+        hits = search_hits(str(result))
         return _count(len(hits)), "\n\n".join(_snippet(section) for section in hits)
     if not isinstance(result, dict):
         return "unavailable", ""
     if name == READ:
-        return str(result.get("tool_name")), _HEADER.sub("", str(result.get("text", "")))
+        return str(result.get("tool_name")), drop_leading_banner(str(result.get("text", "")))
     rows = [
-        f"#{hit['seq']} {hit['tool_name']} · {_HEADER.sub('', hit['excerpt']).strip()}"
+        f"#{hit['seq']} {hit['tool_name']} · {drop_leading_banner(hit['excerpt']).strip()}"
         for hit in result["matches"]
     ]
     label = _count(len(rows))

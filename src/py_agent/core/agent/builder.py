@@ -29,10 +29,11 @@ from pydantic_ai_harness.step_persistence import StepStore
 from pydantic_ai_harness.sub_agents import DelegationTasks, SubAgents
 from pydantic_ai_harness.work_log import InMemoryWorkLogStore
 
+from py_agent._shims.code_mode_catalog import SlimReturnSchemas
 from py_agent.config import PySettings
 from py_agent.core.agent.activity import CodeModeActivityCapability
 from py_agent.core.agent.context import build_background, context_capabilities
-from py_agent.core.agent.lean import SlimReturnSchemas, tool_result_capabilities
+from py_agent.core.agent.lean import tool_result_capabilities
 from py_agent.core.agent.preview import first_prompt
 from py_agent.core.agent.providers import ProviderBindings
 from py_agent.core.agent.reasoning import (

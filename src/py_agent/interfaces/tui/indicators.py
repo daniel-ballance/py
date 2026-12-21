@@ -15,6 +15,7 @@ from textual.message import Message
 from textual.timer import Timer
 from textual.widgets import Static
 
+from py_agent._shims.harness_shell_text import split_shell_result
 from py_agent.interfaces.tui.hotkeys import shortcut
 
 SPINNER_FRAMES: tuple[str, ...] = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
@@ -67,22 +68,7 @@ def truncate_preview(content: str, limit: int = MAX_RESULT_PREVIEW_CHARS) -> str
 
 def clean_shell_output(raw: str) -> tuple[str, int | None]:
     """Strip Harness shell supervisor metadata lines and return (clean_output, exit_code)."""
-    kept: list[str] = []
-    exit_code: int | None = None
-    for line in raw.splitlines():
-        s = line.strip()
-        is_sup = (s.startswith("PID:") and "(supervisor;" in s) or (
-            s.startswith(("Output:", "Status:")) and ".pydantic-ai-harness/shell/" in s
-        )
-        if is_sup:
-            continue
-        if s.startswith("{") and '"exit_code"' in s:
-            val = parse_json_mapping(s).get("exit_code")
-            if isinstance(val, int) and not isinstance(val, bool):
-                exit_code = val
-                continue
-        kept.append(line)
-    return "\n".join(kept).rstrip().lstrip("\n"), exit_code
+    return split_shell_result(raw)
 
 
 def unwrap_code_mode_output(raw: str) -> str:

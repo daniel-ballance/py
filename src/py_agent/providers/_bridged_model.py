@@ -22,6 +22,7 @@ from pydantic_ai.providers import Provider
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext
 
+from py_agent._shims.pydantic_ai_parts_manager import PartsStreamedResponse
 from py_agent._shims.pydantic_ai_private import AnyRunContext
 from py_agent.providers._common import extract_instructions
 
@@ -45,7 +46,7 @@ class BridgedSessionProtocol(Protocol):
 
 
 @dataclass(kw_only=True)
-class BridgedStreamedResponse(StreamedResponse):
+class BridgedStreamedResponse(PartsStreamedResponse):
     """Shared StreamedResponse metadata and cancel hook for bridged subscription providers."""
 
     _model_name: str

@@ -118,7 +118,7 @@ class _ClaudeStreamedResponse(BridgedStreamedResponse):
             return []
         if ev_type == "content_block_start":
             emitted, events = emit_content_block_start(
-                parts_manager=self._parts_manager,
+                parts_manager=self.parts_manager,
                 strip_prefix=self._session.bridge.strip_prefix,
                 step_idx=state.step_idx,
                 ev=ev,
@@ -128,7 +128,7 @@ class _ClaudeStreamedResponse(BridgedStreamedResponse):
             return events
         if ev_type == "content_block_delta":
             emitted, events = emit_content_block_delta(
-                parts_manager=self._parts_manager,
+                parts_manager=self.parts_manager,
                 step_idx=state.step_idx,
                 ev=ev,
                 native_block_indices=state.native_indices,
@@ -152,7 +152,7 @@ class _ClaudeStreamedResponse(BridgedStreamedResponse):
             if item.parent_tool_use_id is None:
                 self._remember_position(item.session_id, item.uuid)
             ctx = FallbackContext(
-                parts_manager=self._parts_manager,
+                parts_manager=self.parts_manager,
                 strip_prefix=self._session.bridge.strip_prefix,
                 provider_name=self._provider_name,
                 step_idx=state.step_idx,
@@ -165,7 +165,7 @@ class _ClaudeStreamedResponse(BridgedStreamedResponse):
                 self._remember_position(None, item.uuid)
             return list(
                 emit_native_tool_returns(
-                    parts_manager=self._parts_manager,
+                    parts_manager=self.parts_manager,
                     provider_name=self._provider_name,
                     content=item.content,
                     native_call_ids=self._session.native_call_ids,

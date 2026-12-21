@@ -4,7 +4,6 @@ import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
-from pydantic_ai._parts_manager import ModelResponsePartsManager
 from pydantic_ai.messages import (
     ModelResponseStreamEvent,
     NativeToolCallPart,
@@ -17,6 +16,7 @@ lazy from claude_agent_sdk import (
     ToolUseBlock,
 )
 
+from py_agent._shims.pydantic_ai_parts_manager import ModelResponsePartsManager
 from py_agent.providers.claude.settings import CLAUDE_TOOL_TO_NATIVE_KIND
 
 

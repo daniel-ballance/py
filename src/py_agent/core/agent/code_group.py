@@ -1,11 +1,12 @@
 """Collect per-script public activity in dispatch order and bound previews across the group."""
 
-import re
 from dataclasses import dataclass, field
 from time import monotonic
 
 from pydantic_ai.messages import ToolCallPart, ToolReturn, ToolReturnPart
 
+from py_agent._shims.harness_file_text import is_missing_path
+from py_agent._shims.harness_shell_text import final_exit_code
 from py_agent.plugins.recall_view import RECALL_TOOLS, recall_details
 from py_agent.plugins.tool_activity import (
     CODE_GROUP,
@@ -27,7 +28,6 @@ _ALLOWED = {
     "shell": ("command",),
 }
 _MAX_ARG = 512
-_EXIT = re.compile(r'"exit_code":\s*(-?\d+)\s*}\s*$')
 
 
 def public_args(call: ToolCallPart) -> dict[str, str | int]:
@@ -46,9 +46,8 @@ def public_args(call: ToolCallPart) -> dict[str, str | int]:
 
 
 def missing_path(kind: object, path: object, result: object) -> bool:
-    return (
-        kind in ("file_system.read_file", "file_system.file_info")
-        and result == f"Path not found: {path}"
+    return kind in ("file_system.read_file", "file_system.file_info") and is_missing_path(
+        path, result
     )
 
 
@@ -100,11 +99,7 @@ class Script:
             row.clipped_digest = output_digest(str(value))
             row.echo_chars = len(str(value))
         if isinstance(value, str) and row.card_args:
-            if (
-                row.tool_name == "shell"
-                and (match := _EXIT.search(value)) is not None
-                and match[1] != "0"
-            ):
+            if row.tool_name == "shell" and final_exit_code(value) not in (None, 0):
                 row.status = "failed"
             row.card_output = self._take(value, tail=row.tool_name == "shell")
             if row.card_output != value:

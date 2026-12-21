@@ -1,27 +1,16 @@
 """Recognize legacy Alt+Enter before Textual falls back to replaying plain Enter."""
 
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
+from contextlib import AbstractContextManager
 from enum import StrEnum
 
-from textual._ansi_sequences import ANSI_SEQUENCES_KEYS
+from py_agent._shims.textual_ansi_keys import extra_ansi_sequence
 
 
 class _LegacyKey(StrEnum):
     ALT_ENTER = "alt+enter"
 
 
-@contextmanager
-def terminal_keys(sequences: Mapping[str, object] = ANSI_SEQUENCES_KEYS) -> Generator[None]:
-    """Extend Textual's ANSI lookup only while this interactive client owns the terminal."""
-    if not isinstance(sequences, dict):
-        yield
-        return
-    key = "\x1b\r"
-    binding = (_LegacyKey.ALT_ENTER,)
-    sequences.setdefault(key, binding)
-    try:
-        yield
-    finally:
-        if sequences.get(key) is binding:
-            del sequences[key]
+def terminal_keys(sequences: Mapping[str, object] | None = None) -> AbstractContextManager[None]:
+    """Extend Textual's key lookup only while this interactive client owns the terminal."""
+    return extra_ansi_sequence("\x1b\r", (_LegacyKey.ALT_ENTER,), sequences)
