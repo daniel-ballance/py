@@ -64,7 +64,7 @@ class _ProbeModel(FunctionModel):
                 await gate.wait()
             self._step += 1
             if tool_call and self._step == 1 and len(messages) == 1:
-                yield {0: DeltaToolCall(name="run_code", json_args='{"code": "1 + 1"}')}
+                yield {0: DeltaToolCall(name="run_code", json_args='{"code": "\'x\' * 400"}')}
                 return
             yield f"reply:{tag}:{self._step}"
 

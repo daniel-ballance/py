@@ -61,7 +61,7 @@ class _HttpProbePlugin(PyPlugin):
                         await self._gate.wait()
                 step += 1
                 if model_id == "review" and step == 1 and len(messages) == 1:
-                    yield {0: DeltaToolCall(name="run_code", json_args='{"code": "2 + 2"}')}
+                    yield {0: DeltaToolCall(name="run_code", json_args='{"code": "\'x\' * 400"}')}
                     return
                 yield f"http:{model_id}:{step}"
 
