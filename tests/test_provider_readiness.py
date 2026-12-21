@@ -89,7 +89,7 @@ print(json.dumps({"statuses": statuses, "catalog_count": len(catalog), "loaded":
     assert data["statuses"]["openai-codex"]["signed_in"] is True
     assert data["statuses"]["claude"]["installed"] is True
     assert data["statuses"]["claude"]["signed_in"] is True
-    assert data["statuses"]["claude"]["source"] == "system"
+    assert data["statuses"]["claude"]["source"] == "bundled"
     assert data["statuses"]["google-ai"]["installed"] is True
     assert data["statuses"]["google-ai"]["signed_in"] is True
     assert data["statuses"]["google-ai"]["source"] == "system"

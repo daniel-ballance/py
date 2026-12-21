@@ -87,6 +87,62 @@ def test_parse_claude_models_payload_extracts_canonical_claude_ids() -> None:
     assert parse_claude_models_payload({"models": "bad"}) == []
 
 
+def test_claude_5_6_catalog_defaults_and_live_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert catalog_mod.CLAUDE_DEFAULT_MODELS[:4] == (
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+    )
+    discovered = parse_claude_models_payload(
+        {
+            "models": [
+                {
+                    "value": "opus",
+                    "resolvedModel": "claude-opus-5-6",
+                    "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+                    "supportsThinkingOff": False,
+                },
+                {
+                    "value": "sonnet",
+                    "resolvedModel": "claude-sonnet-5-6",
+                    "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+                    "supportsThinkingOff": False,
+                },
+                {
+                    "value": "claude-opus-5-5",
+                    "resolvedModel": "claude-opus-5-5",
+                    "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+                    "supportsFastMode": True,
+                    "supportsThinkingOff": False,
+                },
+            ]
+        }
+    )
+    by_id = {m.id: m for m in discovered}
+    for model_id in ("claude-opus-5-6", "claude-sonnet-5-6"):
+        assert by_id[model_id].efforts == ("low", "medium", "high", "xhigh", "max")
+        assert by_id[model_id].fast_supported is None
+    assert by_id["claude-opus-5-5"].fast_supported is True
+
+    monkeypatch.setattr(
+        catalog_mod,
+        "check_provider_status",
+        lambda prefix, **_kw: ProviderStatus(prefix=prefix, installed=True, signed_in=True),
+    )
+    monkeypatch.setattr(catalog_mod, "configured_api_providers", lambda: frozenset({"anthropic"}))
+    entries = {m.spec: m for m in discover_model_catalog(PySettings(workspace=tmp_path))}
+    for spec in (
+        "claude:claude-opus-5-6",
+        "claude:claude-sonnet-5-6",
+        "anthropic:claude-opus-5-6",
+        "anthropic:claude-sonnet-5-6",
+    ):
+        assert entries[spec].context_window == 1_000_000
+
+
 def test_models_disk_cache_roundtrip_merge_ttl_and_corruption() -> None:
     assert load_cached_provider_models() == {}
 

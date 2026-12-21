@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 
 import pytest
 from pydantic_ai import RunContext, ToolReturn
@@ -16,6 +16,7 @@ from pydantic_ai_harness.tool_output_limits import Band, LocalFileOverflowStore,
 from textual.content import Content, Span
 from textual.style import Style
 
+from py_agent._shims.claude_agent_sdk.cli import find_bundled_claude_cli
 from py_agent._shims.pydantic_ai_harness.code_mode_catalog import (
     SHELL_DESCRIPTION,
     catalog_description,
@@ -42,6 +43,7 @@ from py_agent._shims.pydantic_ai_harness.shell_text import (
 )
 from py_agent._shims.pydantic_ai_harness.verification_state import verification_may_redirect
 from py_agent._shims.pydantic_ai_slim.model_http_error_text import parse_model_http_error
+from py_agent._shims.pydantic_ai_slim.private import lookup_context_window
 from py_agent._shims.textual.ansi_keys import extra_ansi_sequence
 from py_agent._shims.textual.osc8_links import add_osc8_links
 from py_agent.config import PySettings
@@ -252,7 +254,9 @@ async def test_file_read_spills_has_no_reader_tools(tmp_path, wrapped):
         bands=[Band(over=10, action=Spill())], store=LocalFileOverflowStore(base_dir=tmp_path)
     )
     assert limits.get_toolset() is None
-    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage(), run_id="r")
+    ctx = RunContext(
+        deps=None, model=TestModel(), usage=RunUsage(), run_id="r"
+    ).with_capability_state()
     value = "x" * 50
     result = ToolReturn(return_value=value, content=value) if wrapped else value
     reduced = await limits.after_tool_execute(
@@ -278,42 +282,86 @@ async def test_file_read_spills_has_no_reader_tools(tmp_path, wrapped):
 
 
 def test_verification_may_redirect_tracks_normal_states():
+    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage()).with_capability_state()
     cap = RequireVerification(max_attempts=2)
-    assert not verification_may_redirect(cap, wrapped_up=False)
-    cap._edits = 1
-    assert verification_may_redirect(cap, wrapped_up=False)
-    assert not verification_may_redirect(cap, wrapped_up=True)
-    cap._results = {"pytest": True}
-    assert not verification_may_redirect(cap, wrapped_up=False)
-    cap._results = {"pytest": False}
-    assert verification_may_redirect(cap, wrapped_up=False)
-    cap._results = {}
-    cap._attempts = 1
-    cap._calls = 2
-    cap._calls_at_redirect = 2
-    assert not verification_may_redirect(cap, wrapped_up=False)
-    cap._calls = 3
-    assert verification_may_redirect(cap, wrapped_up=False)
-    cap._attempts = 2
-    assert not verification_may_redirect(cap, wrapped_up=False)
+    ledger = cap._ledger(ctx)
+    assert not verification_may_redirect(cap, ctx, wrapped_up=False)
+    ledger.edits = 1
+    assert verification_may_redirect(cap, ctx, wrapped_up=False)
+    assert not verification_may_redirect(cap, ctx, wrapped_up=True)
+    ledger.results = {"pytest": True}
+    assert not verification_may_redirect(cap, ctx, wrapped_up=False)
+    ledger.results = {"pytest": False}
+    assert verification_may_redirect(cap, ctx, wrapped_up=False)
+    ledger.results = {}
+    ledger.attempts = 1
+    ledger.calls = 2
+    ledger.calls_at_redirect = 2
+    assert not verification_may_redirect(cap, ctx, wrapped_up=False)
+    ledger.calls = 3
+    assert verification_may_redirect(cap, ctx, wrapped_up=False)
+    ledger.attempts = 2
+    assert not verification_may_redirect(cap, ctx, wrapped_up=False)
     zero = RequireVerification(max_attempts=0)
-    zero._edits = 1
-    assert not verification_may_redirect(zero, wrapped_up=False)
+    zero._ledger(ctx).edits = 1
+    assert not verification_may_redirect(zero, ctx, wrapped_up=False)
 
 
 @pytest.mark.parametrize(
     ("attr", "bad_value"),
     [
-        ("_edits", None),
-        ("_edits", True),
-        ("_results", ["pytest"]),
-        ("_results", {"pytest": 1}),
-        ("_attempts", "1"),
-        ("_calls", None),
-        ("_calls_at_redirect", False),
+        ("edits", None),
+        ("edits", True),
+        ("results", ["pytest"]),
+        ("results", {"pytest": 1}),
+        ("attempts", "1"),
+        ("calls", None),
+        ("calls_at_redirect", False),
     ],
 )
 def test_verification_may_redirect_falls_back_conservatively_on_drift(attr, bad_value):
+    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage()).with_capability_state()
     cap = RequireVerification(max_attempts=1)
-    setattr(cap, attr, bad_value)
-    assert verification_may_redirect(cap, wrapped_up=True)
+    setattr(cap._ledger(ctx), attr, bad_value)
+    assert verification_may_redirect(cap, ctx, wrapped_up=True)
+
+
+def test_verification_may_redirect_missing_context_or_state():
+    cap = RequireVerification(max_attempts=1)
+    assert verification_may_redirect(cap, None, wrapped_up=True)
+    bare_ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage())
+    assert verification_may_redirect(cap, bare_ctx, wrapped_up=True)
+
+
+def test_find_bundled_claude_cli_handles_missing_and_error_specs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _boom(_name: str) -> object:
+        raise ValueError
+
+    monkeypatch.setattr("py_agent._shims.claude_agent_sdk.cli.find_spec", _boom)
+    assert find_bundled_claude_cli() is None
+
+    monkeypatch.setattr("py_agent._shims.claude_agent_sdk.cli.find_spec", lambda _name: None)
+    assert find_bundled_claude_cli() is None
+
+    monkeypatch.setattr(
+        "py_agent._shims.claude_agent_sdk.cli.find_spec",
+        lambda _name: SimpleNamespace(submodule_search_locations=[str(tmp_path)]),
+    )
+    assert find_bundled_claude_cli() is None
+
+    bundled = tmp_path / "_bundled" / "claude"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_text("#!/bin/sh\n", encoding="utf-8")
+    assert find_bundled_claude_cli() == bundled
+
+
+def test_lookup_context_window_returns_none_when_snapshot_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _fail() -> object:
+        raise RuntimeError
+
+    monkeypatch.setattr("py_agent._shims.pydantic_ai_slim.private.get_snapshot", _fail)
+    assert lookup_context_window("anthropic", "claude-opus-5-6") is None

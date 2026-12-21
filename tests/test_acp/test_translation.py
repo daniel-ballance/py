@@ -50,6 +50,9 @@ def controls(tmp_path):
 
 _NATIVE_MODEL_NAMES = (
     ("chatgpt:gpt-5.3-codex-spark", "GPT-5.3 Codex Spark", "ChatGPT · GPT-5.3 Codex Spark"),
+    ("claude:claude-opus-5-6", "Claude Opus 5.6", "Claude · Claude Opus 5.6"),
+    ("claude:claude-sonnet-5-6", "Claude Sonnet 5.6", "Claude · Claude Sonnet 5.6"),
+    ("anthropic:claude-sonnet-5-6", "Claude Sonnet 5.6", "Anthropic API · Claude Sonnet 5.6"),
     ("claude:claude-haiku-4-5-20251001", "Claude Haiku 4.5", "Claude · Claude Haiku 4.5"),
     ("google-ai:claude-opus-5-5", "Claude Opus 5.5", "Google AI · Claude Opus 5.5"),
     ("google-ai:gemini-3.8-flash", "Gemini 3.8 Flash", "Google AI · Gemini 3.8 Flash"),
@@ -108,6 +111,56 @@ def test_per_model_controls(controls):
     request = make_request(controls, [acp.TextContentBlock(text="hello")], message_id="request")
     assert request.model_override == "sample:b"
     assert request.reasoning_effort == "high"
+
+
+def test_acp_claude_5_6_controls_expose_efforts_and_omit_unadvertised_fast_mode(tmp_path):
+    levels = ["low", "medium", "high", "xhigh", "max"]
+    rows = [
+        ModelCatalogEntry(
+            spec="claude:claude-opus-5-6",
+            provider="claude",
+            model_id="claude-opus-5-6",
+            reasoning_levels=levels,
+            context_window=1_000_000,
+        ),
+        ModelCatalogEntry(
+            spec="claude:claude-sonnet-5-6",
+            provider="claude",
+            model_id="claude-sonnet-5-6",
+            reasoning_levels=levels,
+            context_window=1_000_000,
+        ),
+        ModelCatalogEntry(
+            spec="claude:claude-opus-5-5",
+            provider="claude",
+            model_id="claude-opus-5-5",
+            reasoning_levels=levels,
+            context_window=1_000_000,
+            fast_supported=True,
+        ),
+    ]
+    info = SessionInfo(
+        thread_id="id",
+        workspace=str(tmp_path),
+        model="claude:claude-opus-5-6",
+        reasoning_effort="high",
+        reasoning_levels=levels,
+        skills_count=0,
+    )
+    scoped = Controls.from_rows(info, rows, "claude")
+    opts = scoped.options()
+    assert [opt.config_id for opt in opts] == ["model", "reasoning"]
+    model_opt, reasoning_opt = opts
+    assert {opt.value: opt.name for opt in model_opt.options} == {
+        "claude:claude-opus-5-6": "Claude Opus 5.6",
+        "claude:claude-sonnet-5-6": "Claude Sonnet 5.6",
+        "claude:claude-opus-5-5": "Claude Opus 5.5",
+    }
+    assert [opt.value for opt in reasoning_opt.options] == levels
+    with pytest.raises(RequestError):
+        scoped.set_value("fastMode", value=True)
+    scoped.set_value("model", "claude:claude-opus-5-5")
+    assert [opt.config_id for opt in scoped.options()] == ["model", "reasoning", "fastMode"]
 
 
 async def test_multimodal_agui_and_replay(controls, tmp_path):

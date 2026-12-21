@@ -3,7 +3,6 @@
 from collections.abc import Callable
 
 from pydantic_ai.profiles import ModelProfile
-from pydantic_ai.profiles.anthropic import anthropic_model_profile
 from pydantic_ai.profiles.cohere import cohere_model_profile
 from pydantic_ai.profiles.deepseek import deepseek_model_profile
 from pydantic_ai.profiles.google import google_model_profile
@@ -13,6 +12,7 @@ from pydantic_ai.profiles.mistral import mistral_model_profile
 from pydantic_ai.profiles.openai_chatgpt import openai_chatgpt_model_profile
 from pydantic_ai.profiles.qwen import qwen_model_profile
 
+from py_agent._shims.pydantic_ai_slim.private import anthropic_model_profile
 from py_agent.config import (
     label_to_reasoning_level,
     reasoning_level_to_label,

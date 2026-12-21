@@ -44,12 +44,13 @@ def _overrides_response_hooks[DepsT](cap: AbstractCapability[DepsT]) -> bool:
 
 def capability_may_redirect[DepsT](
     cap: AbstractCapability[DepsT],
+    ctx: RunContext[DepsT] | None = None,
     *,
     wrapped_up: bool,
 ) -> bool:
     """Return whether a live capability instance can still redirect or reject a text response."""
     if isinstance(cap, RequireVerification):
-        return verification_may_redirect(cap, wrapped_up=wrapped_up)
+        return verification_may_redirect(cap, ctx, wrapped_up=wrapped_up)
     if isinstance(cap, RefineOutput):
         return cap.rounds > 0
     return _overrides_response_hooks(cap)
@@ -109,6 +110,8 @@ class AnswerPolicyCapability(AbstractCapability[None]):
             for leaf in _iter_leaves(cap)
             if isinstance(leaf, self.tracked_types)
         ]
-        provisional = any(capability_may_redirect(leaf, wrapped_up=wrapped_up) for leaf in matched)
+        provisional = any(
+            capability_may_redirect(leaf, ctx, wrapped_up=wrapped_up) for leaf in matched
+        )
         await ctx.emit(AnswerPolicyEvent(provisional=provisional))
         return request_context

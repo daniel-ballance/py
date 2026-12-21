@@ -1,8 +1,11 @@
-"""SHIM(pydantic-ai-slim): Private OAuth, continuation-digest, genai-prices, and xAI helpers.
+"""SHIM(pydantic-ai-slim): Private OAuth, digest, genai-prices, Claude 5.6, and xAI helpers.
 
 Pydantic AI keeps OAuthCredentialsProvider helpers in a private module, only auto-populates
 context_window for built-in providers, and types OpenAIResponsesModel._get_native_tools against
 OpenAI's strict ToolParam union (which omits xAI's `x_search` and bare `code_interpreter`).
+`pydantic-ai-slim` 2.83.0 and `genai-prices` 0.4.0 do not yet carry dedicated Claude Opus 5.6 /
+Sonnet 5.6 profile flags or 1M context-window / list-rate entries, so narrow self-disabling
+fallbacks fill those gaps until upstream publishes them.
 
 `pydantic_ai.models._history_digest` is how first-party models decide whether a later request may
 continue server-side state from a stored response: the response records a digest of itself and the
@@ -28,6 +31,10 @@ lazy from pydantic_ai.native_tools import (
     XSearchTool,
 )
 lazy from pydantic_ai.profiles import ModelProfile, merge_profile
+lazy from pydantic_ai.profiles.anthropic import AnthropicModelProfile
+lazy from pydantic_ai.profiles.anthropic import (
+    anthropic_model_profile as _upstream_anthropic_model_profile,
+)
 lazy from pydantic_ai.profiles.grok import grok_model_profile
 lazy from pydantic_ai.profiles.openai import (
     OpenAIJsonSchemaTransformer,
@@ -46,14 +53,72 @@ if TYPE_CHECKING:
     from openai.types import responses
 
 
+_ANTHROPIC_5_6_PRICE_FALLBACKS: tuple[tuple[str, str], ...] = (
+    ("claude-opus-5-6", "claude-opus-5-5"),
+    ("claude-sonnet-5-6", "claude-sonnet-5-5"),
+)
+
+
+def fallback_pricing_model(canonical_provider: str | None, model_name: str) -> str | None:
+    """Return a genai-prices twin for Claude 5.6 until genai-prices publishes 5.6 entries."""
+    if canonical_provider not in (None, "anthropic"):
+        return None
+    for prefix, twin in _ANTHROPIC_5_6_PRICE_FALLBACKS:
+        if model_name.startswith(prefix):
+            return twin
+    return None
+
+
+def anthropic_model_profile(model_name: str) -> ModelProfile | None:
+    """Return Anthropic ModelProfile with Claude 5.6 flags missing from pydantic-ai-slim 2.83.0."""
+    base = _upstream_anthropic_model_profile(model_name)
+    if base is not None:
+        if model_name.startswith("claude-opus-5-6") and not base.get(
+            "thinking_always_enabled", False
+        ):
+            return merge_profile(
+                base,
+                AnthropicModelProfile(
+                    thinking_always_enabled=True,
+                    supports_forced_tool_choice=False,
+                    anthropic_binds_thinking_blocks=True,
+                    anthropic_disallows_top_effort_when_thinking_disabled=False,
+                    anthropic_supports_fast_speed=False,
+                ),
+            )
+        if model_name.startswith("claude-sonnet-5-6") and not base.get(
+            "anthropic_binds_thinking_blocks", False
+        ):
+            return merge_profile(
+                base,
+                AnthropicModelProfile(
+                    supports_forced_tool_choice=False,
+                    anthropic_binds_thinking_blocks=True,
+                    anthropic_disables_thinking_with_between_tools=True,
+                    anthropic_disallows_top_effort_when_thinking_disabled=True,
+                    needs_sealed_system_blocks=True,
+                ),
+            )
+    return base
+
+
 def lookup_context_window(canonical_provider: str, model_name: str) -> int | None:
     """Look up a model's context window from genai-prices for custom subscription prefixes."""
     try:
-        _, model = get_snapshot().find_provider_model(model_name, None, canonical_provider, None)
-    except ImportError, LookupError, ValueError, RuntimeError:
+        snapshot = get_snapshot()
+    except ImportError, ValueError, RuntimeError:
         return None
-    window = model.context_window
-    return int(window) if window is not None and window > 0 else None
+    candidates = [model_name]
+    if (fallback := fallback_pricing_model(canonical_provider, model_name)) is not None:
+        candidates.append(fallback)
+    for candidate in candidates:
+        try:
+            _, model = snapshot.find_provider_model(candidate, None, canonical_provider, None)
+        except LookupError, ValueError, RuntimeError:
+            continue
+        window = model.context_window
+        return int(window) if window is not None and window > 0 else None
+    return None
 
 
 def build_x_responses_profile(model_name: str) -> ModelProfile | None:
@@ -185,9 +250,11 @@ __all__ = [
     "Hasher",
     "OAuthCredentialSource",
     "OAuthCredentialsProvider",
+    "anthropic_model_profile",
     "build_x_responses_profile",
     "digest_history",
     "disable_responses_websocket",
+    "fallback_pricing_model",
     "jwt_claims",
     "jwt_expires_at",
     "lookup_context_window",

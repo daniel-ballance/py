@@ -170,6 +170,9 @@ def test_provider_scope_picks_default_model_and_disables_other_providers(monkeyp
     assert "claude" not in claude.disabled_plugins
     assert bootstrap.scope_to_provider(settings, "chatgpt").model == settings.model
     assert bootstrap.scope_to_provider(settings, "x").model.startswith("x:")
+    monkeypatch.setenv("PY_SCOPED_MODELS", "[]")
+    unscoped = build_settings_from_args(build_parser().parse_args(["--acp"]))
+    assert bootstrap.scope_to_provider(unscoped, "claude").model == "claude:claude-opus-5-6"
 
 
 async def test_provider_flag_offers_only_that_providers_models(tmp_path):

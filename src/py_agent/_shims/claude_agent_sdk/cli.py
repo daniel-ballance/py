@@ -1,19 +1,21 @@
 """SHIM(claude-agent-sdk): Locate bundled CLI, mask API key env vars, and build SDK options.
 
-SubprocessCLITransport._find_bundled_cli is private, ClaudeAgentOptions merges options.env on
-top of os.environ instead of unsetting keys, and ClaudeAgentOptions fields use narrow TypedDict
-unions requiring a boundary builder for dynamic system_prompt/mcp_servers/effort/thinking.
+Locating the bundled Claude CLI without importing `claude_agent_sdk` relies on its internal
+`_bundled/` package layout, ClaudeAgentOptions merges options.env on top of os.environ instead
+of unsetting keys, and ClaudeAgentOptions fields use narrow TypedDict unions requiring a
+boundary builder for dynamic system_prompt/mcp_servers/effort/thinking.
 
 Remove when: review-by: 2027-06-01
 """
 
 import json
+import sys
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, cast
 
 lazy from claude_agent_sdk import ClaudeAgentOptions
-lazy from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 
 CLAUDE_API_KEY_ENV_VARS: tuple[str, ...] = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
@@ -39,15 +41,19 @@ class ClaudeOptionsSpec:
 
 
 def find_bundled_claude_cli() -> Path | None:
-    """Locate the Claude Code binary bundled inside claude-agent-sdk, if installed."""
+    """Locate the Claude Code binary bundled inside claude-agent-sdk without importing it."""
     try:
-        finder = getattr(SubprocessCLITransport, "_find_bundled_cli", None)
-        if not callable(finder):
-            return None
-        found = finder(object())
-    except ImportError, AttributeError, OSError, RuntimeError:
+        spec = find_spec("claude_agent_sdk")
+    except ImportError, ValueError:
         return None
-    return Path(str(found)) if found else None
+    if spec is None or spec.submodule_search_locations is None:
+        return None
+    cli_name = "claude.exe" if sys.platform == "win32" else "claude"
+    for root in spec.submodule_search_locations:
+        candidate = Path(root) / "_bundled" / cli_name
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def claude_sdk_masked_env() -> dict[str, str]:
