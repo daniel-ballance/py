@@ -3,6 +3,7 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 
 from pydantic_ai.messages import CompactionPart, ModelResponse, ToolReturnPart, UserPromptPart
@@ -18,6 +19,7 @@ from py_agent.interfaces.tui.tools.split_cards import NestedCard
 from py_agent.interfaces.tui.transcript.widgets import (
     AssistantMessageView,
     Composer,
+    StatusBar,
     SystemNoticeCard,
 )
 from py_agent.protocol import ModelCatalogEntry, RunRequest
@@ -29,17 +31,36 @@ class GatedModel(FunctionModel):
             stream_function=self.respond,
             profile=ModelProfile(
                 context_window=10_000,
+                default_cache_retention=timedelta(minutes=5),
                 supports_compaction_on_demand=True,
                 compaction_instructions="replaces_prompt",
             ),
         )
         self.started = asyncio.Event()
         self.release = asyncio.Event()
+        self._stream_calls = 0
 
     @asynccontextmanager
-    async def request_stream(self, *args, **kwargs):
-        async with super().request_stream(*args, **kwargs) as response:
-            response.usage.input_tokens = 9010 if self.started.is_set() else 8100
+    async def request_stream(self, messages, *args, **kwargs):
+        self._stream_calls += 1
+        compacted = any(isinstance(part, CompactionPart) for msg in messages for part in msg.parts)
+        async with super().request_stream(messages, *args, **kwargs) as response:
+            if not compacted:
+                response.usage.input_tokens = 9010 if self.started.is_set() else 8100
+                if self._stream_calls == 1:
+                    response.usage.cache_read_tokens = 0
+                    response.usage.cache_write_tokens = 8000
+                else:
+                    response.usage.cache_read_tokens = 8000
+                    response.usage.cache_write_tokens = 1000
+            elif self._stream_calls == 3:
+                response.usage.input_tokens = 2500
+                response.usage.cache_read_tokens = 1000
+                response.usage.cache_write_tokens = 500
+            else:
+                response.usage.input_tokens = 2800
+                response.usage.cache_read_tokens = 1500
+                response.usage.cache_write_tokens = 200
             yield response
 
     async def compact_messages(self, request_context, *, instructions=None):
@@ -61,9 +82,25 @@ class GatedModel(FunctionModel):
     async def respond(self, messages, info):
         _ = info
         parts = [p for m in messages for p in m.parts]
-        if parts[-1].content == "Recall":
+        last = parts[-1]
+        if isinstance(last, UserPromptPart) and last.content == "Recall":
             assert all(p.content != "BLUEBIRD" for p in parts if isinstance(p, UserPromptPart))
             yield next(p.encrypted_content for p in parts if isinstance(p, CompactionPart))
+        elif isinstance(last, UserPromptPart) and last.content == "Inspect note":
+            full_args = json.dumps({"code": 'note = await read_file(path="note.txt")\nnote\n'})
+            split_at = full_args.index("\\nnote") + 2
+            yield {
+                0: DeltaToolCall(
+                    name="run_code",
+                    json_args=full_args[:split_at],
+                    tool_call_id="spec_1",
+                )
+            }
+            await asyncio.sleep(0.05)
+            yield {0: DeltaToolCall(json_args=full_args[split_at:], tool_call_id="spec_1")}
+        elif isinstance(last, ToolReturnPart):
+            assert "diagnostic note" in str(last.content)
+            yield "note checked"
         else:
             yield "ack"
 
@@ -174,7 +211,9 @@ async def run() -> None:
         assert value is not None
         return value
 
-    async with app.run_test() as pilot:
+    (Path.cwd() / "note.txt").write_text("diagnostic note\n", encoding="utf-8")
+    session_diagnostics: dict[str, object] = {}
+    async with app.run_test(size=(60, 18)) as pilot:
 
         async def submit(text: str) -> None:
             async with asyncio.timeout(4):
@@ -197,10 +236,36 @@ async def run() -> None:
         assert app.query(AssistantMessageView).last().full_text == "BLUEBIRD"
         notes = [str(card.render()) for card in app.query(SystemNoticeCard)]
         assert notes.count("Context compacted") == 1, notes
+        await submit("Inspect note")
+        assert app.query(AssistantMessageView).last().full_text == "note checked"
+        await submit("/session")
+        session_card = " ".join(str(app.query(SystemNoticeCard).last().render()).split())
+        assert "drop 9.0k -> 1.0k (compaction)" in session_card, session_card
+        assert "Speculative reads: claimed 1 (1 ready) · misses 0 · evictions 0" in session_card, (
+            session_card
+        )
+        footer = str(app.query_one(StatusBar).render())
+        assert "compaction" not in footer, footer
+        assert "Speculative" not in footer, footer
+        parent_diag = runtime.session_info(thread).diagnostics[0]
+        assert parent_diag.cache[0].last_drop is not None
+        session_diagnostics = {
+            "drop_reason": parent_diag.cache[0].last_drop.reason,
+            "claimed": parent_diag.claimed,
+            "ready_at_claim": parent_diag.ready_at_claim,
+            "misses": parent_diag.misses,
+            "evictions": parent_diag.evictions,
+            "footer_quiet": True,
+        }
     async with LocalRuntime(settings, model=model) as reopened:
         snapshot = await reopened.load_messages_snapshot(thread)
         prompts = [m.content for m in snapshot.messages if m.role == "user"]
-        assert prompts == ["BLUEBIRD", "Continue during preparation", "Recall"], prompts
+        assert prompts == [
+            "BLUEBIRD",
+            "Continue during preparation",
+            "Recall",
+            "Inspect note",
+        ], prompts
     recall_cards = await recall_after_loss()
     print(
         json.dumps(
@@ -210,6 +275,7 @@ async def run() -> None:
                 "recall": "BLUEBIRD",
                 "searched_after_loss": "OSPREY",
                 "recall_cards": recall_cards,
+                "session_diagnostics": session_diagnostics,
             }
         )
     )

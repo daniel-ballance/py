@@ -1,15 +1,81 @@
 """Observe the Code Mode selector and model request without guessing plugin tool names."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from pydantic_ai import RunContext
-from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.capabilities import AbstractCapability, WrapperCapability
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import ToolDefinition
-from pydantic_ai_harness import Skills
+from pydantic_ai_harness import CodeMode, Skills
+from pydantic_ai_harness.permissions import Permissions
 lazy from pydantic_ai_harness.sub_agents import DelegationTasks
 
 from py_agent.config import PySettings
+from py_agent.plugins import PluginRegistry
+from py_agent.plugins.contracts import AgentServices
+from py_agent.plugins.specs import READ_ONLY_FILESYSTEM_TOOLS
+
+
+class InteractiveCapability(WrapperCapability[None]):
+    """Keep interactive tools callable directly, outside speculative Code Mode."""
+
+
+def _checked_read(policy: Permissions[None], tool: str) -> bool:
+    for rule in (*policy.rules, *policy.managed_rules):
+        if rule.verdict == "allow" or rule.command is not None:
+            continue
+        if (
+            not isinstance(rule.tools, (list, tuple))
+            or tool in rule.tools
+            or "run_code" in rule.tools
+        ):
+            return True
+    return False
+
+
+def _restricted(policy: Permissions[None]) -> bool:
+    return (
+        policy.mode != "full"
+        or policy.max_mode != "full"
+        or bool(policy.protected_paths or policy.protected_commands)
+        or any(rule.verdict != "allow" for rule in (*policy.rules, *policy.managed_rules))
+    )
+
+
+def build_code_mode(
+    settings: PySettings,
+    registry: PluginRegistry,
+    observer: ObserveTools,
+    policies: Sequence[Permissions[None]],
+    host: AgentServices,
+) -> CodeMode[None]:
+    """Configure CodeMode speculation, eager guard, and native capability exemptions."""
+    eager = any(p.eager_code_mode for p in registry.plugins)
+    read_only = not settings.shell_tools and set(settings.filesystem_tools) <= set(
+        READ_ONLY_FILESYSTEM_TOOLS
+    )
+    if eager and (read_only or any(_restricted(policy) for policy in policies)):
+        host.tool_notes.append(
+            "Eager execution disabled · requires unrestricted tool access (YOLO)."
+        )
+        eager = False
+    speculative = tuple(
+        tool
+        for tool in settings.speculative_tools
+        if tool in settings.filesystem_tools
+        and tool in READ_ONLY_FILESYSTEM_TOOLS
+        and not any(_checked_read(policy, tool) for policy in policies)
+    )
+    return CodeMode(
+        speculate=speculative or None,
+        eager=eager,
+        tools=observer.select,
+        native_capabilities=(
+            InteractiveCapability,
+            *(cls for p in registry.plugins for cls in p.native_capabilities),
+        ),
+    )
 
 
 @dataclass

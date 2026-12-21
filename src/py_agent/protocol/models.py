@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 from ag_ui.core import DataSource, ImagePart, TextPart, UserMessage
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, StrictBool
 
 type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
 type ReasoningLevel = Literal["minimal", "low", "medium", "high", "xhigh", "max", False]
@@ -250,6 +250,39 @@ class BackgroundCompactionStats(BaseModel):
     output_tokens: int = 0
 
 
+type CacheDropReason = Literal["likely_expiry", "compaction", "unexplained", "unknown"]
+
+
+class CacheDrop(BaseModel):
+    """Summary of the latest significant prompt-cache drop for one model."""
+
+    model_config = ConfigDict(frozen=True)
+    reason: CacheDropReason
+    previous_tokens: NonNegativeInt
+    reused_tokens: NonNegativeInt
+
+
+class CacheStats(BaseModel):
+    """Aggregate prompt-cache reuse and drop diagnostics for one normalized model identity."""
+
+    model_config = ConfigDict(frozen=True)
+    model: str
+    reused_tokens: NonNegativeInt | None = None
+    last_drop: CacheDrop | None = None
+
+
+class WorkDiagnostics(BaseModel):
+    """Aggregate prompt-cache and speculative-read diagnostics for one execution scope."""
+
+    model_config = ConfigDict(frozen=True)
+    scope: Literal["parent", "delegated"]
+    cache: tuple[CacheStats, ...] = ()
+    claimed: NonNegativeInt = 0
+    ready_at_claim: NonNegativeInt = 0
+    misses: NonNegativeInt = 0
+    evictions: NonNegativeInt = 0
+
+
 class SessionInfo(BaseModel):
     """Read-only runtime status surfaced to interfaces."""
 
@@ -273,6 +306,7 @@ class SessionInfo(BaseModel):
     tool_model: str | None = None
     tool_notes: list[str] = Field(default_factory=list)
     background_compaction: BackgroundCompactionStats | None = None
+    diagnostics: tuple[WorkDiagnostics, ...] = ()
     session_cost_usd: float | None = Field(
         default=None, description="API-rate spend of the parent's responses over the thread's life."
     )

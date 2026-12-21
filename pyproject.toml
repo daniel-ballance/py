@@ -276,17 +276,17 @@ runner = [
 
 [[tool.slop-guard-verification.areas]]
 id = "agent"
-paths = ["src/py_agent/core/agent", "tests/test_agent_baseline.py", "src/py_agent/plugins/workspace.py", "tests/test_host_file_tools.py"]
+paths = ["src/py_agent/core/agent", "tests/test_agent_baseline.py", "src/py_agent/plugins/workspace.py", "tests/test_host_file_tools.py", "tests/test_cache_health.py", "tests/test_speculation_diagnostics.py"]
 needs = ["permissions", "providers"]
 tests = ["test_spill_readers_remain_without_file_access", "test_shell_jobs_use_private_state_and_leave_legacy_files_alone",
     "test_baseline_and_opt_ins", "test_code_mode_limits_only_the_outer_result[plugins0]", "test_code_mode_limits_only_the_outer_result[plugins1]",
     "test_default_read_only_patterns_still_guard_secrets_inside_and_outside",
     "test_file_tools_reach_outside_paths_and_resolve_relative_ones_in_the_workspace", "test_permissions_govern_outside_writes_as_they_govern_workspace_writes[protected]",
-    "test_permissions_govern_outside_writes_as_they_govern_workspace_writes[read-only]", "test_parent_and_specialists_share_the_host_file_tools"]
+    "test_permissions_govern_outside_writes_as_they_govern_workspace_writes[read-only]", "test_parent_and_specialists_share_the_host_file_tools", "test_cache_reuse_expiry_unexplained_compaction_and_absent_usage", "test_read_only_provider_zero_drops_distinguish_compaction_expiry_and_avoid_duplicates", "test_code_mode_speculation_counts_ready_miss_and_eviction_without_eager_double_count[False]", "test_code_mode_speculation_counts_ready_miss_and_eviction_without_eager_double_count[True]"]
 
 [[tool.slop-guard-verification.areas]]
 id = "sessions"
-paths = ["src/py_agent/core/session", "src/py_agent/_shims/pydantic_ai_harness/sqlite_step_wal.py", "tests/test_session_wal.py", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_turn_models_lifecycle.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/test_session_titles.py", "tests/test_session_costs.py", "tests/properties", "src/py_agent/config/state.py", "tests/test_session_location.py", "tests/test_recovery_reconcile.py", "tests/test_recovery_crash.py", "tests/test_recovery_replay.py", "tests/test_recovery_cancellation.py"]
+paths = ["src/py_agent/core/session", "src/py_agent/_shims/pydantic_ai_harness/sqlite_step_wal.py", "tests/test_session_wal.py", "src/py_agent/protocol", "tests/test_runtime.py", "tests/test_turn_models_lifecycle.py", "tests/test_code_group.py", "tests/test_session_resume.py", "tests/test_session_titles.py", "tests/test_session_costs.py", "tests/test_session_diagnostics.py", "tests/properties", "src/py_agent/config/state.py", "tests/test_session_location.py", "tests/test_recovery_reconcile.py", "tests/test_recovery_crash.py", "tests/test_recovery_replay.py", "tests/test_recovery_cancellation.py"]
 tests = [
     "test_override_model_enters_once_across_turns_and_exits_once",
     "test_startup_is_lazy_and_active_turn_holds_unpinned_wal_until_end",
@@ -300,6 +300,7 @@ tests = [
     "test_wal_database_still_open_in_an_older_py_is_copied_whole", "test_explicit_database_paths_skip_adoption",
     "test_reconcile_interrupted_outcomes_and_code_mode", "test_live_writer_exclusion_and_dead_subprocess_crash_recovery",
     "test_recovery_replay_local_remote_tui_acp_and_history_seed", "test_graceful_cancellation_with_frontier_avoids_duplication",
+    "test_local_and_remote_session_views_show_compaction_drop_and_quiet_footer", "test_delegated_child_work_stays_isolated_from_parent_baseline",
 ]
 checks = ["headless_cli_print_and_json", "built_wheel_cli_smoke", "tui_approvals_questions_and_cancel"]
 gates = ["conformance"]
@@ -333,27 +334,28 @@ profile_checks = { providers = ["live_provider_subscriptions"] }
 id = "compaction"
 paths = ["src/py_agent/plugins/builtin/background_compaction.py", "src/py_agent/plugins/builtin/background_compaction_runner.py", "src/py_agent/core/agent/context.py", "tests/test_background_compaction.py",
     "src/py_agent/plugins/builtin/recall.py", "src/py_agent/plugins/builtin/recall_capability.py", "src/py_agent/plugins/builtin/recall_store.py", "src/py_agent/plugins/recall_view.py",
-    "tests/test_recall.py", "tests/test_recall_view.py", "verification/live/compaction_driver.py", "verification/live/recall_driver.py"]
+    "tests/test_recall.py", "tests/test_recall_view.py", "tests/test_cache_health.py", "tests/test_session_diagnostics.py", "verification/live/compaction_driver.py", "verification/live/recall_driver.py"]
 tests = ["test_switching_models_invalidates_ready_candidate", "test_active_cutover_keeps_code_mode_pair", "test_two_portable_summaries_restore_the_original_messages", "test_prepare_again_after_a_dense_portable_summary", "test_steering_survives_successive_summaries_without_tool_output", "test_escape_during_adoption_preserves_prior_history",
     "test_recall_survives_compaction_restart_and_branch_boundaries", "test_recall_remote_and_acp_replay", "test_recall_ctrl_o_and_replay",
     "test_private_tools_cannot_be_recovered[redacted]", "test_private_tools_cannot_be_recovered[private]",
-    "test_cannot_delete_while_a_turn_is_recording"]
+    "test_cannot_delete_while_a_turn_is_recording", "test_compaction_end_event_marks_subsequent_drop_as_compaction"]
 checks = ["tui_svg_state_gallery", "session_recall"]
 scenarios = [
     "Keep private and redacted tool output out of recall. Refuse deletion during a turn.",
     "Search inherited history and tool output over HTTP. Exclude later parent and sibling changes, isolate unrelated sessions and remove only the deleted fork's recall rows.",
     "Recover omitted facts from an earlier session checkpoint after a restart and fork. Check nested tool results, sibling isolation, deletion and compact and expanded recall cards on replay.",
     "Keep typing during a blocked summary, adopt once at cutover, recall the codename and replay original prompts after restart.",
+    "After a background compaction cutover and speculative read_file, open /session at 60x18 and verify compaction cache-drop attribution, speculative read counts and a quiet footer.",
 ]
 
 [[tool.slop-guard-verification.areas]]
 id = "transport"
-paths = ["src/py_agent/interfaces/acp", "tests/test_acp", "src/py_agent/interfaces/http", "src/py_agent/protocol", "src/py_agent/plugins/workspace_files.py", "tests/test_http.py", "tests/test_workspace_boundary.py"]
+paths = ["src/py_agent/interfaces/acp", "tests/test_acp", "src/py_agent/interfaces/http", "src/py_agent/protocol", "src/py_agent/plugins/workspace_files.py", "tests/test_http.py", "tests/test_workspace_boundary.py", "tests/test_session_diagnostics.py"]
 tests = ["test_refresh_preserves_selection_and_updates_wire_options[True]", "test_refresh_preserves_selection_and_updates_wire_options[False]", "test_failed_refresh_keeps_cache_and_close_cancels_discovery", "test_refresh_clamps_retired_controls",
     "test_t3_setup_prompt_controls_restart_and_replay", "test_busy_cancel_errors_and_unknown_sessions", "test_questions_denial_and_plans", "test_provider_flag_offers_only_that_providers_models", "test_model_names_read_like_native_providers", "test_connected_prompt_and_client_shell_have_independent_workspaces", "test_http_server_and_remote_runtime_over_real_tcp", "test_recall_remote_and_acp_replay",
     "test_mcp_html_render_reaches_acp_but_not_saved_history", "test_scripts_that_reach_non_public_tools_send_no_live_io", "test_live_rows_carry_structured_input_output_and_failures",
     "test_replay_uses_only_narrow_rows_and_partial_turns_ignore_live_steps", "test_mcp_calls_are_named_by_the_tool_that_ran", "test_live_values_are_bounded_and_marked",
-    "test_images_pass_through_with_caps"]
+    "test_images_pass_through_with_caps", "test_local_and_remote_session_views_show_compaction_drop_and_quiet_footer", "test_protocol_diagnostics_accept_forward_compatible_extra_fields"]
 checks = ["connected_workspaces", "session_recall"]
 scenarios = [
     "Replay HTTP recall results through ACP and verify live ACP conversation search, work log search and read updates include the matching snippets.",
@@ -523,6 +525,7 @@ paths = [
     "src/py_agent/interfaces/tui/chrome/banner.py",
     "src/py_agent/interfaces/tui/boot/chrome.py",
     "src/py_agent/interfaces/tui/chrome/chrome.py",
+    "src/py_agent/interfaces/tui/session/diagnostics.py",
     "src/py_agent/interfaces/tui/session/export.py",
     "src/py_agent/interfaces/tui/chrome/indicators.py",
     "src/py_agent/interfaces/tui/transcript/lifecycle.py",
@@ -557,6 +560,7 @@ paths = [
     "tests/test_ux_polish.py",
     "tests/test_ui_review_fixes.py",
     "tests/test_fast_local_startup.py",
+    "tests/test_session_diagnostics.py",
 ]
 needs = ["transport", "sessions"]
 tests = ["test_editable_picker_during_discovery_and_escape", "test_composer_ready_and_input_preserved_while_catalogs_blocked", "test_delayed_model_refresh_preserves_deliberate_user_choices", "test_reload_cancels_and_invalidates_stale_mount_hydration", "test_unmount_cancels_blocked_startup_tasks_before_runtime_exit", "test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context", "test_keyed_tool_echoes_keep_script_fields_and_errors"]
@@ -564,6 +568,7 @@ checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_
 scenarios = [
     "Append text to bullets, numbered items and quotes. Check their final rows match a full render without duplicates.",
     "Verify single-cell plan, model and running markers and hanging indents in /session at 60 columns.",
+    "Open /session at 60x18 after compaction and speculative read_file to verify cache-drop attribution, speculative read counts, delegated separation and a quiet footer.",
     "After a priced turn the footer shows the session spend marked (sub); delegate a subagent and check `subagents ▸ N · ✓ N · $x` appears before the run state and its spend joins the total.",
     "Expand a 1,000-line shell result, verify its last line stays visible, and check interrupted calls are explicitly labelled.",
     "Verify a plan plugin can keep its compact expandable summary on a child card under the code heading.",
