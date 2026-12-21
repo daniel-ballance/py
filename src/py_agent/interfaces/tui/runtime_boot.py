@@ -108,7 +108,6 @@ class DeferredStartup:
     async def mount(self) -> None:
         """Mount composer immediately for deferred boot, or hydrate eagerly if runtime exists."""
         h = self._host
-        h.app.query_one("#transcript", TranscriptScroll).can_focus = False
         composer = h.app.query_one("#composer", Composer)
         composer.keybindings = h.settings.keybindings
         if self._loader is not None:

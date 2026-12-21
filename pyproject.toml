@@ -538,7 +538,7 @@ scenarios = [
     "Resize to 60x18 and check the complete emblem, shortcuts, composer hint, thinking levels and scoped model choices.",
     "Launch py in a terminal narrower than 50 columns and confirm the startup emblem stays whole while the hints reflow beside or below it.",
     "Stream a long response, then confirm the idle footer appears and no responding indicator remains before further keyboard input.",
-    "Launch fresh local py in a real PTY, type into the composer immediately before deferred runtime boot settles, verify typed input survives Ctrl+L search while discovery completes, Escape, hydration and resizes, and verify early prompt submission runs once and missing sign-in exits cleanly.",
+    "Launch fresh local py in a real PTY, type a draft before the first frame and verify every character reaches the composer, verify typed input survives Ctrl+L search while discovery completes, Escape, hydration and resizes, and verify early prompt submission runs once and missing sign-in exits cleanly.",
 ]
 
 [[tool.slop-guard-verification.areas]]

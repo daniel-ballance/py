@@ -96,10 +96,10 @@ def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
         ["-w", str(workspace)],
         extra_env={"PY_SESSION_DB": str(db_path)},
     ) as session:
+        subprocess.run(["tmux", "send-keys", "-t", session, "-l", "early draft"], check=True)
         initial = wait_for_pane_text(session, "esc interrupt")
         _assert_emblem_whole(initial)
         captures.append("=== INITIAL (120x40) ===\n" + initial)
-        subprocess.run(["tmux", "send-keys", "-t", session, "-l", "early draft"], check=True)
         typed = wait_for_pane_text(session, "early draft")
         captures.append("=== EARLY TYPED ===\n" + typed)
         subprocess.run(["tmux", "send-keys", "-t", session, "C-l"], check=True)

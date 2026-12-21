@@ -12,6 +12,8 @@ from ag_ui.core import BaseEvent, RunStartedEvent
 from pydantic_ai import ModelMessage
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from textual.events import DescendantFocus
+from textual.message import Message
 
 from py_agent.bootstrap.cli import build_parser, main
 from py_agent.bootstrap.local_startup import _preload_local_runtime_modules, can_defer_local_tui
@@ -140,8 +142,11 @@ async def test_deferred_boot_accepts_typing_immediately_and_preserves_input_and_
         return _make_local_runtime(tmp_path, seen)
 
     app = PyApp(DeferredRuntime(loader), settings)
-    async with app.run_test(size=(100, 32)) as pilot:
+    messages: list[Message] = []
+    async with app.run_test(size=(100, 32), message_hook=messages.append) as pilot:
         composer = app.query_one("#composer", Composer)
+        first_focus = next(msg.widget for msg in messages if isinstance(msg, DescendantFocus))
+        assert first_focus is composer
         assert not app._startup.is_ready
         assert app.focused is composer
         for ch in "hello draft":

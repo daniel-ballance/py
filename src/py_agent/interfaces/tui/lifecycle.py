@@ -54,7 +54,7 @@ __all__ = ["TuiSessionState", "build_run_request", "create_session_state", "repl
 INTERRUPTED_NOTICE = "Interrupted"
 
 
-class TranscriptScroll(VerticalScroll):
+class TranscriptScroll(VerticalScroll, can_focus=False):
     """Top-aligned transcript container that follows new output only while at the bottom."""
 
     class FollowChanged(Message):
