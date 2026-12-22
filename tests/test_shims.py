@@ -414,6 +414,7 @@ def test_anthropic_5_6_provider_bindings_resolution_and_context_usage(
             raise NotImplementedError
 
     bindings = ProviderBindings(PySettings(), PluginRegistry([]))
+    monkeypatch.setitem(sys.modules, "pydantic_ai.models.anthropic", None)
     assert bindings.resolve("anthropic:claude-opus-5-6") == "anthropic:claude-opus-5-6"
 
     monkeypatch.setitem(
@@ -446,7 +447,11 @@ def test_anthropic_5_6_provider_bindings_resolution_and_context_usage(
         assert profile["anthropic_supports_fast_speed"] is False
         if "sonnet-5-6" in spec:
             assert profile["anthropic_disables_thinking_with_between_tools"] is False
-            assert profile["needs_sealed_system_blocks"] is True
+            assert profile["needs_sealed_system_blocks"] is False
+            assert profile["supports_inline_system_prompts"] is True
+            assert profile["supports_request_scoped_system_prompts"] is True
+            assert profile["supports_mid_conversation_effort"] is True
+            assert profile["tool_addition_mode"] == "by_reference"
         assert resolved.context_window == 1_000_000
         assert resolve_context_window(resolved) == 1_000_000
         assert bindings.profile_context_window(spec) == 1_000_000

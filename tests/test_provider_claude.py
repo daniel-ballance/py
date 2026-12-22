@@ -528,7 +528,8 @@ def test_claude_5_6_profiles_context_windows_and_reasoning() -> None:
     assert sonnet["anthropic_binds_thinking_blocks"] is True
     assert sonnet["anthropic_disables_thinking_with_between_tools"] is False
     assert sonnet["anthropic_disallows_top_effort_when_thinking_disabled"] is False
-    assert sonnet["needs_sealed_system_blocks"] is True
+    assert sonnet["needs_sealed_system_blocks"] is False
+    assert sonnet.get("supports_inline_system_prompts", False) is False
     assert sonnet["anthropic_supports_fast_speed"] is False
 
     expected_levels = ("low", "medium", "high", "xhigh", "max")

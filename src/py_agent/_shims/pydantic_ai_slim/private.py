@@ -103,7 +103,6 @@ def anthropic_5_6_profile_override(
                 anthropic_disables_thinking_with_between_tools=False,
                 anthropic_disallows_top_effort_when_thinking_disabled=False,
                 anthropic_supports_fast_speed=False,
-                needs_sealed_system_blocks=True,
             )
     if (resolved is None or "context_window" not in resolved) and (
         window := lookup_context_window("anthropic", model_name)
@@ -123,9 +122,24 @@ def build_anthropic_5_6_model(
     model_name: str, *, settings: ModelSettings | None = None
 ) -> Model | None:
     """Build AnthropicModel with Claude 5.6 profile and 1M context-window shims when needed."""
-    override = anthropic_5_6_profile_override(model_name)
+    resolved = _upstream_anthropic_model_profile(model_name)
+    override = anthropic_5_6_profile_override(model_name, resolved)
     if override is None:
         return None
+    if (
+        _matches_model_family(model_name, "claude-sonnet-5-6")
+        and resolved is not None
+        and not resolved.get("thinking_always_enabled", False)
+    ):
+        override = merge_profile(
+            override,
+            AnthropicModelProfile(
+                supports_inline_system_prompts=True,
+                supports_request_scoped_system_prompts=True,
+                supports_mid_conversation_effort=True,
+                tool_addition_mode="by_reference",
+            ),
+        )
     try:
         module = importlib.import_module("pydantic_ai.models.anthropic")
         return cast("Model", module.AnthropicModel(model_name, profile=override, settings=settings))
