@@ -1,6 +1,7 @@
 """Claude Code binary discovery and subscription auth helpers for `claude:`."""
 
 import asyncio
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,6 +44,9 @@ def resolve_claude_binary(
         if not expanded.is_file():
             msg = f"Configured Claude Code binary does not exist: {expanded}"
             raise UserError(msg)
+        if not os.access(expanded, os.X_OK):
+            msg = f"Configured Claude Code binary is not executable: {expanded}"
+            raise UserError(msg)
         return ClaudeBinaryInfo(path=expanded, source="configured")
 
     bundled = find_bundled_claude_cli()
@@ -53,7 +57,7 @@ def resolve_claude_binary(
     if on_path is not None:
         return ClaudeBinaryInfo(path=Path(on_path), source="system")
     for candidate in _SYSTEM_CLAUDE_PATHS:
-        if candidate.is_file():
+        if candidate.is_file() and os.access(candidate, os.X_OK):
             return ClaudeBinaryInfo(path=candidate, source="system")
 
     msg = (

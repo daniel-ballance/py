@@ -16,6 +16,7 @@ Remove when: review-by: 2027-06-01
 """
 
 import hmac
+import importlib
 from collections.abc import Sequence
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, cast
@@ -23,6 +24,7 @@ from typing import TYPE_CHECKING, Any, cast
 lazy from genai_prices.data_snapshot import get_snapshot
 lazy from pydantic_ai.exceptions import UserError
 lazy from pydantic_ai.messages import ModelMessage, ModelResponse
+lazy from pydantic_ai.models import Model
 lazy from pydantic_ai.models._history_digest import Hasher, continuation_digest, history_hasher
 lazy from pydantic_ai.native_tools import (
     AbstractNativeTool,
@@ -48,6 +50,7 @@ lazy from pydantic_ai.providers._oauth_provider import (
     jwt_expires_at,
     post_token_request,
 )
+lazy from pydantic_ai.settings import ModelSettings
 
 if TYPE_CHECKING:
     from openai.types import responses
@@ -59,47 +62,75 @@ _ANTHROPIC_5_6_PRICE_FALLBACKS: tuple[tuple[str, str], ...] = (
 )
 
 
+def _matches_model_family(model_name: str, base: str) -> bool:
+    return model_name == base or model_name.startswith((f"{base}-", f"{base}@"))
+
+
 def fallback_pricing_model(canonical_provider: str | None, model_name: str) -> str | None:
     """Return a genai-prices twin for Claude 5.6 until genai-prices publishes 5.6 entries."""
     if canonical_provider not in (None, "anthropic"):
         return None
     for prefix, twin in _ANTHROPIC_5_6_PRICE_FALLBACKS:
-        if model_name.startswith(prefix):
+        if _matches_model_family(model_name, prefix):
             return twin
     return None
+
+
+def anthropic_5_6_profile_override(
+    model_name: str, base: ModelProfile | None = None
+) -> ModelProfile | None:
+    """Return only Claude 5.6 profile and context-window fields missing upstream, or None."""
+    is_opus = _matches_model_family(model_name, "claude-opus-5-6")
+    is_sonnet = _matches_model_family(model_name, "claude-sonnet-5-6")
+    if not (is_opus or is_sonnet):
+        return None
+    resolved = _upstream_anthropic_model_profile(model_name) if base is None else base
+    override: ModelProfile = {}
+    if resolved is not None and not resolved.get("thinking_always_enabled", False):
+        if is_opus:
+            override = AnthropicModelProfile(
+                thinking_always_enabled=True,
+                supports_forced_tool_choice=False,
+                anthropic_binds_thinking_blocks=True,
+                anthropic_disallows_top_effort_when_thinking_disabled=False,
+                anthropic_supports_fast_speed=False,
+            )
+        else:
+            override = AnthropicModelProfile(
+                thinking_always_enabled=True,
+                supports_forced_tool_choice=False,
+                anthropic_binds_thinking_blocks=True,
+                anthropic_disables_thinking_with_between_tools=False,
+                anthropic_disallows_top_effort_when_thinking_disabled=False,
+                anthropic_supports_fast_speed=False,
+                needs_sealed_system_blocks=True,
+            )
+    if (resolved is None or "context_window" not in resolved) and (
+        window := lookup_context_window("anthropic", model_name)
+    ) is not None:
+        override["context_window"] = window
+    return override or None
 
 
 def anthropic_model_profile(model_name: str) -> ModelProfile | None:
     """Return Anthropic ModelProfile with Claude 5.6 flags missing from pydantic-ai-slim 2.83.0."""
     base = _upstream_anthropic_model_profile(model_name)
-    if base is not None:
-        if model_name.startswith("claude-opus-5-6") and not base.get(
-            "thinking_always_enabled", False
-        ):
-            return merge_profile(
-                base,
-                AnthropicModelProfile(
-                    thinking_always_enabled=True,
-                    supports_forced_tool_choice=False,
-                    anthropic_binds_thinking_blocks=True,
-                    anthropic_disallows_top_effort_when_thinking_disabled=False,
-                    anthropic_supports_fast_speed=False,
-                ),
-            )
-        if model_name.startswith("claude-sonnet-5-6") and not base.get(
-            "anthropic_binds_thinking_blocks", False
-        ):
-            return merge_profile(
-                base,
-                AnthropicModelProfile(
-                    supports_forced_tool_choice=False,
-                    anthropic_binds_thinking_blocks=True,
-                    anthropic_disables_thinking_with_between_tools=True,
-                    anthropic_disallows_top_effort_when_thinking_disabled=True,
-                    needs_sealed_system_blocks=True,
-                ),
-            )
-    return base
+    override = anthropic_5_6_profile_override(model_name, base)
+    return merge_profile(base, override) if override is not None else base
+
+
+def build_anthropic_5_6_model(
+    model_name: str, *, settings: ModelSettings | None = None
+) -> Model | None:
+    """Build AnthropicModel with Claude 5.6 profile and 1M context-window shims when needed."""
+    override = anthropic_5_6_profile_override(model_name)
+    if override is None:
+        return None
+    try:
+        module = importlib.import_module("pydantic_ai.models.anthropic")
+        return cast("Model", module.AnthropicModel(model_name, profile=override, settings=settings))
+    except ImportError, UserError:
+        return None
 
 
 def lookup_context_window(canonical_provider: str, model_name: str) -> int | None:
@@ -250,7 +281,9 @@ __all__ = [
     "Hasher",
     "OAuthCredentialSource",
     "OAuthCredentialsProvider",
+    "anthropic_5_6_profile_override",
     "anthropic_model_profile",
+    "build_anthropic_5_6_model",
     "build_x_responses_profile",
     "digest_history",
     "disable_responses_websocket",

@@ -214,6 +214,7 @@ class _FakeClaude:
 def claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ClaudeProvider:
     fake_bin = tmp_path / "claude"
     fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
     _FakeClaude.made, _FakeClaude.scripts, _FakeClaude.refuse_resume = [], [], False
     monkeypatch.setattr("py_agent.providers.claude.session.ClaudeSDKClient", _FakeClaude)
     return ClaudeProvider(cli_path=fake_bin)

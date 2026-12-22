@@ -1,5 +1,7 @@
 """Exercise the AG-UI boundary used by both ACP versions."""
 
+from types import SimpleNamespace
+
 import pytest
 from acp import RequestError
 from acp.experimental.v2 import schema as acp
@@ -23,7 +25,9 @@ from ag_ui.core import (
 from pydantic_ai import BinaryContent
 from pydantic_ai.messages import UserPromptPart
 
+from py_agent.config import PySettings
 from py_agent.core.session.agui import PyAGUIAdapter, build_run_input
+from py_agent.core.session.reload import _catalog_entry
 from py_agent.interfaces.acp.config import Controls
 from py_agent.interfaces.acp.content import make_request, mcp_configs
 from py_agent.interfaces.acp.events import Projection
@@ -36,6 +40,8 @@ from py_agent.protocol import (
     ModelCatalogEntry,
     SessionInfo,
 )
+from py_agent.providers import CatalogModel, discover_model_catalog
+from py_agent.providers.metadata import DiscoveredModel
 
 
 @pytest.fixture
@@ -161,6 +167,63 @@ def test_acp_claude_5_6_controls_expose_efforts_and_omit_unadvertised_fast_mode(
         scoped.set_value("fastMode", value=True)
     scoped.set_value("model", "claude:claude-opus-5-5")
     assert [opt.config_id for opt in scoped.options()] == ["model", "reasoning", "fastMode"]
+
+
+def test_acp_claude_sonnet_5_6_cold_start_and_refreshed_controls(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    levels = ["low", "medium", "high", "xhigh", "max"]
+    monkeypatch.setattr("py_agent.providers.catalog.load_cached_provider_models", lambda **_kw: {})
+    monkeypatch.setattr(
+        "py_agent.providers.catalog.check_provider_status",
+        lambda prefix, **_kw: SimpleNamespace(
+            installed=prefix == "claude",
+            signed_in=prefix == "claude",
+            error=None,
+        ),
+    )
+    cold_rows = [
+        _catalog_entry(item)
+        for item in discover_model_catalog(
+            PySettings(workspace=tmp_path, enabled_plugins=("claude",)),
+            subscriptions=frozenset({"claude"}),
+        )
+    ]
+    info = SessionInfo(
+        thread_id="id",
+        workspace=str(tmp_path),
+        model="claude:claude-sonnet-5-6",
+        reasoning_effort="high",
+        reasoning_levels=levels,
+        skills_count=0,
+    )
+    scoped = Controls.from_rows(info, cold_rows, "claude")
+    cold_opts = scoped.options()
+    assert [opt.config_id for opt in cold_opts] == ["model", "reasoning"]
+    assert "claude:claude-sonnet-5-6" in {opt.value for opt in cold_opts[0].options}
+    assert [opt.value for opt in cold_opts[1].options] == levels
+
+    refreshed_rows = [
+        _catalog_entry(
+            CatalogModel(
+                spec="claude:claude-sonnet-5-6",
+                provider="claude",
+                model_id="claude-sonnet-5-6",
+                available=True,
+                source="live",
+                metadata=DiscoveredModel(
+                    id="claude-sonnet-5-6",
+                    efforts=tuple(levels),
+                    context_window=1_000_000,
+                    fast_supported=None,
+                ),
+            )
+        )
+    ]
+    scoped.refresh(refreshed_rows, "claude")
+    refreshed_opts = scoped.options()
+    assert [opt.config_id for opt in refreshed_opts] == ["model", "reasoning"]
+    assert [opt.value for opt in refreshed_opts[1].options] == levels
 
 
 async def test_multimodal_agui_and_replay(controls, tmp_path):

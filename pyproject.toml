@@ -16,8 +16,8 @@ dependencies = [
     "httpx2>=0.28.0",
     "markdown-it-py[linkify]>=4.0.0",
     "pydantic>=2.12.0",
-    "pydantic-ai-harness[codemode,skills,repair-tool-arguments]>=0.82.0",
-    "pydantic-ai-slim[ag-ui,openai,spec]>=2.82.0",
+    "pydantic-ai-harness[codemode,skills,repair-tool-arguments]>=0.83.0",
+    "pydantic-ai-slim[ag-ui,openai,spec]>=2.83.0",
     "pydantic-settings>=2.8.0",
     "ripgrep>=14.1.0",
     "starlette>=1.0.0",
@@ -30,15 +30,15 @@ acp = ["agent-client-protocol==1.1.0", "py[mcp]"]
 mcp = ["fastmcp>=4.2.10,<5"]
 telemetry = [
     "logfire-sdk>=6.0.0",
-    "pydantic-ai-slim[logfire]>=2.82.0",
+    "pydantic-ai-slim[logfire]>=2.83.0",
 ]
-web = ["pydantic-ai-slim[duckduckgo,web-fetch]>=2.82.0"]
+web = ["pydantic-ai-slim[duckduckgo,web-fetch]>=2.83.0"]
 x = [
     "keyring>=25.0.0",
     "openai>=3.0.0",
 ]
 claude = [
-    "claude-agent-sdk>=0.2.158",
+    "claude-agent-sdk>=0.2.201",
     "fastmcp>=2.0.0",
 ]
 google-ai = [
@@ -56,7 +56,7 @@ py = "py_agent.bootstrap.cli:main"
 dev = [
     "agent-client-protocol>=1.1.0",
     "ast-grep-cli>=0.38.0",
-    "claude-agent-sdk>=0.2.158",
+    "claude-agent-sdk>=0.2.201",
     "fastmcp>=2.0.0",
     "hypothesis>=6.130.0",
     "keyring>=25.0.0",

@@ -9,6 +9,7 @@ Remove when: review-by: 2027-06-01
 """
 
 import json
+import os
 import sys
 from dataclasses import dataclass
 from importlib.util import find_spec
@@ -51,7 +52,7 @@ def find_bundled_claude_cli() -> Path | None:
     cli_name = "claude.exe" if sys.platform == "win32" else "claude"
     for root in spec.submodule_search_locations:
         candidate = Path(root) / "_bundled" / cli_name
-        if candidate.is_file():
+        if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate
     return None
 
