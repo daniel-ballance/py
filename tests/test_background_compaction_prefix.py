@@ -1,0 +1,290 @@
+"""Regression tests for background compaction prefix matching across rewrites and clearing."""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from ag_ui.core import ActivitySnapshotEvent, EventType
+from pydantic_ai.messages import (
+    CompactionPart,
+    ModelMessage,
+    ModelResponse,
+    TextPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
+from pydantic_ai.models import ModelRequestContext
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+from pydantic_ai.profiles import ModelProfile
+from pydantic_ai.usage import RequestUsage
+
+from py_agent.config import PySettings
+from py_agent.core.agent import context
+from py_agent.core.agent.native_history import restore_history
+from py_agent.core.session import LocalRuntime, create_step_store, load_thread_history
+from py_agent.protocol import BackgroundCompactionStats, RunRequest
+
+
+@dataclass
+class _Estimate:
+    request: int = 100
+    idle: int = 100
+
+    def __call__(self, *_args: object, **kwargs: object) -> int:
+        return self.request if "model_request_parameters" in kwargs else self.idle
+
+
+@pytest.fixture
+def estimate(monkeypatch: pytest.MonkeyPatch) -> _Estimate:
+    value = _Estimate()
+    monkeypatch.setattr(context, "estimate_context_tokens", value)
+    return value
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> PySettings:
+    return PySettings(workspace=tmp_path, enabled_plugins=("background_compaction",))
+
+
+async def _answer(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+    yield "reply"
+
+
+class _Native(FunctionModel):
+    def __init__(self) -> None:
+        super().__init__(
+            stream_function=_answer,
+            profile=ModelProfile(
+                context_window=1000,
+                supports_compaction_on_demand=True,
+                compaction_instructions="replaces_prompt",
+            ),
+        )
+        self.calls: list[str | None] = []
+        self.compact_inputs: list[list[ModelMessage]] = []
+
+    async def compact_messages(
+        self, request_context: ModelRequestContext, *, instructions: str | None = None
+    ) -> ModelResponse:
+        assert request_context.messages
+        self.calls.append(instructions)
+        self.compact_inputs.append(list(request_context.messages))
+        return ModelResponse(
+            parts=[CompactionPart(provider_name=self.system, encrypted_content="prepared")],
+            provider_name=self.system,
+            usage=RequestUsage(input_tokens=654, output_tokens=12),
+        )
+
+
+class _Foreign(FunctionModel):
+    @property
+    def system(self) -> str:
+        return "foreign"
+
+
+async def _turn(runtime: LocalRuntime, prompt: str, thread: str = "chat") -> list[object]:
+    async with asyncio.timeout(5):
+        events = [
+            event async for event in runtime.run_stream(RunRequest(thread_id=thread, prompt=prompt))
+        ]
+    assert events[-1].type == EventType.RUN_FINISHED, events[-1]
+    return [
+        event.content
+        for event in events
+        if isinstance(event, ActivitySnapshotEvent) and event.activity_type == "py.compaction"
+    ]
+
+
+def _stats(runtime: LocalRuntime, thread: str = "chat") -> BackgroundCompactionStats:
+    stats = runtime.session_info(thread).background_compaction
+    assert stats is not None
+    return stats
+
+
+async def _wait(runtime: LocalRuntime, state: str) -> BackgroundCompactionStats:
+    async with asyncio.timeout(3):
+        while True:
+            stats = _stats(runtime)
+            if stats.state == state:
+                return stats
+            assert stats.state == "preparing"
+            await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize("mode", ["between_turns", "mid_run"])
+async def test_print_only_run_code_adopts_prepared_summary(
+    settings: PySettings, estimate: _Estimate, mode: str
+) -> None:
+    model = _Native()
+    store = create_step_store(settings)
+    steps = 0
+
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        nonlocal steps
+        steps += 1
+        if steps == 1:
+            yield {0: DeltaToolCall(name="run_code", json_args='{"code":"print(77)"}')}
+        elif mode == "mid_run" and steps == 2:
+            yield {0: DeltaToolCall(name="run_code", json_args='{"code":"print(88)"}')}
+        elif mode == "mid_run" and steps == 3:
+            estimate.request = 800
+            yield {0: DeltaToolCall(name="run_code", json_args='{"code":"print(99)"}')}
+        elif mode == "mid_run" and steps == 4:
+            await _wait(runtime, "ready")
+            estimate.request = 900
+            yield {0: DeltaToolCall(name="run_code", json_args='{"code":"print(100)"}')}
+        else:
+            if mode == "between_turns" and steps == 2:
+                estimate.idle = 800
+            yield "reply"
+
+    model.stream_function = stream
+    async with LocalRuntime(settings, model=model, step_store=store) as runtime:
+        first_events = await _turn(runtime, "run print")
+        if mode == "between_turns":
+            await _wait(runtime, "ready")
+            estimate.request = 900
+            events = await _turn(runtime, "adopt")
+            expected_prompts = ["run print", "adopt"]
+        else:
+            events = first_events
+            expected_prompts = ["run print"]
+        assert events[-1] == {"status": "finished", "handler": "native", "background": True}
+        assert _stats(runtime).applied == 1
+        assert _stats(runtime).discarded == 0
+        assert model.calls == [None]
+        compacted_returns = [
+            part.content
+            for msg in model.compact_inputs[0]
+            for part in msg.parts
+            if isinstance(part, ToolReturnPart) and part.tool_name == "run_code"
+        ]
+        assert compacted_returns == ["77\n"]
+        history = await load_thread_history(store, "chat")
+        assert history is not None
+        if mode == "mid_run":
+            tail_returns = [
+                part.content
+                for msg in history
+                for part in msg.parts
+                if isinstance(part, ToolReturnPart) and part.tool_name == "run_code"
+            ]
+            assert tail_returns == [{"output": "88\n"}, {"output": "99\n"}, {"output": "100\n"}]
+        expanded = await restore_history(store, history, _Foreign(stream_function=_answer))
+        prompts = [p.content for m in expanded for p in m.parts if isinstance(p, UserPromptPart)]
+        assert prompts == expected_prompts
+        snapshot = await runtime.load_messages_snapshot("chat")
+        assert [m.content for m in snapshot.messages if m.role == "user"] == expected_prompts
+
+
+@pytest.mark.parametrize("mode", ["between_turns", "mid_run"])
+@pytest.mark.parametrize("print_only", [False, True])
+async def test_same_turn_tool_clearing_adopts_prepared_summary(
+    settings: PySettings, estimate: _Estimate, mode: str, *, print_only: bool
+) -> None:
+    model = _Native()
+    store = create_step_store(settings)
+    steps = 0
+
+    def code_for(expr: str) -> str:
+        return json.dumps({"code": f"print({expr})" if print_only else expr})
+
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        nonlocal steps
+        steps += 1
+        if steps == 1:
+            yield {0: DeltaToolCall(name="run_code", json_args=code_for("'x' * 12000"))}
+        elif steps in (2, 3):
+            yield {0: DeltaToolCall(name="run_code", json_args=code_for(str(steps)))}
+        elif steps == 4:
+            estimate.request = 750
+            yield {0: DeltaToolCall(name="run_code", json_args=code_for("4"))}
+        elif steps == 5:
+            estimate.request = 800 if mode == "mid_run" else 100
+            yield {0: DeltaToolCall(name="run_code", json_args=code_for("5"))}
+        elif steps == 6:
+            if mode == "mid_run":
+                await _wait(runtime, "ready")
+                estimate.request = 900
+                yield {0: DeltaToolCall(name="run_code", json_args=code_for("6"))}
+            else:
+                estimate.idle = 800
+                yield "done1"
+        else:
+            yield "done"
+
+    model.stream_function = stream
+    async with LocalRuntime(settings, model=model, step_store=store) as runtime:
+        first_events = await _turn(runtime, "heavy turn")
+        assert {"status": "finished", "handler": "clear_tool_results"} in first_events
+        if mode == "between_turns":
+            await _wait(runtime, "ready")
+            estimate.request = 900
+            events = await _turn(runtime, "next turn")
+            expected_prompts = ["heavy turn", "next turn"]
+        else:
+            events = first_events
+            expected_prompts = ["heavy turn"]
+        assert events[-1] == {"status": "finished", "handler": "native", "background": True}
+        assert _stats(runtime).applied == 1
+        assert _stats(runtime).discarded == 0
+        assert model.calls == [None]
+        history = await load_thread_history(store, "chat")
+        assert history is not None
+        expanded = await restore_history(store, history, _Foreign(stream_function=_answer))
+        prompts = [p.content for m in expanded for p in m.parts if isinstance(p, UserPromptPart)]
+        assert prompts == expected_prompts
+        snapshot = await runtime.load_messages_snapshot("chat")
+        assert [m.content for m in snapshot.messages if m.role == "user"] == expected_prompts
+
+
+async def test_same_turn_tool_clearing_adopts_portable_summary_mid_run(
+    settings: PySettings, estimate: _Estimate
+) -> None:
+    calls: list[int] = []
+
+    def summarize(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        calls.append(len(messages))
+        return ModelResponse(parts=[TextPart("portable summary")])
+
+    steps = 0
+
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        nonlocal steps
+        steps += 1
+        if steps == 1:
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": "'x' * 12000"}))}
+        elif steps in (2, 3):
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": str(steps)}))}
+        elif steps == 4:
+            estimate.request = 750
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": "'a ' * 400"}))}
+        elif steps == 5:
+            estimate.request = 800
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": "'b ' * 400"}))}
+        elif steps == 6:
+            await _wait(runtime, "ready")
+            estimate.request = 900
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": "6"}))}
+        else:
+            yield "done"
+
+    model = FunctionModel(
+        summarize, stream_function=stream, profile=ModelProfile(context_window=1000)
+    )
+    async with LocalRuntime(settings, model=model) as runtime:
+        events = await _turn(runtime, "heavy portable turn")
+        assert {"status": "finished", "handler": "clear_tool_results"} in events
+        assert events[-1] == {"status": "finished", "handler": "summarizing", "background": True}
+        assert _stats(runtime).applied == 1
+        assert _stats(runtime).discarded == 0
+        assert len(calls) == 1

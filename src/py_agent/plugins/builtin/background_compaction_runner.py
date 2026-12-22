@@ -1,6 +1,7 @@
 """Speculative background compaction runner using Pydantic AI."""
 
 import asyncio
+from collections.abc import Sequence
 from contextlib import nullcontext
 from contextvars import Context
 from copy import deepcopy
@@ -8,11 +9,12 @@ from dataclasses import dataclass
 
 from pydantic_ai import Agent
 from pydantic_ai.capabilities import AbstractCapability, CompactionRequest, CompactionResult
-from pydantic_ai.messages import CompactionPart, ModelMessage, ModelResponse
+from pydantic_ai.messages import CompactionPart, ModelMessage, ModelResponse, repair_messages
 from pydantic_ai.models import Model
 from pydantic_ai.models.instrumented import InstrumentedModel
 from pydantic_ai.usage import RunUsage
 
+from py_agent._shims.pydantic_ai_harness.code_mode_output import PlainCodeOutput, plain_code_output
 from py_agent.plugins.builtin.background_compaction import BackgroundOptions
 from py_agent.plugins.contracts import IndependentSessions
 from py_agent.protocol.models import BackgroundCompactionStats
@@ -20,6 +22,30 @@ from py_agent.protocol.models import BackgroundCompactionStats
 
 def _identity(model: Model) -> Model:
     return model.wrapped if isinstance(model, InstrumentedModel) else model
+
+
+def _canonical(messages: Sequence[ModelMessage]) -> list[ModelMessage]:
+    """Align request-only `run_code` envelopes and adjacent-request merges."""
+    return repair_messages(
+        [plain_code_output(message) for message in messages],
+        repair_last_response=False,
+    )
+
+
+def _prefix_cut(messages: list[ModelMessage], source: list[ModelMessage]) -> int | None:
+    """Return the index in `messages` whose canonical prefix matches `source`."""
+    if not source:
+        return None
+    target = _canonical(source)
+    target_parts = sum(len(message.parts) for message in target)
+    seen_parts = 0
+    for cut, message in enumerate(messages[:-1], start=1):
+        seen_parts += len(message.parts)
+        if seen_parts == target_parts and _canonical(messages[:cut]) == target:
+            return cut
+        if seen_parts > target_parts:
+            break
+    return None
 
 
 @dataclass
@@ -30,8 +56,8 @@ class _Prepared:
     handler: str
 
     def splice(self, messages: list[ModelMessage]) -> CompactionResult | None:
-        cut = len(self.source)
-        if not cut or cut >= len(messages) or messages[:cut] != self.source:
+        cut = _prefix_cut(messages, self.source)
+        if cut is None:
             return None
         tail = messages[cut:]
         if any(isinstance(p, CompactionPart) for message in tail for p in message.parts):
@@ -115,7 +141,7 @@ class BackgroundCompaction:
                 else nullcontext(model)
             )
             async with session as serving:
-                agent = Agent(serving, capabilities=[self._strategy])
+                agent = Agent(serving, capabilities=[PlainCodeOutput(), self._strategy])
                 result = await agent.compact_history(
                     deepcopy(snapshot), reason="threshold", conversation_id=thread, usage=usage
                 )
