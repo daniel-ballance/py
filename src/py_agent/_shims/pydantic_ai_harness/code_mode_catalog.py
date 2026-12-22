@@ -18,6 +18,10 @@ from pydantic_ai.capabilities import WrapperCapability
 from pydantic_ai.tools import ObjectJsonSchema, ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, AgentToolset
 
+from py_agent._shims.pydantic_ai_harness.code_mode_typed_dict_lists import (
+    widen_list_typed_dict_params,
+)
+
 
 def slim_return_schema(schema: ObjectJsonSchema | None) -> ObjectJsonSchema | None:
     """Reduce the `BinaryContent` type a reader returns to the string fields code can use."""
@@ -170,7 +174,7 @@ def slim_tool_definition(tool_def: ToolDefinition) -> ToolDefinition:
 
 async def _slim_returns(ctx: RunContext[None], defs: list[ToolDefinition]) -> list[ToolDefinition]:
     _ = ctx
-    return [slim_tool_definition(td) for td in defs]
+    return [widen_list_typed_dict_params(slim_tool_definition(td)) for td in defs]
 
 
 @dataclass

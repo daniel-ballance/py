@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from ag_ui.core import ActivitySnapshotEvent, EventType
 from pydantic_ai import ModelMessage, ModelResponse
+from pydantic_ai.capabilities import AbstractCapability, WrapperCapability
 from pydantic_ai.messages import (
     BinaryContent,
     CompactionPart,
@@ -52,9 +53,20 @@ def test_baseline_and_opt_ins(tmp_path: Path) -> None:
     mode = next(c for c in caps if isinstance(c, CodeMode))
     assert not mode.eager
     assert mode.speculate == ("read_file", "grep")
-    names = {type(c).__name__ for c in caps} | {
-        "ToolOutputLimits" for c in caps if isinstance(c, ToolOutputLimits)
-    }
+
+    def _capability_names(items: list[AbstractCapability[None]]) -> set[str]:
+        found: set[str] = set()
+        for cap in items:
+            cur: AbstractCapability[None] = cap
+            while isinstance(cur, WrapperCapability):
+                found.add(type(cur).__name__)
+                cur = cur.wrapped
+            found.add(type(cur).__name__)
+            if isinstance(cur, ToolOutputLimits):
+                found.add("ToolOutputLimits")
+        return found
+
+    names = _capability_names(caps)
     assert {
         "CodeMode",
         "DetectLoops",
@@ -76,9 +88,14 @@ def test_baseline_and_opt_ins(tmp_path: Path) -> None:
     )
     caps = build_capabilities(configured)
     assert next(c for c in caps if isinstance(c, CodeMode)).eager
-    assert {"Skills", "Planning", "WebSearch", "WebFetch", "Citations", "RepairToolArguments"} <= {
-        type(c).__name__ for c in caps
-    }
+    assert {
+        "Skills",
+        "Planning",
+        "WebSearch",
+        "WebFetch",
+        "Citations",
+        "RepairToolArguments",
+    } <= _capability_names(caps)
 
 
 @pytest.mark.parametrize("plugins", [(), ("eager",)])

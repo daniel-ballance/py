@@ -194,7 +194,8 @@ EXPECTED_BUILTIN_SIGNATURES = (
     "async def write_file(*, path: str, content: str, expected_hash: str | None = None)",
     (
         "async def edit_file(*, path: str, old_text: str | None = None, "
-        "new_text: str | None = None, replacements: list[Replacement] | None = None, "
+        "new_text: str | None = None, replacements: list[Replacement] | "
+        "list[dict[str, Any]] | None = None, "
         "expected_hash: str | None = None)"
     ),
     "async def list_files(*, path: str = '.', glob: str | None = None)",
