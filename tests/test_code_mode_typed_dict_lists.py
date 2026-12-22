@@ -154,6 +154,36 @@ async def test_widen_list_typed_dict_params_preserves_originals_and_validators(
     assert widen_list_typed_dict_params(non_typed_dict_td) is non_typed_dict_td
 
 
+def test_widen_list_typed_dict_params_leaves_one_of_untouched() -> None:
+    one_of_td = ToolDefinition(
+        name="exclusive_items",
+        description="Exclusive union with a list of TypedDict items.",
+        parameters_json_schema={
+            "$defs": {
+                "Entry": {
+                    "type": "object",
+                    "properties": {"key": {"type": "string"}},
+                    "required": ["key"],
+                }
+            },
+            "type": "object",
+            "properties": {
+                "entries": {
+                    "oneOf": [
+                        {"type": "array", "items": {"$ref": "#/$defs/Entry"}},
+                        {"type": "null"},
+                    ]
+                }
+            },
+            "required": ["entries"],
+        },
+    )
+    before = deepcopy(one_of_td.parameters_json_schema)
+    widened = widen_list_typed_dict_params(one_of_td)
+    assert widened is one_of_td
+    assert one_of_td.parameters_json_schema == before
+
+
 async def test_fresh_repl_accepts_list_dict_variables_for_plan_and_edit_file(
     tmp_path: Path,
 ) -> None:

@@ -86,12 +86,11 @@ def _widen_property(prop: object, defs: Mapping[str, object]) -> tuple[object, b
         meta = {key: value for key, value in prop.items() if key in _PROP_META_KEYS}
         array_branch = {key: value for key, value in prop.items() if key not in _PROP_META_KEYS}
         return {**meta, "anyOf": [array_branch, _plain_dict_array()]}, True
-    for union_key in ("anyOf", "oneOf"):
-        branches = prop.get(union_key)
-        if isinstance(branches, list):
-            widened, changed = _widen_union_branches(branches, defs)
-            if changed:
-                return {**prop, union_key: widened}, True
+    branches = prop.get("anyOf")
+    if isinstance(branches, list):
+        widened, changed = _widen_union_branches(branches, defs)
+        if changed:
+            return {**prop, "anyOf": widened}, True
     return prop, False
 
 
