@@ -206,4 +206,9 @@ def test_compaction_requires_exact_prefix_and_uncompacted_tail():
     assert spliced.messages == [summary, next_message]
     assert spliced.kept_from == 1
     assert prepared_merged.splice([cleared, next_message, call, plain_ret, next_message]) is None
+    pending_call = _Prepared([first, call], [summary], part, "native").splice(
+        [first, call, plain_ret]
+    )
+    assert pending_call is not None
+    assert pending_call.messages == [summary, plain_ret]
     assert _Prepared([], [summary], part, "native").splice([first, next_message]) is None
