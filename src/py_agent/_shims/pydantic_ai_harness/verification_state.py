@@ -15,6 +15,8 @@ Remove when: review-by: 2027-06-01
 
 from dataclasses import dataclass
 
+from pydantic_ai import RunContext
+from pydantic_ai.exceptions import UserError
 from pydantic_ai_harness.require_verification import RequireVerification
 
 
@@ -31,12 +33,21 @@ def _exact_int(value: object) -> int | None:
     return value if type(value) is int else None
 
 
-def _read_state[DepsT](capability: RequireVerification[DepsT]) -> _VerificationState | None:
-    edits = _exact_int(getattr(capability, "_edits", None))
-    attempts = _exact_int(getattr(capability, "_attempts", None))
-    calls = _exact_int(getattr(capability, "_calls", None))
-    calls_at_redirect = _exact_int(getattr(capability, "_calls_at_redirect", None))
-    results = getattr(capability, "_results", None)
+def _read_state[DepsT](
+    capability: RequireVerification[DepsT], ctx: RunContext[DepsT] | None
+) -> _VerificationState | None:
+    getter = getattr(capability, "_ledger", None)
+    if ctx is None or not callable(getter):
+        return None
+    try:
+        ledger = getter(ctx)
+    except UserError, TypeError, AttributeError:
+        return None
+    edits = _exact_int(getattr(ledger, "edits", None))
+    attempts = _exact_int(getattr(ledger, "attempts", None))
+    calls = _exact_int(getattr(ledger, "calls", None))
+    calls_at_redirect = _exact_int(getattr(ledger, "calls_at_redirect", None))
+    results = getattr(ledger, "results", None)
     if (
         edits is None
         or attempts is None
@@ -57,11 +68,12 @@ def _read_state[DepsT](capability: RequireVerification[DepsT]) -> _VerificationS
 
 def verification_may_redirect[DepsT](
     capability: RequireVerification[DepsT],
+    ctx: RunContext[DepsT] | None = None,
     *,
     wrapped_up: bool,
 ) -> bool:
     """Return whether `RequireVerification` can still redirect the next text-only response."""
-    state = _read_state(capability)
+    state = _read_state(capability, ctx)
     if state is None:
         return True
     max_attempts = capability.max_attempts

@@ -255,7 +255,7 @@ wheels = [
 
 [[package]]
 name = "claude-agent-sdk"
-version = "0.2.199"
+version = "0.2.201"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -263,13 +263,13 @@ dependencies = [
     { name = "mcp" },
     { name = "sniffio" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7c/b9/e9dbeabe707580b48be1343fe42e9f111879a0edc6af8ef8862cd74f9fec/claude_agent_sdk-0.2.199.tar.gz", hash = "sha256:88d372eb67a46f765ec48a7cf8ce661409906d7ff2e774d12501bb6bd4030321", size = 459044, upload-time = "2026-12-17T19:26:13.881Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/38/94/599a2d34213a8a894ab5a70ad98aa11a8780f69f278affd2763ae8eebb30/claude_agent_sdk-0.2.201.tar.gz", hash = "sha256:eee3a27687488bdb16ca7389dd6a0b0d7e8210b82da621275869ebd784bc40bc", size = 459037, upload-time = "2026-12-21T20:18:13.214Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/da/32/74ba75151a2ddfa340c2baf567ab1a8c35964d0407727c3db35a8635ea5e/claude_agent_sdk-0.2.199-py3-none-macosx_11_0_arm64.whl", hash = "sha256:15bca381dfcd3fc8fad68ff83a158f77544ffa438b0fc588cb0378aee396f7db", size = 148203361, upload-time = "2026-12-17T19:26:20.883Z" },
-    { url = "https://files.pythonhosted.org/packages/c6/e3/7f0e0ffec7de8cb2b96d496dd2bc1892f68191527e31a79c088ac2acfd43/claude_agent_sdk-0.2.199-py3-none-macosx_11_0_x86_64.whl", hash = "sha256:5f539e9a797501285316e2cffa70520141f1e5f738bee41f13f1a79a1e5c067f", size = 149524095, upload-time = "2026-12-17T19:26:27.335Z" },
-    { url = "https://files.pythonhosted.org/packages/77/c2/1a22ffb454e0ca937b982e78406d727082ccaec9908a72ccfe90540fd717/claude_agent_sdk-0.2.199-py3-none-manylinux_2_17_aarch64.whl", hash = "sha256:90cca5d4f9cd2e688f327ed0f7c0728ce64e24d3cb19d6992cec1221a52961c0", size = 157282049, upload-time = "2026-12-17T19:26:34.754Z" },
-    { url = "https://files.pythonhosted.org/packages/54/24/fd99728c08003c18701bc1994d224a72f403bf89e598066dfaebdccf20d1/claude_agent_sdk-0.2.199-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:bca8dac87bbc664baeb65aa163175d54714d6c300cc54041cbfd2a450747563b", size = 155245519, upload-time = "2026-12-17T19:26:41.962Z" },
-    { url = "https://files.pythonhosted.org/packages/85/50/50c738763f3b9f1576139065b3877cbb16041265630cea9c9e11721b72ff/claude_agent_sdk-0.2.199-py3-none-win_amd64.whl", hash = "sha256:cf5d51411ffb192803a21d648aae1c830ca9cb39b267344164abf1e6db44952f", size = 157795228, upload-time = "2026-12-17T19:26:50.022Z" },
+    { url = "https://files.pythonhosted.org/packages/bd/1c/bacd8cac327efdb790be013f59bb9687ddc323acff2422d4742100a4cf40/claude_agent_sdk-0.2.201-py3-none-macosx_11_0_arm64.whl", hash = "sha256:2660d959973ae0fcaaee6dfbe37a8e204097c36bd18c5b8420edfa7ac5786f70", size = 151434971, upload-time = "2026-12-21T20:18:20.641Z" },
+    { url = "https://files.pythonhosted.org/packages/8a/25/095a2395c34bb6055b13a4d0b841c3b05cd1fea80162909b862558d71aba/claude_agent_sdk-0.2.201-py3-none-macosx_11_0_x86_64.whl", hash = "sha256:641b807215fa4023b636ff1292f6d122a081af212d371e2d6b2cf7030213e869", size = 152669875, upload-time = "2026-12-21T20:18:27.186Z" },
+    { url = "https://files.pythonhosted.org/packages/87/be/dd3e3cd8c4373ec3ffbc98afeace16bca9a8ca9bb308c9adecf05a7e1dca/claude_agent_sdk-0.2.201-py3-none-manylinux_2_17_aarch64.whl", hash = "sha256:cc565049ec23edb4ed5320fb82f456310ff02242b4b380b50ae0191d59249a32", size = 160536291, upload-time = "2026-12-21T20:18:34.764Z" },
+    { url = "https://files.pythonhosted.org/packages/45/b2/fbc8098bb298fcb5aba1151fd7fa989a7cf1de2c1af81ae9e1e39fac6d4c/claude_agent_sdk-0.2.201-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:38567255395cc1dff92cb2e82a2f804a892e650ba34984e47b4861159c100239", size = 158334927, upload-time = "2026-12-21T20:18:41.829Z" },
+    { url = "https://files.pythonhosted.org/packages/e3/5a/b1e21b92c9153293f24e00b04eef8dc40d162ff4e16208f439d0db75b233/claude_agent_sdk-0.2.201-py3-none-win_amd64.whl", hash = "sha256:ab5bb9e7eb920cf832a5db84bc933d4778f094662ab3cb8e38aea7c9a92afa64", size = 161036603, upload-time = "2026-12-21T20:18:49.324Z" },
 ]
 
 [[package]]
@@ -1557,7 +1557,7 @@ requires-dist = [
     { name = "ag-ui-protocol", specifier = ">=1.0.0" },
     { name = "agent-client-protocol", marker = "extra == 'acp'", specifier = "==1.1.0" },
     { name = "agent-client-protocol", marker = "extra == 'google-ai'", specifier = ">=1.1.0" },
-    { name = "claude-agent-sdk", marker = "extra == 'claude'", specifier = ">=0.2.158" },
+    { name = "claude-agent-sdk", marker = "extra == 'claude'", specifier = ">=0.2.201" },
     { name = "fastmcp", marker = "extra == 'claude'", specifier = ">=2.0.0" },
     { name = "fastmcp", marker = "extra == 'google-ai'", specifier = ">=2.0.0" },
     { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=4.2.10,<5" },
@@ -1569,10 +1569,10 @@ requires-dist = [
     { name = "py", extras = ["mcp"], marker = "extra == 'acp'" },
     { name = "py", extras = ["x", "claude", "google-ai"], marker = "extra == 'subscriptions'" },
     { name = "pydantic", specifier = ">=2.12.0" },
-    { name = "pydantic-ai-harness", extras = ["codemode", "skills", "repair-tool-arguments"], specifier = ">=0.82.0" },
-    { name = "pydantic-ai-slim", extras = ["ag-ui", "openai", "spec"], specifier = ">=2.82.0" },
-    { name = "pydantic-ai-slim", extras = ["duckduckgo", "web-fetch"], marker = "extra == 'web'", specifier = ">=2.82.0" },
-    { name = "pydantic-ai-slim", extras = ["logfire"], marker = "extra == 'telemetry'", specifier = ">=2.82.0" },
+    { name = "pydantic-ai-harness", extras = ["codemode", "skills", "repair-tool-arguments"], specifier = ">=0.83.0" },
+    { name = "pydantic-ai-slim", extras = ["ag-ui", "openai", "spec"], specifier = ">=2.83.0" },
+    { name = "pydantic-ai-slim", extras = ["duckduckgo", "web-fetch"], marker = "extra == 'web'", specifier = ">=2.83.0" },
+    { name = "pydantic-ai-slim", extras = ["logfire"], marker = "extra == 'telemetry'", specifier = ">=2.83.0" },
     { name = "pydantic-settings", specifier = ">=2.8.0" },
     { name = "ripgrep", specifier = ">=14.1.0" },
     { name = "starlette", specifier = ">=1.0.0" },
@@ -1585,7 +1585,7 @@ provides-extras = ["acp", "mcp", "telemetry", "web", "x", "claude", "google-ai",
 dev = [
     { name = "agent-client-protocol", specifier = ">=1.1.0" },
     { name = "ast-grep-cli", specifier = ">=0.38.0" },
-    { name = "claude-agent-sdk", specifier = ">=0.2.158" },
+    { name = "claude-agent-sdk", specifier = ">=0.2.201" },
     { name = "fastmcp", specifier = ">=2.0.0" },
     { name = "hypothesis", specifier = ">=6.130.0" },
     { name = "keyring", specifier = ">=25.0.0" },
@@ -1656,16 +1656,16 @@ wheels = [
 
 [[package]]
 name = "pydantic-ai-harness"
-version = "0.82.0"
+version = "0.83.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "genai-prices" },
     { name = "httpx2" },
     { name = "pydantic-ai-slim" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c3/7c/86551bb5601aa29ed7cabe2fd4f955967cb30d952b80c956c6b6f64fc0af/pydantic_ai_harness-0.82.0.tar.gz", hash = "sha256:e13acbb58d58815fcc78e3745f8864f703780e20a6428ef02026451ab4577944", size = 2482272, upload-time = "2026-12-16T22:56:26.851Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/75/25/5debeee831913869ed4a9056642760281c30a0bccdce6f136009015b6700/pydantic_ai_harness-0.83.0.tar.gz", hash = "sha256:bcb628d0c54148dcdb9090bac24b8b1e54722018026d005d97651ffe6bac29f2", size = 2555153, upload-time = "2026-12-19T14:22:34.943Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ca/66/28660a33e61c041d5b97c8474ce9fad6bcf2767449882412056cd747b2f6/pydantic_ai_harness-0.82.0-py3-none-any.whl", hash = "sha256:5f6d157b5fa68e22214e40f77965c217d235efd05209ecd174a74cd51c0f08da", size = 2943557, upload-time = "2026-12-16T22:56:12.703Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/3a/be6006a0319c1d9f64b2d09306bb19f64141d33c61f9aad4ff31798fcbf4/pydantic_ai_harness-0.83.0-py3-none-any.whl", hash = "sha256:5bcab7429e7191526394779c1bddaaba6a2090c7e0ea59772a26b07c7f549ee0", size = 3021901, upload-time = "2026-12-19T14:22:23.442Z" },
 ]
 
 [package.optional-dependencies]
@@ -1681,7 +1681,7 @@ skills = [
 
 [[package]]
 name = "pydantic-ai-slim"
-version = "2.82.0"
+version = "2.83.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -1695,9 +1695,9 @@ dependencies = [
     { name = "truststore", marker = "sys_platform != 'emscripten'" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c7/7e/dd7b065fd90fd1bf3c2a5a3be1657dfdddadc7dc7822f7ca6eeddff49d09/pydantic_ai_slim-2.82.0.tar.gz", hash = "sha256:be9bc7c12e41fdd7c80e3f2fe97de7a6c808c6d9e8bb4550635f933d1e80a878", size = 3409226, upload-time = "2026-12-16T22:56:30.604Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/18/5e/d84f990932f17de1b48cdcd7e1b4d566716c93ed76f15e02cf09e898fd47/pydantic_ai_slim-2.83.0.tar.gz", hash = "sha256:1ac106db75a500866026c955f901ea35bf7991dedb3b19b2569ea52f87afa45a", size = 3676794, upload-time = "2026-12-19T14:22:37.631Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8b/40/b17e5823ecb6cdc96c40794b5fa6b5f68a0b299c6bfd27db288f0e3c9545/pydantic_ai_slim-2.82.0-py3-none-any.whl", hash = "sha256:7da52411bdeca2100e89c7e2fe2606c34157e3b96ff60eec320f998051b4d6c4", size = 3912538, upload-time = "2026-12-16T22:56:16.743Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/88/9233a61984cd91c33de930d1cd1cc7b52f8f522c2333e46a0c3fa6e9f0aa/pydantic_ai_slim-2.83.0-py3-none-any.whl", hash = "sha256:eed91e7a3efc14ca4a47ad26aa6b25f7b6eab0da61af93612b74e725f37061e2", size = 4212770, upload-time = "2026-12-19T14:22:27.338Z" },
 ]
 
 [package.optional-dependencies]
@@ -1767,7 +1767,7 @@ wheels = [
 
 [[package]]
 name = "pydantic-graph"
-version = "2.82.0"
+version = "2.83.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -1775,9 +1775,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2b/47/8d7d966bf91a081040929e628d4d81738eba392c3ee036ec668d5829ba2f/pydantic_graph-2.82.0.tar.gz", hash = "sha256:6da1233719e07bb2c37f522a3602cc5524d6c7f88d9b4e451b769ece475a8204", size = 49645, upload-time = "2026-12-16T22:56:34.297Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e4/2a/8cf86abc1920beab7cec62523e15f497f9670c3cff16f12f3b1e1422f78f/pydantic_graph-2.83.0.tar.gz", hash = "sha256:0c1fa816466010dd34088fcc3cb9196b57ee4b4ce30812acf70a189a82eeb316", size = 49651, upload-time = "2026-12-19T14:22:40.787Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a4/3f/c04882f1f0d4198259d9226225d89ae498837ae1ef53092fab095aa6bd4a/pydantic_graph-2.82.0-py3-none-any.whl", hash = "sha256:43e3ce7ac122bce5e32448a28f4846a344a51d7cab9eba8cfa991db499712a7b", size = 56777, upload-time = "2026-12-16T22:56:21.598Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/94/323e17867f5db2c06ceb65674897cbae43eb84e7b903eb6b2d58671e9384/pydantic_graph-2.83.0-py3-none-any.whl", hash = "sha256:0aad286bf8acb926683ae4b66dd0b2a4ea689e9de43bf713a30c5d6df22910d3", size = 56780, upload-time = "2026-12-19T14:22:31.09Z" },
 ]
 
 [[package]]

@@ -80,8 +80,8 @@ def test_skill_catalog_and_workspace_authority_require_the_same_plugin(tmp_path:
         caps = build_capabilities(settings, plugins=registry)
         workspace = next(cap for cap in caps if isinstance(cap, LocalWorkspace))
         assert SkillIndex(settings, registry).enabled is enabled
-        assert workspace.path_authority is not None
-        assert (str(bundled_skills_dir()) in workspace.path_authority) is enabled
+        assert isinstance(workspace.authority, dict)
+        assert (str(bundled_skills_dir()) in workspace.authority) is enabled
 
 
 def test_plugin_registry_duplicate_and_empty_name_validation() -> None:

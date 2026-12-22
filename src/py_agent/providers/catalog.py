@@ -15,6 +15,8 @@ from py_agent.providers.metadata import DiscoveredModel, ModelListing, configure
 from py_agent.providers.registry import check_provider_status, parse_provider_model
 
 CLAUDE_DEFAULT_MODELS: tuple[str, ...] = (
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",

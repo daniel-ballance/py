@@ -1,21 +1,31 @@
 """Quarantined upstream workarounds: each keeps reading the library text it was written for."""
 
+import sys
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 
 import pytest
 from pydantic_ai import RunContext, ToolReturn
-from pydantic_ai.messages import ToolCallPart
+from pydantic_ai.exceptions import UserError
+from pydantic_ai.messages import ModelMessage, ModelRequest, ToolCallPart, UserPromptPart
+from pydantic_ai.models import Model
 from pydantic_ai.models.test import TestModel
+from pydantic_ai.profiles import ModelProfile
+from pydantic_ai.profiles.anthropic import (
+    anthropic_model_profile as upstream_anthropic_model_profile,
+)
+from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import RunUsage
-from pydantic_ai_harness import FileSystem, RequireVerification
+from pydantic_ai_harness import FileSystem, ReportContextUsage, RequireVerification
+from pydantic_ai_harness.compaction import resolve_context_window
 from pydantic_ai_harness.tool_output_limits import Band, LocalFileOverflowStore, Spill
 from textual.content import Content, Span
 from textual.style import Style
 
+from py_agent._shims.claude_agent_sdk.cli import find_bundled_claude_cli
 from py_agent._shims.pydantic_ai_harness.code_mode_catalog import (
     SHELL_DESCRIPTION,
     catalog_description,
@@ -42,9 +52,16 @@ from py_agent._shims.pydantic_ai_harness.shell_text import (
 )
 from py_agent._shims.pydantic_ai_harness.verification_state import verification_may_redirect
 from py_agent._shims.pydantic_ai_slim.model_http_error_text import parse_model_http_error
+from py_agent._shims.pydantic_ai_slim.private import (
+    anthropic_5_6_profile_override,
+    fallback_pricing_model,
+    lookup_context_window,
+)
 from py_agent._shims.textual.ansi_keys import extra_ansi_sequence
 from py_agent._shims.textual.osc8_links import add_osc8_links
 from py_agent.config import PySettings
+from py_agent.core.agent.providers import ProviderBindings
+from py_agent.plugins import PluginRegistry
 from py_agent.plugins.workspace import host_shell
 
 STATE_HANDLES = (
@@ -252,7 +269,9 @@ async def test_file_read_spills_has_no_reader_tools(tmp_path, wrapped):
         bands=[Band(over=10, action=Spill())], store=LocalFileOverflowStore(base_dir=tmp_path)
     )
     assert limits.get_toolset() is None
-    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage(), run_id="r")
+    ctx = RunContext(
+        deps=None, model=TestModel(), usage=RunUsage(), run_id="r"
+    ).with_capability_state()
     value = "x" * 50
     result = ToolReturn(return_value=value, content=value) if wrapped else value
     reduced = await limits.after_tool_execute(
@@ -278,42 +297,175 @@ async def test_file_read_spills_has_no_reader_tools(tmp_path, wrapped):
 
 
 def test_verification_may_redirect_tracks_normal_states():
+    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage()).with_capability_state()
     cap = RequireVerification(max_attempts=2)
-    assert not verification_may_redirect(cap, wrapped_up=False)
-    cap._edits = 1
-    assert verification_may_redirect(cap, wrapped_up=False)
-    assert not verification_may_redirect(cap, wrapped_up=True)
-    cap._results = {"pytest": True}
-    assert not verification_may_redirect(cap, wrapped_up=False)
-    cap._results = {"pytest": False}
-    assert verification_may_redirect(cap, wrapped_up=False)
-    cap._results = {}
-    cap._attempts = 1
-    cap._calls = 2
-    cap._calls_at_redirect = 2
-    assert not verification_may_redirect(cap, wrapped_up=False)
-    cap._calls = 3
-    assert verification_may_redirect(cap, wrapped_up=False)
-    cap._attempts = 2
-    assert not verification_may_redirect(cap, wrapped_up=False)
+    ledger = cap._ledger(ctx)
+    assert not verification_may_redirect(cap, ctx, wrapped_up=False)
+    ledger.edits = 1
+    assert verification_may_redirect(cap, ctx, wrapped_up=False)
+    assert not verification_may_redirect(cap, ctx, wrapped_up=True)
+    ledger.results = {"pytest": True}
+    assert not verification_may_redirect(cap, ctx, wrapped_up=False)
+    ledger.results = {"pytest": False}
+    assert verification_may_redirect(cap, ctx, wrapped_up=False)
+    ledger.results = {}
+    ledger.attempts = 1
+    ledger.calls = 2
+    ledger.calls_at_redirect = 2
+    assert not verification_may_redirect(cap, ctx, wrapped_up=False)
+    ledger.calls = 3
+    assert verification_may_redirect(cap, ctx, wrapped_up=False)
+    ledger.attempts = 2
+    assert not verification_may_redirect(cap, ctx, wrapped_up=False)
     zero = RequireVerification(max_attempts=0)
-    zero._edits = 1
-    assert not verification_may_redirect(zero, wrapped_up=False)
+    zero._ledger(ctx).edits = 1
+    assert not verification_may_redirect(zero, ctx, wrapped_up=False)
 
 
 @pytest.mark.parametrize(
     ("attr", "bad_value"),
     [
-        ("_edits", None),
-        ("_edits", True),
-        ("_results", ["pytest"]),
-        ("_results", {"pytest": 1}),
-        ("_attempts", "1"),
-        ("_calls", None),
-        ("_calls_at_redirect", False),
+        ("edits", None),
+        ("edits", True),
+        ("results", ["pytest"]),
+        ("results", {"pytest": 1}),
+        ("attempts", "1"),
+        ("calls", None),
+        ("calls_at_redirect", False),
     ],
 )
 def test_verification_may_redirect_falls_back_conservatively_on_drift(attr, bad_value):
+    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage()).with_capability_state()
     cap = RequireVerification(max_attempts=1)
-    setattr(cap, attr, bad_value)
-    assert verification_may_redirect(cap, wrapped_up=True)
+    setattr(cap._ledger(ctx), attr, bad_value)
+    assert verification_may_redirect(cap, ctx, wrapped_up=True)
+
+
+def test_verification_may_redirect_missing_context_or_state():
+    cap = RequireVerification(max_attempts=1)
+    assert verification_may_redirect(cap, None, wrapped_up=True)
+    bare_ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage())
+    assert verification_may_redirect(cap, bare_ctx, wrapped_up=True)
+
+
+def test_find_bundled_claude_cli_handles_missing_and_error_specs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _boom(_name: str) -> object:
+        raise ValueError
+
+    monkeypatch.setattr("py_agent._shims.claude_agent_sdk.cli.find_spec", _boom)
+    assert find_bundled_claude_cli() is None
+
+    monkeypatch.setattr("py_agent._shims.claude_agent_sdk.cli.find_spec", lambda _name: None)
+    assert find_bundled_claude_cli() is None
+
+    monkeypatch.setattr(
+        "py_agent._shims.claude_agent_sdk.cli.find_spec",
+        lambda _name: SimpleNamespace(submodule_search_locations=[str(tmp_path)]),
+    )
+    assert find_bundled_claude_cli() is None
+
+    bundled = tmp_path / "_bundled" / "claude"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_text("#!/bin/sh\n", encoding="utf-8")
+    bundled.chmod(0o644)
+    assert find_bundled_claude_cli() is None
+    bundled.chmod(0o755)
+    assert find_bundled_claude_cli() == bundled
+
+
+def test_lookup_context_window_returns_none_when_snapshot_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _fail() -> object:
+        raise RuntimeError
+
+    monkeypatch.setattr("py_agent._shims.pydantic_ai_slim.private.get_snapshot", _fail)
+    assert lookup_context_window("anthropic", "claude-opus-5-6") is None
+
+
+def test_anthropic_5_6_provider_bindings_resolution_and_context_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _FakeAnthropicModel(Model):
+        def __init__(
+            self,
+            model_name: str,
+            *,
+            profile: ModelProfile | None = None,
+            settings: ModelSettings | None = None,
+        ) -> None:
+            self._model_name = model_name
+            super().__init__(settings=settings, profile=profile)
+
+        @property
+        def model_name(self) -> str:
+            return self._model_name
+
+        @property
+        def system(self) -> str:
+            return "anthropic"
+
+        def _provider_model_profile(self) -> ModelProfile:
+            return upstream_anthropic_model_profile(self._model_name) or {}
+
+        async def request(self, messages, model_settings, model_request_parameters):
+            raise NotImplementedError
+
+    bindings = ProviderBindings(PySettings(), PluginRegistry([]))
+    monkeypatch.setitem(sys.modules, "pydantic_ai.models.anthropic", None)
+    assert bindings.resolve("anthropic:claude-opus-5-6") == "anthropic:claude-opus-5-6"
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pydantic_ai.models.anthropic",
+        SimpleNamespace(AnthropicModel=_FakeAnthropicModel),
+    )
+    assert bindings.resolve("anthropic:claude-opus-5-5") == "anthropic:claude-opus-5-5"
+    for unrelated in ("claude-opus-5-60", "claude-sonnet-5-6foo"):
+        assert anthropic_5_6_profile_override(unrelated) is None
+        assert fallback_pricing_model("anthropic", unrelated) is None
+        assert lookup_context_window("anthropic", unrelated) is None
+        assert bindings.resolve(f"anthropic:{unrelated}") == f"anthropic:{unrelated}"
+
+    reporter = ReportContextUsage()
+    history: list[ModelMessage] = [ModelRequest(parts=[UserPromptPart(content="hello")])]
+    for spec in (
+        "anthropic:claude-opus-5-6",
+        "anthropic:claude-sonnet-5-6",
+        "anthropic:claude-opus-5-6-20261201",
+        "anthropic:claude-sonnet-5-6-20261201",
+    ):
+        resolved = bindings.resolve(spec)
+        assert isinstance(resolved, _FakeAnthropicModel)
+        profile = dict(resolved.profile)
+        assert profile["thinking_always_enabled"] is True
+        assert profile["supports_forced_tool_choice"] is False
+        assert profile["anthropic_binds_thinking_blocks"] is True
+        assert profile["anthropic_disallows_top_effort_when_thinking_disabled"] is False
+        assert profile["anthropic_supports_fast_speed"] is False
+        if "sonnet-5-6" in spec:
+            assert profile["anthropic_disables_thinking_with_between_tools"] is False
+            assert profile["needs_sealed_system_blocks"] is False
+            assert profile["supports_inline_system_prompts"] is True
+            assert profile["supports_request_scoped_system_prompts"] is True
+            assert profile["supports_mid_conversation_effort"] is True
+            assert profile["tool_addition_mode"] == "by_reference"
+        assert resolved.context_window == 1_000_000
+        assert resolve_context_window(resolved) == 1_000_000
+        assert bindings.profile_context_window(spec) == 1_000_000
+        reading = reporter._reading(history, resolved, None)
+        assert reading.window_tokens == 1_000_000
+        assert reading.resolved is True
+
+    def _missing_key(*_args: object, **_kwargs: object) -> object:
+        msg = "ANTHROPIC_API_KEY missing"
+        raise UserError(msg)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pydantic_ai.models.anthropic",
+        SimpleNamespace(AnthropicModel=_missing_key),
+    )
+    assert bindings.resolve("anthropic:claude-opus-5-6") == "anthropic:claude-opus-5-6"

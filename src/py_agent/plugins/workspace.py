@@ -20,8 +20,7 @@ def local_workspace(
     sources = (*settings.resolved_global_context_files, *skill_dirs)
     return LocalWorkspace(
         settings.resolved_workspace,
-        authority="none",
-        path_authority={str(path): "operator" for path in sources},
+        authority={".": "none", **{str(path): "operator" for path in sources}},
     )
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -29,11 +30,18 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.models.test import TestModel
 from pydantic_ai.native_tools import WebFetchTool, WebSearchTool
 from pydantic_ai.settings import ModelSettings
 
 from py_agent._shims.pydantic_ai_slim.parts_manager import ModelResponsePartsManager
+from py_agent._shims.pydantic_ai_slim.private import (
+    anthropic_model_profile,
+    lookup_context_window,
+)
 from py_agent.config import PySettings
+from py_agent.core.agent.reasoning import supported_reasoning_levels
+from py_agent.core.agent.recent_context import active_context_window
 from py_agent.providers.claude.auth import is_claude_authenticated, resolve_claude_binary
 from py_agent.providers.claude.auth import subprocess_env as claude_subprocess_env
 from py_agent.providers.claude.events import (
@@ -266,6 +274,7 @@ async def test_claude_events_and_fallback_translation() -> None:
 async def test_claude_model_streaming_and_errors(tmp_path: Path) -> None:
     fake_bin = tmp_path / "claude"
     fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
     provider = ClaudeProvider(cli_path=fake_bin)
     assert provider.name == "claude"
     assert provider.canonical_system == "anthropic"
@@ -374,6 +383,7 @@ async def test_claude_session_full_turn_lifecycle(
 ) -> None:
     fake_bin = tmp_path / "claude"
     fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
 
     class _FakeSDKClient:
         def __init__(self, *, options: ClaudeAgentOptions) -> None:
@@ -436,3 +446,125 @@ async def test_claude_session_full_turn_lifecycle(
     response = await model.request([req], ModelSettings(thinking="high"), ModelRequestParameters())
     assert response.text == "done"
     await model.__aexit__()
+
+
+def test_claude_binary_resolution_prefers_configured_then_bundled_then_system(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configured = tmp_path / "configured-claude"
+    bundled = tmp_path / "bundled-claude"
+    system_dir = tmp_path / "sys-bin"
+    system_dir.mkdir()
+    system_bin = system_dir / "claude"
+    for path in (configured, bundled, system_bin):
+        path.write_text("#!/bin/sh\n", encoding="utf-8")
+        path.chmod(0o755)
+
+    monkeypatch.setenv("PATH", str(system_dir))
+    monkeypatch.setattr("py_agent.providers.claude.auth.find_bundled_claude_cli", lambda: bundled)
+
+    assert resolve_claude_binary(cli_path=configured).source == "configured"
+    resolved_bundled = resolve_claude_binary()
+    assert resolved_bundled.path == bundled
+    assert resolved_bundled.source == "bundled"
+
+    monkeypatch.setattr("py_agent.providers.claude.auth.find_bundled_claude_cli", lambda: None)
+    resolved_system = resolve_claude_binary()
+    assert resolved_system.path == system_bin
+    assert resolved_system.source == "system"
+
+    # Non-executable bundled binary falls back to executable PATH binary rather than masking it.
+    sdk_root = tmp_path / "sdk"
+    bad_bundle = sdk_root / "_bundled" / "claude"
+    bad_bundle.parent.mkdir(parents=True)
+    bad_bundle.write_text("#!/bin/sh\n", encoding="utf-8")
+    bad_bundle.chmod(0o644)
+    monkeypatch.undo()
+    monkeypatch.setenv("PATH", str(system_dir))
+    monkeypatch.setattr(
+        "py_agent._shims.claude_agent_sdk.cli.find_spec",
+        lambda _name: SimpleNamespace(submodule_search_locations=[str(sdk_root)]),
+    )
+    fallback_system = resolve_claude_binary()
+    assert fallback_system.path == system_bin
+    assert fallback_system.source == "system"
+
+    # Known system fallback paths also require executable access.
+    non_exec_sys = tmp_path / "known-non-exec"
+    non_exec_sys.write_text("#!/bin/sh\n", encoding="utf-8")
+    non_exec_sys.chmod(0o644)
+    exec_sys = tmp_path / "known-exec"
+    exec_sys.write_text("#!/bin/sh\n", encoding="utf-8")
+    exec_sys.chmod(0o755)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(
+        "py_agent.providers.claude.auth._SYSTEM_CLAUDE_PATHS",
+        (non_exec_sys, exec_sys),
+    )
+    resolved_known = resolve_claude_binary()
+    assert resolved_known.path == exec_sys
+    assert resolved_known.source == "system"
+
+    # Explicitly configured non-executable binary fails with a clear actionable error.
+    configured.chmod(0o644)
+    with pytest.raises(UserError, match="not executable"):
+        resolve_claude_binary(cli_path=configured)
+
+
+def test_claude_5_6_profiles_context_windows_and_reasoning() -> None:
+    raw_opus = anthropic_model_profile("claude-opus-5-6")
+    raw_sonnet = anthropic_model_profile("claude-sonnet-5-6")
+    assert raw_opus is not None
+    assert raw_sonnet is not None
+    opus, sonnet = dict(raw_opus), dict(raw_sonnet)
+    assert opus["thinking_always_enabled"] is True
+    assert opus["supports_forced_tool_choice"] is False
+    assert opus["anthropic_binds_thinking_blocks"] is True
+    assert opus["anthropic_disallows_top_effort_when_thinking_disabled"] is False
+    assert opus["anthropic_supports_fast_speed"] is False
+
+    assert sonnet["thinking_always_enabled"] is True
+    assert sonnet["supports_forced_tool_choice"] is False
+    assert sonnet["anthropic_binds_thinking_blocks"] is True
+    assert sonnet["anthropic_disables_thinking_with_between_tools"] is False
+    assert sonnet["anthropic_disallows_top_effort_when_thinking_disabled"] is False
+    assert sonnet["needs_sealed_system_blocks"] is False
+    assert sonnet.get("supports_inline_system_prompts", False) is False
+    assert sonnet["anthropic_supports_fast_speed"] is False
+
+    expected_levels = ("low", "medium", "high", "xhigh", "max")
+    for spec in (
+        "claude:claude-opus-5-6",
+        "claude:claude-sonnet-5-6",
+        "anthropic:claude-opus-5-6",
+        "anthropic:claude-sonnet-5-6",
+        "anthropic:claude-opus-5-6-20261201",
+        "anthropic:claude-sonnet-5-6-20261201",
+    ):
+        assert supported_reasoning_levels(spec) == expected_levels
+
+    class _AnthropicStub(TestModel):
+        @property
+        def system(self) -> str:
+            return "anthropic"
+
+    for model_id in (
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+        "claude-opus-5-6-20261201",
+        "claude-sonnet-5-6-20261201",
+    ):
+        assert lookup_context_window("anthropic", model_id) == 1_000_000
+        profile = ClaudeProvider.model_profile(model_id)
+        assert profile is not None
+        assert profile["context_window"] == 1_000_000
+        assert active_context_window(ClaudeModel(model_id)) == 1_000_000
+        assert active_context_window(_AnthropicStub(model_name=model_id)) == 1_000_000
+
+    for model_id in ("claude-opus-5-6", "claude-sonnet-5-6"):
+        assert resolve_claude_settings(
+            {"thinking": False}, profile=ClaudeProvider.model_profile(model_id)
+        ) == ("low", {"type": "adaptive"})
+    assert resolve_claude_settings(
+        {"thinking": "max"}, profile=ClaudeProvider.model_profile("claude-opus-5-6")
+    ) == ("max", {"type": "adaptive", "display": "summarized"})

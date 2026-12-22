@@ -51,8 +51,23 @@ def test_subscription_responses_price_at_public_api_rates() -> None:
     api = response_cost(_response("a", 0))
     assert api > 0
     assert response_cost(_response("a", 0, provider="claude")) == api
+    for twin_5_6, twin_5_5 in (
+        ("claude-opus-5-6", "claude-opus-5-5"),
+        ("claude-sonnet-5-6", "claude-sonnet-5-5"),
+    ):
+        expected = response_cost(replace(_response("a", 0), model_name=twin_5_5))
+        assert expected > 0
+        assert response_cost(replace(_response("a", 0), model_name=twin_5_6)) == expected
+        assert (
+            response_cost(replace(_response("a", 0, provider="claude"), model_name=twin_5_6))
+            == expected
+        )
     unknown = ModelResponse(parts=[TextPart("x")], model_name="not-a-real-model-xyz")
     assert response_cost(unknown) == 0.0
+    bad_usage = replace(
+        _response("a", 0), model_name="claude-opus-5-6", usage=RequestUsage(input_tokens=-1)
+    )
+    assert response_cost(bad_usage) == 0.0
     assert messages_cost([ModelRequest(parts=[UserPromptPart("hi")]), _response("a", 0)]) == api
 
 

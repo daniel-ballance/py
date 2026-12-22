@@ -1,6 +1,7 @@
 """Claude Code binary discovery and subscription auth helpers for `claude:`."""
 
 import asyncio
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +33,7 @@ def resolve_claude_binary(
     *,
     settings: PySettings | None = None,
 ) -> ClaudeBinaryInfo:
-    """Resolve Claude Code binary: explicit path -> system PATH/known paths -> SDK bundled."""
+    """Resolve Claude Code binary: explicit path -> SDK bundled -> system PATH/known paths."""
     configured = (
         Path(cli_path)
         if cli_path is not None
@@ -43,18 +44,21 @@ def resolve_claude_binary(
         if not expanded.is_file():
             msg = f"Configured Claude Code binary does not exist: {expanded}"
             raise UserError(msg)
+        if not os.access(expanded, os.X_OK):
+            msg = f"Configured Claude Code binary is not executable: {expanded}"
+            raise UserError(msg)
         return ClaudeBinaryInfo(path=expanded, source="configured")
+
+    bundled = find_bundled_claude_cli()
+    if bundled is not None:
+        return ClaudeBinaryInfo(path=bundled, source="bundled")
 
     on_path = shutil.which("claude")
     if on_path is not None:
         return ClaudeBinaryInfo(path=Path(on_path), source="system")
     for candidate in _SYSTEM_CLAUDE_PATHS:
-        if candidate.is_file():
+        if candidate.is_file() and os.access(candidate, os.X_OK):
             return ClaudeBinaryInfo(path=candidate, source="system")
-
-    bundled = find_bundled_claude_cli()
-    if bundled is not None:
-        return ClaudeBinaryInfo(path=bundled, source="bundled")
 
     msg = (
         "No Claude Code binary found on PATH or bundled in `claude-agent-sdk`. "

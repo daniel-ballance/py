@@ -3,10 +3,12 @@
 from pathlib import Path
 
 from pydantic_ai.profiles import ModelProfile, merge_profile
-from pydantic_ai.profiles.anthropic import anthropic_model_profile
 from pydantic_ai.providers import Provider
 
-from py_agent._shims.pydantic_ai_slim.private import lookup_context_window
+from py_agent._shims.pydantic_ai_slim.private import (
+    anthropic_model_profile,
+    lookup_context_window,
+)
 from py_agent.config import PySettings
 from py_agent.config.providers import ClaudeOverride
 from py_agent.providers.claude.auth import (

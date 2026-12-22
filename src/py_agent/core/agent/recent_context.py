@@ -25,6 +25,9 @@ from pydantic_ai_harness.compaction import (
     resolve_context_window,
 )
 
+from py_agent._shims.pydantic_ai_slim.private import lookup_context_window
+from py_agent.config.providers import price_provider
+
 RECENT_TOKEN_DIVISOR = 10
 MAX_RECENT_TOKENS = 8_192
 _MIN_FOCUSED_TURNS = 2
@@ -32,7 +35,11 @@ _MIN_FOCUSED_TURNS = 2
 
 def active_context_window(model: Model) -> int:
     """Return the active model's effective context window in tokens."""
-    return resolve_context_window(model) or DEFAULT_CONTEXT_WINDOW
+    return (
+        resolve_context_window(model)
+        or lookup_context_window(price_provider(model.system), model.model_name)
+        or DEFAULT_CONTEXT_WINDOW
+    )
 
 
 def recent_token_floor(model: Model) -> int:
