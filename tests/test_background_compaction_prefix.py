@@ -223,6 +223,7 @@ async def test_same_turn_tool_clearing_adopts_prepared_summary(
     model.stream_function = stream
     async with LocalRuntime(settings, model=model, step_store=store) as runtime:
         first_events = await _turn(runtime, "heavy turn")
+        assert {"status": "finished", "handler": "clear_tool_results"} in first_events
         if mode == "between_turns":
             await _wait(runtime, "ready")
             estimate.request = 900
@@ -282,6 +283,7 @@ async def test_same_turn_tool_clearing_adopts_portable_summary_mid_run(
     )
     async with LocalRuntime(settings, model=model) as runtime:
         events = await _turn(runtime, "heavy portable turn")
+        assert {"status": "finished", "handler": "clear_tool_results"} in events
         assert events[-1] == {"status": "finished", "handler": "summarizing", "background": True}
         assert _stats(runtime).applied == 1
         assert _stats(runtime).discarded == 0
