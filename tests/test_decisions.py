@@ -3,7 +3,15 @@
 from pathlib import Path
 
 import pytest
-from pydantic_ai.messages import CompactionPart, ModelRequest, ModelResponse, UserPromptPart
+from pydantic_ai.messages import (
+    CompactionPart,
+    ModelRequest,
+    ModelResponse,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+    repair_messages,
+)
 
 from py_agent.config import PySettings
 from py_agent.config.loader import _merge_config_layers
@@ -181,3 +189,21 @@ def test_compaction_requires_exact_prefix_and_uncompacted_tail():
     assert result.part == part
     assert result.handler == "portable"
     assert result.metadata == {"background": True}
+
+    call = ModelResponse(parts=[ToolCallPart("run_code", {"code": "print(77)"}, tool_call_id="c1")])
+    stored_part = ToolReturnPart("run_code", {"output": "77\n"}, tool_call_id="c1")
+    stored_ret = ModelRequest(parts=[stored_part])
+    plain_ret = ModelRequest(
+        parts=[
+            ToolReturnPart("run_code", "77\n", tool_call_id="c1", timestamp=stored_part.timestamp)
+        ]
+    )
+    cleared = ModelRequest(parts=[CompactionPart("1 earlier tool result was cleared")])
+    merged_source = repair_messages([cleared, first, call, stored_ret], repair_last_response=False)
+    prepared_merged = _Prepared(merged_source, [summary], part, "native")
+    spliced = prepared_merged.splice([cleared, first, call, plain_ret, next_message])
+    assert spliced is not None
+    assert spliced.messages == [summary, next_message]
+    assert spliced.kept_from == 1
+    assert prepared_merged.splice([cleared, next_message, call, plain_ret, next_message]) is None
+    assert _Prepared([], [summary], part, "native").splice([first, next_message]) is None
