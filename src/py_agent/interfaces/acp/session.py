@@ -1,8 +1,9 @@
 """A single ACP session owns its runtime, selection and foreground turn.
 
-A session accepts its next prompt from the moment it reports idle. A prompt that still
-overlaps a turn is refused with the wording ACP clients such as T3 Code recognise as a
-busy agent and retry, instead of failing the user's message.
+A session accepts its next prompt from the moment it reports idle. On ACP v2 a prompt that
+overlaps a turn is held and runs next, in order. Cancelling drops held prompts. ACP v1, and a
+turn running in another process, refuse the overlap instead. That refusal uses the wording
+clients such as T3 Code recognise as a busy agent and retry.
 
 A prompt counts as inserted once its user message is reported. Until then a failure or a
 cancellation is an error response with no updates. A prompt sent with an idempotency key gets
@@ -10,48 +11,34 @@ a message ID derived from that key, so the saved transcript itself records which
 """
 
 import asyncio
-import json
 import logging
+from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass, field
 from pathlib import Path
-from uuid import NAMESPACE_OID, uuid4, uuid5
+from uuid import uuid4
 
 from acp import RequestError
 from acp.experimental.v2 import schema as acp
 from ag_ui.core import BaseEvent, CustomEvent, RunErrorEvent, RunFinishedEvent
 
 from py_agent.interfaces.acp.config import DISCOVERY_SECONDS, Controls
-from py_agent.interfaces.acp.content import Block, make_request
+from py_agent.interfaces.acp.content import Block
 from py_agent.interfaces.acp.events import Projection, Update, usage
 from py_agent.interfaces.acp.interaction import Peer, interact
-from py_agent.protocol import AgentRuntime, CompactionAdmission, ConcurrentRunError, RunRequest
+from py_agent.interfaces.acp.turns import (
+    Turn,
+    consume_exception,
+    failed,
+    keyed_message_id,
+    prepare,
+    request_cancelled,
+    turn_error,
+)
+from py_agent.protocol import AgentRuntime, CompactionAdmission, ConcurrentRunError
 
 BUSY = "Agent is already processing a prompt in this session."
-
-
-def _consume_exception[T](future: asyncio.Future[T]) -> None:
-    if not future.cancelled():
-        future.exception()
-
-
-def _resolve_admitted(admitted: asyncio.Future[None]) -> None:
-    if not admitted.done():
-        admitted.set_result(None)
-
-
-def _failed(message: str, usage: acp.Usage | None = None) -> acp.IdleSessionStateUpdate:
-    return acp.IdleSessionStateUpdate(
-        stop_reason="error", error=acp.Error(code=-32603, message=message), usage=usage
-    )
-
-
-def turn_error(idle: acp.IdleSessionStateUpdate) -> RequestError:
-    """Describe an unsuccessful turn as the error response to its prompt."""
-    if idle.error is not None:
-        return RequestError(idle.error.code, idle.error.message)
-    return RequestError(-32800, "Request cancelled")
 
 
 @dataclass
@@ -62,12 +49,12 @@ class Session:
     forms: bool
     commands: list[acp.AvailableCommand]
     task: asyncio.Task[acp.IdleSessionStateUpdate] | None = None
-    admitted: asyncio.Future[None] | None = None
     cancelled: bool = False
     started: bool = False
     busy: bool = False
     discovery: asyncio.Task[None] | None = None
-    keyed: dict[str, asyncio.Future[None]] = field(default_factory=dict)
+    held: deque[Turn] = field(default_factory=deque)
+    keyed: dict[str, Turn] = field(default_factory=dict)
     recorded: frozenset[str] | None = None
 
     def refresh_models(self, provider: str | None) -> None:
@@ -95,29 +82,48 @@ class Session:
             raise RequestError(-32600, BUSY)
 
     async def submit(self, blocks: Sequence[Block], key: str | None = None) -> str:
-        """Insert one prompt and return its message ID. A retry with its key joins the first."""
-        if key is None:
-            message_id, _ = self.start(blocks)
-            admitted = self.admitted
-        else:
-            message_id = f"user-{uuid5(NAMESPACE_OID, json.dumps([self.thread, key])).hex}"
-            admitted = self.keyed.get(message_id)
-            if admitted is None:
-                self.start(blocks, message_id)
-                admitted = self.admitted
-        if admitted is not None:
-            await asyncio.shield(admitted)
-        return message_id
+        """Insert one prompt, after any earlier ones, and return its message ID.
 
-    def _remember(self, message_id: str, admitted: asyncio.Future[None]) -> None:
+        A retry with the same key joins the first request instead of adding a prompt.
+        """
+        turn = None
+        key_id = None
+        if key is not None:
+            key_id = keyed_message_id(self.thread, key)
+            turn = self.keyed.get(key_id)
+        if turn is None:
+            turn = prepare(self.controls, blocks, key_id)
+            if key_id is not None:
+                self._remember(key_id, turn)
+            if self.busy or self.held:
+                self.held.append(turn)
+            else:
+                self._begin(turn)
+        try:
+            await asyncio.shield(turn.admitted)
+        except asyncio.CancelledError:
+            if not turn.admitted.done():
+                self._withdraw(turn)
+                raise
+        return turn.message_id
+
+    def _remember(self, key_id: str, turn: Turn) -> None:
         """Recognise a key while its session is open, unless the prompt was never inserted."""
-        self.keyed[message_id] = admitted
+        self.keyed[key_id] = turn
 
         def forget(future: asyncio.Future[None]) -> None:
             if future.cancelled() or future.exception() is not None:
-                del self.keyed[message_id]
+                del self.keyed[key_id]
 
-        admitted.add_done_callback(forget)
+        turn.admitted.add_done_callback(forget)
+
+    def _withdraw(self, turn: Turn) -> None:
+        """Drop one prompt that has not been inserted, whether it is held or just starting."""
+        if turn in self.held:
+            self.held.remove(turn)
+            turn.reject(request_cancelled())
+        else:
+            self._stop()
 
     async def _is_recorded(self, message_id: str) -> bool:
         """Look for a keyed prompt that an earlier connection already inserted."""
@@ -127,24 +133,33 @@ class Session:
         return message_id in self.recorded
 
     def start(
-        self, blocks: Sequence[Block], key_id: str | None = None
+        self, blocks: Sequence[Block]
     ) -> tuple[str, asyncio.Task[acp.IdleSessionStateUpdate]]:
+        """Run a prompt now, or refuse it as busy: ACP v1 has no reply for a held prompt."""
         self.require_idle()
-        message_id = key_id or f"user-{uuid4().hex}"
-        request = make_request(self.controls, blocks, message_id=message_id)
-        echo = acp.UserMessageUpdate(message_id=message_id, content=list(blocks))
-        admitted: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        admitted.add_done_callback(_consume_exception)
-        self.admitted = admitted
-        if key_id is not None:
-            self._remember(key_id, admitted)
+        turn = prepare(self.controls, blocks)
+        return turn.message_id, self._begin(turn)
+
+    def _begin(self, turn: Turn) -> asyncio.Task[acp.IdleSessionStateUpdate]:
         self.cancelled = self.started = False
         self.busy = True
-        self.task = asyncio.create_task(self._drive(request, echo, admitted, key_id))
-        self.task.add_done_callback(_consume_exception)
-        return message_id, self.task
+        self.task = asyncio.create_task(self._drive(turn))
+        self.task.add_done_callback(consume_exception)
+        self.task.add_done_callback(self._advance)
+        return self.task
+
+    def _advance(self, _finished: asyncio.Task[acp.IdleSessionStateUpdate]) -> None:
+        """Start the oldest held prompt once the previous turn has reported idle."""
+        if self.held and not self.busy:
+            self._begin(self.held.popleft())
 
     def cancel(self) -> None:
+        """Stop the running turn and drop every prompt still waiting behind it."""
+        while self.held:
+            self.held.popleft().reject(request_cancelled())
+        self._stop()
+
+    def _stop(self) -> None:
         if not self.cancelled and self.task is not None and not self.task.done():
             self.cancelled = True
             self.runtime.cancel(self.thread)
@@ -160,41 +175,38 @@ class Session:
             await asyncio.gather(self.task, return_exceptions=True)
         await self.runtime.__aexit__(None, None, None)
 
-    async def _drive(
-        self,
-        request: RunRequest,
-        echo: acp.UserMessageUpdate,
-        admitted: asyncio.Future[None],
-        key_id: str | None,
-    ) -> acp.IdleSessionStateUpdate:
+    async def _drive(self, turn: Turn) -> acp.IdleSessionStateUpdate:
         projection = Projection(Path(self.controls.info.workspace))
         idle = acp.IdleSessionStateUpdate(stop_reason="cancelled")
+        if self.cancelled:
+            self.busy = False
+            turn.reject(request_cancelled())
+            return idle
         self.started = True
         try:
-            if key_id is not None and await self._is_recorded(key_id):
+            if turn.key_id is not None and await self._is_recorded(turn.key_id):
                 self.busy = False
-                _resolve_admitted(admitted)
+                turn.insert()
                 return acp.IdleSessionStateUpdate()
-            idle = await self._execute_admitted(request, echo, projection, admitted)
+            idle = await self._execute_admitted(turn, projection)
         except RequestError as exc:
             self.busy = False
             self.recorded = None
-            if not admitted.done():
-                admitted.set_exception(exc)
+            turn.reject(exc)
             raise
         except asyncio.CancelledError:
             if not self.cancelled:
                 self.runtime.cancel(self.thread)
         except Exception as exc:
             logging.getLogger(__name__).exception("ACP turn failed")
-            idle = _failed(f"Py could not complete the turn ({type(exc).__name__}).")
+            idle = failed(f"Py could not complete the turn ({type(exc).__name__}).")
         finally:
             self.started = False
         if self.cancelled:
             idle = acp.IdleSessionStateUpdate(stop_reason="cancelled")
-        if not admitted.done():
+        if not turn.admitted.done():
             self.busy = False
-            admitted.set_exception(turn_error(idle))
+            turn.reject(turn_error(idle))
             return idle
         try:
             for update in projection.finish(
@@ -207,12 +219,9 @@ class Session:
         return idle
 
     async def _execute_admitted(
-        self,
-        request: RunRequest,
-        echo: acp.UserMessageUpdate,
-        projection: Projection,
-        admitted: asyncio.Future[None],
+        self, turn: Turn, projection: Projection
     ) -> acp.IdleSessionStateUpdate:
+        request = turn.request
         parts = request.prompt.split(maxsplit=1)
         command, args = (parts[0] if parts else ""), (parts[1] if len(parts) > 1 else "")
         async with AsyncExitStack() as stack:
@@ -222,7 +231,7 @@ class Session:
                         await stack.enter_async_context(self.runtime.enter_compaction(self.thread))
                     except ConcurrentRunError as exc:
                         raise RequestError(-32600, BUSY) from exc
-                await self._announce_running(echo, admitted)
+                await self._announce_running(turn)
                 return (
                     acp.IdleSessionStateUpdate(stop_reason="cancelled")
                     if self.cancelled
@@ -241,19 +250,17 @@ class Session:
                 first_event = await anext(stream, None)
             except ConcurrentRunError as exc:
                 raise RequestError(-32600, BUSY) from exc
-            await self._announce_running(echo, admitted)
+            await self._announce_running(turn)
             return (
                 acp.IdleSessionStateUpdate(stop_reason="cancelled")
                 if self.cancelled
                 else await self._consume_events(first_event, stream, projection)
             )
 
-    async def _announce_running(
-        self, echo: acp.UserMessageUpdate, admitted: asyncio.Future[None]
-    ) -> None:
-        _resolve_admitted(admitted)
+    async def _announce_running(self, turn: Turn) -> None:
+        turn.insert()
         await self.send(acp.RunningSessionStateUpdate())
-        await self.send(echo)
+        await self.send(turn.echo)
 
     async def _consume_events(
         self,
@@ -289,7 +296,7 @@ class Session:
             return acp.IdleSessionStateUpdate(
                 stop_reason="cancelled" if cancelled else "end_turn", usage=usage(event)
             )
-        return _failed(error, usage(event))
+        return failed(error, usage(event))
 
     async def _compact(self, focus: str, projection: Projection) -> acp.IdleSessionStateUpdate:
         key = uuid4().hex

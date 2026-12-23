@@ -12,7 +12,8 @@ from pydantic import BaseModel, TypeAdapter
 from py_agent.interfaces.acp.agent import Sessions
 from py_agent.interfaces.acp.config import Controls
 from py_agent.interfaces.acp.events import Update
-from py_agent.interfaces.acp.session import Session, turn_error
+from py_agent.interfaces.acp.session import Session
+from py_agent.interfaces.acp.turns import turn_error
 
 type Server = v1.HttpMcpServer | v1.SseMcpServer | v1.AcpMcpServer | v1.McpServerStdio
 type Block = (
