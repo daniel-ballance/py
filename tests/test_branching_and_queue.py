@@ -23,6 +23,7 @@ from py_agent.interfaces.tui.transcript.widgets import (
     UserMessageCard,
 )
 from py_agent.protocol import RunRequest
+from tests.pilot_helpers import wait_for_screen, wait_until, wait_until_idle
 
 
 @pytest.mark.integration
@@ -110,10 +111,7 @@ async def test_tui_fork_and_interactive_session_tree_modal(tmp_path: Path) -> No
 
         composer.load_text("Root prompt")
         await pilot.press("enter")
-        await pilot.pause()
-        if app._active_task is not None:
-            await app._active_task
-        await pilot.pause()
+        await wait_until_idle(app, pilot)
 
         composer.load_text("/fork alt-approach")
         await pilot.press("enter")
@@ -125,8 +123,7 @@ async def test_tui_fork_and_interactive_session_tree_modal(tmp_path: Path) -> No
 
         composer.load_text("/tree")
         await pilot.press("enter")
-        await pilot.pause()
-        assert isinstance(app.screen, SessionTreeModal)
+        await wait_for_screen(app, pilot, SessionTreeModal)
         tree_widget = app.screen.query_one("#session-tree", Tree)
         assert len(tree_widget.root.children) == 1
         root_node = tree_widget.root.children[0]
@@ -185,12 +182,7 @@ async def test_tui_queues_mid_run_follow_up_and_drains_automatically(tmp_path: P
         assert any("Queued follow-up" in text for text in notices)
 
         gate.set()
-        if app._active_task is not None:
-            await app._active_task
-        await pilot.pause()
-        if app._active_task is not None:
-            await app._active_task
-        await pilot.pause()
+        await wait_until_idle(app, pilot)
 
         assert seen_prompts == ["First task", "Queued follow-up"]
         assert len(app._queued_prompts) == 0
@@ -222,11 +214,11 @@ async def test_escape_restores_queued_prompt_with_cursor_at_the_end(tmp_path: Pa
             await turn_started.wait()
         composer.load_text("Queued follow-up")
         await pilot.press("enter")
-        await pilot.pause()
+        await wait_until(
+            pilot, lambda: app._turn_state.pending_steers == 1, description="pending steer"
+        )
         await pilot.press("escape")
-        if app._active_task is not None:
-            await asyncio.wait_for(app._active_task, timeout=5)
-        await pilot.pause()
+        await wait_until_idle(app, pilot)
 
         notices = [str(card.render()) for card in app.query(SystemNoticeCard)]
         assert "Restored 1 queued prompt to the editor" in notices

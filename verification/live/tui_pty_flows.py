@@ -126,6 +126,7 @@ def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
         assert "Select Model" in filtered, filtered
         captures.append("=== EARLY FILTER ===\n" + filtered)
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
+        wait_for_pane_text(session, "early draft", absent=("Select Model",))
         subprocess.run(
             ["tmux", "resize-window", "-t", session, "-x", "44", "-y", "30"],
             check=True,
@@ -146,7 +147,7 @@ def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
         subprocess.run(["tmux", "resize-window", "-t", session, "-x", "90", "-y", "30"], check=True)
         time.sleep(0.25)
         subprocess.run(["tmux", "send-keys", "-t", session, "C-c"], check=True)
-        time.sleep(0.15)
+        wait_for_pane_text(session, "esc interrupt", absent=("early draft",))
         send_tmux_line(session, "/help")
         captures.append(
             "=== RESIZE (90x30) + /help ===\n" + wait_for_pane_text(session, "/sessions")
@@ -268,9 +269,9 @@ def run_tmux_composer_slash_and_at_files(env: BuiltWheelEnv, artifact_dir: Path)
             ["tmux", "send-keys", "-t", session, "-l", "ATTACH_CHECK @alpha"],
             check=True,
         )
-        time.sleep(0.3)
+        wait_for_pane_text(session, "ATTACH_CHECK @alpha", "alpha.txt")
         subprocess.run(["tmux", "send-keys", "-t", session, "Tab"], check=True)
-        time.sleep(0.2)
+        wait_for_pane_text(session, "ATTACH_CHECK @alpha.txt")
         subprocess.run(["tmux", "send-keys", "-t", session, "Enter"], check=True)
         live = wait_for_pane_text(session, "SEEN_ATTACHMENT: alpha.txt verified.")
         prompt = "ATTACH_CHECK @alpha.txt"
@@ -317,7 +318,7 @@ def _check_tree(session: str, captures: list[str]) -> None:
     )
     captures.append("=== all ===\n" + same)
     subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
-    time.sleep(0.2)
+    wait_for_pane_text(session, "idle", absent=("Session Tree",))
 
 
 def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
@@ -345,11 +346,11 @@ def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -
         match = wait_for_pane_text(session, "Resume session: Seed session for modals")
         captures.append("=== F1 PROMPT SEARCH ===\n" + match)
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
-        time.sleep(0.2)
+        wait_for_pane_text(session, "esc interrupt", absent=("Switch model",))
         send_tmux_line(session, "/model")
         captures.append("=== /model ===\n" + wait_for_pane_text(session, "Select Model"))
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
-        time.sleep(0.2)
+        wait_for_pane_text(session, "esc interrupt", absent=("Select Model",))
 
         send_tmux_line(session, "/sessions")
         captures.append("=== /sessions ===\n" + wait_for_pane_text(session, "modal-seed-1"))
@@ -362,13 +363,13 @@ def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -
         assert "1 run" in picker, picker
         captures.append("=== /resume 60x18 ===\n" + picker)
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
-        time.sleep(0.2)
+        wait_for_pane_text(session, "idle", absent=("Sessions",))
 
         check_latest_prompt(session, captures)
         send_tmux_line(session, "/scoped-models")
         captures.append("=== Scoped 60x18 ===\n" + wait_for_pane_text(session, "[ ]"))
         subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
-        time.sleep(0.2)
+        wait_for_pane_text(session, "idle", absent=("[ ]",))
         _check_tree(session, captures)
 
         send_tmux_line(session, "/quit")

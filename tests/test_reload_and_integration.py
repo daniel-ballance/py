@@ -44,6 +44,11 @@ from py_agent.protocol import (
     RunRequest,
 )
 from py_agent.providers import discover_model_catalog, match_scoped_models
+from tests.pilot_helpers import (
+    wait_for_screen,
+    wait_for_screen_closed,
+    wait_until_idle,
+)
 
 
 def test_config_writers_and_model_catalog_matching(
@@ -258,10 +263,7 @@ async def test_tui_modals_shortcuts_and_commands_end_to_end(tmp_path: Path) -> N
         composer = app.query_one("#composer", Composer)
         composer.load_text("check workspace")
         await pilot.press("enter")
-        await pilot.pause()
-        if app._active_task is not None:
-            await app._active_task
-        await pilot.pause()
+        await wait_until_idle(app, pilot)
 
         cards = list(app.query(ToolCallCard))
         assert [card.tool_name for card in cards] == ["run_code", "list_files"]
@@ -280,10 +282,9 @@ async def test_tui_modals_shortcuts_and_commands_end_to_end(tmp_path: Path) -> N
         assert app._state.model == "openai-codex:gpt-6.3-astra"
 
         await pilot.press("ctrl+l")
-        await pilot.pause()
-        assert isinstance(app.screen, ModelPickerModal)
+        await wait_for_screen(app, pilot, ModelPickerModal)
         await pilot.press("escape")
-        await pilot.pause()
+        await wait_for_screen_closed(app, pilot, ModelPickerModal)
 
         for cmd, modal_cls in (
             ("/scoped-models", ScopedModelsModal),
@@ -292,10 +293,9 @@ async def test_tui_modals_shortcuts_and_commands_end_to_end(tmp_path: Path) -> N
         ):
             composer.load_text(cmd)
             await pilot.press("enter")
-            await pilot.pause()
-            assert isinstance(app.screen, modal_cls)
+            await wait_for_screen(app, pilot, modal_cls)
             await pilot.press("escape")
-            await pilot.pause()
+            await wait_for_screen_closed(app, pilot, modal_cls)
 
 
 @pytest.mark.tui
@@ -314,10 +314,7 @@ async def test_tui_name_session_copy_export_hotkeys_and_reload(tmp_path: Path) -
         composer = app.query_one("#composer", Composer)
         composer.load_text("say hi")
         await pilot.press("enter")
-        await pilot.pause()
-        if app._active_task is not None:
-            await app._active_task
-        await pilot.pause()
+        await wait_until_idle(app, pilot)
 
         export_path = tmp_path / "transcript.html"
         for cmd in (
@@ -423,10 +420,7 @@ async def test_tui_self_reload_restart_handoff(tmp_path: Path) -> None:
         composer = restart_app.query_one("#composer", Composer)
         composer.load_text("trigger restart")
         await pilot.press("enter")
-        await pilot.pause()
-        if restart_app._active_task is not None:
-            await restart_app._active_task
-        await pilot.pause()
+        await wait_until_idle(restart_app, pilot)
         decoded = decode_restart_handoff(restart_app.return_value)
         assert decoded == (tid, "resume after exec")
 

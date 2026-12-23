@@ -25,6 +25,12 @@ from py_agent.plugins import PluginContext, ProviderExtension, PyPlugin
 from py_agent.plugins.builtin import builtin_registry
 from py_agent.plugins.builtin.delegation import DelegationSession
 from py_agent.protocol import RunRequest
+from tests.pilot_helpers import (
+    wait_for_screen,
+    wait_for_screen_closed,
+    wait_until,
+    wait_until_idle,
+)
 
 
 @pytest.fixture
@@ -274,22 +280,31 @@ async def test_live_background_panel_and_expandable_card(settings: PySettings) -
     async with app.run_test(size=(96, 32)) as pilot:
         app.query_one(Composer).load_text("test")
         await pilot.press("enter")
-        if app._active_task is not None:
-            await app._active_task
-        await pilot.pause()
+        await wait_until_idle(app, pilot)
         panel = app.query_one(PluginPanels)
-        assert "1 running" in str(panel.render())
+        await wait_until(
+            pilot,
+            lambda: "1 running" in str(panel.render()),
+            description="running subagent in panel",
+        )
         card = next(c for c in app.query(ToolCallCard) if c.tool_name == "delegate_task")
         assert card.size.height == 1
         await pilot.press("ctrl+o")
-        await pilot.pause()
-        assert "acceptance receipt" in str(card._result_view.render())
+        await wait_until(
+            pilot,
+            lambda: "acceptance receipt" in str(card._result_view.render()),
+            description="expanded delegate_task receipt",
+        )
         view = await runtime.catalog.session_panel(
             "subagents", "main", "cancel " + scripts.children[0][0]
         )
         assert "cancelled" in view.notice
-        await pilot.pause(0.9)
-        assert not panel.display
+        await wait_until(
+            pilot,
+            lambda: not panel.display,
+            max_wait=5.0,
+            description="subagents panel to hide after cancel",
+        )
 
 
 @pytest.mark.tui
@@ -303,14 +318,12 @@ async def test_child_inspection_opens_separately_after_restarting(settings: PySe
     async with app.run_test(size=(96, 32)) as pilot:
         app.query_one(Composer).load_text(f"/subagents {child[:8]}")
         await pilot.press("enter")
-        await pilot.pause()
-        assert isinstance(app.screen, PanelDetail)
-        detail = str(app.screen.query_one("#panel-content", Static).render())
+        panel = await wait_for_screen(app, pilot, PanelDetail)
+        detail = str(panel.query_one("#panel-content", Static).render())
         assert f"private-{child}" in detail
         assert "parent only" not in detail
         await pilot.press("escape")
-        await pilot.pause()
-        assert not isinstance(app.screen, PanelDetail)
+        await wait_for_screen_closed(app, pilot, PanelDetail)
 
 
 async def test_ask_parent_and_answer_from_following_turn(settings: PySettings) -> None:

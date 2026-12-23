@@ -168,6 +168,31 @@ def _write_summary(report: dict[str, Any], artifact_dir: Path) -> None:
     (artifact_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _execute_selected_flows(
+    selected: list[str],
+    wheel_env: BuiltWheelEnv,
+    artifact_dir: Path,
+    report: dict[str, Any],
+) -> None:
+    failures: list[str] = []
+    for flow_id in selected:
+        print(f"live  running {flow_id}...", flush=True)
+        try:
+            report["flows"][flow_id] = FLOW_REGISTRY[flow_id](wheel_env, artifact_dir)
+        except Exception as exc:  # noqa: BLE001
+            report["flows"][flow_id] = {
+                "passed": False,
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+            failures.append(flow_id)
+            print(f"live  FAIL {flow_id}: {type(exc).__name__}: {exc}", flush=True)
+        else:
+            print(f"live  PASS {flow_id}", flush=True)
+    if failures:
+        msg = f"Live verification failed for flow(s): {', '.join(failures)}"
+        raise RuntimeError(msg)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run built-wheel live verification flows.")
     parser.add_argument("--flow", action="append", default=[], help="Flow ID(s) to run.")
@@ -200,10 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         with tempfile.TemporaryDirectory(prefix="py-live-verify-") as raw_tmp:
             wheel_env = build_isolated_wheel_env(Path(raw_tmp))
             report["wheel_sha256"] = wheel_env.wheel_sha256
-            for flow_id in selected:
-                print(f"live  running {flow_id}...", flush=True)
-                report["flows"][flow_id] = FLOW_REGISTRY[flow_id](wheel_env, artifact_dir)
-                print(f"live  PASS {flow_id}", flush=True)
+            _execute_selected_flows(selected, wheel_env, artifact_dir, report)
         emit_checks_xml(report["flows"], selected)
         report["passed"] = True
     except Exception as exc:

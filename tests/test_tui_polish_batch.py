@@ -170,10 +170,15 @@ class _ScriptedRuntime:
 
 
 async def _wait_idle(app: PyApp) -> None:
-    for _ in range(100):
-        if not app._turn_state.is_active:
+    for _ in range(500):
+        task = app._active_task
+        if (
+            not app._submission.is_busy_locally
+            and not app._queued_prompts
+            and (task is None or task.done())
+        ):
             return
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0.01)
     msg = "PyApp did not return to idle"
     raise AssertionError(msg)
 

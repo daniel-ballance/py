@@ -24,6 +24,7 @@ from py_agent.interfaces.tui.input.steering import next_prompt
 from py_agent.interfaces.tui.keys.terminal_keys import terminal_keys
 from py_agent.interfaces.tui.session.selection import create_session_state
 from py_agent.interfaces.tui.transcript.widgets import Composer, SystemNoticeCard
+from tests.pilot_helpers import wait_until_idle
 
 
 def test_legacy_and_extended_alt_enter():
@@ -209,9 +210,7 @@ async def test_followup_boundaries(tmp_path: Path, mode):
         assert requests == [["first"]]
         release.set()
         expected = [["one"], ["two"]] if mode == "one-at-a-time" else [["one\n\ntwo"]]
-        async with asyncio.timeout(5):
-            while app._turn_state.is_active or app._queued_prompts:
-                await pilot.pause()
+        await wait_until_idle(app, pilot, max_wait=5.0)
         assert requests == [["first"], *expected]
         assert app._turn_state.completed_turns == len(requests)
 

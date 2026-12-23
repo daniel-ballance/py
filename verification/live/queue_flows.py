@@ -20,6 +20,7 @@ def press(session, key):
 
 def send(session, text, key):
     subprocess.run(["tmux", "send-keys", "-t", session, "-l", text], check=True)
+    wait_for_pane_text(session, text)
     press(session, key)
 
 
@@ -49,6 +50,7 @@ def check_queue(session, server, captures):
     assert "Steering · USE_NEW_PLAN" in both, both
     captures.append("=== STEERING AND ALT+ENTER ===\n" + both)
     send_tmux_line(session, "USE_DETAIL")
+    wait_for_pane_text(session, "(+1 more)")
     send(session, "NEXT_TWO", "C-q")
     wait_for_pane_text(session, "(+2 more)")
     wait_for_pane_text(session, "FOLLOW_UP_RECEIVED", occurrences=2)
@@ -78,7 +80,7 @@ def check_queue(session, server, captures):
     assert restored.count("RESTORE_MY_DRAFT") == 1, restored
     captures.append("=== ESC RESTORED THE DRAFT ===\n" + restored)
     subprocess.run(["tmux", "send-keys", "-t", session, "C-u"], check=True)
-    wait_for_pane_text(session, "idle ·")
+    wait_for_pane_text(session, "idle ·", absent=("RESTORE_MY_DRAFT",))
     return proof
 
 
@@ -193,6 +195,30 @@ def check_use_once(session, server, captures):
     }
 
 
+def _queue_batched_messages(session, captures):
+    press(session, "C-c")
+    wait_for_pane_text(session, "$ sleep 3", absent=("USE_NEW_PLAN", "NEXT_ONE"))
+    for text, key, marker in (
+        ("USE_NEW_PLAN", "F2", "Steering · USE_NEW_PLAN"),
+        ("USE_DETAIL", "F2", "Steering · USE_DETAIL"),
+        ("NEXT_ONE", "F3", "(+1 more)"),
+        ("NEXT_TWO", "F3", "(+2 more)"),
+    ):
+        send(session, text, key)
+        wait_for_pane_text(session, marker)
+    press(session, "M-s")
+    wait_for_pane_text(session, "Search 0/0")
+    subprocess.run(["tmux", "send-keys", "-t", session, "-l", "follow_up_received"], check=True)
+    waiting = wait_for_pane_text(session, "follow_up_received")
+    assert "Search 0/0" in waiting, waiting
+    captures.append(wait_for_pane_text(session, "Search 1/1"))
+    press(session, "Escape")
+    wait_for_pane_text(session, "FOLLOW_UP_RECEIVED", absent=("Search 1/1",))
+    done = wait_for_pane_text(session, "idle ·")
+    assert "BOTH_STEERS_RECEIVED" in done, done
+    captures.append("=== BATCHED MESSAGES ===\n" + done)
+
+
 def check_remapped_queue(env, workspace, captures):
     home = env.tmp_dir / "remap-home"
     home.mkdir()
@@ -264,6 +290,7 @@ def check_remapped_queue(env, workspace, captures):
         send(session, "STEER_TOOL", "F2")
         wait_for_pane_text(session, "$ sleep 3")
         send(session, "USE_NEW_PLAN", "F2")
+        wait_for_pane_text(session, "Steering · USE_NEW_PLAN")
         send(session, "NEXT_ONE", "F3")
         both = wait_for_pane_text(session, "Queued #1: NEXT_ONE")
         assert "F2 steer · F3 follow-up" in both, both
@@ -274,25 +301,7 @@ def check_remapped_queue(env, workspace, captures):
         assert "Queued #1" not in draft, draft
         assert "USE_NEW_PLAN" in draft, draft
         captures.append("=== REMAPPED RESTORE ===\n" + draft)
-        press(session, "C-c")
-        for text, key in (
-            ("USE_NEW_PLAN", "F2"),
-            ("USE_DETAIL", "F2"),
-            ("NEXT_ONE", "F3"),
-            ("NEXT_TWO", "F3"),
-        ):
-            send(session, text, key)
-        press(session, "M-s")
-        wait_for_pane_text(session, "Search 0/0")
-        subprocess.run(["tmux", "send-keys", "-t", session, "-l", "follow_up_received"], check=True)
-        waiting = wait_for_pane_text(session, "follow_up_received")
-        assert "Search 0/0" in waiting, waiting
-        captures.append(wait_for_pane_text(session, "Search 1/1"))
-        press(session, "Escape")
-        wait_for_pane_text(session, "FOLLOW_UP_RECEIVED", absent=("Search 1/1",))
-        done = wait_for_pane_text(session, "idle ·")
-        assert "BOTH_STEERS_RECEIVED" in done, done
-        captures.append("=== BATCHED MESSAGES ===\n" + done)
+        _queue_batched_messages(session, captures)
         proof = assert_requests(
             srv,
             [["STEER_TOOL"], ["USE_NEW_PLAN", "USE_DETAIL"], ["NEXT_ONE\n\nNEXT_TWO"]],

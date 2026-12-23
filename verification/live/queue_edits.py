@@ -5,22 +5,82 @@ import subprocess
 import time
 from typing import Any
 
-from verification.live.env import send_tmux_line, wait_for_pane_text
+from verification.live.env import (
+    capture_pane,
+    send_tmux_line,
+    wait_for_pane,
+    wait_for_pane_text,
+)
 
 _EDITED_PROMPT = "/literal ATTACH_CHECK @alpha.txt"
+_EDIT_TITLE = "Edit Queued Follow-up"
+_EDIT_HINT = "leading / or ! stays literal text"
 
 
 def _press(session: str, key: str) -> None:
     subprocess.run(["tmux", "send-keys", "-t", session, key], check=True)
 
 
-def _send(session: str, text: str, key: str) -> None:
+def _type(session: str, text: str) -> None:
     subprocess.run(["tmux", "send-keys", "-t", session, "-l", text], check=True)
+
+
+def _send(session: str, text: str, key: str) -> None:
+    _type(session, text)
+    wait_for_pane_text(session, text)
     _press(session, key)
 
 
-def _type(session: str, text: str) -> None:
-    subprocess.run(["tmux", "send-keys", "-t", session, "-l", text], check=True)
+def _editor_region(pane: str) -> str | None:
+    start = pane.find(_EDIT_TITLE)
+    end = pane.find(_EDIT_HINT)
+    if start == -1 or end == -1 or end <= start:
+        return None
+    return pane[start + len(_EDIT_TITLE) : end]
+
+
+def _wait_edit_open(session: str, prefilled: str) -> str:
+    return wait_for_pane(
+        session,
+        lambda pane: (
+            "Queued Follow-ups (" not in pane
+            and (region := _editor_region(pane)) is not None
+            and prefilled in region
+        ),
+        description=f"edit modal prefilled with {prefilled!r}",
+    )
+
+
+def _wait_edit_cleared(session: str, previous: str) -> str:
+    return wait_for_pane(
+        session,
+        lambda pane: (region := _editor_region(pane)) is not None and previous not in region,
+        description=f"edit modal cleared of {previous!r}",
+    )
+
+
+def _wait_edit_contains(session: str, expected: str) -> str:
+    return wait_for_pane(
+        session,
+        lambda pane: (region := _editor_region(pane)) is not None and expected in region,
+        description=f"edit modal containing {expected!r}",
+    )
+
+
+def _line_with(pane: str, needle: str) -> str:
+    return next((line for line in pane.splitlines() if needle in line), "")
+
+
+def _move_down_to_row(session: str, row_text: str) -> None:
+    before = _line_with(capture_pane(session, escape_sequences=True), row_text)
+    assert before, f"Expected row {row_text!r} visible before moving highlight"
+    _press(session, "Down")
+    wait_for_pane(
+        session,
+        lambda pane: (line := _line_with(pane, row_text)) != "" and line != before,
+        escape_sequences=True,
+        description=f"highlight moved to {row_text!r}",
+    )
 
 
 def _wait_requests(server: Any, expected_count: int, timeout: float = 15.0) -> list[dict[str, Any]]:
@@ -63,22 +123,25 @@ def _journey_edit_remove_duplicate_attach(
     captures.append("=== QUEUE MODAL BROWSE ===\n" + browse)
 
     _press(session, "Enter")
-    wait_for_pane_text(session, "Edit Queued Follow-up")
+    _wait_edit_open(session, "DUP_PROMPT")
     _type(session, "_CANCELLED")
-    wait_for_pane_text(session, "DUP_PROMPT_CANCELLED")
+    _wait_edit_contains(session, "DUP_PROMPT_CANCELLED")
     _press(session, "Escape")
     wait_for_pane_text(
         session,
         "Queued Follow-ups (3)",
-        absent=("Edit Queued Follow-up", "DUP_PROMPT_CANCELLED"),
+        "1. DUP_PROMPT",
+        "2. DUP_PROMPT",
+        absent=(_EDIT_TITLE, "DUP_PROMPT_CANCELLED"),
     )
 
-    _press(session, "Down")
+    _move_down_to_row(session, "2. DUP_PROMPT")
     _press(session, "Enter")
-    wait_for_pane_text(session, "Edit Queued Follow-up")
+    _wait_edit_open(session, "DUP_PROMPT")
     _press(session, "C-u")
+    _wait_edit_cleared(session, "DUP_PROMPT")
     _type(session, _EDITED_PROMPT)
-    editing = wait_for_pane_text(session, _EDITED_PROMPT)
+    editing = _wait_edit_contains(session, _EDITED_PROMPT)
     assert f"DUP_PROMPT{_EDITED_PROMPT}" not in editing, editing
     _press(session, "Enter")
     updated = wait_for_pane_text(
@@ -86,7 +149,7 @@ def _journey_edit_remove_duplicate_attach(
     )
     captures.append("=== QUEUE MODAL EDITED ===\n" + updated)
 
-    _press(session, "Down")
+    _move_down_to_row(session, "3. DROP_PROMPT")
     _press(session, "d")
     wait_for_pane_text(
         session, "Removed queued follow-up.", "Queued Follow-ups (2)", absent=("DROP_PROMPT",)
@@ -132,9 +195,9 @@ def _journey_delivery_race(session: str, server: Any, captures: list[str]) -> di
     send_tmux_line(session, "/queue")
     wait_for_pane_text(session, "Queued Follow-ups (1)", "1. RACE_ORIG")
     _press(session, "Enter")
-    wait_for_pane_text(session, "Edit Queued Follow-up")
+    _wait_edit_open(session, "RACE_ORIG")
     _type(session, "_REVISED")
-    wait_for_pane_text(session, "RACE_ORIG_REVISED")
+    _wait_edit_contains(session, "RACE_ORIG_REVISED")
 
     gate.write_text("go", encoding="utf-8")
     warned = wait_for_pane_text(session, "Original follow-up was already sent.")

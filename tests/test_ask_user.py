@@ -21,6 +21,12 @@ from py_agent.interfaces.tui.input.composer import Composer
 from py_agent.interfaces.tui.prompts.questions import QuestionDialog
 from py_agent.plugins import PluginRegistry
 from py_agent.protocol import EVENT_QUESTION, QuestionReply, RunRequest
+from tests.pilot_helpers import (
+    wait_for_screen,
+    wait_for_screen_closed,
+    wait_until,
+    wait_until_idle,
+)
 
 _COLOR = {
     "header": "Color",
@@ -148,18 +154,24 @@ async def test_choices_batch_and_custom_input(settings: PySettings) -> None:
     async with app.run_test(size=(92, 30)) as pilot:
         app.query_one(Composer).load_text("test")
         await pilot.press("enter")
-        await pilot.pause()
-        assert isinstance(app.screen, QuestionDialog)
-        assert "[bold]" in str(app.screen.query_one("#question-text", Static).render())
-        assert app.screen.query_one(OptionList).has_focus
+        dialog = await wait_for_screen(app, pilot, QuestionDialog)
+        assert "[bold]" in str(dialog.query_one("#question-text", Static).render())
+        await wait_until(
+            pilot,
+            lambda: dialog.query_one(OptionList).has_focus,
+            description="QuestionDialog OptionList focus",
+        )
         await pilot.press("down", "enter")
-        assert app.screen.question.multi_select
+        await wait_until(
+            pilot, lambda: dialog.question.multi_select, description="multi-select question"
+        )
         await pilot.press("space", "down", "space", "enter", "tab")
-        assert app.screen.query_one(Input).has_focus
+        await wait_until(
+            pilot, lambda: dialog.query_one(Input).has_focus, description="custom Input focus"
+        )
         await pilot.press("a", "space", "b", "enter")
-        assert app._active_task is not None
-        await asyncio.wait_for(app._active_task, timeout=4)
-        assert not isinstance(app.screen, QuestionDialog)
+        await wait_until_idle(app, pilot)
+        await wait_for_screen_closed(app, pilot, QuestionDialog)
         assert script.results == [
             {"Color": ["Blue"], "Features": ["CLI", "TUI"], "Custom": ["a b"]}
         ]
@@ -172,18 +184,28 @@ async def test_escape_declines_and_the_next_call_still_works(settings: PySetting
     async with app.run_test(size=(60, 18)) as pilot:
         app.query_one(Composer).load_text("test")
         await pilot.press("enter")
-        await pilot.pause()
-        assert isinstance(app.screen, QuestionDialog)
-        first = app.screen.question.header
-        assert app.screen.query_one(OptionList).size.height > 0
+        first_dialog = await wait_for_screen(app, pilot, QuestionDialog)
+        first = first_dialog.question.header
+        await wait_until(
+            pilot,
+            lambda: first_dialog.query_one(OptionList).size.height > 0,
+            description="QuestionDialog OptionList layout",
+        )
         await pilot.press("escape")
-        await pilot.pause()
+        await wait_until(
+            pilot,
+            lambda: (
+                isinstance(app.screen, QuestionDialog)
+                and app.screen.is_mounted
+                and app.screen.question.header != first
+            ),
+            description="second QuestionDialog",
+        )
         assert isinstance(app.screen, QuestionDialog)
         second = app.screen.question.header
         assert second != first
         await pilot.press("enter")
-        assert app._active_task is not None
-        await asyncio.wait_for(app._active_task, timeout=4)
+        await wait_until_idle(app, pilot)
         assert len(script.results) == 2
         assert DECLINED in script.results
         assert {second: ["Red"]} in script.results
@@ -236,11 +258,8 @@ async def test_turn_cancellation_closes_unanswered_dialog(settings: PySettings) 
     async with app.run_test(size=(80, 25)) as pilot:
         app.query_one(Composer).load_text("test")
         await pilot.press("enter")
-        await pilot.pause()
-        assert isinstance(app.screen, QuestionDialog)
+        await wait_for_screen(app, pilot, QuestionDialog)
         assert runtime.cancel("main")
-        assert app._active_task is not None
-        await asyncio.wait_for(app._active_task, timeout=4)
-        await pilot.pause()
-        assert not isinstance(app.screen, QuestionDialog)
+        await wait_until_idle(app, pilot)
+        await wait_for_screen_closed(app, pilot, QuestionDialog)
         assert script.results == []

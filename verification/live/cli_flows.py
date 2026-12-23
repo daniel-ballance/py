@@ -337,6 +337,75 @@ def run_connected_workspaces(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[st
     return json.loads(result.stdout)
 
 
+_TACHYON_RETRY_MARKERS = (
+    "PermissionError",
+    "Operation not permitted",
+    "ptrace",
+    "profiling/sampling",
+)
+
+
+def _invoke_tachyon(
+    env: BuiltWheelEnv,
+    workload: Path,
+    flamegraph_path: Path,
+    extra_args: tuple[str, ...],
+    timeout: int,
+) -> tuple[bool, str]:
+    cmd = [
+        str(env.venv_python),
+        "-m",
+        "profiling.sampling",
+        "run",
+        "--async-aware",
+        *extra_args,
+        "--flamegraph",
+        "-o",
+        str(flamegraph_path),
+        str(workload),
+    ]
+    flamegraph_path.unlink(missing_ok=True)
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=env.tmp_dir,
+            env=clean_env({"PY_HOME": str(env.tmp_dir / "profile-home")}),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return False, f"timed out after {timeout}s ({' '.join(extra_args)})"
+    if proc.returncode == 0:
+        if proc.stdout:
+            print(proc.stdout, end="", flush=True)
+        return True, ""
+    return False, f"exit {proc.returncode}: {(proc.stderr or proc.stdout).strip()}"
+
+
+def _run_tachyon_sampler(env: BuiltWheelEnv, workload: Path, flamegraph_path: Path) -> bool:
+    """Run CPython 3.15 sampling profiler with --blocking for tear-free snapshots."""
+    attempts: tuple[tuple[tuple[str, ...], bool, int], ...] = (
+        (("--blocking", "-r", "500hz"), True, 25),
+        (("--blocking", "-r", "200hz"), True, 25),
+        (("-r", "500hz"), False, 60),
+    )
+    last_error = ""
+    for extra_args, blocking, timeout in attempts:
+        ok, detail = _invoke_tachyon(env, workload, flamegraph_path, extra_args, timeout)
+        if ok:
+            return blocking
+        last_error = detail
+        retryable = detail.startswith("timed out") or any(
+            marker in detail for marker in _TACHYON_RETRY_MARKERS
+        )
+        if not retryable:
+            break
+    msg = f"Tachyon profiler failed: {last_error}"
+    raise RuntimeError(msg)
+
+
 def run_tachyon_profile(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
     workload = env.tmp_dir / "tachyon_workload.py"
     workload.write_text(
@@ -375,31 +444,14 @@ def run_tachyon_profile(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any
         encoding="utf-8",
     )
     flamegraph_path = artifact_dir / "tachyon_flamegraph.html"
-    subprocess.run(
-        [
-            str(env.venv_python),
-            "-m",
-            "profiling.sampling",
-            "run",
-            "--async-aware",
-            "-r",
-            "2khz",
-            "--flamegraph",
-            "-o",
-            str(flamegraph_path),
-            str(workload),
-        ],
-        cwd=env.tmp_dir,
-        env=clean_env({"PY_HOME": str(env.tmp_dir / "profile-home")}),
-        check=True,
-        timeout=60,
-    )
+    blocking = _run_tachyon_sampler(env, workload, flamegraph_path)
     html = flamegraph_path.read_text(encoding="utf-8")
     if len(html.encode("utf-8")) < MIN_FLAMEGRAPH_BYTES or "py_agent" not in html:
         msg = "Tachyon flamegraph missing expected sampled py_agent frames"
         raise AssertionError(msg)
     return {
         "passed": True,
+        "blocking": blocking,
         "flamegraph_file": flamegraph_path.name,
         "bytes": len(html.encode("utf-8")),
         "sha256": sha256_file(flamegraph_path),
