@@ -50,11 +50,11 @@ def check_queue(session, server, captures):
         send_tmux_line(session, "STEER_TOOL")
         wait_for_pane_text(session, _STEER_SHELL_MARKER)
         send_tmux_line(session, "USE_NEW_PLAN")
-        pending = wait_for_pane_text(session, "Steering · USE_NEW_PLAN")
+        pending = wait_for_pane_text(session, "Steering · USE_NEW_PLAN", "Alt+Enter follow-up")
         assert "Alt+Enter follow-up" in pending, pending
         captures.append("=== PENDING STEER ===\n" + pending)
         send(session, "NEXT_ONE", "M-Enter")
-        both = wait_for_pane_text(session, "Queued #1: NEXT_ONE")
+        both = wait_for_pane_text(session, "Queued #1: NEXT_ONE", "Steering · USE_NEW_PLAN")
         assert "Steering · USE_NEW_PLAN" in both, both
         captures.append("=== STEERING AND ALT+ENTER ===\n" + both)
         send_tmux_line(session, "USE_DETAIL")
@@ -66,7 +66,13 @@ def check_queue(session, server, captures):
     delivered = wait_for_pane_text(
         session,
         "FOLLOW_UP_RECEIVED",
+        "STEER_RECEIVED_BEFORE_FINISH",
+        "SECOND_STEER_RECEIVED",
+        "✓ shell · ",
+        _STEER_SHELL_MARKER,
+        "USE_NEW_PLAN",
         "idle ·",
+        absent=("Steering ·",),
         occurrences=2,
     )
     assert "STEER_RECEIVED_BEFORE_FINISH" in delivered, delivered
@@ -89,7 +95,12 @@ def check_queue(session, server, captures):
     send_tmux_line(session, "RESTORE_MY_DRAFT")
     wait_for_pane_text(session, "Steering · RESTORE_MY_DRAFT")
     subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
-    restored = wait_for_pane_text(session, "Restored 1 queued prompt")
+    restored = wait_for_pane_text(
+        session,
+        "Restored 1 queued prompt",
+        "RESTORE_MY_DRAFT",
+        absent=("Steering ·",),
+    )
     assert "Steering ·" not in restored, restored
     assert restored.count("RESTORE_MY_DRAFT") == 1, restored
     captures.append("=== ESC RESTORED THE DRAFT ===\n" + restored)
@@ -100,14 +111,14 @@ def check_queue(session, server, captures):
 
 def check_shortcuts(session, captures):
     press(session, "F6")
-    model = wait_for_pane_text(session, "Select Model")
+    model = wait_for_pane_text(session, "Select Model", "F11 use", "F12 close")
     assert "F11 use" in model, model
     assert "F12 close" in model, model
     captures.append("=== REMAPPED MODEL ===\n" + model)
     press(session, "F12")
     wait_for_pane_text(session, "F2 send", absent=("Select Model",))
     press(session, "F7")
-    sessions = wait_for_pane_text(session, "Sessions · sort: recent")
+    sessions = wait_for_pane_text(session, "Sessions · sort: recent", "F8 sort")
     assert "F8 sort" in sessions, sessions
     press(session, "F8")
     captures.append(
@@ -224,7 +235,7 @@ def _queue_batched_messages(session, gate, captures):
         press(session, "M-s")
         wait_for_pane_text(session, "Search 0/0")
         subprocess.run(["tmux", "send-keys", "-t", session, "-l", "follow_up_received"], check=True)
-        waiting = wait_for_pane_text(session, "follow_up_received")
+        waiting = wait_for_pane_text(session, "follow_up_received", "Search 0/0")
         assert "Search 0/0" in waiting, waiting
     finally:
         gate.write_text("go", encoding="utf-8")
@@ -233,6 +244,7 @@ def _queue_batched_messages(session, gate, captures):
     done = wait_for_pane_text(
         session,
         "FOLLOW_UP_RECEIVED",
+        "BOTH_STEERS_RECEIVED",
         "idle ·",
         absent=("Search 1/1",),
     )
@@ -290,8 +302,7 @@ def check_remapped_queue(env, workspace, captures):
             ["tmux", "resize-window", "-t", session, "-x", "120", "-y", "106"], check=True
         )
         send(session, "/hotkeys", "F2")
-        hotkeys = wait_for_pane_text(session, "Queue a follow-up after the turn")
-        for key, label in (
+        expected_hotkeys = (
             ('"app.suspend" = "f8"', "requires shell job control"),
             ("F2", "Send or steer"),
             ("F3", "Queue a follow-up"),
@@ -304,7 +315,13 @@ def check_remapped_queue(env, workspace, captures):
             ("F13", "Scroll by half a page"),
             ("F10", "Expand or collapse tool output"),
             ("F12", "Close modal"),
-        ):
+        )
+        hotkeys = wait_for_pane_text(
+            session,
+            "Queue a follow-up after the turn",
+            *(item for pair in expected_hotkeys for item in pair),
+        )
+        for key, label in expected_hotkeys:
             assert any(key in line and label in line for line in hotkeys.splitlines()), hotkeys
         check_yank(session)
         captures.append("=== REMAPPED HOTKEYS ===\n" + hotkeys)
@@ -317,11 +334,21 @@ def check_remapped_queue(env, workspace, captures):
             send(session, "USE_NEW_PLAN", "F2")
             wait_for_pane_text(session, "Steering · USE_NEW_PLAN")
             send(session, "NEXT_ONE", "F3")
-            both = wait_for_pane_text(session, "Queued #1: NEXT_ONE")
+            both = wait_for_pane_text(
+                session,
+                "Queued #1: NEXT_ONE",
+                "F2 steer · F3 follow-up",
+                "f4 to edit",
+            )
             assert "F2 steer · F3 follow-up" in both, both
             assert "f4 to edit" in both, both
             press(session, "F4")
-            draft = wait_for_pane_text(session, "NEXT_ONE", absent=("Steering ·", "Queued #1"))
+            draft = wait_for_pane_text(
+                session,
+                "NEXT_ONE",
+                "USE_NEW_PLAN",
+                absent=("Steering ·", "Queued #1"),
+            )
             assert "Steering ·" not in draft, draft
             assert "Queued #1" not in draft, draft
             assert "USE_NEW_PLAN" in draft, draft

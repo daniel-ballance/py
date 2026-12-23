@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import re
 import socket
 import sys
@@ -17,6 +18,12 @@ from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.http import create_http_app
 from py_agent.plugins import PluginContext, PluginRegistry, ProviderExtension, PyPlugin
 from py_agent.protocol import ModelCatalogEntry
+
+
+def _write_json_atomic(path: Path, payload: object) -> None:
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp_path.write_text(json.dumps(payload), encoding="utf-8")
+    tmp_path.replace(path)
 
 
 class ReadyServer(uvicorn.Server):
@@ -46,7 +53,7 @@ def record_request(messages, trace, run_id):
                 "preceding": [p.content for p in messages[latest].parts if p.part_kind == "text"],
             }
         )
-        Path("requests.json").write_text(json.dumps(trace))
+        _write_json_atomic(Path("requests.json"), trace)
     return inputs
 
 
@@ -65,7 +72,7 @@ def record_diff_request(messages, trace, run_id):
     if inputs:
         attachments = [match for text in inputs for match in _REF_FILE_RE.findall(text)]
         trace.append({"inputs": inputs, "run": run_id, "attachments": attachments})
-        Path("diff_requests.json").write_text(json.dumps(trace), encoding="utf-8")
+        _write_json_atomic(Path("diff_requests.json"), trace)
     return inputs
 
 
@@ -102,7 +109,7 @@ def record_once_request(probe, messages, *, thinking, run_id):
                 "inputs": inputs,
             }
         )
-        Path("once_requests.json").write_text(json.dumps(probe.once_trace))
+        _write_json_atomic(Path("once_requests.json"), probe.once_trace)
 
 
 class RequestProbe(FunctionModel):
@@ -353,9 +360,7 @@ async def main() -> None:
         port = listener.getsockname()[1]
         task = asyncio.create_task(server.serve(sockets=[listener]))
         await server.ready.wait()
-        await asyncio.to_thread(
-            ready_file.write_text, json.dumps({"url": f"http://127.0.0.1:{port}"}), encoding="utf-8"
-        )
+        await asyncio.to_thread(_write_json_atomic, ready_file, {"url": f"http://127.0.0.1:{port}"})
         await task
 
 
