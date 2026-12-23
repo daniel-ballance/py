@@ -157,13 +157,13 @@ class Controls:
 
 async def commands(runtime: AgentRuntime) -> list[acp.AvailableCommand]:
     return [
-        acp.AvailableCommand(
+        acp.SlashCommand(
             name="compact",
             description="Compact conversation history",
             input=acp.TextAvailableCommandInput(hint="Optional focus"),
         ),
         *(
-            acp.AvailableCommand(
+            acp.SlashCommand(
                 name=f"skill:{skill.name}",
                 description=skill.description,
                 input=acp.TextAvailableCommandInput(hint="Arguments"),
