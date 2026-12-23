@@ -23,6 +23,7 @@ from ag_ui.core import (
 from ag_ui.core import TextPart as AguiTextPart
 from pydantic_ai.messages import (
     ModelMessage,
+    ModelResponse,
     NativeToolCallPart,
     NativeToolReturnPart,
     TextPart,
@@ -32,6 +33,7 @@ from pydantic_ai.native_tools import WebSearchTool
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
+from py_agent.core.session.agui import dump_snapshot
 from py_agent.interfaces.acp.events import Projection, tool
 from py_agent.interfaces.acp.v1 import LegacyClient
 from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, RunRequest
@@ -410,6 +412,64 @@ def test_web_search_errors_extra_payloads_and_fallback_paths(tmp_path: Path) -> 
     )
 
 
+@pytest.mark.integration
+async def test_interrupted_native_web_search_without_return_provider_replays_as_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def emit(self):
+        parts = [
+            NativeToolCallPart(
+                "web_search", {"query": "interrupted query"}, "ws_int", provider_name="openai"
+            ),
+            NativeToolReturnPart(
+                "web_search",
+                {"status": "completed"},
+                "ws_int",
+                outcome="interrupted",
+                provider_name=None,
+            ),
+            TextPart("Stopped."),
+        ]
+        for idx, part in enumerate(parts):
+            yield self._parts_manager.handle_part(vendor_part_id=idx, part=part)
+
+    monkeypatch.setattr(FunctionStreamedResponse, "_get_event_iterator", emit)
+    settings = PySettings(workspace=tmp_path, enabled_plugins=("web",))
+    async with LocalRuntime(settings, model=_SearchModel(stream_function=_answer)) as runtime:
+        events = [e async for e in runtime.run_stream(RunRequest(thread_id="t", prompt="search"))]
+        snapshot = await runtime.load_messages_snapshot("t")
+
+    live_view = Projection(tmp_path)
+    live = _tool_updates([u for e in events for u in live_view.event(e)])
+    replayed = _tool_updates(list(Projection(tmp_path).replay(snapshot)))
+    assert live[2].status == "failed"
+    assert replayed == live[1:]
+
+    direct = dump_snapshot(
+        [
+            ModelResponse(
+                parts=[
+                    NativeToolCallPart(
+                        "web_search",
+                        {"query": "interrupted query"},
+                        "ws_int",
+                        provider_name="openai",
+                    ),
+                    NativeToolReturnPart(
+                        "web_search",
+                        {"status": "completed"},
+                        "ws_int",
+                        outcome="interrupted",
+                        provider_name=None,
+                    ),
+                ]
+            )
+        ]
+    )
+    direct_updates = _tool_updates(list(Projection(tmp_path).replay(direct)))
+    assert direct_updates[-1].status == "failed"
+
+
 def test_workspace_grep_list_files_and_shell_projection_unchanged(tmp_path: Path) -> None:
     grep_path = tool("grep", "g1", {"pattern": "TODO", "path": "src"}, tmp_path)
     assert (grep_path.kind, grep_path.title) == ("search", "grep src")
@@ -424,3 +484,15 @@ def test_workspace_grep_list_files_and_shell_projection_unchanged(tmp_path: Path
 
     shell = tool("shell", "s1", {"command": "pytest -q"}, tmp_path)
     assert (shell.kind, shell.title, shell.locations) == ("execute", "shell pytest -q", [])
+
+    # Empty grep/list_files results keep empty string raw_output and TextContentBlock unchanged.
+    for tool_name in ("grep", "list_files"):
+        view = Projection(tmp_path)
+        list(view.event(ToolCallStartEvent(tool_call_id="e1", tool_call_name=tool_name)))
+        list(view.event(ToolCallArgsEvent(tool_call_id="e1", delta='{"path":"src"}')))
+        list(view.event(ToolCallEndEvent(tool_call_id="e1")))
+        (done,) = view.event(ToolCallResultEvent(message_id="m", tool_call_id="e1", content=""))
+        assert isinstance(done, acp.SessionToolCallUpdate)
+        assert done.status == "completed"
+        assert done.raw_output == ""
+        assert _text(done) == ""

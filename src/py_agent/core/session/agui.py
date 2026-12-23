@@ -28,6 +28,7 @@ from pydantic_ai.messages import (
     CompactionStartEvent,
     FunctionToolResultEvent,
     ModelMessage,
+    NativeToolCallPart,
     NativeToolReturnPart,
     PartEndEvent,
     PartStartEvent,
@@ -129,15 +130,19 @@ def _tool_annotations(part: ToolReturnPart) -> dict[str, object]:
 def _collect_tool_annotations(history: list[ModelMessage]) -> dict[str, deque[dict[str, object]]]:
     changes: dict[str, deque[dict[str, object]]] = defaultdict(deque)
     for message in history:
+        native = {p.tool_call_id: p for p in message.parts if isinstance(p, NativeToolReturnPart)}
         for part in message.parts:
             if isinstance(part, ToolReturnPart):
                 changes[part.tool_call_id].append(_tool_annotations(part))
-            elif isinstance(part, NativeToolReturnPart) and part.ui_visibility in (None, "public"):
+            elif (
+                isinstance(part, NativeToolCallPart)
+                and (ret := native.get(part.tool_call_id)) is not None
+                and ret.ui_visibility in (None, "public")
+            ):
                 key = f"pyd_ai_builtin|{part.provider_name or ''}|{part.tool_call_id}"
-                note: dict[str, object] = (
-                    {"py.tool_outcome": part.outcome} if part.outcome != "success" else {}
+                changes[key].append(
+                    {"py.tool_outcome": ret.outcome} if ret.outcome != "success" else {}
                 )
-                changes[key].append(note)
     return changes
 
 
@@ -196,6 +201,16 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
     _sources: dict[str, WebSource] = field(default_factory=dict, init=False)
     _answers: AnswerEventTracker = field(default_factory=AnswerEventTracker, init=False)
 
+    def _activity(
+        self, activity_type: str, content: dict[str, object], *, timestamp: int | None = None
+    ) -> ActivitySnapshotEvent:
+        return ActivitySnapshotEvent(
+            message_id=self.new_message_id(),
+            activity_type=activity_type,
+            content=content,
+            timestamp=timestamp,
+        )
+
     def _compaction_event(
         self, event: CompactionStartEvent | CompactionEndEvent
     ) -> ActivitySnapshotEvent:
@@ -204,12 +219,7 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
             content = {"status": "finished", "handler": event.record.handler}
             if (event.record.metadata or {}).get("background"):
                 content["background"] = True
-        return ActivitySnapshotEvent(
-            message_id=self.new_message_id(),
-            activity_type="py.compaction",
-            content=content,
-            timestamp=self._get_timestamp(),
-        )
+        return self._activity("py.compaction", content, timestamp=self._get_timestamp())
 
     async def handle_event(self, event: NativeEvent) -> AsyncIterator[BaseEvent]:
         if isinstance(event, (CompactionStartEvent, CompactionEndEvent)):
@@ -260,26 +270,20 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
         """
         row = event.row
         if event.io is not None:
-            yield ActivitySnapshotEvent(
-                message_id=self.new_message_id(),
-                activity_type=ACTIVITY_CODE_MODE_TOOL_IO,
-                content={
-                    "toolCallId": row.tool_call_id,
-                    "status": row.status,
-                    **event.io.model_dump(mode="json", exclude_defaults=True),
-                },
-            )
-        path = row.card_args.get("path")
-        yield ActivitySnapshotEvent(
-            message_id=self.new_message_id(),
-            activity_type=ACTIVITY_CODE_MODE_TOOL,
-            content={
-                **row.model_dump(exclude_defaults=True),
+            io_content: dict[str, object] = {
+                "toolCallId": row.tool_call_id,
                 "status": row.status,
-                "parentCallId": row.parent,
-                **({"path": path} if path is not None else {}),
-            },
-        )
+                **event.io.model_dump(mode="json", exclude_defaults=True),
+            }
+            yield self._activity(ACTIVITY_CODE_MODE_TOOL_IO, io_content)
+        path = row.card_args.get("path")
+        row_content: dict[str, object] = {
+            **row.model_dump(exclude_defaults=True),
+            "status": row.status,
+            "parentCallId": row.parent,
+            **({"path": path} if path is not None else {}),
+        }
+        yield self._activity(ACTIVITY_CODE_MODE_TOOL, row_content)
 
     async def handle_capability_event(self, event: CapabilityEvent) -> AsyncIterator[BaseEvent]:
         """Forward context usage and nested CodeMode tool activity as AG-UI activities."""
@@ -293,10 +297,9 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
             yield CustomEvent(name=EVENT_QUESTION, value=value)
             return
         if isinstance(event, ContextUsageMeasuredEvent):
-            yield ActivitySnapshotEvent(
-                message_id=self.new_message_id(),
-                activity_type=ACTIVITY_CONTEXT_USAGE,
-                content={
+            yield self._activity(
+                ACTIVITY_CONTEXT_USAGE,
+                {
                     "usedTokens": event.used_tokens,
                     "windowTokens": event.window_tokens,
                     "fraction": event.fraction,
@@ -309,22 +312,13 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
                 yield item
             return
         if isinstance(event, PanelChangeEvent):
-            yield ActivitySnapshotEvent(
-                message_id=self.new_message_id(),
-                activity_type=ACTIVITY_PANEL_CHANGE,
-                content={
-                    "toolCallId": event.outer_call_id,
-                    "change": event.change.model_dump(mode="json"),
-                },
+            yield self._activity(
+                ACTIVITY_PANEL_CHANGE,
+                {"toolCallId": event.outer_call_id, "change": event.change.model_dump(mode="json")},
             )
             return
-        if not event.kind.startswith(self.panel_events):
-            return
-        yield ActivitySnapshotEvent(
-            message_id=self.new_message_id(),
-            activity_type="py.capability",
-            content={"kind": event.kind},
-        )
+        if event.kind.startswith(self.panel_events):
+            yield self._activity("py.capability", {"kind": event.kind})
 
 
 @dataclass(kw_only=True)

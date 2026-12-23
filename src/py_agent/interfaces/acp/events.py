@@ -153,6 +153,7 @@ class Projection:
     arguments: dict[str, list[str]] = field(default_factory=dict)
     call_args: dict[str, object] = field(default_factory=dict)
     live: dict[str, LiveCall] = field(default_factory=dict)
+    shown_children: set[str] = field(default_factory=set)
     compaction_id: str | None = None
 
     def event(self, event: BaseEvent) -> Iterator[Update]:
@@ -242,7 +243,10 @@ class Projection:
             yield nested.started(data, name, title, self.root, live)
         elif data.get("status") in ("finished", "failed"):
             self.pending.pop(key, None)
-            yield nested.finished(data, name, title, live)
+            update = nested.finished(data, name, title, live)
+            if update.raw_output is not None or bool(update.content):
+                self.shown_children.add(key)
+            yield update
 
     def _completed(
         self,
@@ -266,10 +270,17 @@ class Projection:
             yield web_search_result(event.tool_call_id, args, content, error, failed=failed)
             return
         if name == "run_code" or CODE_GROUP in meta:
+            dedupe_calls = [
+                row
+                for row in group_calls
+                if row.tool_name in RECALL_TOOLS or row.tool_call_id in self.shown_children
+            ]
+            for row in group_calls:
+                self.shown_children.discard(row.tool_call_id)
             yield run_code_result(
                 event.tool_call_id,
                 content,
-                group_calls,
+                dedupe_calls,
                 error=error,
                 failed=failed,
             )
@@ -282,6 +293,7 @@ class Projection:
         self.live.clear()
         self.arguments.clear()
         self.call_args.clear()
+        self.shown_children.clear()
         for key in self.pending:
             yield acp.SessionToolCallUpdate(tool_call_id=key, status=status)
         if self.compaction_id is not None:

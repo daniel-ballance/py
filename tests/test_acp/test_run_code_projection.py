@@ -10,6 +10,7 @@ from acp import schema as v1
 from acp.agent import AgentSideConnection
 from acp.experimental.v2 import schema as acp
 from ag_ui.core import (
+    ActivitySnapshotEvent,
     AssistantMessage,
     FunctionCall,
     MessagesSnapshotEvent,
@@ -30,7 +31,8 @@ from py_agent.interfaces.acp.events import Projection, tool
 from py_agent.interfaces.acp.v1 import LegacyClient
 from py_agent.plugins.recall_view import HISTORY
 from py_agent.plugins.tool_activity import CODE_GROUP, CodeCall, CodeGroup, output_digest
-from py_agent.protocol import RunRequest
+from py_agent.plugins.tool_io import finished as live_finished
+from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, ACTIVITY_CODE_MODE_TOOL_IO, RunRequest
 
 
 def _tool_updates(updates: list[object]) -> list[acp.SessionToolCallUpdate]:
@@ -129,12 +131,12 @@ async def test_run_code_unwraps_printed_and_returned_output_with_replay_parity(
 
 
 @pytest.mark.integration
-async def test_run_code_deduplicates_child_echoes_and_handles_empty_or_failed_scripts(
+async def test_run_code_live_child_dedupe_and_replay_preserves_visible_output(
     tmp_path: Path,
 ) -> None:
     (tmp_path / "note.txt").write_text("alpha\nbeta\n", encoding="utf-8")
 
-    # 1) Pure echo of nested read_file: child row carries content, parent omits duplicate dump.
+    # 1) Live deduplicates echoed read_file because child row shows it; replay keeps unwrapped text.
     echo_live, echo_replay = await _run_script(
         tmp_path, 'text = await read_file(path="note.txt")\nprint(text)', thread_id="t-echo"
     )
@@ -150,9 +152,13 @@ async def test_run_code_deduplicates_child_echoes_and_handles_empty_or_failed_sc
         None,
         None,
     )
-    assert echo_replay == parent_live[1:]
+    assert len(echo_replay) == 2
+    assert echo_replay[0] == parent_live[1]
+    assert echo_replay[1].status == "completed"
+    assert "alpha" in _text(echo_replay[1])
+    assert '{"output"' not in _text(echo_replay[1])
 
-    # 2) Child echo + distinct script summary: only distinct summary remains on parent.
+    # 2) Child echo + distinct summary: live keeps only summary; replay unwraps both cleanly.
     mixed_live, mixed_replay = await _run_script(
         tmp_path,
         'text = await read_file(path="note.txt")\nprint(text)\nprint("summary: ok")',
@@ -161,9 +167,12 @@ async def test_run_code_deduplicates_child_echoes_and_handles_empty_or_failed_sc
     mixed_parent = [u for u in mixed_live if "__" not in u.tool_call_id]
     assert mixed_parent[2].raw_output == "summary: ok"
     assert _text(mixed_parent[2]) == "summary: ok"
-    assert mixed_replay == mixed_parent[1:]
+    assert mixed_replay[0] == mixed_parent[1]
+    assert "alpha" in _text(mixed_replay[1])
+    assert "summary: ok" in _text(mixed_replay[1])
+    assert '{"output"' not in _text(mixed_replay[1])
 
-    # 3) Script returning None (CodeMode returns "{}"): no ugly "{}" or blank block.
+    # 3) Script returning None (CodeMode returns "{}"): no "{}" or blank block live or on replay.
     none_live, none_replay = await _run_script(
         tmp_path, 'await write_file(path="out.txt", content="hi")\nNone', thread_id="t-none"
     )
@@ -182,13 +191,51 @@ async def test_run_code_deduplicates_child_echoes_and_handles_empty_or_failed_sc
     assert fail_replay == fail_live[1:]
 
 
+@pytest.mark.integration
+async def test_run_code_large_printed_file_deduplicates_on_live_and_preserves_on_replay(
+    tmp_path: Path,
+) -> None:
+    large = "0123456789abcdef\n" * 800
+    (tmp_path / "big.txt").write_text(large, encoding="utf-8")
+    live, replayed = await _run_script(
+        tmp_path, 'text = await read_file(path="big.txt")\nprint(text)', thread_id="t-big"
+    )
+    parent_live = [u for u in live if "__" not in u.tool_call_id]
+    assert (parent_live[2].status, parent_live[2].raw_output, parent_live[2].content) == (
+        "completed",
+        None,
+        None,
+    )
+    assert replayed[1].status == "completed"
+    assert "0123456789abcdef" in _text(replayed[1])
+    assert '{"output"' not in _text(replayed[1])
+
+
+@pytest.mark.integration
+async def test_run_code_arbitrary_dicts_never_trigger_false_failure_or_unwrap(
+    tmp_path: Path,
+) -> None:
+    cases: tuple[tuple[str, dict[str, object]], ...] = (
+        ('{"error": "no matching rows"}', {"error": "no matching rows"}),
+        ('{"error": 3, "result": 10}', {"error": 3, "result": 10}),
+        ('{"result": None}', {"result": None}),
+    )
+    for idx, (expr, expected) in enumerate(cases):
+        live, replayed = await _run_script(tmp_path, expr, thread_id=f"t-dict-{idx}")
+        assert live[2].status == "completed"
+        assert replayed == live[1:]
+        assert json.loads(_text(live[2])) == expected
+
+
 def _project_pair(
     tmp_path: Path,
     content: str | list[AguiTextPart],
     *,
     calls: list[CodeCall] | None = None,
+    emit_live_children: bool = False,
 ) -> tuple[list[acp.SessionToolCallUpdate], list[acp.SessionToolCallUpdate]]:
-    meta = {CODE_GROUP: CodeGroup(calls=calls or [], elapsed=0.1).model_dump()}
+    rows = calls or []
+    meta = {CODE_GROUP: CodeGroup(calls=rows, elapsed=0.1).model_dump()}
     live_view = Projection(tmp_path)
     live_items: list[object] = []
     live_items.extend(
@@ -198,6 +245,30 @@ def _project_pair(
         live_view.event(ToolCallArgsEvent(tool_call_id="c1", delta='{"code":"x = 1"}'))
     )
     live_items.extend(live_view.event(ToolCallEndEvent(tool_call_id="c1")))
+    if emit_live_children:
+        for row in rows:
+            if row.tool_name != HISTORY:
+                io = live_finished(row.tool_name, row.card_output).model_dump(
+                    mode="json", exclude_defaults=True
+                )
+                live_items.extend(
+                    live_view.event(
+                        ActivitySnapshotEvent(
+                            message_id="io",
+                            activity_type=ACTIVITY_CODE_MODE_TOOL_IO,
+                            content={"toolCallId": row.tool_call_id, "status": "finished", **io},
+                        )
+                    )
+                )
+            live_items.extend(
+                live_view.event(
+                    ActivitySnapshotEvent(
+                        message_id="row",
+                        activity_type=ACTIVITY_CODE_MODE_TOOL,
+                        content={**row.model_dump(exclude_defaults=True), "status": "finished"},
+                    )
+                )
+            )
     live_items.extend(
         live_view.event(
             ToolCallResultEvent(message_id="m", tool_call_id="c1", content=content, metadata=meta)
@@ -229,9 +300,9 @@ def test_run_code_envelope_variants_and_multimodal_parity(tmp_path: Path) -> Non
     assert _text(live[-1]) == "ok\nfalse"
     assert live[1:] == replay
 
-    live, replay = _project_pair(tmp_path, '{"output":"before\\n","error":"boom"}')
-    assert live[-1].status == "failed"
-    assert _text(live[-1]) == "before\nError: boom"
+    live, replay = _project_pair(tmp_path, '{"output":"ok\\n","result":{"error":"x"}}')
+    assert live[-1].status == "completed"
+    assert _text(live[-1]) == 'ok\n{\n  "error": "x"\n}'
     assert live[1:] == replay
 
     live, replay = _project_pair(tmp_path, [AguiTextPart(text='{"output":"from parts\\n"}')])
@@ -247,69 +318,110 @@ def test_run_code_envelope_variants_and_multimodal_parity(tmp_path: Path) -> Non
     assert live[1:] == replay
 
 
-def test_run_code_container_echoes_and_recall_parity(tmp_path: Path) -> None:
-    clipped_text = "giant child output"
+def test_run_code_live_child_echoes_short_lines_and_recall_parity(tmp_path: Path) -> None:
+    # Short child result ("1\n") does NOT corrupt unrelated lines like "count:\n1\n2\n",
+    # but still deduplicates when the entire printed output is that child echo.
+    short_child = [
+        CodeCall(
+            tool_call_id="c1__1",
+            tool_name="shell",
+            summary="shell(echo 1)",
+            card_output="1\n",
+            status="finished",
+        )
+    ]
+    live, replay = _project_pair(
+        tmp_path, '{"output":"count:\\n1\\n2\\n"}', calls=short_child, emit_live_children=True
+    )
+    assert _text(live[-1]) == "count:\n1\n2"
+    assert _text(replay[-1]) == "count:\n1\n2"
+
+    live, _ = _project_pair(
+        tmp_path, '{"output":"1\\n\\n"}', calls=short_child, emit_live_children=True
+    )
+    assert (live[-1].raw_output, live[-1].content) == (None, None)
+
+    long_file = "[a.txt | 2 lines | hash:abc123]\n     1\tline one\n     2\tline two\n"
+    clipped_text = ("x" * 12_020) + "\n"
     child_calls = [
         CodeCall(
             tool_call_id="c1__1",
             tool_name="read_file",
             summary="read_file(a.txt)",
-            card_output="file-a\n",
+            card_output=long_file,
             status="finished",
         ),
         CodeCall(
             tool_call_id="c1__2",
             tool_name="shell",
             summary="shell(big)",
-            card_output="giant…",
+            card_output="x" * 100 + "\n… later output omitted",
             clipped_digest=output_digest(clipped_text),
             status="finished",
         ),
     ]
-    live, replay = _project_pair(
+    # Live with emitted children strips clipped newline-terminated print + container echoes.
+    live, _ = _project_pair(
         tmp_path,
         json.dumps({"output": f"{clipped_text}\n", "result": [clipped_text]}),
         calls=child_calls,
+        emit_live_children=True,
     )
     assert (live[-1].raw_output, live[-1].content) == (None, None)
-    assert live[1:] == replay
 
-    live, replay = _project_pair(
+    # Multi-line sub-block followed by clipped output removes both cleanly.
+    live, _ = _project_pair(
         tmp_path,
-        json.dumps({"output": "note\n", "result": "file-a\n"}),
+        json.dumps({"output": f"{long_file}\n{clipped_text}"}),
         calls=child_calls,
+        emit_live_children=True,
     )
-    assert _text(live[-1]) == "note"
-    assert live[1:] == replay
+    assert (live[-1].raw_output, live[-1].content) == (None, None)
 
-    live, replay = _project_pair(
+    # Single-newline boundary (elif branch) + scalar result echo stripped; distinct print kept.
+    live, _ = _project_pair(
         tmp_path,
-        json.dumps({"output": "before\nfile-a\n\nafter\n", "result": ["file-a\n", "kept", ""]}),
+        json.dumps({"output": f"before\n{long_file}after\n", "result": long_file}),
         calls=child_calls,
+        emit_live_children=True,
+    )
+    assert _text(live[-1]) == "before\nafter"
+
+    # Container echoes in envelope and direct list/dict/string results.
+    live, _ = _project_pair(
+        tmp_path,
+        json.dumps({"output": f"before\n{long_file}\nafter\n", "result": [long_file, "kept", ""]}),
+        calls=child_calls,
+        emit_live_children=True,
     )
     assert _text(live[-1]) == 'before\nafter\n[\n  "kept",\n  ""\n]'
-    assert live[1:] == replay
 
-    live, replay = _project_pair(
+    raw_nested = json.dumps({"result": {"echo": clipped_text, "note": "kept"}})
+    live, _ = _project_pair(tmp_path, raw_nested, calls=child_calls, emit_live_children=True)
+    assert _text(live[-1]) == raw_nested
+
+    live, _ = _project_pair(
         tmp_path,
-        json.dumps({"result": {"echo": clipped_text, "note": "kept"}}),
+        json.dumps({"output": "ok\n", "result": {"echo": clipped_text, "note": "kept"}}),
         calls=child_calls,
+        emit_live_children=True,
     )
-    assert _text(live[-1]) == '{\n  "note": "kept"\n}'
-    assert live[1:] == replay
+    assert _text(live[-1]) == 'ok\n{\n  "note": "kept"\n}'
 
-    live, replay = _project_pair(tmp_path, json.dumps([clipped_text, "direct"]), calls=child_calls)
+    live, _ = _project_pair(
+        tmp_path, json.dumps([clipped_text, "direct"]), calls=child_calls, emit_live_children=True
+    )
     assert _text(live[-1]) == '[\n  "direct"\n]'
-    assert live[1:] == replay
 
-    live, replay = _project_pair(tmp_path, json.dumps([clipped_text]), calls=child_calls)
+    live, _ = _project_pair(
+        tmp_path, json.dumps([clipped_text]), calls=child_calls, emit_live_children=True
+    )
     assert (live[-1].raw_output, live[-1].content) == (None, None)
-    assert live[1:] == replay
 
-    live, replay = _project_pair(tmp_path, clipped_text, calls=child_calls)
+    live, _ = _project_pair(tmp_path, clipped_text, calls=child_calls, emit_live_children=True)
     assert (live[-1].raw_output, live[-1].content) == (None, None)
-    assert live[1:] == replay
 
+    # Recall echoes strip in BOTH live and replay, and remaining envelope fields unwrap cleanly.
     recall_raw = "Found 1 match(es)\n\n[run: r1]\n[0] User: OSPREY"
     recall_row = CodeCall(
         tool_call_id="c1__1",
@@ -322,10 +434,11 @@ def test_run_code_container_echoes_and_recall_parity(tmp_path: Path) -> None:
     )
     live, replay = _project_pair(
         tmp_path,
-        json.dumps({"output": f"{recall_raw}\nfound it\n", "result": recall_raw}),
+        json.dumps({"output": f"{recall_raw}\n", "result": "my answer"}),
         calls=[recall_row],
+        emit_live_children=True,
     )
-    assert _text(live[-1]) == "found it"
+    assert _text(live[-1]) == "my answer"
     assert [u.tool_call_id for u in replay] == ["c1", "c1__1", "c1"]
     assert (replay[1].kind, replay[1].title) == ("search", 'recall "osprey" · 1 match')
-    assert _text(replay[-1]) == "found it"
+    assert _text(replay[-1]) == "my answer"

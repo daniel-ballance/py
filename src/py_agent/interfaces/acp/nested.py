@@ -44,12 +44,8 @@ def result(
     return acp.SessionToolCallUpdate(
         tool_call_id=call_id,
         status="failed" if error is not None or failed else "completed",
-        raw_output=output or None,
-        content=(
-            [acp.ContentToolCallContent(content=acp.TextContentBlock(text=output))]
-            if output
-            else None
-        ),
+        raw_output=output,
+        content=[acp.ContentToolCallContent(content=acp.TextContentBlock(text=output))],
     )
 
 
