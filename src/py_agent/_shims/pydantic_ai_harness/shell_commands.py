@@ -13,13 +13,14 @@ Remove when: review-by: 2027-06-01
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from py_agent._shims.pydantic_ai_harness.shell_lexer import Token, lex_shell
+from py_agent._shims.pydantic_ai_harness.shell_blocks import Token
+from py_agent._shims.pydantic_ai_harness.shell_lexer import lex_shell
 
 _CASE_SEPARATORS = frozenset({";;", ";&", ";;&"})
 _SEPARATOR_OPS = frozenset({";", "&", "&&", "||", "|", "|&", "(", ")", ";;", ";&", ";;&"})
 _PIPE_OPS = frozenset({"|", "|&"})
 _CMD_PREFIX_KEYWORDS = frozenset(
-    {"if", "elif", "then", "else", "while", "until", "do", "{", "!", "coproc", "fi", "done", "}"}
+    {"if", "elif", "then", "else", "while", "until", "do", "!", "coproc", "fi", "done"}
 )
 
 
@@ -51,8 +52,9 @@ class _CommandExtractor:
         self.piped_in = False
         self.case_depth = 0
         self.skip_mode: str | None = None
-        self.arith_depth = 0
         self.skip_time_p = False
+        self.group_starts: list[int] = []
+        self.closed_group: tuple[int, int] | None = None
 
     def extract(self) -> list[SimpleCommand]:
         while self.index < len(self.tokens):
@@ -75,14 +77,15 @@ class _CommandExtractor:
                 SimpleCommand(tuple(self.argv), has_stdin_script=self.has_stdin or self.piped_in)
             )
             self.argv = []
-            self.has_stdin = False
+        self.has_stdin = False
 
     def _handle_skip_mode(self, tok: Token) -> None:
         mode = self.skip_mode
         if mode == "for_var":
-            self._handle_for_var(tok)
-        elif mode == "for_arith":
-            self._handle_for_arith(tok)
+            if tok.kind == "newline" or (tok.kind == "op" and tok.value in {";", "&"}):
+                self.skip_mode = None
+            else:
+                self.skip_mode = "for_in"
         elif mode == "for_in":
             if (
                 tok.kind == "newline"
@@ -98,21 +101,6 @@ class _CommandExtractor:
             self._handle_case_pattern(tok)
         elif mode == "func_name":
             self._handle_func_name()
-
-    def _handle_for_var(self, tok: Token) -> None:
-        if tok.kind == "op" and tok.value == "(":
-            self.skip_mode = "for_arith"
-            self.arith_depth = 1
-        else:
-            self.skip_mode = "for_in"
-
-    def _handle_for_arith(self, tok: Token) -> None:
-        if tok.kind == "op" and tok.value == "(":
-            self.arith_depth += 1
-        elif tok.kind == "op" and tok.value == ")":
-            self.arith_depth -= 1
-            if self.arith_depth <= 0:
-                self.skip_mode = None
 
     def _handle_case_pattern(self, tok: Token) -> None:
         if tok.kind == "op" and tok.value == ")":
@@ -141,18 +129,40 @@ class _CommandExtractor:
             and self.tokens[self.index].kind == "op"
             and self.tokens[self.index].value == ")"
         ):
-            self.argv = []
-            self.has_stdin = False
+            self.argv, self.has_stdin, self.closed_group = [], False, None
             self.index += 1
             return
+        had_argv = bool(self.argv)
         self._flush()
         self.skip_time_p = False
-        if tok.kind == "op" and tok.value in _PIPE_OPS:
-            self.piped_in = True
-        elif not (tok.kind == "op" and tok.value == "("):
-            self.piped_in = False
+        self._update_groups_and_pipe(tok, had_argv=had_argv)
         if tok.kind == "op" and tok.value in _CASE_SEPARATORS and self.case_depth > 0:
             self.skip_mode = "case_pattern"
+
+    def _update_groups_and_pipe(self, tok: Token, *, had_argv: bool) -> None:
+        if tok.kind == "op" and tok.value == "(":
+            self.group_starts.append(len(self.commands))
+            self.closed_group = None
+            return
+        if tok.kind == "op" and tok.value == ")":
+            start = self.group_starts.pop() if self.group_starts else len(self.commands)
+            self.closed_group = (start, len(self.commands))
+            self.piped_in = False
+            return
+        self.closed_group = None
+        if tok.kind == "op" and tok.value in _PIPE_OPS:
+            self.piped_in = True
+        elif not (tok.kind == "newline" and not had_argv and self.piped_in):
+            self.piped_in = False
+
+    def _apply_group_stdin(self, *, provides_stdin: bool) -> None:
+        if not provides_stdin or self.closed_group is None:
+            return
+        start, end = self.closed_group
+        for idx in range(start, end):
+            cmd = self.commands[idx]
+            if not cmd.has_stdin_script:
+                self.commands[idx] = SimpleCommand(cmd.argv, has_stdin_script=True)
 
     def _handle_redirection(self, tok: Token) -> None:
         target: Token | None = None
@@ -161,14 +171,17 @@ class _CommandExtractor:
             self.index += 1
         if tok.fd not in {None, 0}:
             return
-        if tok.kind in {"heredoc", "herestring"}:
+        provides_stdin = tok.kind in {"heredoc", "herestring"} or (
+            tok.value == "<" and target is not None and target.value != "/dev/null"
+        )
+        if not self.argv and self.closed_group is not None:
+            self._apply_group_stdin(provides_stdin=provides_stdin)
+            return
+        if provides_stdin:
             self.has_stdin = True
-        elif tok.value == "<" and target is not None:
-            if target.value == "/dev/null":
-                self.has_stdin = False
-                self.piped_in = False
-            else:
-                self.has_stdin = True
+        elif tok.value == "<" and target is not None and target.value == "/dev/null":
+            self.has_stdin = False
+            self.piped_in = False
 
     def _handle_word(self, tok: Token) -> None:
         if self.argv:
@@ -180,14 +193,21 @@ class _CommandExtractor:
         self.skip_time_p = False
         if not tok.quoted and self._consume_prefix_keyword(tok.value):
             return
+        self.closed_group = None
         if tok.is_assignment:
             return
         self.argv.append(tok.value)
 
     def _consume_prefix_keyword(self, val: str) -> bool:
         handled = True
-        if val in _CMD_PREFIX_KEYWORDS:
-            pass
+        if val == "{":
+            self.group_starts.append(len(self.commands))
+            self.closed_group = None
+        elif val == "}":
+            start = self.group_starts.pop() if self.group_starts else len(self.commands)
+            self.closed_group = (start, len(self.commands))
+        elif val in _CMD_PREFIX_KEYWORDS:
+            self.closed_group = None
         elif val == "time":
             self.skip_time_p = True
         elif val == "esac":

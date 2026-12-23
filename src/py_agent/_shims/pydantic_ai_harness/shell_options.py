@@ -14,6 +14,7 @@ import posixpath
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from py_agent._shims.pydantic_ai_harness.shell_lexer import lex_shell
 from py_agent._shims.pydantic_ai_harness.shell_quotes import is_env_name
 
 _MAX_WRAPPER_HOPS = 16
@@ -29,6 +30,7 @@ class OptionSpec:
     long_with_arg: frozenset[str] = frozenset()
     long_optional_eq: frozenset[str] = frozenset()
     optional_trailing_short: frozenset[str] = frozenset()
+    allow_env_assignments: bool = False
 
 
 @dataclass(frozen=True)
@@ -127,22 +129,59 @@ def scan_options(args: Sequence[str], spec: OptionSpec) -> FlagScan | None:
             step, items = res_s
             found.extend(items)
             idx += step
+        elif spec.allow_env_assignments and is_env_assignment(tok):
+            idx += 1
         else:
             break
     return FlagScan(flags=tuple(found), rest=tuple(args[idx:]), saw_end_opts=saw_end)
 
 
-def _unwrap_env(
-    args: Sequence[str], check_subcommand: Callable[[str], bool]
-) -> tuple[tuple[str, ...] | None, bool]:
-    scan = scan_options(args, _ENV_SPEC)
-    if scan is None:
-        return None, False
-    for name, val in scan.flags:
-        if name in {"S", "--split-string"} and val is not None and check_subcommand(val):
-            return None, True
-    rest = list(scan.rest)
-    if not scan.saw_end_opts:
+def _split_env_string(raw: str) -> list[str] | None:
+    """Split a GNU `env -S` string into tokens; return `None` if malformed."""
+    lexed = lex_shell(raw)
+    if lexed.incomplete or lexed.depth_exceeded or any(tok.kind != "word" for tok in lexed.tokens):
+        return None
+    return [tok.value for tok in lexed.tokens]
+
+
+def _step_env_option(args: Sequence[str], idx: int) -> tuple[int, str | None] | None:
+    tok = args[idx]
+    if tok.startswith("--"):
+        res = _scan_long_option(tok, args, idx, _ENV_SPEC)
+        if res is None:
+            return None
+        step, (name, val) = res
+        return step, (val if name == "--split-string" else None)
+    res_s = _scan_short_cluster(tok[1:], args, idx, _ENV_SPEC)
+    if res_s is None:
+        return None
+    step, items = res_s
+    split = next((val for name, val in items if name == "S" and val is not None), None)
+    return step, split
+
+
+def _unwrap_env(args: Sequence[str]) -> tuple[tuple[str, ...] | None, bool]:
+    idx, count, saw_end = 0, len(args), False
+    while idx < count:
+        tok = args[idx]
+        if tok == "--":
+            idx += 1
+            saw_end = True
+            break
+        if not tok.startswith("-") or tok == "-":
+            break
+        stepped = _step_env_option(args, idx)
+        if stepped is None:
+            return None, False
+        step, split = stepped
+        if split is not None:
+            parts = _split_env_string(split)
+            if parts is None:
+                return None, True
+            return ("env", *parts, *args[idx + step :]), False
+        idx += step
+    rest = list(args[idx:])
+    if not saw_end:
         while rest and is_env_assignment(rest[0]):
             rest.pop(0)
     return tuple(rest), False
@@ -198,9 +237,7 @@ _SIMPLE_UNWRAPPERS: dict[str, Callable[[Sequence[str]], tuple[str, ...] | None]]
 }
 
 
-def unwrap_wrappers(
-    argv: tuple[str, ...], check_subcommand: Callable[[str], bool]
-) -> tuple[tuple[str, ...], bool]:
+def unwrap_wrappers(argv: tuple[str, ...]) -> tuple[tuple[str, ...], bool]:
     """Strip transparent command wrappers (`env`, `command`, `exec`, `nohup`, `nice`, `timeout`)."""
     current = argv
     for _ in range(_MAX_WRAPPER_HOPS):
@@ -208,7 +245,7 @@ def unwrap_wrappers(
             return (), False
         name, rest = posixpath.basename(current[0]), current[1:]
         if name == "env":
-            unwrapped, force = _unwrap_env(rest, check_subcommand)
+            unwrapped, force = _unwrap_env(rest)
             if force:
                 return current, True
         elif (unwrapper := _SIMPLE_UNWRAPPERS.get(name)) is not None:

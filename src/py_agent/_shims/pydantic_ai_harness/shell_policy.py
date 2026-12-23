@@ -9,9 +9,9 @@ globally: it permits explicitly non-interactive `ssh` and `sudo -n` invocations,
 `ssh`, `sudo` without `-n`, editors, pagers, and chains containing any interactive command
 blocked, and preserves upstream `ShellToolset` checks, `Permissions` rules, and timeouts.
 
-Retire this shim (along with `shell_quotes.py`, `shell_lexer.py`, `shell_commands.py`, and
-`shell_options.py`) when upstream `pydantic-ai-harness` classifies non-interactive `ssh` and
-`sudo -n` commands natively in `shell._policy.is_interactive_command`.
+Retire this shim (along with `shell_quotes.py`, `shell_blocks.py`, `shell_lexer.py`,
+`shell_commands.py`, and `shell_options.py`) when upstream `pydantic-ai-harness` classifies
+non-interactive `ssh` and `sudo -n` commands natively in `shell._policy.is_interactive_command`.
 
 Remove when: review-by: 2027-06-01
 """
@@ -30,10 +30,11 @@ from py_agent._shims.pydantic_ai_harness.shell_commands import (
 from py_agent._shims.pydantic_ai_harness.shell_lexer import MAX_LEX_DEPTH
 from py_agent._shims.pydantic_ai_harness.shell_options import (
     OptionSpec,
-    is_env_assignment,
     scan_options,
     unwrap_wrappers,
 )
+
+_MIN_QUOTED_LEN = 2
 
 _ALWAYS_INTERACTIVE = frozenset(
     {
@@ -98,6 +99,7 @@ _SUDO_SPEC = OptionSpec(
     ),
     long_optional_eq=frozenset({"--preserve-env"}),
     optional_trailing_short=frozenset({"h"}),
+    allow_env_assignments=True,
 )
 _SUDO_INTERACTIVE_FLAGS = frozenset({"e", "A", "S", "--edit", "--askpass", "--stdin"})
 _SUDO_STANDALONE_FLAGS = frozenset(
@@ -107,28 +109,34 @@ _SUDO_LIST_FLAGS = frozenset({"l", "--list"})
 _SUDO_SHELL_FLAGS = frozenset({"i", "s", "--login", "--shell"})
 
 
+def _unquote_ssh_val(raw: str) -> str:
+    val = raw.strip()
+    if len(val) >= _MIN_QUOTED_LEN and val[0] == val[-1] and val[0] in {"'", '"'}:
+        val = val[1:-1].strip()
+    return val.lower()
+
+
 def _parse_ssh_option(option: str) -> tuple[str, str] | None:
     stripped = option.strip()
     if not stripped:
         return None
     if "=" in stripped:
-        key, _, val = stripped.partition("=")
-        key, val = key.strip().lower(), val.strip().lower()
+        key, _, raw_val = stripped.partition("=")
+        key, val = key.strip().lower(), _unquote_ssh_val(raw_val)
         return (key, val) if key and val else None
-    key, sep, val = stripped.partition(" ")
+    key, sep, raw_val = stripped.partition(" ")
     if not sep:
-        key, sep, val = stripped.partition("\t")
-    val = val.strip().lower()
+        key, sep, raw_val = stripped.partition("\t")
+    val = _unquote_ssh_val(raw_val)
     return (key.lower(), val) if sep and key and val else None
 
 
 def _ssh_option_states(
     flags: Sequence[tuple[str, str | None]],
-) -> tuple[bool | None, str | None, bool]:
-    """Return `(batch_mode, request_tty, force_tty)` using OpenSSH first-match-wins rules."""
+) -> tuple[bool | None, str | None]:
+    """Return `(batch_mode, request_tty)` using OpenSSH first-match-wins rules."""
     batch_mode: bool | None = None
     request_tty: str | None = None
-    force_tty = False
     for flag, val in flags:
         if flag != "o" or val is None:
             continue
@@ -141,40 +149,65 @@ def _ssh_option_states(
                 batch_mode = True
             elif opt_val in {"no", "false"}:
                 batch_mode = False
-        elif key == "requesttty":
-            force_tty = force_tty or opt_val in {"yes", "true", "force"}
-            if request_tty is None:
-                request_tty = opt_val
-    return batch_mode, request_tty, force_tty
+        elif key == "requesttty" and request_tty is None:
+            request_tty = opt_val
+    return batch_mode, request_tty
 
 
 def _has_nonempty_flag_value(flags: Sequence[tuple[str, str | None]], target: str) -> bool:
     return any(name == target and val is not None and bool(val.strip()) for name, val in flags)
 
 
+def _scan_ssh_invocation(
+    args: Sequence[str],
+) -> tuple[list[tuple[str, str | None]], str, tuple[str, ...]] | None:
+    """Scan OpenSSH options before and, unless `--` intervened, immediately after destination."""
+    first = scan_options(args, _SSH_SPEC)
+    if first is None:
+        return None
+    flags = list(first.flags)
+    destination = first.rest[0] if first.rest else ""
+    remote_args = first.rest[1:]
+    if destination and not first.saw_end_opts and remote_args:
+        second = scan_options(remote_args, _SSH_SPEC)
+        if second is None:
+            return None
+        flags.extend(second.flags)
+        remote_args = second.rest
+    return flags, destination, remote_args
+
+
+def _is_local_ssh_query(
+    flags: Sequence[tuple[str, str | None]], flag_names: set[str], destination: str
+) -> bool:
+    if "V" in flag_names or _has_nonempty_flag_value(flags, "Q"):
+        return True
+    return bool(destination.strip()) and "G" in flag_names
+
+
 def _is_interactive_ssh(args: Sequence[str], *, has_stdin_script: bool) -> bool:
-    scan = scan_options(args, _SSH_SPEC)
-    if scan is None:
+    parsed = _scan_ssh_invocation(args)
+    if parsed is None:
         return True
-    batch_mode, request_tty, force_tty = _ssh_option_states(scan.flags)
-    flag_names = {name for name, _ in scan.flags}
-    if "t" in flag_names or force_tty:
-        return True
-    if "V" in flag_names or _has_nonempty_flag_value(scan.flags, "Q"):
+    flags, destination, remote_args = parsed
+    flag_names = {name for name, _ in flags}
+    if _is_local_ssh_query(flags, flag_names, destination):
         return False
-    destination = scan.rest[0] if scan.rest else ""
     if not destination.strip():
         return True
-    if "G" in flag_names or _has_nonempty_flag_value(scan.flags, "O"):
+    batch_mode, request_tty = _ssh_option_states(flags)
+    if "t" in flag_names or ("T" not in flag_names and request_tty in {"yes", "true", "force"}):
+        return True
+    if _has_nonempty_flag_value(flags, "O"):
         return False
     explicit_non_interactive = batch_mode is not False and (
         batch_mode is True or "T" in flag_names or request_tty in {"no", "false"}
     )
     has_work = (
-        any(arg.strip() for arg in scan.rest[1:])
+        any(arg.strip() for arg in remote_args)
         or (has_stdin_script and "n" not in flag_names)
         or "N" in flag_names
-        or _has_nonempty_flag_value(scan.flags, "W")
+        or _has_nonempty_flag_value(flags, "W")
     )
     return not (explicit_non_interactive and has_work)
 
@@ -186,27 +219,21 @@ def _is_interactive_sudo(args: Sequence[str], *, has_stdin_script: bool, depth: 
     names = {name for name, _ in scan.flags}
     if not (names & {"n", "--non-interactive"}) or bool(names & _SUDO_INTERACTIVE_FLAGS):
         return True
-    rest = list(scan.rest)
-    if not scan.saw_end_opts:
-        while rest and is_env_assignment(rest[0]):
-            rest.pop(0)
-    if not rest:
+    if not scan.rest:
         return not (names & (_SUDO_STANDALONE_FLAGS | _SUDO_LIST_FLAGS)) or bool(
             names & _SUDO_SHELL_FLAGS
         )
     if names & _SUDO_LIST_FLAGS:
         return False
     return _is_interactive_simple(
-        SimpleCommand(tuple(rest), has_stdin_script=has_stdin_script), depth=depth + 1
+        SimpleCommand(scan.rest, has_stdin_script=has_stdin_script), depth=depth + 1
     )
 
 
 def _is_interactive_simple(cmd: SimpleCommand, *, depth: int) -> bool:
     if depth >= MAX_LEX_DEPTH:
         return True
-    argv, force_interactive = unwrap_wrappers(
-        cmd.argv, lambda sub: _is_interactive_command(sub, depth=depth + 1)
-    )
+    argv, force_interactive = unwrap_wrappers(cmd.argv)
     if force_interactive:
         return True
     if not argv:
@@ -221,19 +248,15 @@ def _is_interactive_simple(cmd: SimpleCommand, *, depth: int) -> bool:
     )
 
 
-def _touches_ssh_or_sudo(commands: Sequence[SimpleCommand], depth: int) -> bool:
+def _touches_ssh_or_sudo(commands: Sequence[SimpleCommand]) -> bool:
     for cmd in commands:
-        argv, force = unwrap_wrappers(
-            cmd.argv, lambda sub: _is_interactive_command(sub, depth=depth + 1)
-        )
+        argv, force = unwrap_wrappers(cmd.argv)
         if force or (argv and posixpath.basename(argv[0]) in {"ssh", "sudo"}):
             return True
     return False
 
 
 def _is_interactive_command(command: str, *, depth: int) -> bool:
-    if depth >= MAX_LEX_DEPTH:
-        return True
     parsed = parse_shell_commands(command, depth=depth)
     if parsed.depth_exceeded:
         return True
@@ -242,9 +265,7 @@ def _is_interactive_command(command: str, *, depth: int) -> bool:
     if any(_is_interactive_command(sub, depth=depth + 1) for sub in parsed.substitutions):
         return True
     if parsed.incomplete:
-        return upstream_is_interactive_command(command) or _touches_ssh_or_sudo(
-            parsed.commands, depth
-        )
+        return upstream_is_interactive_command(command) or _touches_ssh_or_sudo(parsed.commands)
     return False
 
 

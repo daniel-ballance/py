@@ -16,6 +16,9 @@ from dataclasses import dataclass, field
 
 MAX_SCAN_DEPTH = 16
 _DOUBLE_QUOTE_ESCAPES = frozenset('"\\$`')
+_ANSI_C_ESCAPES = {"'": "'", '"': '"', "\\": "\\", "n": "\n", "r": "\r", "t": "\t"}
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+_OCT_DIGITS = frozenset("01234567")
 
 ParenScanner = Callable[[list[str], str], None]
 
@@ -57,7 +60,7 @@ def _skip_dquote_span(text: str, pos: int) -> int:
 
 
 def find_arith_end(text: str, start: int) -> int | None:
-    """Return index of closing `))` for `$((...))`, or `None` for a `$((cmd); ...)` subshell."""
+    """Return index of closing `))` for `$((...))` / `((...))`, or `None` for subshells."""
     pos, length, depth = start, len(text), 0
     while pos < length:
         ch = text[pos]
@@ -109,8 +112,12 @@ def scan_single_quote(cur: ScanCursor, chars: list[str]) -> None:
     cur.pos = end + 1
 
 
-_ANSI_C_ESCAPES = {"'": "'", '"': '"', "\\": "\\", "n": "\n", "r": "\r", "t": "\t"}
-_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+def _read_radix_digits(text: str, start: int, max_len: int, alphabet: frozenset[str]) -> str:
+    end = min(start + max_len, len(text))
+    idx = start
+    while idx < end and text[idx] in alphabet:
+        idx += 1
+    return text[start:idx]
 
 
 def _scan_ansi_c_escape(cur: ScanCursor, chars: list[str]) -> bool:
@@ -119,17 +126,17 @@ def _scan_ansi_c_escape(cur: ScanCursor, chars: list[str]) -> bool:
         cur.pos = cur.length
         return False
     nxt = cur.text[cur.pos + 1]
-    if nxt == "x":
-        end = min(cur.pos + 4, cur.length)
-        digits = ""
-        idx = cur.pos + 2
-        while idx < end and cur.text[idx] in _HEX_DIGITS:
-            digits += cur.text[idx]
-            idx += 1
+    if nxt in {"x", "u"}:
+        digits = _read_radix_digits(cur.text, cur.pos + 2, 2 if nxt == "x" else 4, _HEX_DIGITS)
         if digits:
             chars.append(chr(int(digits, 16)))
-            cur.pos = idx
+            cur.pos += 2 + len(digits)
             return True
+    if nxt in _OCT_DIGITS:
+        digits = _read_radix_digits(cur.text, cur.pos + 1, 3, _OCT_DIGITS)
+        chars.append(chr(int(digits, 8) & 0xFF))
+        cur.pos += 1 + len(digits)
+        return True
     chars.append(_ANSI_C_ESCAPES.get(nxt, f"\\{nxt}"))
     cur.pos += 2
     return True
@@ -195,10 +202,9 @@ def scan_param_expansion(
         cur.depth_exceeded = True
         cur.pos = cur.length
         return
-    start = cur.pos
+    start, depth = cur.pos, 1
     cur.pos += 2
     cur.depth += 1
-    depth = 1
     while cur.pos < cur.length and depth > 0:
         ch = cur.text[cur.pos]
         if ch == "\\" and cur.pos + 1 < cur.length:
@@ -209,11 +215,7 @@ def scan_param_expansion(
             scan_double_quote(cur, [], scan_paren)
         elif ch == "$":
             scan_dollar(
-                cur,
-                [],
-                scan_paren,
-                allow_quote_prefix=not in_double_quote,
-                in_double_quote=False,
+                cur, [], scan_paren, allow_quote_prefix=not in_double_quote, in_double_quote=False
             )
         elif ch == "`":
             scan_backtick(cur, [], in_double_quote=in_double_quote)

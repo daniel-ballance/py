@@ -50,6 +50,20 @@ ALLOWED_SSH_COMMANDS = [
     "ssh -T -o BatchMode=yes user@host </dev/null <<'EOF'\nuname -a\nEOF",
     "ssh -T -o BatchMode=yes user@host >/tmp/out <<'EOF'\nuname -a\nEOF",
     "ssh -T -o '' -o invalid user@host 'uptime'",
+    "printf 'uptime\\n' |\n  ssh -T host",
+    "echo uptime |\n  ssh -T -o BatchMode=yes h",
+    "cat <<'EOF' |\nls\nEOF\nssh -T h",
+    "(ssh -T h) <<'EOF'\nls\nEOF",
+    "{ ssh -T h; } < f",
+    "ssh -F /dev/null example.invalid -T -o BatchMode=yes uptime",
+    "ssh example.invalid -G",
+    "ssh -T -- h -tt",
+    "ssh -T -o BatchMode=yes h -- -v",
+    "ssh -F /dev/null -o 'BatchMode=\"yes\"' example.invalid uptime",
+    "ssh -F /dev/null -o \"BatchMode='yes'\" example.invalid uptime",
+    "ssh -G -F /dev/null -o RequestTTY=force example.invalid",
+    "ssh -G -F /dev/null -t example.invalid",
+    "ssh -F /dev/null -o BatchMode=yes -o RequestTTY=no -o RequestTTY=yes example.invalid uptime",
 ]
 
 REJECTED_SSH_COMMANDS = [
@@ -76,6 +90,19 @@ REJECTED_SSH_COMMANDS = [
     "ssh -o BatchMode=yes -o RequestTTY=force user@host 'uptime'",
     "ssh -o BatchMode=yes -o RequestTTY=yes user@host 'uptime'",
     "ssh -o BatchMode=yes -o RequestTTY=true user@host 'uptime'",
+    "ssh -o BatchMode=yes -o 'RequestTTY=\"force\"' h bash",
+    "ssh -F /dev/null -o BatchMode=yes -o RequestTTY=yes -o RequestTTY=no example.invalid uptime",
+    "ssh -T -o 'BatchMode=\"no\"' h uptime",
+    "ssh -T h -tt bash",
+    "ssh -T -o BatchMode=yes h -v",
+    "ssh -T -o BatchMode=yes h -p 22",
+    "ssh -T -o BatchMode=yes h --",
+    "ssh -T -o BatchMode=yes h -Z uptime",
+    "echo hi | cat\nssh -T host",
+    "(ssh -T h) < /dev/null",
+    "while read l; do echo $l; done < f; ssh -T -o BatchMode=yes h",
+    "(cat) < f; ssh -T h",
+    "<f; ssh -T h",
     "ssh -T -o BatchMode=no user@host 'uptime'",
     "ssh -T -o BatchMode=false user@host 'uptime'",
     "ssh -o BatchMode=no -o BatchMode=yes user@host 'uptime'",
@@ -129,7 +156,14 @@ ALLOWED_SUDO_COMMANDS = [
     "nice -n 5 sudo -n true",
     "nice --adjustment=5 sudo -n true",
     "env FOO=1 sudo -n true",
+    "env -- sudo -n true",
     "env -S 'FOO=1 sudo -n true'",
+    "env -S 'ssh -F /dev/null -G' example.invalid",
+    "env --split-string='ssh -T' -o BatchMode=yes host uptime",
+    "env -S 'sudo -n' true",
+    "env -S '-u PATH FOO=1 sudo -n' true",
+    "sudo FOO=1 -n true",
+    "sudo -n echo ²>&1",
     "! sudo -n true",
     "time -p sudo -n true",
     "/usr/bin/sudo -n true",
@@ -187,6 +221,16 @@ REJECTED_SUDO_COMMANDS = [
     "nice -n 5 sudo true",
     "env FOO=1 sudo true",
     "env -S 'sudo true'",
+    "env -S 'sudo' true",
+    "env -S 'ssh -T host' -tt",
+    "env -S 'echo a; ssh host'",
+    "env -S \"unclosed'",
+    "sudo -n FOO=1 -u root vim /etc/hosts",
+    "sudo -n FOO=1 -s",
+    "sudo -n FOO=1 -i",
+    "sudo -n FOO=1 -S id",
+    "sudo -n FOO=1 -A id",
+    "sudo -n FOO=1 --bogusopt true",
 ]
 
 ALLOWED_GENERAL_AND_COMPLEX = [
@@ -224,6 +268,7 @@ ALLOWED_GENERAL_AND_COMPLEX = [
     "nice -- sudo -n true",
     "nice -n",
     "env --unknown-flag echo hi",
+    "env -Z echo hi",
     "command -z echo hi",
     "nohup -- sudo -n true",
     "exec -a custom-sudo sudo -n true",
@@ -231,6 +276,17 @@ ALLOWED_GENERAL_AND_COMPLEX = [
     'echo $(( "a\\"b" + \'c\' + 1 \\+ 2 ))',
     'echo $(( "unclosed',
     r"echo ${FOO:-a\}b} ${BAR:-'a}b'}",
+    "echo ²>out",
+    "echo ok " + "1" * 5000 + ">out",
+    "env -S 'echo a' -- b",
+    'SSH=(ssh -o BatchMode=yes); "${SSH[@]}" h uptime',
+    "tools=(vim less); echo ${#tools[@]}",
+    r"tools=('a' b\ c <(echo ok)); echo ${#tools[@]}",
+    "tools+=(top # comment\nhtop); echo ok",
+    "[[ a =~ ^(less|more)$ ]] || echo nomatch",
+    '[[ a == "]]" ]] || echo ok',
+    "((n=1<<2)); echo $n",
+    "echo " + "=" * 60_000,
 ]
 
 REJECTED_GENERAL_AND_COMPLEX = [
@@ -303,6 +359,20 @@ REJECTED_GENERAL_AND_COMPLEX = [
     "sudo -n " * 18 + "true",
     "$(" * 20 + "echo ok" + ")" * 20,
     "${" * 200 + "$(ssh host)" + "}" * 200,
+    "echo " + "$((" * 400 + "1" + "))" * 400,
+    "cat <<EOF\n" + "$((" * 400 + "1" + "))" * 400 + "\nEOF",
+    "ssh -T h ls; ((n=1<<2))\nssh h",
+    'for ((i=0; i<(1<<2); i++)); do vim "$i"; done',
+    "(( $(ssh host) + 1 ))",
+    "((echo hi); ssh host)",
+    "tools=($(ssh host))",
+    "[[ $(ssh host) == ok ]]",
+    "[[ -n `ssh host` ]]",
+    "[[ a =~ ^(less|more)$ ]] && vim file",
+    "ssh -T -o BatchMode=yes h; tools=(unclosed",
+    "ssh -T -o BatchMode=yes h; [[ -f unclosed",
+    "$'\\166im' file",
+    "$'\\u0076im' file",
 ]
 
 
@@ -338,5 +408,5 @@ def test_rejects_editors_pagers_and_interactive_chains(command: str) -> None:
 
 def test_depth_guards_fail_closed_on_direct_lexer_and_nested_env_split() -> None:
     assert lex_shell("echo ok", depth=MAX_LEX_DEPTH).depth_exceeded is True
-    nested = "sudo -n " * (MAX_LEX_DEPTH - 1) + "env -S 'echo ok'"
-    assert is_interactive_command(nested) is True
+    assert is_interactive_command("sudo -n " * MAX_LEX_DEPTH + "true") is True
+    assert is_interactive_command("env --split-string='ssh host'") is True

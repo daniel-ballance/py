@@ -2,9 +2,9 @@
 
 `pydantic_ai_harness.shell._policy.is_interactive_command()` matches only a flat prefix regex
 on the raw command string. This single-pass tokenizer handles POSIX quoting, comments,
-redirections, heredocs, and embedded command/process substitutions so `shell_commands.py` and
-`shell_policy.py` can classify every subcommand without false positives on quoted text or
-heredoc bodies.
+redirections, heredocs, arithmetic/conditional blocks, and embedded command/process
+substitutions so `shell_commands.py` and `shell_policy.py` can classify every subcommand
+without false positives on quoted text or heredoc bodies.
 
 Retire alongside `shell_policy.py` when upstream `pydantic-ai-harness` ships structured
 non-interactive classification for `ssh` and `sudo -n`.
@@ -15,6 +15,14 @@ Remove when: review-by: 2027-06-01
 from dataclasses import dataclass
 from typing import Literal
 
+from py_agent._shims.pydantic_ai_harness.shell_blocks import (
+    PendingHeredoc,
+    Token,
+    consume_heredocs,
+    scan_array_literal,
+    scan_double_bracket,
+    scan_embedded_substitutions,
+)
 from py_agent._shims.pydantic_ai_harness.shell_quotes import (
     MAX_SCAN_DEPTH,
     ScanCursor,
@@ -39,17 +47,6 @@ _CMD_PREFIX_KEYWORDS = frozenset(
 
 
 @dataclass(frozen=True)
-class Token:
-    """Single POSIX shell lexical token."""
-
-    kind: Literal["word", "op", "redir", "heredoc", "herestring", "newline"]
-    value: str
-    quoted: bool = False
-    is_assignment: bool = False
-    fd: int | None = None
-
-
-@dataclass(frozen=True)
 class LexResult:
     """Top-level tokens, nested subcommand token streams, backtick bodies, and error flags."""
 
@@ -60,13 +57,6 @@ class LexResult:
     depth_exceeded: bool = False
 
 
-@dataclass(frozen=True)
-class _PendingHeredoc:
-    delimiter: str
-    strip_tabs: bool
-    quoted: bool
-
-
 class _Lexer:
     def __init__(
         self, text: str, *, pos: int = 0, stop_at_close_paren: bool = False, depth: int = 0
@@ -75,7 +65,7 @@ class _Lexer:
         self.stop_at_close_paren = stop_at_close_paren
         self.tokens: list[Token] = []
         self.sub_streams: list[tuple[Token, ...]] = []
-        self.pending_heredocs: list[_PendingHeredoc] = []
+        self.pending_heredocs: list[PendingHeredoc] = []
         self.expect_heredoc_op: str | None = None
         self._paren_depth = 0
         self._case_depth = 0
@@ -105,26 +95,6 @@ class _Lexer:
         if self.expect_heredoc_op is not None or (self.stop_at_close_paren and not closed):
             cur.incomplete = True
 
-    def scan_embedded(self) -> None:
-        """Scan unquoted heredoc or arithmetic text for `$()`, `${}`, and backticks."""
-        cur = self.cur
-        while cur.pos < cur.length:
-            ch = cur.text[cur.pos]
-            if ch == "\\" and cur.pos + 1 < cur.length:
-                cur.pos += 2
-            elif ch == "$":
-                scan_dollar(
-                    cur,
-                    [],
-                    self._scan_paren_or_arith,
-                    allow_quote_prefix=False,
-                    in_double_quote=False,
-                )
-            elif ch == "`":
-                scan_backtick(cur, [], in_double_quote=False)
-            else:
-                cur.pos += 1
-
     def _skip_horizontal_ws(self) -> None:
         cur = self.cur
         while cur.pos < cur.length:
@@ -143,22 +113,7 @@ class _Lexer:
         self.cur.pos += 1
         self._at_cmd_pos = True
         if self.pending_heredocs:
-            self._consume_heredocs()
-
-    def _consume_heredocs(self) -> None:
-        cur, queue = self.cur, list(self.pending_heredocs)
-        self.pending_heredocs.clear()
-        for pending in queue:
-            body_lines: list[str] = []
-            while cur.pos < cur.length:
-                nl = cur.text.find("\n", cur.pos)
-                line = cur.text[cur.pos :] if nl == -1 else cur.text[cur.pos : nl]
-                cur.pos = cur.length if nl == -1 else nl + 1
-                if (line.lstrip("\t") if pending.strip_tabs else line) == pending.delimiter:
-                    break
-                body_lines.append(line)
-            if not pending.quoted and body_lines:
-                self._absorb_embedded("\n".join(body_lines))
+            consume_heredocs(self.cur, self.pending_heredocs, self._absorb_embedded)
 
     def _merge_sub(self, sub: _Lexer) -> None:
         self.sub_streams.extend(sub.sub_streams)
@@ -166,15 +121,42 @@ class _Lexer:
         self.cur.incomplete = self.cur.incomplete or sub.cur.incomplete
         self.cur.depth_exceeded = self.cur.depth_exceeded or sub.cur.depth_exceeded
 
+    def scan_embedded(self) -> None:
+        scan_embedded_substitutions(self.cur, self._scan_paren_or_arith)
+
     def _absorb_embedded(self, body: str) -> None:
-        sub = _Lexer(body, depth=self.cur.depth)
+        if self.cur.depth + 1 >= MAX_LEX_DEPTH:
+            self.cur.depth_exceeded = True
+            return
+        sub = _Lexer(body, depth=self.cur.depth + 1)
         sub.scan_embedded()
         self._merge_sub(sub)
+
+    def _try_arith_command(self) -> bool:
+        cur = self.cur
+        after_for = bool(
+            self.tokens
+            and self.tokens[-1].kind == "word"
+            and not self.tokens[-1].quoted
+            and self.tokens[-1].value == "for"
+        )
+        if not ((self._at_cmd_pos or after_for) and cur.text.startswith("((", cur.pos)):
+            return False
+        end = find_arith_end(cur.text, cur.pos + 2)
+        if end is None:
+            return False
+        body = cur.text[cur.pos + 2 : end]
+        cur.pos = end + 2
+        self._absorb_embedded(body)
+        self._at_cmd_pos = False
+        return True
 
     def _read_operator(self) -> bool:
         cur = self.cur
         if self.expect_heredoc_op is not None:
             cur.incomplete, self.expect_heredoc_op = True, None
+        if self._try_arith_command():
+            return False
         for amp_redir in ("&>>", "&>"):
             if cur.text.startswith(amp_redir, cur.pos):
                 self.tokens.append(Token("redir", amp_redir))
@@ -207,7 +189,7 @@ class _Lexer:
 
     def _try_fd_redirection(self) -> bool:
         cur, end = self.cur, self.cur.pos
-        while end < cur.length and cur.text[end].isdigit():
+        while end < cur.length and cur.text[end].isascii() and cur.text[end].isdigit():
             end += 1
         if (
             end == cur.pos
@@ -216,7 +198,7 @@ class _Lexer:
             or cur.text.startswith(("<(", ">("), end)
         ):
             return False
-        fd = int(cur.text[cur.pos : end])
+        fd = 0 if cur.text[cur.pos : end].strip("0") == "" else 1
         cur.pos = end
         self._read_redirection(fd=fd)
         return True
@@ -233,56 +215,72 @@ class _Lexer:
             self.tokens.append(Token(kind, op, fd=fd))
 
     def _read_word(self) -> None:
-        cur, chars, quoted, is_assignment = self.cur, [], False, False
+        cur, chars, quoted, saw_eq, is_assignment = self.cur, [], False, False, False
         while cur.pos < cur.length:
             ch = cur.text[cur.pos]
             if ch in _WORD_BREAK and not cur.text.startswith(("<(", ">("), cur.pos):
                 break
-            piece_q, eq_assign = self._read_word_piece(
-                ch, chars, quoted=quoted, is_assignment=is_assignment
+            piece_q, hit_eq, eq_assign = self._read_word_piece(
+                ch, chars, quoted=quoted, saw_eq=saw_eq
             )
             quoted = quoted or piece_q
+            saw_eq = saw_eq or hit_eq
             is_assignment = is_assignment or eq_assign
+            if eq_assign and cur.pos < cur.length and cur.text[cur.pos] == "(":
+                scan_array_literal(cur, chars, self._scan_paren_or_arith)
         tok = Token("word", "".join(chars), quoted=quoted, is_assignment=is_assignment)
+        if (
+            self.expect_heredoc_op is None
+            and self._at_cmd_pos
+            and not tok.quoted
+            and tok.value == "[["
+        ):
+            scan_double_bracket(cur, self._scan_paren_or_arith)
+            self._at_cmd_pos = False
+            return
         self.tokens.append(tok)
         if self.expect_heredoc_op is not None:
             self.pending_heredocs.append(
-                _PendingHeredoc(tok.value, self.expect_heredoc_op == "<<-", tok.quoted)
+                PendingHeredoc(tok.value, self.expect_heredoc_op == "<<-", tok.quoted)
             )
             self.expect_heredoc_op = None
         else:
             self._track_case_word(tok)
 
     def _read_word_piece(
-        self, ch: str, chars: list[str], *, quoted: bool, is_assignment: bool
-    ) -> tuple[bool, bool]:
+        self, ch: str, chars: list[str], *, quoted: bool, saw_eq: bool
+    ) -> tuple[bool, bool, bool]:
         cur = self.cur
         if ch in {"'", '"'}:
             scan_single_quote(cur, chars) if ch == "'" else scan_double_quote(
                 cur, chars, self._scan_paren_or_arith
             )
-            return True, False
+            return True, False, False
         if ch == "\\":
-            return scan_backslash(cur, chars), False
+            return scan_backslash(cur, chars), False, False
         if ch == "$":
-            return scan_dollar(
+            was_q = scan_dollar(
                 cur,
                 chars,
                 self._scan_paren_or_arith,
                 allow_quote_prefix=True,
                 in_double_quote=False,
-            ), False
+            )
+            return was_q, False, False
         if ch == "`" or cur.text.startswith(("<(", ">("), cur.pos):
             scan_backtick(
                 cur, chars, in_double_quote=False
             ) if ch == "`" else self._scan_paren_subst(
                 chars, prefix=cur.text[cur.pos : cur.pos + 2]
             )
-            return False, False
-        eq_assign = ch == "=" and not quoted and not is_assignment and is_env_name("".join(chars))
+            return False, False, False
+        hit_eq = ch == "=" and not saw_eq
+        eq_assign = False
+        if hit_eq and not quoted:
+            eq_assign = is_env_name("".join(chars).removesuffix("+"))
         chars.append(ch)
         cur.pos += 1
-        return False, eq_assign
+        return False, hit_eq, eq_assign
 
     def _track_case_word(self, tok: Token) -> None:
         if self._case_stage == "word":
