@@ -30,7 +30,7 @@ class OptionSpec:
     long_with_arg: frozenset[str] = frozenset()
     long_optional_eq: frozenset[str] = frozenset()
     optional_trailing_short: frozenset[str] = frozenset()
-    allow_env_assignments: bool = False
+    allow_sudo_assignments: bool = False
 
 
 @dataclass(frozen=True)
@@ -44,9 +44,9 @@ class FlagScan:
 
 _ENV_SPEC = OptionSpec(
     short_no_arg=frozenset("i0v"),
-    short_with_arg=frozenset("uCSP"),
+    short_with_arg=frozenset("auCSP"),
     long_no_arg=frozenset({"--ignore-environment", "--null", "--debug"}),
-    long_with_arg=frozenset({"--unset", "--chdir", "--split-string"}),
+    long_with_arg=frozenset({"--argv0", "--unset", "--chdir", "--split-string"}),
     long_optional_eq=frozenset({"--default-signal", "--ignore-signal", "--block-signal"}),
 )
 _COMMAND_SPEC = OptionSpec(short_no_arg=frozenset("pVv"))
@@ -129,7 +129,7 @@ def scan_options(args: Sequence[str], spec: OptionSpec) -> FlagScan | None:
             step, items = res_s
             found.extend(items)
             idx += step
-        elif spec.allow_env_assignments and is_env_assignment(tok):
+        elif spec.allow_sudo_assignments and "=" in tok and not tok.startswith(("/", "-", "=")):
             idx += 1
         else:
             break
@@ -161,14 +161,16 @@ def _step_env_option(args: Sequence[str], idx: int) -> tuple[int, str | None] | 
 
 
 def _unwrap_env(args: Sequence[str]) -> tuple[tuple[str, ...] | None, bool]:
-    idx, count, saw_end = 0, len(args), False
+    idx, count = 0, len(args)
     while idx < count:
         tok = args[idx]
         if tok == "--":
             idx += 1
-            saw_end = True
             break
-        if not tok.startswith("-") or tok == "-":
+        if tok == "-":
+            idx += 1
+            continue
+        if not tok.startswith("-"):
             break
         stepped = _step_env_option(args, idx)
         if stepped is None:
@@ -181,9 +183,8 @@ def _unwrap_env(args: Sequence[str]) -> tuple[tuple[str, ...] | None, bool]:
             return ("env", *parts, *args[idx + step :]), False
         idx += step
     rest = list(args[idx:])
-    if not saw_end:
-        while rest and is_env_assignment(rest[0]):
-            rest.pop(0)
+    while rest and is_env_assignment(rest[0]):
+        rest.pop(0)
     return tuple(rest), False
 
 

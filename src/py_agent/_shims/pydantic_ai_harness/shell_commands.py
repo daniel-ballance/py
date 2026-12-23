@@ -30,6 +30,8 @@ class SimpleCommand:
 
     argv: tuple[str, ...]
     has_stdin_script: bool = False
+    has_own_stdin: bool = False
+    stdin_closed: bool = False
 
 
 @dataclass(frozen=True)
@@ -49,7 +51,9 @@ class _CommandExtractor:
         self.commands: list[SimpleCommand] = []
         self.argv: list[str] = []
         self.has_stdin = False
+        self.stdin_closed = False
         self.piped_in = False
+        self.after_pipe = False
         self.case_depth = 0
         self.skip_mode: str | None = None
         self.skip_time_p = False
@@ -62,6 +66,10 @@ class _CommandExtractor:
             self.index += 1
             if self.skip_mode is not None:
                 self._handle_skip_mode(tok)
+            elif tok.kind == "block":
+                self._flush()
+                self.after_pipe = False
+                self.closed_group = None
             elif tok.kind == "newline" or (tok.kind == "op" and tok.value in _SEPARATOR_OPS):
                 self._handle_separator(tok)
             elif tok.kind in {"redir", "heredoc", "herestring"}:
@@ -74,15 +82,21 @@ class _CommandExtractor:
     def _flush(self) -> None:
         if self.argv:
             self.commands.append(
-                SimpleCommand(tuple(self.argv), has_stdin_script=self.has_stdin or self.piped_in)
+                SimpleCommand(
+                    tuple(self.argv),
+                    has_stdin_script=self.has_stdin or self.piped_in,
+                    has_own_stdin=self.has_stdin,
+                    stdin_closed=self.stdin_closed,
+                )
             )
             self.argv = []
         self.has_stdin = False
+        self.stdin_closed = False
 
     def _handle_skip_mode(self, tok: Token) -> None:
         mode = self.skip_mode
         if mode == "for_var":
-            if tok.kind == "newline" or (tok.kind == "op" and tok.value in {";", "&"}):
+            if tok.kind in {"block", "newline"} or (tok.kind == "op" and tok.value in {";", "&"}):
                 self.skip_mode = None
             else:
                 self.skip_mode = "for_in"
@@ -129,42 +143,61 @@ class _CommandExtractor:
             and self.tokens[self.index].kind == "op"
             and self.tokens[self.index].value == ")"
         ):
-            self.argv, self.has_stdin, self.closed_group = [], False, None
+            self.argv, self.has_stdin, self.stdin_closed, self.closed_group = [], False, False, None
+            self.after_pipe = False
             self.index += 1
             return
-        had_argv = bool(self.argv)
         self._flush()
         self.skip_time_p = False
-        self._update_groups_and_pipe(tok, had_argv=had_argv)
+        self._update_groups_and_pipe(tok)
         if tok.kind == "op" and tok.value in _CASE_SEPARATORS and self.case_depth > 0:
             self.skip_mode = "case_pattern"
 
-    def _update_groups_and_pipe(self, tok: Token, *, had_argv: bool) -> None:
+    def _update_groups_and_pipe(self, tok: Token) -> None:
         if tok.kind == "op" and tok.value == "(":
             self.group_starts.append(len(self.commands))
             self.closed_group = None
+            self.after_pipe = False
             return
         if tok.kind == "op" and tok.value == ")":
             start = self.group_starts.pop() if self.group_starts else len(self.commands)
             self.closed_group = (start, len(self.commands))
             self.piped_in = False
+            self.after_pipe = False
             return
         self.closed_group = None
         if tok.kind == "op" and tok.value in _PIPE_OPS:
             self.piped_in = True
-        elif not (tok.kind == "newline" and not had_argv and self.piped_in):
+            self.after_pipe = True
+        elif tok.kind == "newline" and self.after_pipe:
+            pass
+        else:
             self.piped_in = False
+            self.after_pipe = False
 
-    def _apply_group_stdin(self, *, provides_stdin: bool) -> None:
-        if not provides_stdin or self.closed_group is None:
-            return
-        start, end = self.closed_group
+    def _apply_group_stdin(
+        self, group: tuple[int, int], *, provides_stdin: bool, closes_stdin: bool
+    ) -> None:
+        start, end = group
         for idx in range(start, end):
             cmd = self.commands[idx]
-            if not cmd.has_stdin_script:
-                self.commands[idx] = SimpleCommand(cmd.argv, has_stdin_script=True)
+            if provides_stdin and not cmd.stdin_closed and not cmd.has_stdin_script:
+                self.commands[idx] = SimpleCommand(
+                    cmd.argv,
+                    has_stdin_script=True,
+                    has_own_stdin=cmd.has_own_stdin,
+                    stdin_closed=False,
+                )
+            elif closes_stdin:
+                self.commands[idx] = SimpleCommand(
+                    cmd.argv,
+                    has_stdin_script=cmd.has_own_stdin,
+                    has_own_stdin=cmd.has_own_stdin,
+                    stdin_closed=cmd.stdin_closed,
+                )
 
     def _handle_redirection(self, tok: Token) -> None:
+        self.after_pipe = False
         target: Token | None = None
         if self.index < len(self.tokens) and self.tokens[self.index].kind == "word":
             target = self.tokens[self.index]
@@ -174,16 +207,22 @@ class _CommandExtractor:
         provides_stdin = tok.kind in {"heredoc", "herestring"} or (
             tok.value == "<" and target is not None and target.value != "/dev/null"
         )
+        closes_stdin = tok.value == "<" and target is not None and target.value == "/dev/null"
         if not self.argv and self.closed_group is not None:
-            self._apply_group_stdin(provides_stdin=provides_stdin)
+            self._apply_group_stdin(
+                self.closed_group, provides_stdin=provides_stdin, closes_stdin=closes_stdin
+            )
             return
         if provides_stdin:
             self.has_stdin = True
-        elif tok.value == "<" and target is not None and target.value == "/dev/null":
+            self.stdin_closed = False
+        elif closes_stdin:
             self.has_stdin = False
+            self.stdin_closed = True
             self.piped_in = False
 
     def _handle_word(self, tok: Token) -> None:
+        self.after_pipe = False
         if self.argv:
             self.argv.append(tok.value)
             return

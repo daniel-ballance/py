@@ -18,6 +18,7 @@ from typing import Literal
 from py_agent._shims.pydantic_ai_harness.shell_quotes import (
     ParenScanner,
     ScanCursor,
+    is_env_name,
     scan_backslash,
     scan_backtick,
     scan_dollar,
@@ -32,11 +33,22 @@ _BRACKET_WORD_BREAK = frozenset(" \t\r\n;|&()<>")
 class Token:
     """Single POSIX shell lexical token."""
 
-    kind: Literal["word", "op", "redir", "heredoc", "herestring", "newline"]
+    kind: Literal["word", "op", "redir", "heredoc", "herestring", "newline", "block"]
     value: str
     quoted: bool = False
     is_assignment: bool = False
     fd: int | None = None
+
+
+@dataclass(frozen=True)
+class LexResult:
+    """Top-level tokens, nested subcommand token streams, backtick bodies, and error flags."""
+
+    tokens: tuple[Token, ...]
+    sub_streams: tuple[tuple[Token, ...], ...]
+    backticks: tuple[str, ...]
+    incomplete: bool = False
+    depth_exceeded: bool = False
 
 
 @dataclass(frozen=True)
@@ -120,6 +132,58 @@ def scan_array_literal(cur: ScanCursor, chars: list[str], scan_paren: ParenScann
     if depth > 0:
         cur.incomplete = True
     chars.append(cur.text[start : cur.pos])
+
+
+def scan_subscript(cur: ScanCursor, chars: list[str], scan_paren: ParenScanner) -> None:
+    """Scan a bash array subscript `[...]` in `NAME[expr]=val`, capturing substitutions."""
+    start, depth = cur.pos, 1
+    cur.pos += 1
+    while cur.pos < cur.length and depth > 0:
+        ch = cur.text[cur.pos]
+        if _scan_quoted_or_subst(cur, ch, scan_paren):
+            continue
+        if ch in "[]":
+            depth += 1 if ch == "[" else -1
+        cur.pos += 1
+    if depth > 0:
+        cur.incomplete = True
+    chars.append(cur.text[start : cur.pos])
+
+
+def scan_word_piece(
+    cur: ScanCursor,
+    chars: list[str],
+    scan_paren: ParenScanner,
+    *,
+    state: tuple[bool, bool, bool],
+) -> tuple[bool, bool, bool]:
+    """Scan one piece of a shell word; `state` is `(quoted, saw_eq, at_cmd_pos)`."""
+    quoted, saw_eq, at_cmd_pos = state
+    ch = cur.text[cur.pos]
+    if ch in {"'", '"'}:
+        scan_single_quote(cur, chars) if ch == "'" else scan_double_quote(cur, chars, scan_paren)
+        return True, False, False
+    if ch == "\\":
+        return scan_backslash(cur, chars), False, False
+    if ch == "$":
+        was_q = scan_dollar(cur, chars, scan_paren, allow_quote_prefix=True, in_double_quote=False)
+        return was_q, False, False
+    if ch == "`" or cur.text.startswith(("<(", ">("), cur.pos):
+        scan_backtick(cur, chars, in_double_quote=False) if ch == "`" else scan_paren(
+            chars, cur.text[cur.pos : cur.pos + 2]
+        )
+        return False, False, False
+    if at_cmd_pos and ch == "[" and not quoted and not saw_eq and is_env_name("".join(chars)):
+        scan_subscript(cur, chars, scan_paren)
+        return False, False, False
+    hit_eq = ch == "=" and not saw_eq
+    eq_assign = False
+    if hit_eq and not quoted:
+        base = "".join(chars).removesuffix("+").partition("[")[0]
+        eq_assign = is_env_name(base)
+    chars.append(ch)
+    cur.pos += 1
+    return False, hit_eq, eq_assign
 
 
 def scan_double_bracket(cur: ScanCursor, scan_paren: ParenScanner) -> None:

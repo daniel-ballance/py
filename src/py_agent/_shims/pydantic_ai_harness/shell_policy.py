@@ -99,7 +99,7 @@ _SUDO_SPEC = OptionSpec(
     ),
     long_optional_eq=frozenset({"--preserve-env"}),
     optional_trailing_short=frozenset({"h"}),
-    allow_env_assignments=True,
+    allow_sudo_assignments=True,
 )
 _SUDO_INTERACTIVE_FLAGS = frozenset({"e", "A", "S", "--edit", "--askpass", "--stdin"})
 _SUDO_STANDALONE_FLAGS = frozenset(
@@ -107,6 +107,19 @@ _SUDO_STANDALONE_FLAGS = frozenset(
 )
 _SUDO_LIST_FLAGS = frozenset({"l", "--list"})
 _SUDO_SHELL_FLAGS = frozenset({"i", "s", "--login", "--shell"})
+
+
+def _strip_ssh_comment(text: str) -> str:
+    quote: str | None = None
+    for idx, ch in enumerate(text):
+        if quote is not None:
+            if ch == quote:
+                quote = None
+        elif ch in {"'", '"'}:
+            quote = ch
+        elif ch == "#":
+            return text[:idx]
+    return text
 
 
 def _unquote_ssh_val(raw: str) -> str:
@@ -117,7 +130,7 @@ def _unquote_ssh_val(raw: str) -> str:
 
 
 def _parse_ssh_option(option: str) -> tuple[str, str] | None:
-    stripped = option.strip()
+    stripped = _strip_ssh_comment(option).strip()
     if not stripped:
         return None
     if "=" in stripped:
@@ -131,12 +144,21 @@ def _parse_ssh_option(option: str) -> tuple[str, str] | None:
     return (key.lower(), val) if sep and key and val else None
 
 
+def _parse_ssh_bool(val: str) -> bool | None:
+    if val in {"yes", "true"}:
+        return True
+    if val in {"no", "false"}:
+        return False
+    return None
+
+
 def _ssh_option_states(
     flags: Sequence[tuple[str, str | None]],
-) -> tuple[bool | None, str | None]:
-    """Return `(batch_mode, request_tty)` using OpenSSH first-match-wins rules."""
+) -> tuple[bool | None, str | None, bool | None]:
+    """Return `(batch_mode, request_tty, stdin_null)` using OpenSSH first-match-wins rules."""
     batch_mode: bool | None = None
     request_tty: str | None = None
+    stdin_null: bool | None = None
     for flag, val in flags:
         if flag != "o" or val is None:
             continue
@@ -145,13 +167,12 @@ def _ssh_option_states(
             continue
         key, opt_val = parsed
         if key == "batchmode" and batch_mode is None:
-            if opt_val in {"yes", "true"}:
-                batch_mode = True
-            elif opt_val in {"no", "false"}:
-                batch_mode = False
+            batch_mode = _parse_ssh_bool(opt_val)
         elif key == "requesttty" and request_tty is None:
             request_tty = opt_val
-    return batch_mode, request_tty
+        elif key == "stdinnull" and stdin_null is None:
+            stdin_null = _parse_ssh_bool(opt_val)
+    return batch_mode, request_tty, stdin_null
 
 
 def _has_nonempty_flag_value(flags: Sequence[tuple[str, str | None]], target: str) -> bool:
@@ -195,7 +216,7 @@ def _is_interactive_ssh(args: Sequence[str], *, has_stdin_script: bool) -> bool:
         return False
     if not destination.strip():
         return True
-    batch_mode, request_tty = _ssh_option_states(flags)
+    batch_mode, request_tty, stdin_null = _ssh_option_states(flags)
     if "t" in flag_names or ("T" not in flag_names and request_tty in {"yes", "true", "force"}):
         return True
     if _has_nonempty_flag_value(flags, "O"):
@@ -203,9 +224,10 @@ def _is_interactive_ssh(args: Sequence[str], *, has_stdin_script: bool) -> bool:
     explicit_non_interactive = batch_mode is not False and (
         batch_mode is True or "T" in flag_names or request_tty in {"no", "false"}
     )
+    stdin_suppressed = "n" in flag_names or stdin_null is True
     has_work = (
         any(arg.strip() for arg in remote_args)
-        or (has_stdin_script and "n" not in flag_names)
+        or (has_stdin_script and not stdin_suppressed)
         or "N" in flag_names
         or _has_nonempty_flag_value(flags, "W")
     )
