@@ -1,6 +1,7 @@
 """Observe the Code Mode selector and model request without guessing plugin tool names."""
 
 import threading
+import weakref
 from collections import OrderedDict
 from collections.abc import Sequence
 from contextvars import ContextVar
@@ -25,9 +26,19 @@ MAX_REPL_THREADS = 64
 MAX_REPL_STATE_BYTES = 16 * 1024 * 1024
 MAX_REPL_TOTAL_BYTES = 64 * 1024 * 1024
 
+
+@dataclass(slots=True, weakref_slot=True)
+class _RunToken:
+    owner: str | None
+    parent: _RunToken | None = None
+    invalid: bool = False
+
+    def is_invalid(self) -> bool:
+        return self.invalid or (self.parent is not None and self.parent.is_invalid())
+
+
 type _ReplKey = tuple[Literal["thread"], str] | tuple[Literal["child"], str, str]
-type _RunFence = tuple[str | None, int]
-type _ActiveFence = tuple[InMemoryCodeModeReplStore, _RunFence | None]
+type _ActiveFence = tuple[InMemoryCodeModeReplStore, _RunToken | None]
 
 _RUN_FENCE: ContextVar[_ActiveFence | None] = ContextVar("py_repl_run_fence", default=None)
 
@@ -57,47 +68,44 @@ class InMemoryCodeModeReplStore:
         self._lock, self.delegation = threading.Lock(), delegation
         self._entries: OrderedDict[_ReplKey, bytes] = OrderedDict()
         self._child_owners: dict[_ReplKey, str] = {}
-        self._thread_epochs: OrderedDict[str, int] = OrderedDict()
-        self._epoch = self._floor_epoch = self._total_bytes = 0
+        self._active_tokens: list[weakref.ref[_RunToken]] = []
+        self._total_bytes, self._max_total_bytes = 0, max_total_bytes
         self._max_threads, self._max_state_bytes = max_threads, max_state_bytes
-        self._max_total_bytes, self._max_epoch_entries = max_total_bytes, max(max_threads * 4, 1)
+
+    def _active_context(self) -> tuple[_RunToken | None, bool]:
+        active = _RUN_FENCE.get()
+        if active is not None and active[0] is self:
+            return active[1], active[1] is None
+        return None, False
 
     def _resolve_key(self, ctx: RunContext[None]) -> tuple[_ReplKey, str | None] | None:
         conv_id = ctx.conversation_id
         if conv_id is None or len(conv_id.strip()) == 0:
             return None
         if self.delegation and (child_id := DelegationTasks.child_id()) is not None:
+            if self._active_context()[1]:
+                return None
             owner = _delegated_owner_thread(child_id, conv_id)
             return None if owner == "" else (("child", conv_id, child_id), owner)
         return ("thread", conv_id), None
 
-    def _is_stale_locked(self, fence: _RunFence) -> bool:
-        thread, started = fence
-        floor = self._floor_epoch
-        return (floor if thread is None else self._thread_epochs.get(thread, floor)) > started
-
-    def _active_fence(self, fence: _RunFence | None) -> _RunFence | None:
-        if fence is not None:
-            return fence
-        active = _RUN_FENCE.get()
-        return active[1] if active is not None and active[0] is self else None
-
-    def capture_fence(self, ctx: RunContext[None]) -> _RunFence | None:
+    def capture_fence(self, ctx: RunContext[None]) -> _RunToken | None:
         if (resolved := self._resolve_key(ctx)) is None:
             return None
         key, child_owner = resolved
         owner = key[1] if key[0] == "thread" else child_owner
-        with self._lock:
-            started = self._epoch
+        parent: _RunToken | None = None
         if (
             key[0] == "child"
-            and (active := _RUN_FENCE.get()) is not None
-            and active[0] is self
-            and active[1] is not None
-            and active[1][0] == owner
+            and (active := self._active_context()[0]) is not None
+            and (active.owner == owner or owner is None)
         ):
-            started = min(started, active[1][1])
-        return (owner, started)
+            parent, owner = active, active.owner if owner is None else owner
+        token = _RunToken(owner, parent=parent)
+        with self._lock:
+            self._active_tokens = [ref for ref in self._active_tokens if ref() is not None]
+            self._active_tokens.append(weakref.ref(token))
+        return token
 
     def _remove_locked(self, key: _ReplKey) -> bool:
         self._child_owners.pop(key, None)
@@ -114,30 +122,28 @@ class InMemoryCodeModeReplStore:
             self._total_bytes -= len(evicted)
             self._child_owners.pop(evicted_key, None)
 
-    async def load(self, ctx: RunContext[None], *, fence: _RunFence | None = None) -> bytes | None:
+    async def load(self, ctx: RunContext[None], *, fence: _RunToken | None = None) -> bytes | None:
         if (resolved := self._resolve_key(ctx)) is None:
             return None
-        active_fence = self._active_fence(fence)
+        active_fence = fence if fence is not None else self._active_context()[0]
         key = resolved[0]
         with self._lock:
-            if active_fence is not None and self._is_stale_locked(active_fence):
+            if active_fence is not None and active_fence.is_invalid():
                 return None
             if (state := self._entries.get(key)) is not None:
                 self._entries.move_to_end(key)
             return state
 
     async def save(
-        self, ctx: RunContext[None], state: bytes | None, *, fence: _RunFence | None = None
+        self, ctx: RunContext[None], state: bytes | None, *, fence: _RunToken | None = None
     ) -> None:
         if (resolved := self._resolve_key(ctx)) is None:
             return
-        active_fence = self._active_fence(fence)
+        active_fence = fence if fence is not None else self._active_context()[0]
         key, owner = resolved
-        owner = (
-            owner if owner is not None else (active_fence[0] if active_fence is not None else None)
-        )
+        owner = owner or (active_fence.owner if active_fence is not None else None)
         with self._lock:
-            if active_fence is not None and self._is_stale_locked(active_fence):
+            if active_fence is not None and active_fence.is_invalid():
                 return
             if state is None or len(state) > min(self._max_state_bytes, self._max_total_bytes):
                 self._remove_locked(key)
@@ -152,12 +158,15 @@ class InMemoryCodeModeReplStore:
 
     def discard(self, thread_id: str) -> bool:
         with self._lock:
-            self._epoch += 1
-            self._thread_epochs[thread_id] = self._epoch
-            self._thread_epochs.move_to_end(thread_id)
-            if len(self._thread_epochs) > self._max_epoch_entries:
-                evicted_epoch = self._thread_epochs.popitem(last=False)[1]
-                self._floor_epoch = max(self._floor_epoch, evicted_epoch)
+            alive: list[weakref.ref[_RunToken]] = []
+            for ref in self._active_tokens:
+                if (token := ref()) is None:
+                    continue
+                if token.owner == thread_id:
+                    token.invalid = True
+                else:
+                    alive.append(ref)
+            self._active_tokens = alive
             removed = self._remove_locked(("thread", thread_id))
             for key in [k for k, o in self._child_owners.items() if o == thread_id]:
                 removed = self._remove_locked(key) or removed
@@ -165,8 +174,10 @@ class InMemoryCodeModeReplStore:
 
     def clear(self) -> None:
         with self._lock:
-            self._epoch = self._floor_epoch = self._epoch + 1
-            self._thread_epochs.clear()
+            for ref in self._active_tokens:
+                if (token := ref()) is not None:
+                    token.invalid = True
+            self._active_tokens.clear()
             self._entries.clear()
             self._child_owners.clear()
             self._total_bytes = 0
@@ -234,9 +245,9 @@ def build_code_mode(
         and tool in READ_ONLY_FILESYSTEM_TOOLS
         and not any(_checked_read(policy, tool) for policy in policies)
     )
-    if (active_store := options.get("repl_store")) is None:
-        observer.repl_store.delegation = observer.delegation
-        active_store = observer.repl_store
+    active_store = observer.repl_store if (opt := options.get("repl_store")) is None else opt
+    if isinstance(active_store, InMemoryCodeModeReplStore):
+        observer.repl_store, active_store.delegation = active_store, observer.delegation
     return CodeMode(
         speculate=speculative or None,
         eager=eager,

@@ -1,5 +1,7 @@
 """Unit tests for InMemoryCodeModeReplStore, build_code_mode wiring, and ReplSessionTracker."""
 
+import asyncio
+import gc
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -161,7 +163,9 @@ async def test_store_delegated_child_isolation_and_parent_cleanup(
     assert await store.load(_ctx("unknown-task")) == b"unknown-state"
 
 
-def test_build_code_mode_default_and_custom_store_wiring(tmp_path: Path) -> None:
+async def test_build_code_mode_default_and_custom_store_wiring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     settings = PySettings(workspace=tmp_path, enabled_plugins=(), reasoning_effort=False)
     registry = PluginRegistry([])
     observer = ObserveTools(delegation=True)
@@ -174,6 +178,41 @@ def test_build_code_mode_default_and_custom_store_wiring(tmp_path: Path) -> None
     custom_store = InMemoryCodeModeReplStore()
     custom_cm = build_code_mode(settings, registry, observer, (), host, repl_store=custom_store)
     assert custom_cm.repl_store is custom_store
+    assert observer.repl_store is custom_store
+    assert custom_store.delegation is True
+
+    monkeypatch.setattr(DelegationTasks, "current", staticmethod(lambda: None))
+    monkeypatch.setattr(DelegationTasks, "child_id", staticmethod(lambda: "shared-id"))
+    await custom_store.save(_ctx("shared-id"), b"child-state")
+    monkeypatch.setattr(DelegationTasks, "child_id", staticmethod(lambda: None))
+    assert not custom_store.has_state("shared-id")
+    await custom_store.save(_ctx("shared-id"), b"top-state")
+    monkeypatch.setattr(DelegationTasks, "child_id", staticmethod(lambda: "shared-id"))
+    assert await custom_store.load(_ctx("shared-id")) == b"child-state"
+    monkeypatch.setattr(DelegationTasks, "child_id", staticmethod(lambda: None))
+
+    marker = object()
+
+    async def _fenced_handler():
+        custom_store.discard("t-custom")
+        await custom_store.save(_ctx("t-custom"), b"stale-custom")
+        assert not custom_store.has_state("t-custom")
+        return marker
+
+    assert await observer.wrap_run(_ctx("t-custom"), handler=_fenced_handler) is marker
+
+    class _StubReplStore:
+        async def load(self, ctx: RunContext[None]) -> bytes | None:
+            del ctx
+            return None
+
+        async def save(self, ctx: RunContext[None], state: bytes | None) -> None:
+            del ctx, state
+
+    stub = _StubReplStore()
+    stub_cm = build_code_mode(settings, registry, observer, (), host, repl_store=stub)
+    assert stub_cm.repl_store is stub
+    assert observer.repl_store is custom_store
 
 
 async def test_repl_session_tracker_generation_fencing() -> None:
@@ -363,20 +402,44 @@ async def test_store_epoch_fencing_discard_clear_restart_and_resume(
     assert await store.load(_ctx("unknown-c"), fence=fresh_fence) == b"post-clear"
 
 
-async def test_store_epoch_tracking_bounded_and_observer_wrap_run(
+async def test_store_unrelated_discards_preserve_active_runs_and_bounded_tokens(
     tmp_path: Path,
 ) -> None:
     bounded = InMemoryCodeModeReplStore(max_threads=2)
+    await bounded.save(_ctx("active-normal"), b"before-normal")
+    await bounded.save(_ctx("active-restart"), b"before-restart")
+
     old_fence = bounded.capture_fence(_ctx("evicted-thread"))
+    normal_fence = bounded.capture_fence(_ctx("active-normal"))
+    restart_fence = bounded.capture_fence(_ctx("active-restart"))
     bounded.discard("evicted-thread")
-    for idx in range(20):
-        bounded.discard(f"other-{idx}")
-    assert len(bounded._thread_epochs) <= bounded._max_epoch_entries
+    for idx in range(50):
+        bounded.discard(f"nonexistent-{idx}")
+
     await bounded.save(_ctx("evicted-thread"), b"must-not-persist", fence=old_fence)
     assert not bounded.has_state("evicted-thread")
+    await bounded.save(_ctx("active-normal"), b"after-normal", fence=normal_fence)
+    assert await bounded.load(_ctx("active-normal"), fence=normal_fence) == b"after-normal"
+    await bounded.save(_ctx("active-restart"), b"after-restart", fence=restart_fence)
+    assert await bounded.load(_ctx("active-restart"), fence=restart_fence) == b"after-restart"
+    await bounded.save(_ctx("active-restart"), None, fence=restart_fence)
+    assert not bounded.has_state("active-restart")
+
     fresh_fence = bounded.capture_fence(_ctx("evicted-thread"))
     await bounded.save(_ctx("evicted-thread"), b"ok-now", fence=fresh_fence)
     assert await bounded.load(_ctx("evicted-thread"), fence=fresh_fence) == b"ok-now"
+
+    del old_fence, normal_fence, restart_fence, fresh_fence
+    gc.collect()
+    bounded.discard("nonexistent-prune")
+    assert len(bounded._active_tokens) == 0
+    for idx in range(50):
+        bounded.discard(f"ghost-{idx}")
+    assert len(bounded._active_tokens) == 0
+    for idx in range(50):
+        bounded.capture_fence(_ctx(f"seq-{idx}"))
+    gc.collect()
+    assert len(bounded._active_tokens) <= 1
 
     settings = PySettings(workspace=tmp_path, enabled_plugins=(), reasoning_effort=False)
     registry = PluginRegistry([])
@@ -398,3 +461,50 @@ async def test_store_epoch_tracking_bounded_and_observer_wrap_run(
         return marker
 
     assert await observer.wrap_run(_ctx("t-wrap"), handler=_handler) is marker
+
+
+@pytest.mark.parametrize("clear_records", [False, True])
+async def test_store_inherited_parent_fence_invalidates_child_entering_after_discard(
+    monkeypatch: pytest.MonkeyPatch, *, clear_records: bool
+) -> None:
+    @dataclass
+    class _FakeTask:
+        id: str
+        conversation_id: str
+        parent_id: str | None = None
+
+    observer = ObserveTools(delegation=True, repl_store=InMemoryCodeModeReplStore(delegation=True))
+    owner = SimpleNamespace(records={"child-bg": _FakeTask("child-bg", "parent-inherit", None)})
+    monkeypatch.setattr(DelegationTasks, "current", staticmethod(lambda: owner))
+    release_child = asyncio.Event()
+    child_done = object()
+    parent_done = object()
+    child_task: asyncio.Task[object] | None = None
+
+    async def _child_coro() -> object:
+        await release_child.wait()
+        monkeypatch.setattr(DelegationTasks, "child_id", staticmethod(lambda: "child-bg"))
+
+        async def _child_handler():
+            await observer.repl_store.save(_ctx("child-bg"), b"late-inherited-child")
+            return child_done
+
+        try:
+            return await observer.wrap_run(_ctx("child-bg"), handler=_child_handler)
+        finally:
+            monkeypatch.setattr(DelegationTasks, "child_id", staticmethod(lambda: None))
+
+    async def _parent_handler():
+        nonlocal child_task
+        child_task = asyncio.create_task(_child_coro())
+        return parent_done
+
+    monkeypatch.setattr(DelegationTasks, "child_id", staticmethod(lambda: None))
+    assert await observer.wrap_run(_ctx("parent-inherit"), handler=_parent_handler) is parent_done
+    assert child_task is not None
+    if clear_records:
+        owner.records.clear()
+    observer.repl_store.discard("parent-inherit")
+    release_child.set()
+    assert await child_task is child_done
+    assert len(observer.repl_store) == 0

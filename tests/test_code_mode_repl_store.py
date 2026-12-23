@@ -455,3 +455,107 @@ async def test_late_background_child_restart_and_pre_code_discard_are_fenced(
             ),
             "restarted_val",
         )
+
+
+@pytest.mark.integration
+async def test_unrelated_discards_during_active_restart_turn_do_not_reverse_restart(
+    tmp_path: Path,
+) -> None:
+    model = ScriptedCodeModel()
+    async with LocalRuntime(repl_settings(tmp_path), model=model) as runtime:
+        assert "111" in await run_snippet(runtime, model, "t-restart", "old_var = 111\nold_var")
+
+        model.after_tool_return = asyncio.Event()
+        model.resume_after_return = asyncio.Event()
+        turn_task = asyncio.create_task(
+            run_snippet(runtime, model, "t-restart", "new_var = 222\nnew_var", restart=True)
+        )
+        await asyncio.wait_for(model.after_tool_return.wait(), 5)
+        for idx in range(300):
+            runtime._bindings.tools.repl_store.discard(f"unrelated-thread-{idx}")
+        model.resume_after_return.set()
+        assert "222" in await turn_task
+
+        model.after_tool_return = model.resume_after_return = None
+        assert "222" in await run_snippet(runtime, model, "t-restart", "new_var")
+        assert_undefined(await run_snippet(runtime, model, "t-restart", "old_var"), "old_var")
+
+
+@pytest.mark.integration
+async def test_empty_thread_id_delegated_child_skips_repl_persistence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PY_HOME", str(tmp_path / "global"))
+    model = _SubagentReplModel()
+    model.parent_actions.append(
+        ("delegate_task", {"agent_name": "self", "task": "run code from empty thread"})
+    )
+    model.child_snippets.append("anon_secret = 999\nanon_secret")
+
+    async with LocalRuntime(
+        repl_settings(tmp_path, plugins=("subagents",)), model=model
+    ) as runtime:
+        await _run_subagent_turn(runtime, "", "delegate from empty thread id")
+        assert len(model.child_ids) == 1
+        assert "999" in model.child_outputs[0]
+        extension = runtime._bindings.extensions["subagents"]
+        assert isinstance(extension, DelegationSession)
+        owner = await extension.tasks()
+        assert owner.records[model.child_ids[0]].conversation_id != ""
+        assert len(runtime._bindings.tools.repl_store) == 0
+
+
+@pytest.mark.integration
+async def test_background_child_entering_wrap_run_after_discard_inherits_parent_fence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PY_HOME", str(tmp_path / "global"))
+    shared_store = InMemoryStepStore()
+    model_a = _SubagentReplModel()
+    model_b = ScriptedCodeModel()
+
+    async with (
+        LocalRuntime(
+            repl_settings(tmp_path, plugins=("subagents",)), model=model_a, step_store=shared_store
+        ) as runtime_a,
+        LocalRuntime(repl_settings(tmp_path), model=model_b, step_store=shared_store) as runtime_b,
+    ):
+        orig_wrap_run = runtime_a._bindings.tools.wrap_run
+        child_entering = asyncio.Event()
+        allow_child_enter = asyncio.Event()
+        gate_first_child = True
+
+        async def _gated_wrap_run(ctx, *, handler):
+            nonlocal gate_first_child
+            if gate_first_child and DelegationTasks.child_id() is not None:
+                gate_first_child = False
+                child_entering.set()
+                await allow_child_enter.wait()
+            return await orig_wrap_run(ctx, handler=handler)
+
+        monkeypatch.setattr(runtime_a._bindings.tools, "wrap_run", _gated_wrap_run)
+        model_a.parent_actions.append(
+            ("delegate_task", {"agent_name": "self", "task": "pre-wrap bg", "background": True})
+        )
+        model_a.child_snippets.append("pre_wrap_val = 505\npre_wrap_val")
+        await _run_subagent_turn(runtime_a, "shared-bg-pre-wrap", "launch bg before wrap")
+        await asyncio.wait_for(child_entering.wait(), 5)
+
+        assert "5" in await run_snippet(runtime_b, model_b, "shared-bg-pre-wrap", "2 + 3")
+        await _run_subagent_turn(runtime_a, "shared-bg-pre-wrap", "discard before child wrap_run")
+
+        extension = runtime_a._bindings.extensions["subagents"]
+        assert isinstance(extension, DelegationSession)
+        owner = await extension.tasks()
+        allow_child_enter.set()
+        await asyncio.wait_for(owner.wait_children(None), 5)
+        assert len(model_a.child_ids) == 1
+        assert "505" in model_a.child_outputs[-1]
+        assert len(runtime_a._bindings.tools.repl_store) == 0
+
+        assert_undefined(
+            await _resume_child_snippet(
+                runtime_a, model_a, "shared-bg-pre-wrap", model_a.child_ids[0], "pre_wrap_val"
+            ),
+            "pre_wrap_val",
+        )
