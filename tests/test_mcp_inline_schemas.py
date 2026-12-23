@@ -10,6 +10,8 @@ import pytest
 from ag_ui.core import EventType, ToolMessage
 from fastmcp import Context, FastMCP
 from fastmcp.server.middleware import Middleware
+from fastmcp.tools import Tool as FastMcpTool
+from jsonschema.validators import validator_for
 from mcp.types import ToolListChangedNotification
 from pydantic import BaseModel, Field
 from pydantic_ai import ModelMessage
@@ -235,8 +237,10 @@ def test_compact_schema_preserves_structure_and_bounds_size() -> None:
     compacted = _compact_schema(raw_schema)
     assert compacted is not None
     assert json.dumps(raw_schema, sort_keys=True) == snapshot
-    for stripped in ("$schema", "$id", "$comment", "title", "examples"):
+    for stripped in ("$comment", "title", "examples"):
         assert stripped not in compacted
+    assert compacted["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+    assert compacted["$id"] == "https://example.invalid/schema"
     assert isinstance(compacted["description"], str)
     assert len(compacted["description"]) == SCHEMA_DESCRIPTION_LENGTH
     assert compacted["description"].startswith("Multi-line description ")
@@ -283,6 +287,76 @@ def test_compact_schema_preserves_structure_and_bounds_size() -> None:
         deep = {"type": "object", "properties": {"child": deep}}
     assert _compact_schema(deep) is None
     assert _compact_schema({"type": "number", "default": float("nan")}) is None
+
+
+async def test_compact_schema_preserves_id_refs_and_draft7_dialect(tmp_path: Path) -> None:
+    id_ref_schema: dict[str, object] = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://example.invalid/root",
+        "title": "RootSchema",
+        "type": "object",
+        "properties": {"item": {"$ref": "id"}},
+        "required": ["item"],
+        "$defs": {
+            "Item": {
+                "$id": "id",
+                "title": "Item",
+                "type": "string",
+            }
+        },
+    }
+    draft7_tuple_schema: dict[str, object] = {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "title": "PairInput",
+        "type": "object",
+        "properties": {
+            "pair": {
+                "type": "array",
+                "items": [
+                    {"type": "string", "title": "First"},
+                    {"type": "integer", "title": "Second"},
+                ],
+            }
+        },
+        "required": ["pair"],
+    }
+
+    class RawTools(Middleware):
+        async def on_list_tools(self, context, call_next):
+            _ = context, call_next
+            return [
+                FastMcpTool(name="with_id_ref", parameters=id_ref_schema),
+                FastMcpTool(name="with_draft7_tuple", parameters=draft7_tuple_schema),
+            ]
+
+    app = FastMCP("Dialect", middleware=[RawTools()])
+    session = _extension(
+        PySettings(workspace=tmp_path, mcp_servers={"dialect": McpServerConfig()}),
+        dialect=lambda: app,
+    )
+    try:
+        search = await session.mcp_search(server="dialect")
+        assert isinstance(search["tools"], list)
+        by_tool = {row["tool"]: row["input_schema"] for row in search["tools"]}
+
+        compact_id = by_tool["with_id_ref"]
+        assert compact_id["$id"] == "https://example.invalid/root"
+        assert compact_id["$defs"]["Item"] == {"$id": "id", "type": "string"}
+        assert "title" not in compact_id
+        id_validator = validator_for(compact_id)(compact_id)
+        id_validator.validate({"item": "ok"})
+        assert not id_validator.is_valid({"item": 123})
+
+        compact_tuple = by_tool["with_draft7_tuple"]
+        assert compact_tuple["$schema"] == "http://json-schema.org/draft-07/schema#"
+        assert "title" not in compact_tuple
+        tuple_validator_cls = validator_for(compact_tuple)
+        tuple_validator_cls.check_schema(compact_tuple)
+        tuple_validator = tuple_validator_cls(compact_tuple)
+        tuple_validator.validate({"pair": ["a", 1]})
+        assert not tuple_validator.is_valid({"pair": [1, "a"]})
+    finally:
+        await session.close()
 
 
 async def test_inline_schema_immutability_and_oversized_fallback(tmp_path: Path) -> None:

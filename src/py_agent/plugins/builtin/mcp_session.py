@@ -20,9 +20,7 @@ SCHEMA_DESCRIPTION_LENGTH = 120
 MAX_INLINE_SCHEMA_CHARS = 4096
 MAX_SCHEMA_DEPTH = 12
 
-_STRIPPED_SCHEMA_KEYS = frozenset(
-    {"$schema", "$id", "$comment", "$vocabulary", "title", "examples"}
-)
+_STRIPPED_SCHEMA_KEYS = frozenset({"$comment", "title", "examples"})
 _SCHEMA_MAP_KEYS = frozenset(
     {"properties", "$defs", "definitions", "patternProperties", "dependentSchemas"}
 )
