@@ -31,6 +31,7 @@ def _settings(workspace: Path, *, session_db: Path | None = None) -> PySettings:
         no_plugins=True,
         enabled_plugins=(),
         reasoning_effort=False,
+        project_trusted=True,
     )
 
 

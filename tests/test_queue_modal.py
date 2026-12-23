@@ -39,6 +39,7 @@ def _gated_app(
         "workspace": tmp_path,
         "enabled_plugins": (),
         "follow_up_mode": follow_up_mode,
+        "project_trusted": True,
     }
     if keybindings is not None:
         raw["keybindings"] = keybindings

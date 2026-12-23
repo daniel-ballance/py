@@ -171,12 +171,15 @@ def agent():
 
 
 @asynccontextmanager
-async def _agent(tmp_path, version=2, *, external=False, model="sample:a") -> AsyncGenerator[Wire]:
+async def _agent(
+    tmp_path, version=2, *, external=False, model="sample:a", trust="ask"
+) -> AsyncGenerator[Wire]:
     home = tmp_path / "py-home"
     plugins = home / "plugins"
     plugins.mkdir(parents=True, exist_ok=True)
     (plugins / "sample.py").write_text(_PLUGIN)
     (home / "config.toml").write_text(
+        f'default_project_trust="{trust}"\n'
         'enabled_plugins=["plan","permissions","ask_user","skills"]\n'
         '[plugins.permissions]\nmode="read-only"\n'
     )

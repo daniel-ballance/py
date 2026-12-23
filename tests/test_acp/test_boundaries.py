@@ -250,7 +250,7 @@ async def test_v1_turn_error_and_unadvertised_compaction(tmp_path, agent):
 
 async def test_acp_compact_distinguishes_not_smaller_from_noop(tmp_path, agent, monkeypatch):
     monkeypatch.setenv("PY_MODEL_OVERRIDES", '{"sample:a": {"context_window": 100}}')
-    async with agent(tmp_path) as wire:
+    async with agent(tmp_path, trust="always") as wire:
         thread = (await wire.rpc("session/new", cwd=str(tmp_path)))["sessionId"]
 
         await wire.prompt(thread, "/compact")

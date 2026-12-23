@@ -32,13 +32,11 @@ from pydantic_ai.messages import (
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.native_tools import WebFetchTool, WebSearchTool
+from pydantic_ai.profiles.anthropic import anthropic_model_profile
 from pydantic_ai.settings import ModelSettings
 
 from py_agent._shims.pydantic_ai_slim.parts_manager import ModelResponsePartsManager
-from py_agent._shims.pydantic_ai_slim.private import (
-    anthropic_model_profile,
-    lookup_context_window,
-)
+from py_agent._shims.pydantic_ai_slim.private import lookup_context_window
 from py_agent.config import PySettings
 from py_agent.core.agent.reasoning import supported_reasoning_levels
 from py_agent.core.agent.recent_context import active_context_window

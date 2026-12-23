@@ -49,6 +49,7 @@ def _make_local_runtime(
         model="test",
         enabled_plugins=(),
         session_db=tmp_path / ".py" / "sessions.db",
+        project_trusted=True,
     )
     plugins = PluginRegistry()
     runtime = LocalRuntime(

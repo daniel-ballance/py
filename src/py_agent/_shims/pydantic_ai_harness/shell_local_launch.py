@@ -1,6 +1,6 @@
 """SHIM(pydantic-ai-harness): Shorten the handshake for local POSIX shell jobs.
 
-Harness polls status.json and launch.ready at 100 ms on both sides of every job start.
+Harness polls status.json and handle at 100 ms on both sides of every job start.
 Only change the fixed supervisor code in the pinned launcher. The working directory, job
 options and actual command are separate and stay intact. Retire this when Harness ships
 low-latency launch synchronization for local jobs.
@@ -22,7 +22,7 @@ from pydantic_ai.workspaces import (
 )
 from pydantic_ai.workspaces.workspace import workspace_layers
 
-_SUPERVISOR = "dfda9360c291fcc1a6eaa703f75eda4c576d9efd9c29e526a1255df20b1c7bfc"
+_SUPERVISOR = "aea66c8130bfdc8c0b89056a1a09460ded02e26d5e21392dc43af460ceab1824"
 
 _BACKOFF = """__py_poll=$((__py_poll + 1))
   case "$__py_poll" in

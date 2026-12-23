@@ -1,6 +1,5 @@
 """Quarantined upstream workarounds: each keeps reading the library text it was written for."""
 
-import sys
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -8,19 +7,11 @@ from types import MappingProxyType, SimpleNamespace
 
 import pytest
 from pydantic_ai import RunContext, ToolReturn
-from pydantic_ai.exceptions import UserError
-from pydantic_ai.messages import ModelMessage, ModelRequest, ToolCallPart, UserPromptPart
-from pydantic_ai.models import Model
+from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models.test import TestModel
-from pydantic_ai.profiles import ModelProfile
-from pydantic_ai.profiles.anthropic import (
-    anthropic_model_profile as upstream_anthropic_model_profile,
-)
-from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import RunUsage
-from pydantic_ai_harness import FileSystem, ReportContextUsage, RequireVerification
-from pydantic_ai_harness.compaction import resolve_context_window
+from pydantic_ai_harness import FileSystem, RequireVerification
 from pydantic_ai_harness.tool_output_limits import Band, LocalFileOverflowStore, Spill
 from textual.content import Content, Span
 from textual.style import Style
@@ -53,8 +44,6 @@ from py_agent._shims.pydantic_ai_harness.shell_text import (
 from py_agent._shims.pydantic_ai_harness.verification_state import verification_may_redirect
 from py_agent._shims.pydantic_ai_slim.model_http_error_text import parse_model_http_error
 from py_agent._shims.pydantic_ai_slim.private import (
-    anthropic_5_6_profile_override,
-    fallback_pricing_model,
     lookup_context_window,
 )
 from py_agent._shims.textual.ansi_keys import extra_ansi_sequence
@@ -385,87 +374,13 @@ def test_lookup_context_window_returns_none_when_snapshot_fails(
     assert lookup_context_window("anthropic", "claude-opus-5-6") is None
 
 
-def test_anthropic_5_6_provider_bindings_resolution_and_context_usage(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class _FakeAnthropicModel(Model):
-        def __init__(
-            self,
-            model_name: str,
-            *,
-            profile: ModelProfile | None = None,
-            settings: ModelSettings | None = None,
-        ) -> None:
-            self._model_name = model_name
-            super().__init__(settings=settings, profile=profile)
-
-        @property
-        def model_name(self) -> str:
-            return self._model_name
-
-        @property
-        def system(self) -> str:
-            return "anthropic"
-
-        def _provider_model_profile(self) -> ModelProfile:
-            return upstream_anthropic_model_profile(self._model_name) or {}
-
-        async def request(self, messages, model_settings, model_request_parameters):
-            raise NotImplementedError
-
+@pytest.mark.parametrize("family", ["claude-opus-5-6", "claude-sonnet-5-6"])
+def test_claude_5_6_needs_no_shim_for_context_window_or_resolution(family: str) -> None:
     bindings = ProviderBindings(PySettings(), PluginRegistry([]))
-    monkeypatch.setitem(sys.modules, "pydantic_ai.models.anthropic", None)
-    assert bindings.resolve("anthropic:claude-opus-5-6") == "anthropic:claude-opus-5-6"
-
-    monkeypatch.setitem(
-        sys.modules,
-        "pydantic_ai.models.anthropic",
-        SimpleNamespace(AnthropicModel=_FakeAnthropicModel),
-    )
-    assert bindings.resolve("anthropic:claude-opus-5-5") == "anthropic:claude-opus-5-5"
-    for unrelated in ("claude-opus-5-60", "claude-sonnet-5-6foo"):
-        assert anthropic_5_6_profile_override(unrelated) is None
-        assert fallback_pricing_model("anthropic", unrelated) is None
-        assert lookup_context_window("anthropic", unrelated) is None
-        assert bindings.resolve(f"anthropic:{unrelated}") == f"anthropic:{unrelated}"
-
-    reporter = ReportContextUsage()
-    history: list[ModelMessage] = [ModelRequest(parts=[UserPromptPart(content="hello")])]
-    for spec in (
-        "anthropic:claude-opus-5-6",
-        "anthropic:claude-sonnet-5-6",
-        "anthropic:claude-opus-5-6-20261201",
-        "anthropic:claude-sonnet-5-6-20261201",
-    ):
-        resolved = bindings.resolve(spec)
-        assert isinstance(resolved, _FakeAnthropicModel)
-        profile = dict(resolved.profile)
-        assert profile["thinking_always_enabled"] is True
-        assert profile["supports_forced_tool_choice"] is False
-        assert profile["anthropic_binds_thinking_blocks"] is True
-        assert profile["anthropic_disallows_top_effort_when_thinking_disabled"] is False
-        assert profile["anthropic_supports_fast_speed"] is False
-        if "sonnet-5-6" in spec:
-            assert profile["anthropic_disables_thinking_with_between_tools"] is False
-            assert profile["needs_sealed_system_blocks"] is False
-            assert profile["supports_inline_system_prompts"] is True
-            assert profile["supports_request_scoped_system_prompts"] is True
-            assert profile["supports_mid_conversation_effort"] is True
-            assert profile["tool_addition_mode"] == "by_reference"
-        assert resolved.context_window == 1_000_000
-        assert resolve_context_window(resolved) == 1_000_000
+    for model_name in (family, f"{family}-20261201"):
+        spec = f"anthropic:{model_name}"
+        assert bindings.resolve(spec) == spec
+        assert lookup_context_window("anthropic", model_name) == 1_000_000
         assert bindings.profile_context_window(spec) == 1_000_000
-        reading = reporter._reading(history, resolved, None)
-        assert reading.window_tokens == 1_000_000
-        assert reading.resolved is True
-
-    def _missing_key(*_args: object, **_kwargs: object) -> object:
-        msg = "ANTHROPIC_API_KEY missing"
-        raise UserError(msg)
-
-    monkeypatch.setitem(
-        sys.modules,
-        "pydantic_ai.models.anthropic",
-        SimpleNamespace(AnthropicModel=_missing_key),
-    )
-    assert bindings.resolve("anthropic:claude-opus-5-6") == "anthropic:claude-opus-5-6"
+    for unrelated in (f"{family}0", f"{family}foo"):
+        assert lookup_context_window("anthropic", unrelated) is None
