@@ -1,13 +1,17 @@
 """Observe the Code Mode selector and model request without guessing plugin tool names."""
 
+import threading
+from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import TypedDict, Unpack
 
 from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability, WrapperCapability
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai_harness import CodeMode, Skills
+from pydantic_ai_harness.code_mode import CodeModeReplStore
 from pydantic_ai_harness.permissions import Permissions
 lazy from pydantic_ai_harness.sub_agents import DelegationTasks
 
@@ -15,6 +19,135 @@ from py_agent.config import PySettings
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.contracts import AgentServices
 from py_agent.plugins.specs import READ_ONLY_FILESYSTEM_TOOLS
+
+MAX_REPL_THREADS = 64
+MAX_REPL_STATE_BYTES = 16 * 1024 * 1024
+MAX_REPL_TOTAL_BYTES = 64 * 1024 * 1024
+
+
+def _delegated_owner_thread(child_id: str, conv_id: str, key: str) -> str | None:
+    owner = DelegationTasks.current()
+    if owner is None:
+        return conv_id if conv_id != key else None
+    task = owner.records.get(child_id)
+    visited: set[str] = set()
+    while task is not None:
+        visited.add(task.id)
+        if (
+            task.parent_id is None
+            or task.parent_id in visited
+            or task.parent_id not in owner.records
+        ):
+            candidate = task.conversation_id
+            return candidate if len(candidate.strip()) > 0 and candidate != key else None
+        task = owner.records[task.parent_id]
+    return conv_id if conv_id != key else None
+
+
+class InMemoryCodeModeReplStore:
+    """Thread-safe, bounded in-memory `CodeModeReplStore` scoped per conversation."""
+
+    def __init__(
+        self,
+        *,
+        max_threads: int = MAX_REPL_THREADS,
+        max_state_bytes: int = MAX_REPL_STATE_BYTES,
+        max_total_bytes: int = MAX_REPL_TOTAL_BYTES,
+        delegation: bool = False,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[str, bytes] = OrderedDict()
+        self._child_owners: dict[str, str] = {}
+        self._total_bytes = 0
+        self._max_threads = max_threads
+        self._max_state_bytes = max_state_bytes
+        self._max_total_bytes = max_total_bytes
+        self.delegation = delegation
+
+    def _resolve_key(self, ctx: RunContext[None]) -> tuple[str, str | None] | None:
+        conv_id = ctx.conversation_id
+        if conv_id is None or len(conv_id.strip()) == 0:
+            return None
+        if self.delegation:
+            child_id = DelegationTasks.child_id()
+            if child_id is not None:
+                key = child_id if conv_id == child_id else f"{conv_id}\x00child:{child_id}"
+                return key, _delegated_owner_thread(child_id, conv_id, key)
+        return conv_id, None
+
+    def _remove_locked(self, key: str) -> bool:
+        removed = self._entries.pop(key, None)
+        self._child_owners.pop(key, None)
+        if removed is None:
+            return False
+        self._total_bytes -= len(removed)
+        return True
+
+    def _evict_locked(self) -> None:
+        while len(self._entries) > self._max_threads or (
+            self._total_bytes > self._max_total_bytes and len(self._entries) > 1
+        ):
+            evicted_key, evicted = self._entries.popitem(last=False)
+            self._total_bytes -= len(evicted)
+            self._child_owners.pop(evicted_key, None)
+
+    async def load(self, ctx: RunContext[None]) -> bytes | None:
+        """Return the stored REPL snapshot for this conversation, or `None`."""
+        resolved = self._resolve_key(ctx)
+        if resolved is None:
+            return None
+        key, _ = resolved
+        with self._lock:
+            state = self._entries.get(key)
+            if state is not None:
+                self._entries.move_to_end(key)
+            return state
+
+    async def save(self, ctx: RunContext[None], state: bytes | None) -> None:
+        """Persist `state` for this conversation, or forget it when `None` or oversized."""
+        resolved = self._resolve_key(ctx)
+        if resolved is None:
+            return
+        key, owner_thread = resolved
+        with self._lock:
+            if state is None or len(state) > self._max_state_bytes:
+                self._remove_locked(key)
+                return
+            previous = self._entries.get(key)
+            if previous is not None:
+                self._total_bytes -= len(previous)
+            self._entries[key] = state
+            self._entries.move_to_end(key)
+            self._total_bytes += len(state)
+            if owner_thread is not None:
+                self._child_owners[key] = owner_thread
+            self._evict_locked()
+
+    def discard(self, thread_id: str) -> bool:
+        """Forget stored REPL state for `thread_id` and any delegated child entries."""
+        with self._lock:
+            removed = self._remove_locked(thread_id)
+            child_keys = [key for key, owner in self._child_owners.items() if owner == thread_id]
+            for child_key in child_keys:
+                removed = self._remove_locked(child_key) or removed
+            return removed
+
+    def clear(self) -> None:
+        """Drop every cached REPL snapshot in this store."""
+        with self._lock:
+            self._entries.clear()
+            self._child_owners.clear()
+            self._total_bytes = 0
+
+    def has_state(self, thread_id: str) -> bool:
+        """Return whether `thread_id` currently has a stored REPL snapshot."""
+        with self._lock:
+            return thread_id in self._entries
+
+    def __len__(self) -> int:
+        """Return the number of stored REPL snapshots."""
+        with self._lock:
+            return len(self._entries)
 
 
 class InteractiveCapability(WrapperCapability[None]):
@@ -43,12 +176,17 @@ def _restricted(policy: Permissions[None]) -> bool:
     )
 
 
+class CodeModeOptions(TypedDict, total=False):
+    repl_store: CodeModeReplStore[None] | None
+
+
 def build_code_mode(
     settings: PySettings,
     registry: PluginRegistry,
     observer: ObserveTools,
     policies: Sequence[Permissions[None]],
     host: AgentServices,
+    **options: Unpack[CodeModeOptions],
 ) -> CodeMode[None]:
     """Configure CodeMode speculation, eager guard, and native capability exemptions."""
     eager = any(p.eager_code_mode for p in registry.plugins)
@@ -67,10 +205,17 @@ def build_code_mode(
         and tool in READ_ONLY_FILESYSTEM_TOOLS
         and not any(_checked_read(policy, tool) for policy in policies)
     )
+    repl_store = options.get("repl_store")
+    if repl_store is None:
+        observer.repl_store.delegation = observer.delegation
+        active_store: CodeModeReplStore[None] = observer.repl_store
+    else:
+        active_store = repl_store
     return CodeMode(
         speculate=speculative or None,
         eager=eager,
         tools=observer.select,
+        repl_store=active_store,
         native_capabilities=(
             InteractiveCapability,
             *(cls for p in registry.plugins for cls in p.native_capabilities),
@@ -111,6 +256,7 @@ class ObserveTools(AbstractCapability[None]):
     """Use the public Code Mode selector and deferred catalog for each request."""
 
     delegation: bool = False
+    repl_store: InMemoryCodeModeReplStore = field(default_factory=InMemoryCodeModeReplStore)
     initial: ToolInventory = field(default_factory=ToolInventory)
     by_thread: dict[str, ToolInventory] = field(default_factory=dict)
     _pending: dict[str, set[str]] = field(default_factory=dict)

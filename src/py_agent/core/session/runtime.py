@@ -19,7 +19,7 @@ from py_agent.core.agent.builder import AgentBindings
 from py_agent.core.agent.diagnostics import SessionDiagnosticsStore
 from py_agent.core.agent.native_history import restore_transcript
 from py_agent.core.agent.providers import ProviderBindings
-from py_agent.core.session import compaction, reload, store, turn
+from py_agent.core.session import compaction, reload, repl_lifecycle, store, turn
 from py_agent.core.session.agui import dump_snapshot
 from py_agent.core.session.branching import ForkContext, fork_session_checkpoint
 from py_agent.core.session.checkpoints import latest_checkpoint_ref
@@ -61,6 +61,7 @@ class LocalRuntime(LocalTurnControl):
         )
         self._work_log = session_log(self._session_db)
         self._diagnostics = SessionDiagnosticsStore()
+        self._repl_tracker = repl_lifecycle.ReplSessionTracker()
         self._bindings, self._agent = self._construct_agent(settings, self._plugins)
         self._skills = SkillIndex(settings, self._plugins)
         self._override_models = TurnModels(self._bindings, explicit=model is not None)
@@ -96,6 +97,7 @@ class LocalRuntime(LocalTurnControl):
             self._writers,
             self._instance_id,
             self._bindings.sessions,
+            self._repl_tracker.on_claim(self._bindings.tools.repl_store),
         )
         return turn.ExclusiveClaimEnv(rec, self._active_permits)
 
@@ -105,16 +107,12 @@ class LocalRuntime(LocalTurnControl):
             self._plugins,
             self._bindings,
             self._agent,
-            self._step_store,
-            self._raw_step_store,
-            self._writers,
-            self._instance_id,
+            self._claim_env(),
             self._override_models,
             self._reload_queue,
             self._interactions,
             self._costs,
             self._turns,
-            self._active_permits,
             self._catalog.model_entries,
             load_thread_history,
         )
@@ -166,6 +164,7 @@ class LocalRuntime(LocalTurnControl):
         if self._entered:
             cleanup.push_async_exit(self._agent.__aexit__)
         cleanup.push_async_exit(self._override_models.__aexit__)
+        cleanup.callback(self._repl_tracker.clear, self._bindings.tools.repl_store)
         cleanup.push_async_callback(self._bindings.close)
         return cleanup
 
@@ -274,6 +273,7 @@ class LocalRuntime(LocalTurnControl):
             self._bindings.sessions,
             log,
             self._is_local_busy,
+            self._bindings.tools.repl_store.discard,
         )
 
     async def fork_session(
@@ -305,6 +305,7 @@ class LocalRuntime(LocalTurnControl):
             self._claim_env(), thread_id, kind="delete", clear_pending=True
         ):
             self._bindings.discard_thread(thread_id)
+            self._repl_tracker.discard(thread_id, self._bindings.tools.repl_store)
             self._thread_labels.pop(thread_id, None)
             await self._costs.discard(thread_id)
             self._override_models.observed.pop(thread_id, None)
