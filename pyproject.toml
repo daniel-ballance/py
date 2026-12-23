@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-acp = ["agent-client-protocol==1.1.0", "py[mcp]"]
+acp = ["agent-client-protocol==1.2.0rc1", "py[mcp]"]
 mcp = ["fastmcp>=4.2.10,<5"]
 telemetry = [
     "logfire-sdk>=6.0.0",

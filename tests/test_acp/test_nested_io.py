@@ -190,7 +190,8 @@ def test_replay_uses_only_narrow_rows_and_partial_turns_ignore_live_steps(tmp_pa
         AssistantMessage(id="a", tool_calls=[call]),
         ToolMessage(id="r", tool_call_id="code", content="1", metadata={CODE_GROUP: group}),
     ]
-    updates = list(Projection(tmp_path).replay(MessagesSnapshotEvent(messages=messages)))
+    *updates, end = Projection(tmp_path).replay(MessagesSnapshotEvent(messages=messages))
+    assert end.session_update == "replay_complete"
     assert [(u.tool_call_id, u.status) for u in updates] == [
         ("code", "in_progress"),
         ("code", "completed"),

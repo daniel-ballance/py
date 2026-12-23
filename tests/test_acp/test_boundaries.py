@@ -131,8 +131,7 @@ async def test_duplicate_session_unsupported_replay_and_missing_id(tmp_path, age
         replay = await wire.send("session/resume", replayFrom={"type": "unknown"}, **request)
         assert (await wire.response(replay))["error"]["code"] == -32602
         for method in ("session/close", "session/delete"):
-            key = await wire.send(method, sessionId="missing")
-            assert (await wire.response(key))["error"]["code"] == -32002
+            assert await wire.rpc(method, sessionId="missing") == {}
 
 
 async def test_model_discovery_failure_keeps_configured_model(tmp_path):

@@ -84,6 +84,12 @@ async def test_t3_setup_prompt_controls_restart_and_replay(tmp_path, agent):
         await wire.rpc("session/resume", **args, sessionId=thread, replayFrom={"type": "start"})
         assert wire.updates[0]["messageId"] == response["messageId"]
         assert wire.updates[1]["content"][0]["text"] == "b answer"
+        assert [u["sessionUpdate"] for u in wire.updates[2:]] == [
+            "replay_complete",
+            "state_update",
+            "available_commands_update",
+        ]
+        assert wire.updates[3]["state"] == "idle"
         fork = await wire.rpc("session/fork", **args, sessionId=thread)
         assert fork["sessionId"] != thread
         await wire.rpc("session/close", sessionId=fork["sessionId"])
@@ -93,7 +99,10 @@ async def test_t3_setup_prompt_controls_restart_and_replay(tmp_path, agent):
         await wire.rpc("session/close", sessionId=thread)
         wire.updates.clear()
         await wire.rpc("session/resume", **args, sessionId=thread)
-        assert [u["sessionUpdate"] for u in wire.updates] == ["available_commands_update"]
+        assert [u["sessionUpdate"] for u in wire.updates] == [
+            "state_update",
+            "available_commands_update",
+        ]
         await wire.rpc("session/delete", sessionId=thread)
         assert not (await wire.rpc("session/list", cwd=str(root)))["sessions"]
 
@@ -146,8 +155,10 @@ async def test_busy_cancel_errors_and_unknown_sessions(tmp_path, agent):
         await wire.send("session/cancel", sessionId=thread)
         assert (await wire.idle())["stopReason"] == "cancelled"
         await wire.prompt(thread, "fail now")
-        assert (await wire.idle())["stopReason"] == "error"
-        assert any(u.get("severity") == "error" for u in wire.updates)
+        idle = await wire.idle()
+        assert idle["stopReason"] == "error"
+        assert idle["error"]["code"] == -32603
+        assert "deliberate failure" in idle["error"]["message"]
         await wire.prompt(thread, "write something")
         pending = await wire.until("session/request_permission")
         await wire.send("session/cancel", sessionId=thread)
@@ -157,7 +168,9 @@ async def test_busy_cancel_errors_and_unknown_sessions(tmp_path, agent):
         assert (await wire.idle())["stopReason"] == "end_turn"
         assert wire.cancelled == [pending["id"]]
         key = await wire.send("session/resume", cwd=str(tmp_path), sessionId="missing")
-        assert (await wire.response(key))["error"]["code"] == -32002
+        error = (await wire.response(key))["error"]
+        assert error["code"] == -32002
+        assert error["data"] == {"sessionId": "missing"}
 
 
 @pytest.mark.integration

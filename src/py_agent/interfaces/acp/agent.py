@@ -30,6 +30,10 @@ class Host(Protocol):
     async def list_sessions(self, cwd: Path) -> list[SessionSummary]: ...
 
 
+def _missing(thread: str) -> RequestError:
+    return RequestError(-32002, "Resource not found", {"sessionId": thread})
+
+
 class Sessions:
     def __init__(self, host: Host, workspace: Path | None = None) -> None:
         self.host = host
@@ -49,7 +53,7 @@ class Sessions:
 
     def get(self, thread: str) -> Session:
         if thread not in self.active:
-            raise RequestError.resource_not_found(thread)
+            raise _missing(thread)
         return self.active[thread]
 
     async def open(
@@ -61,6 +65,10 @@ class Sessions:
     ) -> Session:
         if bool(request.additional_directories):
             raise RequestError(-32602, "Py uses a single workspace root.")
+        if request.system_prompt is not None:
+            raise RequestError(-32602, "Py does not accept a client system prompt.")
+        if isinstance(request, acp.ForkSessionRequest) and request.cursor_id is not None:
+            raise RequestError(-32602, "Unknown fork cursor.")
         root = self.root(request.cwd)
         servers = mcp_configs(request.mcp_servers)
         async with self.lock, AsyncExitStack() as stack:
@@ -83,12 +91,8 @@ class Sessions:
                 forms,
                 await commands(runtime),
             )
-            if isinstance(request, acp.ResumeSessionRequest) and request.replay_from is not None:
-                if not isinstance(request.replay_from, acp.ReplayFromStartVariant):
-                    raise RequestError(-32602, "Unsupported replay cursor.")
-                snapshot = await runtime.load_messages_snapshot(thread)
-                for update in Projection(root).replay(snapshot):
-                    await session.send(update)
+            if isinstance(request, acp.ResumeSessionRequest):
+                await self._synchronize(session, root, request)
             await session.send(acp.AvailableCommandsUpdate(available_commands=session.commands))
             self.active[thread] = session
             self.roots[thread] = root
@@ -96,6 +100,18 @@ class Sessions:
                 session.refresh_models(self.host.provider)
             stack.pop_all()
             return session
+
+    async def _synchronize(
+        self, session: Session, root: Path, request: acp.ResumeSessionRequest
+    ) -> None:
+        """Send any requested history, then report the current state."""
+        if request.replay_from is not None:
+            if not isinstance(request.replay_from, acp.ReplayFromStartVariant):
+                raise RequestError(-32602, "Unsupported replay cursor.")
+            snapshot = await session.runtime.load_messages_snapshot(session.thread)
+            for update in Projection(root).replay(snapshot):
+                await session.send(update)
+        await session.send(acp.IdleSessionStateUpdate())
 
     async def _resolve(
         self,
@@ -107,11 +123,11 @@ class Sessions:
             return await runtime.new_session()
         thread = request.session_id
         if self.roots.get(thread, root) != root:
-            raise RequestError.resource_not_found(thread)
+            raise _missing(thread)
         if thread not in self.roots and not any(
             row.thread_id == thread for row in await runtime.list_sessions()
         ):
-            raise RequestError.resource_not_found(thread)
+            raise _missing(thread)
         if isinstance(request, acp.ForkSessionRequest):
             try:
                 return (await runtime.fork_session(thread)).thread_id
@@ -157,11 +173,9 @@ class Sessions:
                 root = self.roots.get(thread) or self.root(None)
                 async with self.host.runtime(root, {}) as runtime:
                     try:
-                        deleted = await runtime.catalog.delete_session(thread)
+                        await runtime.catalog.delete_session(thread)
                     except ConcurrentRunError as exc:
                         raise RequestError(-32600, BUSY) from exc
-                    if not deleted and thread not in self.roots:
-                        raise RequestError.resource_not_found(thread)
             self.roots.pop(thread, None)
 
     async def shutdown(self) -> None:
@@ -240,7 +254,9 @@ class AcpAgent:
         return await self.sessions.listing(cwd)
 
     async def close_session(self, session_id: str, **_metadata: object) -> acp.CloseSessionResponse:
-        await self.sessions.close(session_id)
+        """Succeed for an inactive session too: v2 treats it as already closed."""
+        if session_id in self.sessions.active:
+            await self.sessions.close(session_id)
         return acp.CloseSessionResponse()
 
     async def delete_session(
@@ -262,13 +278,14 @@ class AcpAgent:
         return acp.SetSessionConfigOptionResponse(config_options=session.controls.options())
 
     async def prompt(
-        self, session_id: str, prompt: Sequence[Block], **_metadata: object
+        self,
+        session_id: str,
+        prompt: Sequence[Block],
+        idempotency_key: str | None = None,
+        **_metadata: object,
     ) -> acp.PromptResponse:
         session = self.sessions.get(session_id)
-        message_id, _ = session.start(prompt)
-        if session.admitted is not None:
-            await session.admitted
-        return acp.PromptResponse(message_id=message_id)
+        return acp.PromptResponse(message_id=await session.submit(prompt, idempotency_key))
 
     async def cancel_session(self, session_id: str, **_metadata: object) -> None:
         if session := self.sessions.active.get(session_id):

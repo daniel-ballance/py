@@ -56,12 +56,12 @@ type Update = (
     | acp.SessionPlanRemovedUpdate
     | acp.UsageUpdate
     | acp.SessionCompactionUpdate
-    | acp.SessionNotice
     | acp.AvailableCommandsUpdate
     | acp.RunningSessionStateUpdate
     | acp.RequiresActionSessionStateUpdate
     | acp.IdleSessionStateUpdate
     | acp.ConfigOptionUpdate
+    | acp.SessionReplayComplete
 )
 
 
@@ -256,6 +256,7 @@ class Projection:
             yield acp.SessionCompactionUpdate(compaction_id=self.compaction_id, status=status)
 
     def replay(self, snapshot: MessagesSnapshotEvent) -> Iterator[Update]:
+        """Project saved history, then mark its end so a client can tell it is complete."""
         for message in snapshot.messages:
             match message:
                 case UserMessage():
@@ -282,6 +283,7 @@ class Projection:
                     yield from self._completed(message)
                     yield from _plan((message.metadata or {}).get(ACTIVITY_PANEL_CHANGE))
         yield from self.finish("cancelled")
+        yield acp.SessionReplayComplete()
 
 
 def _user_message(message: UserMessage) -> acp.UserMessageUpdate:

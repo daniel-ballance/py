@@ -16,15 +16,7 @@ from py_agent.plugins.workspace_files import referenced_paths
 from py_agent.protocol import RunRequest, parse_reasoning_level
 from py_agent.protocol.models import MAX_REFERENCES
 
-type Block = (
-    acp.TextContentBlock
-    | acp.ImageContentBlock
-    | acp.ResourceContentBlock
-    | acp.EmbeddedResourceContentBlock
-    | acp.AudioContentBlock
-    | acp.OtherContentBlock
-)
-
+type Block = acp.ContentBlock
 type Server = acp.StdioMcpServer | acp.HttpMcpServer | acp.AcpMcpServer | acp.OtherMcpServer
 
 

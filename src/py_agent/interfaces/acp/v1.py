@@ -12,7 +12,7 @@ from pydantic import BaseModel, TypeAdapter
 from py_agent.interfaces.acp.agent import Sessions
 from py_agent.interfaces.acp.config import Controls
 from py_agent.interfaces.acp.events import Update
-from py_agent.interfaces.acp.session import Session
+from py_agent.interfaces.acp.session import Session, turn_error
 
 type Server = v1.HttpMcpServer | v1.SseMcpServer | v1.AcpMcpServer | v1.McpServerStdio
 type Block = (
@@ -52,7 +52,6 @@ class LegacyClient:
     def __init__(self, connection: AgentSideConnection) -> None:
         self.connection = connection
         self.calls: set[tuple[str, str]] = set()
-        self.errors: dict[str, str] = {}
         self.live: set[str] = set()
         self.compaction = False
 
@@ -63,11 +62,9 @@ class LegacyClient:
                 v2.RunningSessionStateUpdate,
                 v2.RequiresActionSessionStateUpdate,
                 v2.IdleSessionStateUpdate,
+                v2.SessionReplayComplete,
             ),
         ):
-            return
-        if isinstance(update, v2.SessionNotice):
-            self.errors[thread] = update.title
             return
         if isinstance(update, v2.SessionCompactionUpdate) and not self.compaction:
             return
@@ -273,7 +270,7 @@ class LegacyAgent:
         finally:
             self.client.live.discard(session_id)
         if idle.stop_reason == "error":
-            raise RequestError(-32603, self.client.errors.pop(session_id, "Py turn failed."))
+            raise turn_error(idle)
         return v1.PromptResponse.model_validate(_wire(idle))
 
     async def cancel(self, session_id: str, **_meta: object) -> None:

@@ -260,7 +260,8 @@ async def test_multimodal_agui_and_replay(controls, tmp_path):
     assert isinstance(image, BinaryContent)
     assert image.data == b"abc"
     snapshot = MessagesSnapshotEvent(messages=payload.messages)
-    (user,) = Projection(tmp_path).replay(snapshot)
+    user, end = Projection(tmp_path).replay(snapshot)
+    assert isinstance(end, acp.SessionReplayComplete)
     assert isinstance(user, acp.UserMessageUpdate)
     assert user.content is not None
     assert user.content[-1] == blocks[-1]
@@ -396,9 +397,10 @@ def test_replay_thought_tool_and_plan(tmp_path):
             metadata={ACTIVITY_PANEL_CHANGE: change},
         ),
     ]
-    thought, start, finish, plan = Projection(tmp_path).replay(
+    thought, start, finish, plan, end = Projection(tmp_path).replay(
         MessagesSnapshotEvent(messages=messages)
     )
+    assert isinstance(end, acp.SessionReplayComplete)
     assert isinstance(thought, acp.AgentThoughtUpdate)
     assert thought.message_id == "thought"
     assert isinstance(start, acp.SessionToolCallUpdate)
