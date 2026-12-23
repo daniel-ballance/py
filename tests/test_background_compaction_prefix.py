@@ -2,17 +2,22 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Callable, Sequence
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
 from ag_ui.core import ActivitySnapshotEvent, EventType
+from pydantic_ai import Agent, RunContext
+from pydantic_ai.capabilities import AbstractCapability, CompactionRequest, CompactionResult
 from pydantic_ai.messages import (
     CompactionPart,
     ModelMessage,
+    ModelRequest,
     ModelResponse,
     TextPart,
+    ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
 )
@@ -20,12 +25,16 @@ from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.usage import RequestUsage
-from pydantic_ai_harness.step_persistence import StepStore
+from pydantic_ai_harness.step_persistence import InMemoryStepStore, StepStore
 
+from py_agent._shims.pydantic_ai_harness.code_mode_output import PlainCodeOutput
 from py_agent.config import PySettings
 from py_agent.core.agent import context
+from py_agent.core.agent.context import SessionCompaction, build_compaction_capability
 from py_agent.core.agent.native_history import restore_history, restore_transcript
 from py_agent.core.session import LocalRuntime, create_step_store, load_thread_history
+from py_agent.plugins import PluginRegistry, PyPlugin
+from py_agent.plugins.builtin import resolve_registry
 from py_agent.protocol import BackgroundCompactionStats, RunRequest
 
 
@@ -168,10 +177,42 @@ def _clearing_envelopes(mode: str) -> list[object]:
     ]
 
 
-@pytest.mark.parametrize("mode", ["between_turns", "mid_run"])
+class _RequestEdit(AbstractCapability[None]):
+    def __init__(self, transform: Callable[[list[ModelMessage]], list[ModelMessage]]) -> None:
+        self._transform = transform
+
+    async def prepare_model_request(
+        self, ctx: RunContext[None], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        _ = ctx
+        return replace(request_context, messages=self._transform(list(request_context.messages)))
+
+
+class _TailPlugin(PyPlugin):
+    name = "tail_reminder"
+
+    def agent_capabilities(self, ctx: object) -> list[AbstractCapability[None]]:
+        _ = ctx
+        reminder = ModelRequest(parts=[UserPromptPart("REQUEST-ONLY TAIL REMINDER")])
+        return [_RequestEdit(lambda msgs: [*msgs, reminder] if len(msgs) >= 7 else msgs)]
+
+
+def _adoption_env(tmp_path: Path, mode: str) -> tuple[PySettings, PluginRegistry | None]:
+    tail = mode == "mid_run_tail_reminder"
+    enabled = ("background_compaction", "tail_reminder") if tail else ("background_compaction",)
+    settings = PySettings(workspace=tmp_path, enabled_plugins=enabled)
+    plugins = (
+        PluginRegistry([*resolve_registry(settings, None).plugins, _TailPlugin()]) if tail else None
+    )
+    return settings, plugins
+
+
+@pytest.mark.parametrize("mode", ["between_turns", "mid_run", "mid_run_tail_reminder"])
 async def test_print_only_run_code_adopts_prepared_summary(
-    settings: PySettings, estimate: _Estimate, mode: str
+    tmp_path: Path, estimate: _Estimate, mode: str
 ) -> None:
+    mid_run = mode != "between_turns"
+    settings, plugins = _adoption_env(tmp_path, mode)
     model = _Native()
     store = create_step_store(settings)
     steps = 0
@@ -183,24 +224,24 @@ async def test_print_only_run_code_adopts_prepared_summary(
         steps += 1
         if steps == 1:
             yield {0: DeltaToolCall(name="run_code", json_args='{"code":"print(77)"}')}
-        elif mode == "mid_run" and steps == 2:
+        elif mid_run and steps == 2:
             yield {0: DeltaToolCall(name="run_code", json_args='{"code":"print(88)"}')}
-        elif mode == "mid_run" and steps == 3:
+        elif mid_run and steps == 3:
             estimate.request = 800
             yield {0: DeltaToolCall(name="run_code", json_args='{"code":"print(99)"}')}
-        elif mode == "mid_run" and steps == 4:
+        elif mid_run and steps == 4:
             await _wait(runtime, "ready")
             estimate.request = 900
             yield {0: DeltaToolCall(name="run_code", json_args='{"code":"print(100)"}')}
         else:
-            if mode == "between_turns" and steps == 2:
+            if not mid_run and steps == 2:
                 estimate.idle = 800
             yield "reply"
 
     model.stream_function = stream
-    async with LocalRuntime(settings, model=model, step_store=store) as runtime:
+    async with LocalRuntime(settings, model=model, step_store=store, plugins=plugins) as runtime:
         first_events = await _turn(runtime, "run print")
-        if mode == "between_turns":
+        if not mid_run:
             await _wait(runtime, "ready")
             estimate.request = 900
             events = await _turn(runtime, "adopt")
@@ -215,12 +256,12 @@ async def test_print_only_run_code_adopts_prepared_summary(
         assert _run_code_returns(model.compact_inputs[0]) == ["77\n"]
         assert await _archived_run_code_returns(store) == [{"output": "77\n"}]
         expected_returns: list[object] = [{"output": "77\n"}]
-        if mode == "mid_run":
+        if mid_run:
             expected_returns.extend([{"output": "88\n"}, {"output": "99\n"}, {"output": "100\n"}])
         history = await _assert_adopted_history(
             runtime, store, expected_prompts, envelopes=expected_returns
         )
-        if mode == "mid_run":
+        if mid_run:
             assert _run_code_returns(history) == expected_returns[1:]
 
 
@@ -479,3 +520,79 @@ async def test_inline_native_compaction_archives_original_run_code_envelopes(
         await _assert_adopted_history(
             runtime, store, ["run print", "compact now"], envelopes=[{"output": "77\n"}]
         )
+
+
+def run_code(code: str) -> str:
+    return code
+
+
+class _KeepTail(AbstractCapability[None]):
+    def __init__(self, kept: int) -> None:
+        self.kept = kept
+
+    async def compact_history(
+        self, ctx: RunContext[None], request: CompactionRequest
+    ) -> CompactionResult:
+        _ = ctx
+        part = CompactionPart(content="sum", kind="summary")
+        tail = request.messages[len(request.messages) - self.kept :] if self.kept else []
+        return CompactionResult(
+            messages=[ModelRequest(parts=[part]), *tail],
+            kept_from=1,
+            part=part,
+            handler="summarizing",
+        )
+
+
+async def _run_view_compaction(
+    history: list[ModelMessage],
+    hook: AbstractCapability[None],
+    *,
+    kept: int | None = None,
+) -> tuple[InMemoryStepStore, list[ModelMessage]]:
+    store = InMemoryStepStore()
+    compactor = (
+        build_compaction_capability(store)
+        if kept is None
+        else SessionCompaction(wrapped=_KeepTail(kept), extensions=(), store=store)
+    )
+    res = await Agent(
+        _Native(), tools=[run_code], capabilities=[PlainCodeOutput(), hook, compactor]
+    ).compact_history(list(history), reason="threshold")
+    return store, res.all_messages()
+
+
+async def test_request_only_insertion_and_deepcopy_match_compaction_view() -> None:
+    history: list[ModelMessage] = [
+        ModelRequest(parts=[UserPromptPart("u0")]),
+        ModelResponse(parts=[ToolCallPart("run_code", {"code": "print(1)"}, tool_call_id="c1")]),
+        ModelRequest(parts=[ToolReturnPart("run_code", {"output": "1\n"}, tool_call_id="c1")]),
+        ModelResponse(parts=[TextPart("r1")]),
+        ModelRequest(parts=[UserPromptPart("u2")]),
+    ]
+    expected_parts = [m.parts for m in history]
+    foreign = _Foreign(stream_function=_answer)
+    reminder = ModelRequest(parts=[UserPromptPart("REQUEST-ONLY REMINDER")])
+    insert_hook = _RequestEdit(lambda msgs: [*msgs[:3], reminder, *msgs[3:]])
+    copy_hook = _RequestEdit(deepcopy)
+
+    store_ins, compacted_ins = await _run_view_compaction(history, insert_hook)
+    assert await _archived_run_code_returns(store_ins) == [{"output": "1\n"}]
+    assert [m.parts for m in await restore_transcript(store_ins, compacted_ins)] == expected_parts
+    assert [
+        m.parts for m in await restore_history(store_ins, compacted_ins, foreign)
+    ] == expected_parts
+
+    store_split, compacted_split = await _run_view_compaction(history, insert_hook, kept=3)
+    assert [
+        m.parts for m in await restore_transcript(store_split, compacted_split)
+    ] == expected_parts
+
+    store_copy, compacted_copy = await _run_view_compaction(history, copy_hook)
+    assert [m.parts for m in await restore_transcript(store_copy, compacted_copy)] == expected_parts
+    assert [
+        m.parts for m in await restore_history(store_copy, compacted_copy, foreign)
+    ] == expected_parts
+
+    store_all, compacted_all = await _run_view_compaction(history, copy_hook, kept=0)
+    assert [m.parts for m in await restore_transcript(store_all, compacted_all)] == expected_parts

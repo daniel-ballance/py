@@ -1,7 +1,6 @@
 """Compaction changes serving history only. Transcript archives must unwind in order."""
 
 from collections.abc import Sequence
-from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 
@@ -18,6 +17,7 @@ from pydantic_ai.messages import (
     CompactionPart,
     ModelMessage,
     ModelRequest,
+    ModelRequestPart,
     ModelResponse,
     TextPart,
     ToolCallPart,
@@ -461,37 +461,19 @@ async def _compact_and_archive(
 
 async def test_session_compaction_alignment_fallbacks() -> None:
     persistent = _sample_persistent_history()
-    u0, tc1, tr1, _r1, u2 = persistent
+    u0, tc1, _tr1, _r1, u2 = persistent
     rewritten = [plain_code_output(m) for m in persistent]
-
     _, _, snap_empty = await _compact_and_archive([], rewritten)
     assert _code_returns(snap_empty) == ["1\n"]
-
-    unrelated = [
-        ModelRequest(parts=[UserPromptPart("other")]),
-        ModelResponse(parts=[TextPart("x")]),
-    ]
-    _, _, snap_unrel = await _compact_and_archive(unrelated, rewritten)
-    assert _code_returns(snap_unrel) == ["1\n"]
-
     inserted = ModelRequest(parts=[UserPromptPart("inserted")])
-    _, _, snap_ins = await _compact_and_archive(
-        [u0, tc1, tr1], [u0, tc1, rewritten[2], inserted, u2]
-    )
-    assert snap_ins == [u0, tc1, rewritten[2], inserted]
-
-    _, _, snap_copy = await _compact_and_archive(persistent, deepcopy(rewritten))
-    assert snap_copy == persistent[:4]
-    assert _code_returns(snap_copy) == [{"output": "1\n"}]
-
+    _, _, snap_ins = await _compact_and_archive([u0, tc1], [u0, tc1, inserted, u2])
+    assert snap_ins == [u0, tc1, inserted]
     _, _, snap_none = await _compact_and_archive(persistent, rewritten, kept=len(rewritten))
     assert snap_none == []
-
-    # Shared-part copy (print-only run_code + mid-turn steer in one request) keeps original.
     steered = ModelRequest(
         parts=[
             ToolReturnPart("run_code", {"output": "2\n"}, tool_call_id="c2"),
-            UserPromptPart("steer"),
+            UserPromptPart("s"),
         ]
     )
     steered_history = [u0, tc1, steered, u2]
@@ -500,6 +482,56 @@ async def test_session_compaction_alignment_fallbacks() -> None:
     )
     assert snap_steered == steered_history[:3]
     assert _code_returns(snap_steered) == [{"output": "2\n"}]
+
+
+def _redact_part(part: ModelRequestPart) -> ModelRequestPart:
+    if isinstance(part, UserPromptPart) and isinstance(part.content, str):
+        return replace(part, content=part.content.replace("SECRET-123", "[redacted]"))
+    return part
+
+
+async def test_summarizing_compaction_excerpts_respect_request_redaction() -> None:
+    class _Redact(AbstractCapability[None]):
+        async def before_model_request(
+            self, ctx: RunContext[None], request_context: ModelRequestContext
+        ) -> ModelRequestContext:
+            _ = ctx
+            msgs: list[ModelMessage] = [
+                replace(m, parts=[_redact_part(p) for p in m.parts])
+                if isinstance(m, ModelRequest)
+                else m
+                for m in request_context.messages
+            ]
+            return replace(request_context, messages=msgs)
+
+    store = InMemoryStepStore()
+    model = FunctionModel(
+        lambda *_: ModelResponse(parts=[TextPart("short summary")]),
+        profile=ModelProfile(context_window=8_000),
+    )
+    history: list[ModelMessage] = [
+        ModelRequest(parts=[UserPromptPart("my key is SECRET-123 keep it")], run_id="r0"),
+        ModelResponse(parts=[ToolCallPart("run_code", {"code": "print(1)"}, tool_call_id="c0")]),
+        ModelRequest(
+            parts=[ToolReturnPart("run_code", {"output": "out " + "x " * 120}, tool_call_id="c0")]
+        ),
+        ModelResponse(parts=[TextPart("ack " * 120)]),
+    ]
+    for idx in range(1, 8):
+        history.append(ModelRequest(parts=[UserPromptPart(f"turn-{idx}")], run_id=f"r{idx}"))
+        history.append(ModelResponse(parts=[TextPart("body " * 120)], run_id=f"r{idx}"))
+    res = await Agent(
+        model, capabilities=[_Redact(), PlainCodeOutput(), build_compaction_capability(store)]
+    ).compact_history(list(history), reason="threshold")
+    part = res.compactions[-1].part
+    assert isinstance(part.content, str)
+    assert "[redacted]" in part.content
+    assert "SECRET-123" not in part.content
+    assert part.metadata is not None
+    assert part.metadata["py_opening"] == "my key is [redacted] keep it"
+    restored = await restore_transcript(store, res.all_messages())
+    assert _code_returns(restored) == [{"output": "out " + "x " * 120}]
+    assert [m.parts for m in restored] == [m.parts for m in history]
 
 
 async def test_session_compaction_alignment_extensions_and_view_edits() -> None:
