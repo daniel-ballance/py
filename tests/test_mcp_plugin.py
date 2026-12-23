@@ -392,6 +392,7 @@ async def test_slow_server_times_out_and_recovers(tmp_path: Path, monkeypatch) -
         ready=lambda: _directory(Meter()),
     )
     try:
+        assert (await session.mcp_search(server="ready"))["errors"] == {}
         with monkeypatch.context() as mp:
             mp.setattr("py_agent.plugins.builtin.mcp_client.DISCOVERY_TIMEOUT", 0.5)
             result = await session.mcp_search(query="invoice")
@@ -423,11 +424,13 @@ async def test_busy_server_does_not_block_search_or_lose_its_call(
     )
     session = _extension(settings, busy=lambda: busy, ready=lambda: _directory(Meter()))
     try:
+        assert (await session.mcp_search(server="ready"))["errors"] == {}
         async with asyncio.TaskGroup() as group:
             call = group.create_task(session.mcp_call("busy", "work"))
             await started.wait()
-            monkeypatch.setattr("py_agent.plugins.builtin.mcp_client.DISCOVERY_TIMEOUT", 0.5)
-            result = await session.mcp_search(query="invoice")
+            with monkeypatch.context() as mp:
+                mp.setattr("py_agent.plugins.builtin.mcp_client.DISCOVERY_TIMEOUT", 0.5)
+                result = await session.mcp_search(query="invoice")
             release.set()
         assert call.result() == "finished"
         assert result["total"] == 1

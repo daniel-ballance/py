@@ -63,8 +63,12 @@ def check_queue(session, server, captures):
         wait_for_pane_text(session, "(+2 more)")
     finally:
         gate.write_text("go", encoding="utf-8")
-    wait_for_pane_text(session, "FOLLOW_UP_RECEIVED", occurrences=2)
-    delivered = wait_for_pane_text(session, "idle ·")
+    delivered = wait_for_pane_text(
+        session,
+        "FOLLOW_UP_RECEIVED",
+        "idle ·",
+        occurrences=2,
+    )
     assert "STEER_RECEIVED_BEFORE_FINISH" in delivered, delivered
     assert "SECOND_STEER_RECEIVED" in delivered, delivered
     assert delivered.count("FOLLOW_UP_RECEIVED") == 2, delivered
@@ -226,9 +230,14 @@ def _queue_batched_messages(session, gate, captures):
         gate.write_text("go", encoding="utf-8")
     captures.append(wait_for_pane_text(session, "Search 1/1"))
     press(session, "Escape")
-    wait_for_pane_text(session, "FOLLOW_UP_RECEIVED", absent=("Search 1/1",))
-    done = wait_for_pane_text(session, "idle ·")
+    done = wait_for_pane_text(
+        session,
+        "FOLLOW_UP_RECEIVED",
+        "idle ·",
+        absent=("Search 1/1",),
+    )
     assert "BOTH_STEERS_RECEIVED" in done, done
+    assert done.count("FOLLOW_UP_RECEIVED") == 1, done
     captures.append("=== BATCHED MESSAGES ===\n" + done)
 
 
