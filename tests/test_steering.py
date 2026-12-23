@@ -44,7 +44,9 @@ async def test_steering_at_request_boundary(tmp_path: Path, *, tool: bool, mode)
             await release.wait()
             yield " response"
 
-    settings = PySettings(workspace=tmp_path, enabled_plugins=(), steering_mode=mode)
+    settings = PySettings(
+        workspace=tmp_path, enabled_plugins=(), steering_mode=mode, project_trusted=True
+    )
     model = FunctionModel(stream_function=stream)
     change = SteerRequest(id="a", prompt="change")
     async with LocalRuntime(settings, model=model) as runtime:
@@ -143,7 +145,7 @@ async def test_late_steering_declined_after_final_response(tmp_path: Path) -> No
     async def stream(messages, info) -> AsyncIterator[str]:
         yield "done"
 
-    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    settings = PySettings(workspace=tmp_path, enabled_plugins=(), project_trusted=True)
     async with LocalRuntime(settings, model=FunctionModel(stream_function=stream)) as runtime:
         async for ev in runtime.run_stream(RunRequest(thread_id="t", prompt="go")):
             if isinstance(ev, RunFinishedEvent):
@@ -169,7 +171,7 @@ async def test_edit_and_recover_live_input(
             raise OSError
         return False
 
-    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    settings = PySettings(workspace=tmp_path, enabled_plugins=(), project_trusted=True)
     runtime = LocalRuntime(settings, model=FunctionModel(stream_function=stream))
     app = PyApp(runtime, settings)
     async with app.run_test() as pilot:
@@ -249,7 +251,7 @@ async def test_withdraw_head_promotes_next_held_steer(tmp_path: Path):
         await release.wait()
         yield "ok"
 
-    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    settings = PySettings(workspace=tmp_path, enabled_plugins=(), project_trusted=True)
     async with LocalRuntime(settings, model=FunctionModel(stream_function=stream)) as runtime:
 
         async def drive():

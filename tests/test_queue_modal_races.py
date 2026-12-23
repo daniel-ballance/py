@@ -34,7 +34,9 @@ def _gated_app(
             await release.wait()
         yield f"reply-{len(requests)}"
 
-    settings = PySettings(workspace=tmp_path, enabled_plugins=(), follow_up_mode=follow_up_mode)
+    settings = PySettings(
+        workspace=tmp_path, enabled_plugins=(), follow_up_mode=follow_up_mode, project_trusted=True
+    )
     return (
         PyApp(LocalRuntime(settings, model=FunctionModel(stream_function=stream)), settings),
         started,

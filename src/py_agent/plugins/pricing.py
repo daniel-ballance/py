@@ -6,7 +6,6 @@ from dataclasses import replace
 from genai_prices import __version__ as rates_version
 from pydantic_ai.messages import ModelMessage, ModelResponse
 
-from py_agent._shims.pydantic_ai_slim.private import fallback_pricing_model
 from py_agent.config.providers import price_provider
 
 
@@ -29,15 +28,7 @@ def response_cost(response: ModelResponse) -> float:
         if mapped != provider:
             response = replace(response, pricing_provider=mapped)
     try:
-        try:
-            return float(response.cost().total_price)
-        except LookupError:
-            fallback = fallback_pricing_model(
-                response.pricing_provider or response.provider_name, model_name
-            )
-            if fallback is None:
-                return 0.0
-            return float(replace(response, model_name=fallback).cost().total_price)
+        return float(response.cost().total_price)
     except LookupError, ValueError:
         return 0.0
 

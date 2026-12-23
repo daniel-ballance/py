@@ -1,7 +1,9 @@
 """Pydantic AI & Harness capabilities backing RecallPlugin."""
 
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from functools import cached_property
+from typing import override
 
 from pydantic_ai.capabilities import (
     AbstractCapability,
@@ -53,6 +55,7 @@ def _visible(message: ModelMessage) -> bool:
 
 
 class PublicHistory(SqliteIndexedHistorySource):
+    @override
     async def search(
         self,
         query: str,
@@ -61,6 +64,7 @@ class PublicHistory(SqliteIndexedHistorySource):
         run_id: str | None,
         limit: int,
         context_lines: int,
+        conversation_ids: Collection[str] | None = None,
     ) -> list[HistoryMatch]:
         matches = await super().search(
             query,
@@ -68,6 +72,7 @@ class PublicHistory(SqliteIndexedHistorySource):
             run_id=run_id,
             limit=limit,
             context_lines=context_lines,
+            conversation_ids=conversation_ids,
         )
         return [hit for hit in matches if all(_visible(msg) for msg in hit.messages)]
 

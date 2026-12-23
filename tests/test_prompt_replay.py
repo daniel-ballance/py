@@ -38,7 +38,7 @@ def test_replay_preserves_literal_markup_and_multimodal_parts():
 
 
 async def test_attachment_server_restart_and_acp_replay(tmp_path: Path):
-    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    settings = PySettings(workspace=tmp_path, enabled_plugins=(), project_trusted=True)
     text = "Read @rules and @notes.\n  Keep indentation."
     seen = []
 

@@ -13,11 +13,12 @@ authors = [
 requires-python = ">=3.15,<3.16"
 dependencies = [
     "ag-ui-protocol>=1.0.0",
+    "genai-prices>=0.4.1",
     "httpx2>=0.28.0",
     "markdown-it-py[linkify]>=4.0.0",
     "pydantic>=2.12.0",
-    "pydantic-ai-harness[codemode,skills,repair-tool-arguments]>=0.83.0",
-    "pydantic-ai-slim[ag-ui,openai,spec]>=2.83.0",
+    "pydantic-ai-harness[codemode,skills,repair-tool-arguments]>=1.0.0",
+    "pydantic-ai-slim[ag-ui,openai,spec]>=2.84.0",
     "pydantic-settings>=2.8.0",
     "ripgrep>=14.1.0",
     "starlette>=1.0.0",
@@ -30,9 +31,9 @@ acp = ["agent-client-protocol==1.1.0", "py[mcp]"]
 mcp = ["fastmcp>=4.2.10,<5"]
 telemetry = [
     "logfire-sdk>=6.0.0",
-    "pydantic-ai-slim[logfire]>=2.83.0",
+    "pydantic-ai-slim[logfire]>=2.84.0",
 ]
-web = ["pydantic-ai-slim[duckduckgo,web-fetch]>=2.83.0"]
+web = ["pydantic-ai-slim[duckduckgo,web-fetch]>=2.84.0"]
 x = [
     "keyring>=25.0.0",
     "openai>=3.0.0",

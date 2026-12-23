@@ -116,6 +116,10 @@ class FastMCPToolBridge:
         images = tuple((image.media_type, image.base64) for image in payload.images)
         return payload.content, images, payload.is_error
 
+    def adds_tools(self, tool_defs: Sequence[ToolDefinition]) -> bool:
+        """Return True when a live backend would need a restart to see some of these tools."""
+        return any(td.name not in self._registered_tools for td in tool_defs)
+
     def sync_tools(self, tool_defs: Sequence[ToolDefinition]) -> None:
         """Mirror tool_defs onto the live FastMCP server."""
         desired = {td.name: td for td in tool_defs}

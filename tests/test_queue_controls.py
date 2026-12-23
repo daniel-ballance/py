@@ -196,7 +196,9 @@ async def test_followup_boundaries(tmp_path: Path, mode):
         await release.wait()
         yield "done"
 
-    settings = PySettings(workspace=tmp_path, enabled_plugins=(), follow_up_mode=mode)
+    settings = PySettings(
+        workspace=tmp_path, enabled_plugins=(), follow_up_mode=mode, project_trusted=True
+    )
     app = PyApp(LocalRuntime(settings, model=FunctionModel(stream_function=stream)), settings)
     async with app.run_test() as pilot:
         composer = app.query_one(Composer)

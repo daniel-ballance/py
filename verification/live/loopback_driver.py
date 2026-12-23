@@ -29,12 +29,29 @@ class ReadyServer(uvicorn.Server):
         self.ready.set()
 
 
+def is_directory_note(part):
+    """Match only Harness's own working-directory note, which untrusted folders get as a prompt."""
+    marker = 'kind="pydantic_ai.capability_instructions" capability="announce_working_directory"'
+    if isinstance(part.content, str):
+        return part.content.startswith(f"<system>The accompanying <pyai:data {marker}>")
+    first = part.content[0]
+    return getattr(first, "content", first) == f"<pyai:data {marker}>"
+
+
+def new_inputs(messages, latest):
+    """Return every user part after the latest response, except the working-directory note."""
+    return [
+        p.content
+        for m in messages[latest + 1 :]
+        for p in m.parts
+        if p.part_kind == "user-prompt" and not is_directory_note(p)
+    ]
+
+
 def record_request(messages, trace, run_id):
     """Record only the new user parts and the run ID actually seen by the model."""
     latest = next((i for i, m in reversed(list(enumerate(messages))) if m.kind == "response"), -1)
-    inputs = [
-        p.content for m in messages[latest + 1 :] for p in m.parts if p.part_kind == "user-prompt"
-    ]
+    inputs = new_inputs(messages, latest)
     reset_markers = (["STEER_TOOL"], ["QUEUE_HOLD_A"], ["QUEUE_HOLD_B"])
     if inputs in reset_markers:
         trace.clear()
@@ -56,12 +73,7 @@ _REF_FILE_RE = re.compile(r'<referenced_file path="([^"\n]+)">')
 def record_diff_request(messages, trace, run_id):
     """Record every model request and referenced_file attachment for diff review flows."""
     latest = next((i for i, m in reversed(list(enumerate(messages))) if m.kind == "response"), -1)
-    inputs = [
-        str(p.content)
-        for m in messages[latest + 1 :]
-        for p in m.parts
-        if p.part_kind == "user-prompt"
-    ]
+    inputs = [str(content) for content in new_inputs(messages, latest)]
     if inputs:
         attachments = [match for text in inputs for match in _REF_FILE_RE.findall(text)]
         trace.append({"inputs": inputs, "run": run_id, "attachments": attachments})
@@ -89,9 +101,7 @@ def _diff_reply(inputs: list[str]) -> str | None:
 def record_once_request(probe, messages, *, thinking, run_id):
     """Record model, effort, window, native run ID, and inputs for one-prompt verification."""
     latest = next((i for i, m in reversed(list(enumerate(messages))) if m.kind == "response"), -1)
-    inputs = [
-        p.content for m in messages[latest + 1 :] for p in m.parts if p.part_kind == "user-prompt"
-    ]
+    inputs = new_inputs(messages, latest)
     if probe.once_trace or any(str(item).startswith("ONCE_") for item in inputs):
         probe.once_trace.append(
             {

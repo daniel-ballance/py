@@ -12,7 +12,6 @@ lazy import openai
 lazy from pydantic_ai.models.openai import OpenAIResponsesModelSettings
 lazy from pydantic_ai.models.openai_codex import OpenAICodexModel
 
-from py_agent._shims.pydantic_ai_slim.private import build_anthropic_5_6_model
 from py_agent._shims.python_stdlib.optional_packages import has_top_level_package
 from py_agent.config import PySettings
 from py_agent.config.providers import ChatGPTOverride, canonical_model_spec, canonical_provider
@@ -167,8 +166,6 @@ def resolve_model(
         eager: Model | None = None
         if parsed[0] == "openai-codex" and py_settings:
             eager = _codex_model(parsed[2], py_settings, settings)
-        elif parsed[0] == "anthropic":
-            eager = build_anthropic_5_6_model(parsed[2], settings=settings)
         if eager is not None:
             return eager
     if parsed is None or parsed[0] not in CUSTOM_SUBSCRIPTION_PREFIXES:

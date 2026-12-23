@@ -9,6 +9,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.profiles import ModelProfile, merge_profile
 
+from py_agent._shims.pydantic_ai_slim.private import lookup_context_window
 from py_agent.config import PySettings
 from py_agent.config.providers import canonical_model_spec
 from py_agent.core.agent.reasoning import (
@@ -94,14 +95,16 @@ class ProviderBindings:
         return details.context_window if details else None
 
     def profile_context_window(self, spec: str) -> int | None:
-        """Return the static model profile's positive context window, if known."""
+        """Return the model's positive context window from its static profile, if known.
+
+        Anthropic profiles carry no window, so theirs comes from pricing data.
+        """
         profile = resolve_model_profile(spec)
-        if profile is None:
-            return None
-        window = profile.get("context_window")
+        window = profile.get("context_window") if profile is not None else None
         if isinstance(window, int) and not isinstance(window, bool) and window > 0:
             return window
-        return None
+        provider, _, model_name = canonical_model_spec(spec).partition(":")
+        return lookup_context_window(provider, model_name) if provider == "anthropic" else None
 
     def reasoning_levels(self, spec: str) -> tuple[str, ...]:
         """Prefer the levels the provider reported live over the static model profile."""

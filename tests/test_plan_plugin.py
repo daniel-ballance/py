@@ -34,7 +34,7 @@ from py_agent.protocol import AgentRuntime, RunRequest
 
 @pytest.fixture
 def settings(tmp_path: Path) -> PySettings:
-    return PySettings(workspace=tmp_path, enabled_plugins=("plan",))
+    return PySettings(workspace=tmp_path, enabled_plugins=("plan",), project_trusted=True)
 
 
 def _items() -> list[PlanItem]:

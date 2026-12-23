@@ -60,7 +60,9 @@ def estimate(monkeypatch: pytest.MonkeyPatch) -> _Estimate:
 
 @pytest.fixture
 def settings(tmp_path: Path) -> PySettings:
-    return PySettings(workspace=tmp_path, enabled_plugins=("background_compaction",))
+    return PySettings(
+        workspace=tmp_path, enabled_plugins=("background_compaction",), project_trusted=True
+    )
 
 
 async def _answer(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
