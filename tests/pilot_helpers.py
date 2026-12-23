@@ -20,13 +20,16 @@ async def wait_until(
     """Poll a state predicate while pumping Pilot frames until true or deadline."""
     if predicate():
         return
+    deadline = asyncio.timeout(max_wait)
     try:
-        async with asyncio.timeout(max_wait):
+        async with deadline:
             while not predicate():
                 await pilot.pause(interval)
     except TimeoutError as exc:
-        msg = f"Timed out waiting for {description}"
-        raise AssertionError(msg) from exc
+        if deadline.expired():
+            msg = f"Timed out waiting for {description}"
+            raise AssertionError(msg) from exc
+        raise
 
 
 async def wait_for_screen[ScreenT](
@@ -104,8 +107,9 @@ async def wait_until_idle(
             observed.add(task)
         _check_completed_tasks(observed, checked, allow_cancelled=allow_cancelled)
 
+    deadline = asyncio.timeout(max_wait)
     try:
-        async with asyncio.timeout(max_wait):
+        async with deadline:
             while True:
                 _observe()
                 if _is_idle(app):
@@ -115,5 +119,7 @@ async def wait_until_idle(
                         return
                 await pilot.pause(interval)
     except TimeoutError as exc:
-        msg = "Timed out waiting for PyApp to become idle"
-        raise AssertionError(msg) from exc
+        if deadline.expired():
+            msg = "Timed out waiting for PyApp to become idle"
+            raise AssertionError(msg) from exc
+        raise

@@ -76,10 +76,10 @@ def _line_with(pane: str, needle: str) -> str:
     return next((line for line in pane.splitlines() if needle in line), "")
 
 
-def _row_style(pane: str, row_text: str) -> str:
+def _row_style(pane: str, row_text: str) -> str | None:
     line = _line_with(pane, row_text)
     if not line:
-        return ""
+        return None
     matches = _ANSI_SGR_RE.findall(line.split(row_text, 1)[0])
     return matches[-1] if matches else ""
 
@@ -88,8 +88,8 @@ def _move_down_to_row(session: str, from_row: str, to_row: str) -> None:
     before = capture_pane(session, escape_sequences=True)
     selected_style = _row_style(before, from_row)
     normal_style = _row_style(before, to_row)
-    assert selected_style, f"Expected ANSI style for selected row {from_row!r}"
-    assert normal_style, f"Expected ANSI style for unselected row {to_row!r}"
+    assert selected_style is not None, f"Expected row {from_row!r} in pane"
+    assert normal_style is not None, f"Expected row {to_row!r} in pane"
     assert selected_style != normal_style, (
         f"Expected distinct highlight styles for {from_row!r} vs {to_row!r}: {selected_style!r}"
     )
@@ -97,8 +97,8 @@ def _move_down_to_row(session: str, from_row: str, to_row: str) -> None:
     wait_for_pane(
         session,
         lambda pane: (
-            (new_to := _row_style(pane, to_row)) != ""
-            and (new_from := _row_style(pane, from_row)) != ""
+            (new_to := _row_style(pane, to_row)) is not None
+            and (new_from := _row_style(pane, from_row)) is not None
             and new_to == selected_style
             and new_from == normal_style
         ),

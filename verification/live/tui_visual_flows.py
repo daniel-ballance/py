@@ -26,12 +26,15 @@ from py_agent.protocol import ApprovalRequest
 from textual.widgets import Input, OptionList, Static
 
 async def wait_until(pilot, predicate, label: str) -> None:
+    deadline = asyncio.timeout(5)
     try:
-        async with asyncio.timeout(5):
+        async with deadline:
             while not predicate():
                 await pilot.pause(0.01)
     except TimeoutError as exc:
-        raise AssertionError(f"Timed out waiting for {label}") from exc
+        if deadline.expired():
+            raise AssertionError(f"Timed out waiting for {label}") from exc
+        raise
 
 async def run() -> None:
     ws = Path(__WS__)

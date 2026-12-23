@@ -383,19 +383,54 @@ async def run() -> None:
     runtime = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
     finished = 0
     tool_results = 0
+    def validate_tool_result(ev, idx: int) -> None:
+        meta = ev.metadata if isinstance(ev.metadata, dict) else {}
+        outcome = meta.get("py.tool_outcome")
+        if outcome not in (None, "success"):
+            raise RuntimeError(
+                f"Tool error on turn {idx}: outcome={outcome!r}, content={ev.content!r}"
+            )
+        group = meta.get("py.code_group")
+        calls = group.get("calls", []) if isinstance(group, dict) else []
+        read_calls = [
+            call
+            for call in calls
+            if isinstance(call, dict)
+            and (call.get("toolName") or call.get("tool_name")) == "read_file"
+            and call.get("status") == "finished"
+            and not call.get("missing")
+        ]
+        if not read_calls:
+            raise RuntimeError(f"Missing finished read_file call on turn {idx}: {meta!r}")
+        try:
+            char_count = int(str(ev.content).strip())
+        except ValueError as exc:
+            raise RuntimeError(
+                f"Non-integer tool result on turn {idx}: {ev.content!r}"
+            ) from exc
+        if char_count < 500:
+            raise RuntimeError(f"Unexpected char count on turn {idx}: {char_count}")
+
     async with runtime:
         for idx in range(12):
             req = RunRequest(thread_id=f"prof-{idx}", prompt="Count chars")
             turn_finished = False
+            turn_tool_results = 0
             async for ev in runtime.run_stream(req):
                 if ev.type == EventType.RUN_ERROR:
                     raise RuntimeError(f"Run error on turn {idx}: {ev}")
                 if ev.type == EventType.TOOL_CALL_RESULT:
+                    validate_tool_result(ev, idx)
+                    turn_tool_results += 1
                     tool_results += 1
                 if ev.type == EventType.RUN_FINISHED:
                     turn_finished = True
             if not turn_finished:
                 raise RuntimeError(f"Missing RUN_FINISHED on turn {idx}")
+            if turn_tool_results != 1:
+                raise RuntimeError(
+                    f"Expected 1 valid tool result on turn {idx}, got {turn_tool_results}"
+                )
             finished += 1
     if finished != 12 or tool_results != 12:
         raise RuntimeError(f"Unexpected counts: finished={finished}, tool_results={tool_results}")
