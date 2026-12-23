@@ -16,6 +16,7 @@ from py_agent.interfaces.tui.input.composer import Composer
 from py_agent.interfaces.tui.input.steering import handoff_steers
 from py_agent.interfaces.tui.modals.queue_modal import QueueModal
 from py_agent.interfaces.tui.transcript.widgets import SystemNoticeCard
+from tests.pilot_helpers import wait_for_screen, wait_until_idle
 
 
 def _gated_app(
@@ -78,15 +79,11 @@ async def _open_queue(
 ) -> QueueModal:
     composer.load_text("/queue")
     await pilot.press(submit_key)
-    await pilot.pause()
-    assert isinstance(app.screen, QueueModal)
-    return app.screen
+    return await wait_for_screen(app, pilot, QueueModal)
 
 
 async def _drain_all(app: PyApp, pilot) -> None:
-    async with asyncio.timeout(5):
-        while app._turn_state.is_active or len(app._queued_prompts) > 0:
-            await pilot.pause()
+    await wait_until_idle(app, pilot, max_wait=5.0)
 
 
 @pytest.mark.tui

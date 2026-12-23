@@ -22,12 +22,14 @@ from textual.widgets import Static
 from py_agent.config import McpServerConfig, PySettings, load_settings
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
+from py_agent.interfaces.tui.chrome.panels import PanelDetail
 from py_agent.interfaces.tui.transcript.widgets import Composer, SystemNoticeCard
 from py_agent.plugins import PluginRegistry, PyPlugin
 from py_agent.plugins.builtin import McpPlugin
 from py_agent.plugins.builtin.mcp_client import MAX_DISCOVERIES
 from py_agent.plugins.builtin.mcp_session import McpSession
 from py_agent.protocol import ACTIVITY_CODE_MODE_TOOL, RunRequest
+from tests.pilot_helpers import wait_for_screen, wait_for_screen_closed
 
 
 class Meter(Middleware):
@@ -340,11 +342,12 @@ async def test_mcp_panel_in_tui(tmp_path: Path) -> None:
             assert meter.opens == 0
             composer.load_text("/mcp directory")
             await pilot.press("enter")
-            await pilot.pause()
-            content = str(app.screen.query_one("#panel-content", Static).render())
+            panel = await wait_for_screen(app, pilot, PanelDetail)
+            content = str(panel.query_one("#panel-content", Static).render())
             assert "lookup_invoice" in content
             assert "app_only" not in content
             await pilot.press("escape")
+            await wait_for_screen_closed(app, pilot, PanelDetail)
     assert meter.closes == 1
 
 
@@ -389,12 +392,16 @@ async def test_slow_server_times_out_and_recovers(tmp_path: Path, monkeypatch) -
         ready=lambda: _directory(Meter()),
     )
     try:
-        monkeypatch.setattr("py_agent.plugins.builtin.mcp_client.DISCOVERY_TIMEOUT", 0.25)
-        result = await session.mcp_search(query="invoice")
+        assert (await session.mcp_search(server="ready"))["errors"] == {}
+        with monkeypatch.context() as mp:
+            mp.setattr("py_agent.plugins.builtin.mcp_client.DISCOVERY_TIMEOUT", 0.5)
+            result = await session.mcp_search(query="invoice")
         assert result["total"] == 1
         assert result["errors"] == {"slow": "discovery failed (timed out)"}
         assert meter.closes == 1
-        assert (await session.mcp_search(query="invoice"))["total"] == 2
+        recovered = await session.mcp_search(query="invoice")
+        assert recovered["total"] == 2
+        assert recovered["errors"] == {}
     finally:
         await session.close()
 
@@ -417,11 +424,13 @@ async def test_busy_server_does_not_block_search_or_lose_its_call(
     )
     session = _extension(settings, busy=lambda: busy, ready=lambda: _directory(Meter()))
     try:
+        assert (await session.mcp_search(server="ready"))["errors"] == {}
         async with asyncio.TaskGroup() as group:
             call = group.create_task(session.mcp_call("busy", "work"))
             await started.wait()
-            monkeypatch.setattr("py_agent.plugins.builtin.mcp_client.DISCOVERY_TIMEOUT", 0.25)
-            result = await session.mcp_search(query="invoice")
+            with monkeypatch.context() as mp:
+                mp.setattr("py_agent.plugins.builtin.mcp_client.DISCOVERY_TIMEOUT", 0.5)
+                result = await session.mcp_search(query="invoice")
             release.set()
         assert call.result() == "finished"
         assert result["total"] == 1

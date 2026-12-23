@@ -48,6 +48,7 @@ from py_agent.protocol import (
     RunRequest,
     SteerRequest,
 )
+from tests.pilot_helpers import wait_until, wait_until_idle
 
 
 def _free_tcp_port() -> int:
@@ -200,10 +201,7 @@ async def test_textual_tui_drives_remote_http_runtime_end_to_end(tmp_path: Path)
             composer = tui.query_one("#composer", Composer)
             composer.load_text("Read info.txt remotely")
             await pilot.press("enter")
-            await pilot.pause()
-            if tui._active_task is not None:
-                await tui._active_task
-            await pilot.pause()
+            await wait_until_idle(tui, pilot)
 
             assert [c.tool_name for c in tui.query(ToolCallCard)] == ["run_code", "read_file"]
             views = list(tui.query(AssistantMessageView))
@@ -213,14 +211,22 @@ async def test_textual_tui_drives_remote_http_runtime_end_to_end(tmp_path: Path)
 
             composer.load_text("/new")
             await pilot.press("enter")
-            await pilot.pause()
-            assert len(list(tui.query(UserMessageCard))) == 0
+            await wait_until(
+                pilot,
+                lambda: len(list(tui.query(UserMessageCard))) == 0,
+                description="/new cleared transcript",
+            )
 
             composer.load_text(f"/resume {first_thread}")
             await pilot.press("enter")
-            await pilot.pause()
-            assert len(list(tui.query(UserMessageCard))) >= 1
-            assert len(list(tui.query(AssistantMessageView))) >= 1
+            await wait_until(
+                pilot,
+                lambda: (
+                    len(list(tui.query(UserMessageCard))) >= 1
+                    and len(list(tui.query(AssistantMessageView))) >= 1
+                ),
+                description="/resume replayed transcript",
+            )
 
 
 class _NotifyingServer(uvicorn.Server):

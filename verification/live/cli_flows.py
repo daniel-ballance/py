@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import shutil
+import signal
 import subprocess
+import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -337,69 +342,273 @@ def run_connected_workspaces(env: BuiltWheelEnv, _artifact_dir: Path) -> dict[st
     return json.loads(result.stdout)
 
 
-def run_tachyon_profile(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
-    workload = env.tmp_dir / "tachyon_workload.py"
-    workload.write_text(
-        "\n".join(
-            [
-                "import asyncio",
-                "from pathlib import Path",
-                "from pydantic_ai.models.function import DeltaToolCall, FunctionModel",
-                "from py_agent.config import PySettings",
-                "from py_agent.core.session import LocalRuntime",
-                "from py_agent.protocol import RunRequest",
-                "",
-                "async def run() -> None:",
-                f"    ws = Path({str(env.tmp_dir / 'prof-ws')!r})",
-                "    ws.mkdir(parents=True, exist_ok=True)",
-                "    (ws / 'data.txt').write_text('line\\n' * 100, encoding='utf-8')",
-                "    async def stream_fn(messages, info):",
-                "        if len(messages) % 2 == 1 and len(messages) < 3:",
-                "            code = '{\"code\": \"len(await read_file(path=\\'data.txt\\'))\"}'",
-                "            yield {0: DeltaToolCall(name='run_code', json_args=code)}",
-                "            return",
-                "        yield 'Profiled turn complete.'",
-                "    settings = PySettings(workspace=ws, session_db=ws / '.py' / 'prof.db')",
-                "    model = FunctionModel(stream_function=stream_fn)",
-                "    runtime = LocalRuntime(settings, model=model)",
-                "    async with runtime:",
-                "        for idx in range(12):",
-                "            req = RunRequest(thread_id=f'prof-{idx}', prompt='Count chars')",
-                "            async for _ in runtime.run_stream(req):",
-                "                pass",
-                "",
-                "asyncio.run(run())",
-            ]
-        )
-        + "\n",
+_TACHYON_RETRY_MARKERS = (
+    "PermissionError",
+    "Operation not permitted",
+    "ptrace",
+    "process_vm_readv",
+    "Failed to attach",
+    "Unable to attach",
+    "Could not attach",
+    "cannot attach",
+)
+_TACHYON_EXPECTED_TURNS = 12
+_TACHYON_WORKLOAD_SCRIPT = """
+import asyncio
+import json
+import os
+from pathlib import Path
+from ag_ui.core import EventType
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+from py_agent.config import PySettings
+from py_agent.core.session import LocalRuntime
+from py_agent.protocol import RunRequest
+
+
+async def run() -> None:
+    ws = Path(os.environ["TACHYON_WS"])
+    marker = Path(os.environ["TACHYON_MARKER"])
+    ws.mkdir(parents=True, exist_ok=True)
+    (ws / "data.txt").write_text("line\\n" * 100, encoding="utf-8")
+
+    async def stream_fn(messages, info):
+        _ = info
+        if len(messages) % 2 == 1 and len(messages) < 3:
+            code = '{"code": "len(await read_file(path=\\'data.txt\\'))"}'
+            yield {0: DeltaToolCall(name="run_code", json_args=code)}
+            return
+        yield "Profiled turn complete."
+
+    settings = PySettings(workspace=ws, session_db=ws / ".py" / "prof.db")
+    runtime = LocalRuntime(settings, model=FunctionModel(stream_function=stream_fn))
+    finished = 0
+    tool_results = 0
+    def validate_tool_result(ev, idx: int) -> None:
+        meta = ev.metadata if isinstance(ev.metadata, dict) else {}
+        outcome = meta.get("py.tool_outcome")
+        if outcome not in (None, "success"):
+            raise RuntimeError(
+                f"Tool error on turn {idx}: outcome={outcome!r}, content={ev.content!r}"
+            )
+        group = meta.get("py.code_group")
+        calls = group.get("calls", []) if isinstance(group, dict) else []
+        read_calls = [
+            call
+            for call in calls
+            if isinstance(call, dict)
+            and (call.get("toolName") or call.get("tool_name")) == "read_file"
+            and call.get("status") == "finished"
+            and not call.get("missing")
+        ]
+        if not read_calls:
+            raise RuntimeError(f"Missing finished read_file call on turn {idx}: {meta!r}")
+        try:
+            char_count = int(str(ev.content).strip())
+        except ValueError as exc:
+            raise RuntimeError(
+                f"Non-integer tool result on turn {idx}: {ev.content!r}"
+            ) from exc
+        if char_count < 500:
+            raise RuntimeError(f"Unexpected char count on turn {idx}: {char_count}")
+
+    async with runtime:
+        for idx in range(12):
+            req = RunRequest(thread_id=f"prof-{idx}", prompt="Count chars")
+            turn_finished = False
+            turn_tool_results = 0
+            async for ev in runtime.run_stream(req):
+                if ev.type == EventType.RUN_ERROR:
+                    raise RuntimeError(f"Run error on turn {idx}: {ev}")
+                if ev.type == EventType.TOOL_CALL_RESULT:
+                    validate_tool_result(ev, idx)
+                    turn_tool_results += 1
+                    tool_results += 1
+                if ev.type == EventType.RUN_FINISHED:
+                    turn_finished = True
+            if not turn_finished:
+                raise RuntimeError(f"Missing RUN_FINISHED on turn {idx}")
+            if turn_tool_results != 1:
+                raise RuntimeError(
+                    f"Expected 1 valid tool result on turn {idx}, got {turn_tool_results}"
+                )
+            finished += 1
+    if finished != 12 or tool_results != 12:
+        raise RuntimeError(f"Unexpected counts: finished={finished}, tool_results={tool_results}")
+    marker.write_text(
+        json.dumps({"turns": finished, "tool_results": tool_results}),
         encoding="utf-8",
     )
-    flamegraph_path = artifact_dir / "tachyon_flamegraph.html"
-    subprocess.run(
-        [
-            str(env.venv_python),
-            "-m",
-            "profiling.sampling",
-            "run",
-            "--async-aware",
-            "-r",
-            "2khz",
-            "--flamegraph",
-            "-o",
-            str(flamegraph_path),
-            str(workload),
-        ],
-        cwd=env.tmp_dir,
-        env=clean_env({"PY_HOME": str(env.tmp_dir / "profile-home")}),
-        check=True,
-        timeout=60,
+
+
+asyncio.run(run())
+""".lstrip()
+
+
+@dataclass(frozen=True, slots=True)
+class _TachyonAttempt:
+    index: int
+    extra_args: tuple[str, ...]
+    blocking: bool
+    rate: str
+    timeout: int
+
+
+def _terminate_process_group(proc: subprocess.Popen[str]) -> tuple[str, str]:
+    """Terminate the profiler and profiled workload process group cleanly and reap."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGTERM)
+    try:
+        return proc.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        return proc.communicate()
+
+
+def _forward_stdio(stdout: str, stderr: str) -> None:
+    if stdout:
+        print(stdout, end="", flush=True)
+    if stderr:
+        print(stderr, file=sys.stderr, end="", flush=True)
+
+
+def _valid_completion_marker(marker_path: Path) -> bool:
+    if not marker_path.exists():
+        return False
+    try:
+        data = json.loads(marker_path.read_text(encoding="utf-8"))
+    except OSError, json.JSONDecodeError:
+        return False
+    return (
+        isinstance(data, dict)
+        and data.get("turns") == _TACHYON_EXPECTED_TURNS
+        and data.get("tool_results") == _TACHYON_EXPECTED_TURNS
     )
+
+
+def _invoke_tachyon(
+    env: BuiltWheelEnv,
+    workload: Path,
+    flamegraph_path: Path,
+    attempt: _TachyonAttempt,
+) -> tuple[bool, str, bool]:
+    """Run one isolated Tachyon attempt; returns (ok, detail, retryable)."""
+    attempt_root = env.tmp_dir / f"prof-attempt-{attempt.index}"
+    if attempt_root.exists():
+        shutil.rmtree(attempt_root)
+    marker_path = attempt_root / "completed.json"
+    attempt_root.mkdir(parents=True, exist_ok=True)
+    flamegraph_path.unlink(missing_ok=True)
+    cmd = [
+        str(env.venv_python),
+        "-m",
+        "profiling.sampling",
+        "run",
+        "--async-aware",
+        *attempt.extra_args,
+        "--flamegraph",
+        "-o",
+        str(flamegraph_path),
+        str(workload),
+    ]
+    proc = subprocess.Popen(
+        cmd,
+        cwd=env.tmp_dir,
+        env=clean_env(
+            {
+                "PY_HOME": str(attempt_root / "home"),
+                "TACHYON_WS": str(attempt_root / "ws"),
+                "TACHYON_MARKER": str(marker_path),
+            }
+        ),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=attempt.timeout)
+    except subprocess.TimeoutExpired:
+        stdout, stderr = _terminate_process_group(proc)
+        _forward_stdio(stdout, stderr)
+        return False, f"timed out after {attempt.timeout}s ({' '.join(attempt.extra_args)})", True
+    except BaseException:
+        _terminate_process_group(proc)
+        raise
+    _forward_stdio(stdout, stderr)
+    if proc.returncode == 0:
+        if _valid_completion_marker(marker_path):
+            return True, "", False
+        output = (stderr or stdout).strip()
+        suffix = f": {output}" if output else ""
+        return False, f"exit 0 without completion marker{suffix}", False
+    detail = f"exit {proc.returncode}: {(stderr or stdout).strip()}"
+    retryable = any(marker in detail for marker in _TACHYON_RETRY_MARKERS)
+    return False, detail, retryable
+
+
+def _run_tachyon_sampler(
+    env: BuiltWheelEnv, workload: Path, flamegraph_path: Path
+) -> dict[str, Any]:
+    """Run CPython 3.15 sampling profiler with --blocking for tear-free snapshots."""
+    attempts = (
+        _TachyonAttempt(1, ("--blocking", "-r", "500hz"), blocking=True, rate="500hz", timeout=25),
+        _TachyonAttempt(2, ("--blocking", "-r", "200hz"), blocking=True, rate="200hz", timeout=25),
+        _TachyonAttempt(3, ("-r", "500hz"), blocking=False, rate="500hz", timeout=60),
+    )
+    history: list[dict[str, Any]] = []
+    last_error = ""
+    for attempt in attempts:
+        ok, detail, retryable = _invoke_tachyon(env, workload, flamegraph_path, attempt)
+        history.append(
+            {
+                "attempt": attempt.index,
+                "blocking": attempt.blocking,
+                "rate": attempt.rate,
+                "ok": ok,
+                **({"error": detail} if detail else {}),
+            }
+        )
+        if ok:
+            if attempt.index > 1:
+                print(
+                    f"live  tachyon fallback succeeded on attempt {attempt.index} "
+                    f"(blocking={attempt.blocking}, rate={attempt.rate})",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            return {
+                "blocking": attempt.blocking,
+                "attempt": attempt.index,
+                "rate": attempt.rate,
+                "attempts": history,
+            }
+        last_error = detail
+        if not retryable:
+            break
+        if attempt.index < len(attempts):
+            print(
+                f"live  tachyon attempt {attempt.index} "
+                f"(blocking={attempt.blocking}, rate={attempt.rate}) failed: {detail}; retrying...",
+                file=sys.stderr,
+                flush=True,
+            )
+    msg = f"Tachyon profiler failed: {last_error}"
+    raise RuntimeError(msg)
+
+
+def run_tachyon_profile(env: BuiltWheelEnv, artifact_dir: Path) -> dict[str, Any]:
+    workload = env.tmp_dir / "tachyon_workload.py"
+    workload.write_text(_TACHYON_WORKLOAD_SCRIPT, encoding="utf-8")
+    flamegraph_path = artifact_dir / "tachyon_flamegraph.html"
+    sampler = _run_tachyon_sampler(env, workload, flamegraph_path)
     html = flamegraph_path.read_text(encoding="utf-8")
     if len(html.encode("utf-8")) < MIN_FLAMEGRAPH_BYTES or "py_agent" not in html:
         msg = "Tachyon flamegraph missing expected sampled py_agent frames"
         raise AssertionError(msg)
     return {
         "passed": True,
+        **sampler,
         "flamegraph_file": flamegraph_path.name,
         "bytes": len(html.encode("utf-8")),
         "sha256": sha256_file(flamegraph_path),

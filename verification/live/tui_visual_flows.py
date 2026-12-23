@@ -23,7 +23,18 @@ from py_agent.interfaces.tui.prompts.questions import QuestionDialog
 from py_agent.interfaces.tui.transcript.widgets import Composer, ToolCallCard
 from py_agent.interfaces.tui.tools.split_cards import CodeModeCard, NestedCard
 from py_agent.protocol import ApprovalRequest
-from textual.widgets import Input, Static
+from textual.widgets import Input, OptionList, Static
+
+async def wait_until(pilot, predicate, label: str) -> None:
+    deadline = asyncio.timeout(5)
+    try:
+        async with deadline:
+            while not predicate():
+                await pilot.pause(0.01)
+    except TimeoutError as exc:
+        if deadline.expired():
+            raise AssertionError(f"Timed out waiting for {label}") from exc
+        raise
 
 async def run() -> None:
     ws = Path(__WS__)
@@ -55,15 +66,27 @@ async def run() -> None:
         await pilot.pause()
         assert composer.text == "hi"
         await pilot.press("ctrl+l")
-        await pilot.pause()
+        await wait_until(
+            pilot,
+            lambda: bool(app.screen.query("#model-search"))
+            and app.screen.query_one("#model-search", Input).has_focus,
+            "model picker search focus",
+        )
         await pilot.press("g", "p", "t")
         search = app.screen.query_one("#model-search", Input)
-        assert search.value == "gpt"
+        await wait_until(pilot, lambda: search.value == "gpt", "model search input")
         models_gate.set()
-        await pilot.pause()
+        await wait_until(
+            pilot,
+            lambda: bool(getattr(app.screen, "_models", None))
+            and app.screen.query_one("#model-list", OptionList).option_count > 0,
+            "model picker hydration",
+        )
         assert search.value == "gpt"
         await pilot.press("escape")
-        await pilot.pause()
+        await wait_until(
+            pilot, lambda: not app.screen.query("#model-search"), "model picker close"
+        )
         assert composer.text == "hi"
         composer.clear_input()
         approval_req = ApprovalRequest(
@@ -75,13 +98,25 @@ async def run() -> None:
         )
         allow_fut = asyncio.get_running_loop().create_future()
         app.push_screen(ApprovalDialog(approval_req), allow_fut.set_result)
-        await pilot.pause()
+        await wait_until(
+            pilot,
+            lambda: isinstance(app.screen, ApprovalDialog)
+            and app.screen.is_mounted
+            and app.screen.query_one(OptionList).has_focus,
+            "allow ApprovalDialog focus",
+        )
         await pilot.press("down", "enter")
         allow_reply = await asyncio.wait_for(allow_fut, timeout=5)
         assert allow_reply.decision == "allow", allow_reply
         deny_fut = asyncio.get_running_loop().create_future()
         app.push_screen(ApprovalDialog(approval_req), deny_fut.set_result)
-        await pilot.pause()
+        await wait_until(
+            pilot,
+            lambda: isinstance(app.screen, ApprovalDialog)
+            and app.screen.is_mounted
+            and app.screen.query_one(OptionList).has_focus,
+            "deny ApprovalDialog focus",
+        )
         await pilot.press("escape")
         deny_reply = await asyncio.wait_for(deny_fut, timeout=5)
         assert deny_reply.decision == "deny", deny_reply
@@ -94,7 +129,13 @@ async def run() -> None:
         )
         diff_fut = asyncio.get_running_loop().create_future()
         app.push_screen(ApprovalDialog(edit_req), diff_fut.set_result)
-        await pilot.pause()
+        await wait_until(
+            pilot,
+            lambda: isinstance(app.screen, ApprovalDialog)
+            and app.screen.is_mounted
+            and app.screen.query_one(OptionList).has_focus,
+            "diff ApprovalDialog focus",
+        )
         shown = str(app.screen.query_one("#approval-args", Static).render())
         assert "-x = 1" in shown and "+x = 2" in shown, shown
         assert '"old_text"' not in shown, shown
@@ -115,7 +156,13 @@ async def run() -> None:
         )
         q_fut = asyncio.get_running_loop().create_future()
         app.push_screen(QuestionDialog(q_req), q_fut.set_result)
-        await pilot.pause()
+        await wait_until(
+            pilot,
+            lambda: isinstance(app.screen, QuestionDialog)
+            and app.screen.is_mounted
+            and app.screen.query_one(OptionList).has_focus,
+            "QuestionDialog focus",
+        )
         await pilot.press("enter")
         q_reply = await asyncio.wait_for(q_fut, timeout=5)
         assert q_reply.answers == {"Mode": ["Fast"]}, q_reply
@@ -182,8 +229,9 @@ async def run() -> None:
         await pilot.press("escape")
         if app._active_task is not None:
             await asyncio.wait_for(app._active_task, timeout=5)
-        await pilot.pause()
-        assert not composer.has_class("running")
+        await wait_until(
+            pilot, lambda: not composer.has_class("running"), "composer idle after cancel"
+        )
 
     payload = {
         "passed": True,

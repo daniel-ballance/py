@@ -30,6 +30,7 @@ from py_agent.protocol import (
     SessionSummary,
     SkillSummary,
 )
+from tests.pilot_helpers import wait_until_idle
 
 
 def test_supported_reasoning_levels_match_pydantic_ai_provider_profiles() -> None:
@@ -234,10 +235,7 @@ async def test_bang_vs_double_bang_context_history_shift_tab_and_theme(tmp_path:
 
         composer.load_text("What did I just run?")
         await pilot.press("enter")
-        await pilot.pause()
-        if app._active_task is not None:
-            await app._active_task
-        await pilot.pause()
+        await wait_until_idle(app, pilot)
 
         assert len(runtime.requests) == 1
         sent = runtime.requests[0]

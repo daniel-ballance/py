@@ -9,7 +9,7 @@ import shlex
 import shutil
 import subprocess
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 STRIPPED_ENV_PREFIXES = ("PY_", "OTEL_", "LOGFIRE_")
 TMUX_POLL_TIMEOUT_SECONDS = 15.0
+TMUX_POLL_INTERVAL_SECONDS = 0.05
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +217,35 @@ def loopback_server(
             proc.wait(timeout=5)
 
 
+def capture_pane(session: str, *, escape_sequences: bool = False) -> str:
+    cmd = ["tmux", "capture-pane", "-t", session, "-p"]
+    if escape_sequences:
+        cmd.append("-e")
+    cap = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    return cap.stdout if cap.returncode == 0 else ""
+
+
+def wait_for_pane(
+    session: str,
+    predicate: Callable[[str], bool],
+    *,
+    timeout: float = TMUX_POLL_TIMEOUT_SECONDS,
+    escape_sequences: bool = False,
+    description: str = "pane condition",
+) -> str:
+    deadline = time.monotonic() + timeout
+    last_pane = ""
+    while time.monotonic() < deadline:
+        pane = capture_pane(session, escape_sequences=escape_sequences)
+        if pane:
+            last_pane = pane
+            if predicate(last_pane):
+                return last_pane
+        time.sleep(TMUX_POLL_INTERVAL_SECONDS)
+    msg = f"Timed out waiting for {description} in tmux pane:\n{last_pane}"
+    raise TimeoutError(msg)
+
+
 def wait_for_pane_text(
     session: str,
     expected: str,
@@ -224,27 +254,17 @@ def wait_for_pane_text(
     absent: tuple[str, ...] = (),
     occurrences: int = 1,
 ) -> str:
-    deadline = time.monotonic() + timeout
-    last_pane = ""
-    while time.monotonic() < deadline:
-        cap = subprocess.run(
-            ["tmux", "capture-pane", "-t", session, "-p"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if cap.returncode == 0:
-            last_pane = cap.stdout
-            if (
-                expected in last_pane
-                and all(item in last_pane for item in also)
-                and last_pane.count(expected) >= occurrences
-                and not any(item in last_pane for item in absent)
-            ):
-                return last_pane
-        time.sleep(0.15)
-    msg = f"Timed out waiting for {expected!r} in tmux pane:\n{last_pane}"
-    raise TimeoutError(msg)
+    return wait_for_pane(
+        session,
+        lambda pane: (
+            expected in pane
+            and all(item in pane for item in also)
+            and pane.count(expected) >= occurrences
+            and not any(item in pane for item in absent)
+        ),
+        timeout=timeout,
+        description=repr(expected),
+    )
 
 
 def send_tmux_line(session: str, text: str) -> None:

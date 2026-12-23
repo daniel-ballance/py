@@ -31,6 +31,11 @@ from py_agent.interfaces.tui.review import (
 )
 from py_agent.interfaces.tui.transcript.widgets import SystemNoticeCard
 from py_agent.protocol import ApprovalRequest, PanelView, SkillSummary
+from tests.pilot_helpers import (
+    wait_for_screen,
+    wait_for_screen_closed,
+    wait_until_idle,
+)
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -125,9 +130,7 @@ async def test_f1_captured_snapshot_preserves_draft_selection_paste_and_undo(
             {lbl: cb for lbl, _, cb in app.query_one(PluginPanels).review_entries()}[
                 "Review captured diff"
             ]()
-            await pilot.pause()
-            assert isinstance(app.screen, DiffReview)
-            review = app.screen
+            review = await wait_for_screen(app, pilot, DiffReview)
 
             await _press(pilot, "n")
             await _add_note(pilot, review, "check captured alpha hunk")
@@ -167,9 +170,7 @@ async def test_modal_navigation_views_editing_deletion_and_discard_cancel(tmp_pa
         async with app.run_test(size=(120, 40)) as pilot:
             await app.workers.wait_for_complete()
             await app._handle_slash_command("/diff review")
-            await pilot.pause()
-            assert isinstance(app.screen, DiffReview)
-            review = app.screen
+            review = await wait_for_screen(app, pilot, DiffReview)
             opt_list = review.query_one("#review-list", OptionList)
 
             await _press(pilot, "enter")
@@ -225,9 +226,8 @@ async def test_slash_diff_review_clean_invalid_discard_and_60x18_layout(tmp_path
             (repo / "file.py").write_text("a\nb_staged\n")
             _git(repo, "add", ".")
             await app._handle_slash_command("/diff review staged")
-            await pilot.pause()
-            assert isinstance(app.screen, DiffReview)
-            assert app.screen.query_one("#review-list", OptionList).size.height > 0
+            review = await wait_for_screen(app, pilot, DiffReview)
+            assert review.query_one("#review-list", OptionList).size.height > 0
 
             await pilot.press("d")
             await pilot.pause()
@@ -238,14 +238,11 @@ async def test_slash_diff_review_clean_invalid_discard_and_60x18_layout(tmp_path
                 cb for label, _, cb in panels.review_entries() if label == "Review staged diff"
             )
             staged_cb()
-            await pilot.pause()
-            await pilot.pause()
-            assert isinstance(app.screen, DiffReview)
+            review = await wait_for_screen(app, pilot, DiffReview)
             await pilot.press("n")
-            await _add_note(pilot, app.screen, "discard me")
+            await _add_note(pilot, review, "discard me")
             await pilot.press("d", "enter")
-            await pilot.pause()
-            assert not isinstance(app.screen, DiffReview)
+            await wait_for_screen_closed(app, pilot, DiffReview)
             assert app.query_one("#composer", Composer).text == ""
 
 
@@ -316,9 +313,7 @@ async def test_active_held_turn_steer_followup_attachments_and_turn_finish(
             assert isinstance(app.screen, DiffReview)
             app.screen.query_one("#review-input", Input).value = "still typing"
             release.set()
-            assert app._active_task is not None
-            await app._active_task
-            await pilot.pause()
+            await wait_until_idle(app, pilot)
             assert isinstance(app.screen, DiffReview)
             assert app.screen.editing
             assert app.focused is app.screen.query_one("#review-input", Input)
@@ -349,9 +344,7 @@ async def test_remapped_keys_refresh_reconciliation_and_modal_stacking(tmp_path:
         async with app.run_test(size=(120, 40)) as pilot:
             await app.workers.wait_for_complete()
             await app._handle_slash_command("/diff review")
-            await pilot.pause()
-            assert isinstance(app.screen, DiffReview)
-            review = app.screen
+            review = await wait_for_screen(app, pilot, DiffReview)
             opt_list = review.query_one("#review-list", OptionList)
 
             await _press(pilot, "f8", "f8", "f8", "f8", "f8", "f8", "f9", "f8", "f11")
@@ -369,8 +362,7 @@ async def test_remapped_keys_refresh_reconciliation_and_modal_stacking(tmp_path:
                 id="a1", agent="main", tool="shell", arguments={"command": "echo hi"}, reason="ok"
             )
             app.push_screen(ApprovalDialog(approval))
-            await pilot.pause()
-            assert isinstance(app.screen, ApprovalDialog)
+            await wait_for_screen(app, pilot, ApprovalDialog)
             await _press(pilot, "f10")
 
             opts = [QuestionOption(label="Yes"), QuestionOption(label="No")]
@@ -378,8 +370,7 @@ async def test_remapped_keys_refresh_reconciliation_and_modal_stacking(tmp_path:
                 id="q1", questions=[Question(header="H", question="Q?", options=opts)]
             )
             app.push_screen(QuestionDialog(ask))
-            await pilot.pause()
-            assert isinstance(app.screen, QuestionDialog)
+            await wait_for_screen(app, pilot, QuestionDialog)
             await _press(pilot, "f10")
             assert isinstance(app.screen, DiffReview)
 

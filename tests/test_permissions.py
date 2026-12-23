@@ -27,6 +27,7 @@ from py_agent.plugins import PluginRegistry, PyPlugin
 from py_agent.plugins.builtin import builtin_registry
 from py_agent.plugins.builtin.permissions import PermissionsPlugin
 from py_agent.protocol import EVENT_APPROVAL, ApprovalReply, ApprovalRequest, RunRequest
+from tests.pilot_helpers import wait_for_screen, wait_until, wait_until_idle
 
 _WRITE = "await write_file(path='note.txt', content='[bold]test[/bold]')"
 _SHELL = "await shell(command='printf yes > marker')"
@@ -323,13 +324,15 @@ async def test_tui_defaults_to_deny_and_allows_feedback(settings, keys):
     async with app.run_test(size=(78, 24)) as pilot:
         app.query_one(Composer).load_text("test")
         await pilot.press("enter")
-        await pilot.pause()
-        assert isinstance(app.screen, ApprovalDialog)
-        assert "[bold]" in str(app.screen.query_one("#approval-args", Static).render())
-        assert app.screen.query_one(OptionList).has_focus
+        dialog = await wait_for_screen(app, pilot, ApprovalDialog)
+        assert "[bold]" in str(dialog.query_one("#approval-args", Static).render())
+        await wait_until(
+            pilot,
+            lambda: dialog.query_one(OptionList).has_focus,
+            description="ApprovalDialog OptionList focus",
+        )
         await pilot.press(*keys)
-        assert app._active_task is not None
-        await asyncio.wait_for(app._active_task, timeout=5)
+        await wait_until_idle(app, pilot)
         assert (settings.workspace / "note.txt").exists() is (keys[0] == "down")
         if keys[0] == "tab":
             assert "stop" in results[0]

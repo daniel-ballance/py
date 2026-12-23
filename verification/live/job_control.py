@@ -42,5 +42,6 @@ def check_latest_prompt(session: str, captures: list[str]) -> None:
     assert "Seed session for modals" in latest, latest
     captures.append("=== LATEST PROMPT ===\n" + latest)
     subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
+    wait_for_pane_text(session, "esc interrupt", absent=("Sessions · sort",))
     subprocess.run(["tmux", "resize-window", "-t", session, "-x", "60", "-y", "18"], check=True)
     time.sleep(0.3)

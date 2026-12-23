@@ -41,6 +41,7 @@ from py_agent.protocol import (
     SessionSummary,
     SkillSummary,
 )
+from tests.pilot_helpers import wait_until_idle
 
 
 class _CustomSdkPlugin(PyPlugin):
@@ -191,10 +192,7 @@ async def test_plugin_prompt_hooks_and_custom_tool_renderer(tmp_path: Path) -> N
         composer = app.query_one("#composer", Composer)
         composer.load_text("Ship release")
         await pilot.press("enter")
-        await pilot.pause()
-        if app._active_task is not None:
-            await app._active_task
-        await pilot.pause()
+        await wait_until_idle(app, pilot)
 
         assert runtime.received_prompts == ["[plugin-ctx]\nShip release"]
         cards = list(app.query(ToolCallCard))

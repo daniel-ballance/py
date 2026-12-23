@@ -7,13 +7,16 @@ import json
 import os
 import platform
 import subprocess
+import sys
 import tempfile
 import tomllib
+import traceback
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from types import TracebackType
+from typing import Any, Self
 
 import yaml
 
@@ -168,6 +171,63 @@ def _write_summary(report: dict[str, Any], artifact_dir: Path) -> None:
     (artifact_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+class _FlowFailureCollector:
+    """Record flow exceptions and tracebacks so every selected flow runs before raising."""
+
+    def __init__(
+        self,
+        flow_id: str,
+        report: dict[str, Any],
+        failures: list[tuple[str, Exception]],
+    ) -> None:
+        self._flow_id = flow_id
+        self._report = report
+        self._failures = failures
+        self.failed = False
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> bool:
+        if exc is None or not isinstance(exc, Exception):
+            return False
+        self.failed = True
+        formatted = "".join(traceback.format_exception(exc_type, exc, tb))
+        self._report["flows"][self._flow_id] = {
+            "passed": False,
+            "error": f"{type(exc).__name__}: {exc}",
+            "traceback": formatted,
+        }
+        self._failures.append((self._flow_id, exc))
+        print(f"live  FAIL {self._flow_id}: {type(exc).__name__}: {exc}", flush=True)
+        print(formatted, file=sys.stderr, end="", flush=True)
+        return True
+
+
+def _execute_selected_flows(
+    selected: list[str],
+    wheel_env: BuiltWheelEnv,
+    artifact_dir: Path,
+    report: dict[str, Any],
+) -> None:
+    failures: list[tuple[str, Exception]] = []
+    for flow_id in selected:
+        print(f"live  running {flow_id}...", flush=True)
+        with _FlowFailureCollector(flow_id, report, failures) as collector:
+            report["flows"][flow_id] = FLOW_REGISTRY[flow_id](wheel_env, artifact_dir)
+        if not collector.failed:
+            print(f"live  PASS {flow_id}", flush=True)
+    if failures:
+        flow_ids = ", ".join(flow_id for flow_id, _ in failures)
+        msg = f"Live verification failed for flow(s): {flow_ids}"
+        raise ExceptionGroup(msg, [exc for _, exc in failures])
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run built-wheel live verification flows.")
     parser.add_argument("--flow", action="append", default=[], help="Flow ID(s) to run.")
@@ -200,10 +260,7 @@ def main(argv: list[str] | None = None) -> int:
         with tempfile.TemporaryDirectory(prefix="py-live-verify-") as raw_tmp:
             wheel_env = build_isolated_wheel_env(Path(raw_tmp))
             report["wheel_sha256"] = wheel_env.wheel_sha256
-            for flow_id in selected:
-                print(f"live  running {flow_id}...", flush=True)
-                report["flows"][flow_id] = FLOW_REGISTRY[flow_id](wheel_env, artifact_dir)
-                print(f"live  PASS {flow_id}", flush=True)
+            _execute_selected_flows(selected, wheel_env, artifact_dir, report)
         emit_checks_xml(report["flows"], selected)
         report["passed"] = True
     except Exception as exc:
