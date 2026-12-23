@@ -149,10 +149,8 @@ async def test_busy_cancel_errors_and_unknown_sessions(tmp_path, agent):
         key = await wire.send(
             "session/prompt", sessionId=thread, prompt=[{"type": "text", "text": "overlap"}]
         )
-        busy = (await wire.response(key))["error"]
-        assert busy["code"] == -32600
-        assert busy["message"].startswith("Agent is already processing")
         await wire.send("session/cancel", sessionId=thread)
+        assert (await wire.response(key))["error"]["code"] == -32800
         assert (await wire.idle())["stopReason"] == "cancelled"
         await wire.prompt(thread, "fail now")
         idle = await wire.idle()

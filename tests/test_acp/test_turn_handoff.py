@@ -1,5 +1,6 @@
 """An idle report hands the session back: the next prompt is taken at once, never refused."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -60,3 +61,26 @@ async def test_idle_takes_the_next_prompt_and_an_overlap_reads_as_busy_to_t3(cli
     [refusal] = refusals
     assert refusal.code == -32600
     assert str(refusal).startswith(T3_BUSY_PREFIX)
+
+
+async def test_cancel_before_a_turn_starts_drops_the_prompt(client, runtime):
+    row = ModelCatalogEntry(spec="claude:a", provider="claude", model_id="a")
+    info = SessionInfo(model="claude:a", thread_id="t", workspace="/", skills_count=0)
+    controls = Controls.from_rows(info, [row], "claude")
+    updates = []
+
+    async def update(_session_id, update):
+        updates.append(update)
+
+    client.session_update = update
+    runtime.cancel = lambda _thread: None
+    session = Session(runtime, controls, client, forms=False, commands=[])
+    _, task = session.start([acp.TextContentBlock(text="first")])
+    waiting = asyncio.create_task(session.submit([acp.TextContentBlock(text="held")]))
+    session.cancel()
+    assert (await task).stop_reason == "cancelled"
+    assert updates == []
+    assert await waiting
+    assert session.task is not None
+    assert (await session.task).stop_reason == "end_turn"
+    assert [u.content[0].text for u in updates if isinstance(u, acp.UserMessageUpdate)] == ["held"]
