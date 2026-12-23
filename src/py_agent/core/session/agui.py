@@ -28,7 +28,7 @@ from pydantic_ai.messages import (
     CompactionStartEvent,
     FunctionToolResultEvent,
     ModelMessage,
-    ModelRequest,
+    NativeToolReturnPart,
     PartEndEvent,
     PartStartEvent,
     TextPart,
@@ -40,17 +40,10 @@ from pydantic_ai_harness.compaction import ContextUsageMeasuredEvent
 lazy from pydantic_ai_harness.ask_user import AskUserRequest, AskUserRequestedEvent
 
 from py_agent.core.agent import CodeModeToolActivityEvent
-from py_agent.core.agent.activity import (
-    REPLAY_SUMMARIES,
-    summarize_tool_call,
-)
+from py_agent.core.agent.activity import REPLAY_SUMMARIES, summarize_tool_call
 from py_agent.core.agent.answer_policy import AnswerPolicyEvent
 from py_agent.core.agent.code_group import edit_pairs, missing_path
-from py_agent.core.session.answer_events import (
-    AnswerEventTracker,
-    collect_sources,
-    source_groups,
-)
+from py_agent.core.session.answer_events import AnswerEventTracker, collect_sources, source_groups
 from py_agent.core.session.prompt_replay import project_user_prompt
 from py_agent.core.session.questions import InteractiveTurn
 from py_agent.plugins.session import PanelChangeEvent
@@ -133,18 +126,28 @@ def _tool_annotations(part: ToolReturnPart) -> dict[str, object]:
     return annotations
 
 
+def _collect_tool_annotations(history: list[ModelMessage]) -> dict[str, deque[dict[str, object]]]:
+    changes: dict[str, deque[dict[str, object]]] = defaultdict(deque)
+    for message in history:
+        for part in message.parts:
+            if isinstance(part, ToolReturnPart):
+                changes[part.tool_call_id].append(_tool_annotations(part))
+            elif isinstance(part, NativeToolReturnPart) and part.ui_visibility in (None, "public"):
+                key = f"pyd_ai_builtin|{part.provider_name or ''}|{part.tool_call_id}"
+                note: dict[str, object] = (
+                    {"py.tool_outcome": part.outcome} if part.outcome != "success" else {}
+                )
+                changes[key].append(note)
+    return changes
+
+
 def dump_snapshot(history: list[ModelMessage] | None) -> MessagesSnapshotEvent:
     """Preserve app-authored card annotations without exposing the rest of tool metadata."""
     if history is None or len(history) == 0:
         return MessagesSnapshotEvent(messages=[])
     dumped = PyAGUIAdapter.dump_messages(history, ag_ui_version=AG_UI_PROTOCOL_VERSION)
     groups = source_groups(history)
-    changes: dict[str, deque[dict[str, object]]] = defaultdict(deque)
-    for request in history:
-        if isinstance(request, ModelRequest):
-            for part in request.parts:
-                if isinstance(part, ToolReturnPart):
-                    changes[part.tool_call_id].append(_tool_annotations(part))
+    changes = _collect_tool_annotations(history)
     for message in dumped:
         if isinstance(message, UserMessage):
             project_user_prompt(message)
@@ -226,6 +229,15 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
                 self._sources.clear()
             yield item
 
+    async def handle_builtin_tool_return(
+        self, part: NativeToolReturnPart
+    ) -> AsyncIterator[BaseEvent]:
+        """Expose non-success outcomes on built-in tool results for live/replay parity."""
+        async for item in super().handle_builtin_tool_return(part):
+            if isinstance(item, ToolCallResultEvent) and part.outcome != "success":
+                item.metadata = {**(item.metadata or {}), "py.tool_outcome": part.outcome}
+            yield item
+
     async def handle_function_tool_result(
         self, event: FunctionToolResultEvent
     ) -> AsyncIterator[BaseEvent]:
@@ -269,10 +281,7 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
             },
         )
 
-    async def handle_capability_event(
-        self,
-        event: CapabilityEvent,
-    ) -> AsyncIterator[BaseEvent]:
+    async def handle_capability_event(self, event: CapabilityEvent) -> AsyncIterator[BaseEvent]:
         """Forward context usage and nested CodeMode tool activity as AG-UI activities."""
         if isinstance(event, AnswerPolicyEvent):
             if (disposition := self._answers.on_policy(provisional=event.provisional)) is not None:

@@ -24,23 +24,32 @@ KINDS = {
     "grep": "search",
     "list_files": "search",
     "shell": "execute",
-    "run_code": "execute",
-    "web_search": "search",
+    "run_code": "other",
+    "web_search": "fetch",
     "web_fetch": "fetch",
 }
+
+
+def content_text(content: object) -> str:
+    text = content if isinstance(content, str) else ""
+    if isinstance(content, list):
+        text = "\n".join(item.text for item in content if isinstance(item, TextPart))
+    return text
 
 
 def result(
     call_id: str, content: object, error: str | None = None, *, failed: bool = False
 ) -> acp.SessionToolCallUpdate:
-    text = content if isinstance(content, str) else ""
-    if isinstance(content, list):
-        text = "\n".join(item.text for item in content if isinstance(item, TextPart))
+    output = error or content_text(content)
     return acp.SessionToolCallUpdate(
         tool_call_id=call_id,
         status="failed" if error is not None or failed else "completed",
-        raw_output=error or text,
-        content=[acp.ContentToolCallContent(content=acp.TextContentBlock(text=error or text))],
+        raw_output=output or None,
+        content=(
+            [acp.ContentToolCallContent(content=acp.TextContentBlock(text=output))]
+            if output
+            else None
+        ),
     )
 
 
