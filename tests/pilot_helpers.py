@@ -72,19 +72,45 @@ def _is_idle(app: PyApp) -> bool:
     )
 
 
+def _check_completed_tasks(
+    observed: set[asyncio.Task[None]],
+    checked: set[asyncio.Task[None]],
+    *,
+    allow_cancelled: bool = False,
+) -> None:
+    """Propagate unexpected exceptions or cancellations from completed turn tasks."""
+    for task in tuple(observed):
+        if task.done() and task not in checked:
+            checked.add(task)
+            if allow_cancelled and task.cancelled():
+                continue
+            task.result()
+
+
 async def wait_until_idle(
     app: PyApp,
     pilot: Any,
     *,
     max_wait: float = 10.0,
     interval: float = 0.01,
+    allow_cancelled: bool = False,
 ) -> None:
     """Wait until active turns, pre-admission submissions, and queued follow-ups fully settle."""
+    observed: set[asyncio.Task[None]] = set()
+    checked: set[asyncio.Task[None]] = set()
+
+    def _observe() -> None:
+        if (task := app._active_task) is not None:
+            observed.add(task)
+        _check_completed_tasks(observed, checked, allow_cancelled=allow_cancelled)
+
     try:
         async with asyncio.timeout(max_wait):
             while True:
+                _observe()
                 if _is_idle(app):
                     await pilot.pause()
+                    _observe()
                     if _is_idle(app):
                         return
                 await pilot.pause(interval)

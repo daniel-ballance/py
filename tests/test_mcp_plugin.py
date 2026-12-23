@@ -392,12 +392,12 @@ async def test_slow_server_times_out_and_recovers(tmp_path: Path, monkeypatch) -
         ready=lambda: _directory(Meter()),
     )
     try:
-        monkeypatch.setattr("py_agent.plugins.builtin.mcp_client.DISCOVERY_TIMEOUT", 0.5)
-        result = await session.mcp_search(query="invoice")
+        with monkeypatch.context() as mp:
+            mp.setattr("py_agent.plugins.builtin.mcp_client.DISCOVERY_TIMEOUT", 0.5)
+            result = await session.mcp_search(query="invoice")
         assert result["total"] == 1
         assert result["errors"] == {"slow": "discovery failed (timed out)"}
         assert meter.closes == 1
-        monkeypatch.undo()
         recovered = await session.mcp_search(query="invoice")
         assert recovered["total"] == 2
         assert recovered["errors"] == {}

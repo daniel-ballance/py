@@ -1,6 +1,7 @@
 """Live tmux PTY journeys for /queue editing, removal, @file refs, and delivery races."""
 
 import json
+import re
 import subprocess
 import time
 from typing import Any
@@ -26,8 +27,9 @@ def _type(session: str, text: str) -> None:
 
 
 def _send(session: str, text: str, key: str) -> None:
+    before = capture_pane(session).count(text)
     _type(session, text)
-    wait_for_pane_text(session, text)
+    wait_for_pane_text(session, text, occurrences=before + 1)
     _press(session, key)
 
 
@@ -67,19 +69,41 @@ def _wait_edit_contains(session: str, expected: str) -> str:
     )
 
 
+_ANSI_SGR_RE = re.compile(r"(?:\x1b\[[0-9;]*m)+")
+
+
 def _line_with(pane: str, needle: str) -> str:
     return next((line for line in pane.splitlines() if needle in line), "")
 
 
-def _move_down_to_row(session: str, row_text: str) -> None:
-    before = _line_with(capture_pane(session, escape_sequences=True), row_text)
-    assert before, f"Expected row {row_text!r} visible before moving highlight"
+def _row_style(pane: str, row_text: str) -> str:
+    line = _line_with(pane, row_text)
+    if not line:
+        return ""
+    matches = _ANSI_SGR_RE.findall(line.split(row_text, 1)[0])
+    return matches[-1] if matches else ""
+
+
+def _move_down_to_row(session: str, from_row: str, to_row: str) -> None:
+    before = capture_pane(session, escape_sequences=True)
+    selected_style = _row_style(before, from_row)
+    normal_style = _row_style(before, to_row)
+    assert selected_style, f"Expected ANSI style for selected row {from_row!r}"
+    assert normal_style, f"Expected ANSI style for unselected row {to_row!r}"
+    assert selected_style != normal_style, (
+        f"Expected distinct highlight styles for {from_row!r} vs {to_row!r}: {selected_style!r}"
+    )
     _press(session, "Down")
     wait_for_pane(
         session,
-        lambda pane: (line := _line_with(pane, row_text)) != "" and line != before,
+        lambda pane: (
+            (new_to := _row_style(pane, to_row)) != ""
+            and (new_from := _row_style(pane, from_row)) != ""
+            and new_to == selected_style
+            and new_from == normal_style
+        ),
         escape_sequences=True,
-        description=f"highlight moved to {row_text!r}",
+        description=f"highlight moved from {from_row!r} to {to_row!r}",
     )
 
 
@@ -135,7 +159,7 @@ def _journey_edit_remove_duplicate_attach(
         absent=(_EDIT_TITLE, "DUP_PROMPT_CANCELLED"),
     )
 
-    _move_down_to_row(session, "2. DUP_PROMPT")
+    _move_down_to_row(session, "1. DUP_PROMPT", "2. DUP_PROMPT")
     _press(session, "Enter")
     _wait_edit_open(session, "DUP_PROMPT")
     _press(session, "C-u")
@@ -149,7 +173,7 @@ def _journey_edit_remove_duplicate_attach(
     )
     captures.append("=== QUEUE MODAL EDITED ===\n" + updated)
 
-    _move_down_to_row(session, "3. DROP_PROMPT")
+    _move_down_to_row(session, f"2. {_EDITED_PROMPT}", "3. DROP_PROMPT")
     _press(session, "d")
     wait_for_pane_text(
         session, "Removed queued follow-up.", "Queued Follow-ups (2)", absent=("DROP_PROMPT",)

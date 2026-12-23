@@ -130,9 +130,7 @@ async def test_f1_captured_snapshot_preserves_draft_selection_paste_and_undo(
             {lbl: cb for lbl, _, cb in app.query_one(PluginPanels).review_entries()}[
                 "Review captured diff"
             ]()
-            await pilot.pause()
-            assert isinstance(app.screen, DiffReview)
-            review = app.screen
+            review = await wait_for_screen(app, pilot, DiffReview)
 
             await _press(pilot, "n")
             await _add_note(pilot, review, "check captured alpha hunk")
@@ -172,9 +170,7 @@ async def test_modal_navigation_views_editing_deletion_and_discard_cancel(tmp_pa
         async with app.run_test(size=(120, 40)) as pilot:
             await app.workers.wait_for_complete()
             await app._handle_slash_command("/diff review")
-            await pilot.pause()
-            assert isinstance(app.screen, DiffReview)
-            review = app.screen
+            review = await wait_for_screen(app, pilot, DiffReview)
             opt_list = review.query_one("#review-list", OptionList)
 
             await _press(pilot, "enter")
@@ -230,9 +226,8 @@ async def test_slash_diff_review_clean_invalid_discard_and_60x18_layout(tmp_path
             (repo / "file.py").write_text("a\nb_staged\n")
             _git(repo, "add", ".")
             await app._handle_slash_command("/diff review staged")
-            await pilot.pause()
-            assert isinstance(app.screen, DiffReview)
-            assert app.screen.query_one("#review-list", OptionList).size.height > 0
+            review = await wait_for_screen(app, pilot, DiffReview)
+            assert review.query_one("#review-list", OptionList).size.height > 0
 
             await pilot.press("d")
             await pilot.pause()
@@ -349,9 +344,7 @@ async def test_remapped_keys_refresh_reconciliation_and_modal_stacking(tmp_path:
         async with app.run_test(size=(120, 40)) as pilot:
             await app.workers.wait_for_complete()
             await app._handle_slash_command("/diff review")
-            await pilot.pause()
-            assert isinstance(app.screen, DiffReview)
-            review = app.screen
+            review = await wait_for_screen(app, pilot, DiffReview)
             opt_list = review.query_one("#review-list", OptionList)
 
             await _press(pilot, "f8", "f8", "f8", "f8", "f8", "f8", "f9", "f8", "f11")

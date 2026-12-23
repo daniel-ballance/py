@@ -249,9 +249,12 @@ _EXACT_QUEUE_REPLIES = {
 def queue_reply(messages, inputs):
     last_text = str(messages[-1])
     if "STEER_TOOL" in last_text or "RESTORE_TOOL" in last_text:
-        seconds = 3 if "STEER_TOOL" in last_text else 12
-        args = json.dumps({"code": f"await shell(command='sleep {seconds}')"})
-        return {0: DeltaToolCall(name="run_code", json_args=args)}
+        code = (
+            "await shell(command='until [ -f ../release_steer ]; do sleep 0.05; done', timeout=20)"
+            if "STEER_TOOL" in last_text
+            else "await shell(command='sleep 12')"
+        )
+        return {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": code}))}
     exact = _EXACT_QUEUE_REPLIES.get(tuple(str(part) for part in inputs))
     if exact is not None:
         return exact

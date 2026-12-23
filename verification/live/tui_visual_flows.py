@@ -23,13 +23,15 @@ from py_agent.interfaces.tui.prompts.questions import QuestionDialog
 from py_agent.interfaces.tui.transcript.widgets import Composer, ToolCallCard
 from py_agent.interfaces.tui.tools.split_cards import CodeModeCard, NestedCard
 from py_agent.protocol import ApprovalRequest
-from textual.widgets import Input, Static
+from textual.widgets import Input, OptionList, Static
 
 async def wait_until(pilot, predicate, label: str) -> None:
-    async with asyncio.timeout(5):
-        while not predicate():
-            await pilot.pause(0.01)
-    assert predicate(), f'Timed out waiting for {label}'
+    try:
+        async with asyncio.timeout(5):
+            while not predicate():
+                await pilot.pause(0.01)
+    except TimeoutError as exc:
+        raise AssertionError(f"Timed out waiting for {label}") from exc
 
 async def run() -> None:
     ws = Path(__WS__)
@@ -62,13 +64,21 @@ async def run() -> None:
         assert composer.text == "hi"
         await pilot.press("ctrl+l")
         await wait_until(
-            pilot, lambda: bool(app.screen.query("#model-search")), "model picker"
+            pilot,
+            lambda: bool(app.screen.query("#model-search"))
+            and app.screen.query_one("#model-search", Input).has_focus,
+            "model picker search focus",
         )
         await pilot.press("g", "p", "t")
         search = app.screen.query_one("#model-search", Input)
         await wait_until(pilot, lambda: search.value == "gpt", "model search input")
         models_gate.set()
-        await pilot.pause()
+        await wait_until(
+            pilot,
+            lambda: bool(getattr(app.screen, "_models", None))
+            and app.screen.query_one("#model-list", OptionList).option_count > 0,
+            "model picker hydration",
+        )
         assert search.value == "gpt"
         await pilot.press("escape")
         await wait_until(
@@ -87,8 +97,10 @@ async def run() -> None:
         app.push_screen(ApprovalDialog(approval_req), allow_fut.set_result)
         await wait_until(
             pilot,
-            lambda: isinstance(app.screen, ApprovalDialog) and app.screen.is_mounted,
-            "allow ApprovalDialog",
+            lambda: isinstance(app.screen, ApprovalDialog)
+            and app.screen.is_mounted
+            and app.screen.query_one(OptionList).has_focus,
+            "allow ApprovalDialog focus",
         )
         await pilot.press("down", "enter")
         allow_reply = await asyncio.wait_for(allow_fut, timeout=5)
@@ -97,8 +109,10 @@ async def run() -> None:
         app.push_screen(ApprovalDialog(approval_req), deny_fut.set_result)
         await wait_until(
             pilot,
-            lambda: isinstance(app.screen, ApprovalDialog) and app.screen.is_mounted,
-            "deny ApprovalDialog",
+            lambda: isinstance(app.screen, ApprovalDialog)
+            and app.screen.is_mounted
+            and app.screen.query_one(OptionList).has_focus,
+            "deny ApprovalDialog focus",
         )
         await pilot.press("escape")
         deny_reply = await asyncio.wait_for(deny_fut, timeout=5)
@@ -114,8 +128,10 @@ async def run() -> None:
         app.push_screen(ApprovalDialog(edit_req), diff_fut.set_result)
         await wait_until(
             pilot,
-            lambda: isinstance(app.screen, ApprovalDialog) and app.screen.is_mounted,
-            "diff ApprovalDialog",
+            lambda: isinstance(app.screen, ApprovalDialog)
+            and app.screen.is_mounted
+            and app.screen.query_one(OptionList).has_focus,
+            "diff ApprovalDialog focus",
         )
         shown = str(app.screen.query_one("#approval-args", Static).render())
         assert "-x = 1" in shown and "+x = 2" in shown, shown
@@ -139,8 +155,10 @@ async def run() -> None:
         app.push_screen(QuestionDialog(q_req), q_fut.set_result)
         await wait_until(
             pilot,
-            lambda: isinstance(app.screen, QuestionDialog) and app.screen.is_mounted,
-            "QuestionDialog",
+            lambda: isinstance(app.screen, QuestionDialog)
+            and app.screen.is_mounted
+            and app.screen.query_one(OptionList).has_focus,
+            "QuestionDialog focus",
         )
         await pilot.press("enter")
         q_reply = await asyncio.wait_for(q_fut, timeout=5)

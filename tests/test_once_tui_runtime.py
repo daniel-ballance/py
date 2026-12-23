@@ -304,7 +304,10 @@ async def test_terminal_outcomes_never_leak_once_to_next_prompt_or_compact(
 
         stage_once(app._state, "probe:review", reasoning_label="high", fast_mode=True)
         await app._start_prompt_turn("first", display_text="first")
-        await _wait_idle(app, pilot)
+        await wait_until_idle(app, pilot, max_wait=10.0, allow_cancelled=outcome == "cancel")
+        if outcome == "cancel":
+            assert app._active_task is not None
+            assert app._active_task.cancelled()
 
         assert app._state.pending_once is None
         assert app._state.active_choice is None

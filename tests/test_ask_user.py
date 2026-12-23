@@ -188,8 +188,11 @@ async def test_escape_declines_and_the_next_call_still_works(settings: PySetting
         first = first_dialog.question.header
         await wait_until(
             pilot,
-            lambda: first_dialog.query_one(OptionList).size.height > 0,
-            description="QuestionDialog OptionList layout",
+            lambda: (
+                first_dialog.query_one(OptionList).size.height > 0
+                and first_dialog.query_one(OptionList).has_focus
+            ),
+            description="QuestionDialog OptionList layout and focus",
         )
         await pilot.press("escape")
         await wait_until(
@@ -198,8 +201,9 @@ async def test_escape_declines_and_the_next_call_still_works(settings: PySetting
                 isinstance(app.screen, QuestionDialog)
                 and app.screen.is_mounted
                 and app.screen.question.header != first
+                and app.screen.query_one(OptionList).has_focus
             ),
-            description="second QuestionDialog",
+            description="second QuestionDialog OptionList focus",
         )
         assert isinstance(app.screen, QuestionDialog)
         second = app.screen.question.header

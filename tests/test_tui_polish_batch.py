@@ -1,6 +1,5 @@
 """Tests for tight tool cards, shell headers, fence labels, scrolling, JumpToEnd, and Thinking."""
 
-import asyncio
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -50,6 +49,7 @@ from py_agent.protocol import (
     SessionSummary,
     SkillSummary,
 )
+from tests.pilot_helpers import wait_until_idle
 
 
 class _StubCatalog:
@@ -169,20 +169,6 @@ class _ScriptedRuntime:
         return skill_name
 
 
-async def _wait_idle(app: PyApp) -> None:
-    for _ in range(500):
-        task = app._active_task
-        if (
-            not app._submission.is_busy_locally
-            and not app._queued_prompts
-            and (task is None or task.done())
-        ):
-            return
-        await asyncio.sleep(0.01)
-    msg = "PyApp did not return to idle"
-    raise AssertionError(msg)
-
-
 def test_unwrap_code_mode_output_and_clip_preview_lines() -> None:
     wrapped = json.dumps({"output": "line 1\nline 2\nline 3\nline 4\nline 5"})
     assert unwrap_code_mode_output(wrapped) == "line 1\nline 2\nline 3\nline 4\nline 5"
@@ -265,7 +251,7 @@ async def test_markdown_fence_displays_language_header_only_when_specified(tmp_p
         composer.load_text("show code")
         await pilot.press("enter")
         await pilot.pause()
-        await _wait_idle(app)
+        await wait_until_idle(app, pilot)
         await pilot.pause()
 
         fences = list(app.query(PyMarkdownFence))
@@ -315,7 +301,7 @@ async def test_pageup_pagedown_jump_to_end_and_slash_menu_paging(tmp_path: Path)
         composer.load_text("write a lot")
         await pilot.press("enter")
         await pilot.pause()
-        await _wait_idle(app)
+        await wait_until_idle(app, pilot)
         await pilot.pause()
         assert transcript.max_scroll_y > 10
 
@@ -375,7 +361,7 @@ async def test_thinking_block_inline_hide_persist_and_zero_char_removal(tmp_path
         composer.load_text("check catalog")
         await pilot.press("enter")
         await pilot.pause()
-        await _wait_idle(app)
+        await wait_until_idle(app, pilot)
         await pilot.pause()
 
         blocks = list(app.query(ThinkingBlock))
