@@ -26,6 +26,7 @@ from pydantic_ai_harness.step_persistence import (
     RunRecord,
     SqliteStepStore,
 )
+from pydantic_ai_harness.sub_agents import DelegationTasks
 
 from py_agent.config import PySettings
 from py_agent.core.agent.tools import (
@@ -34,6 +35,7 @@ from py_agent.core.agent.tools import (
 from py_agent.core.session import LocalRuntime
 from py_agent.core.session.branching import ForkContext, fork_session_checkpoint
 from py_agent.core.session.writer_memory import MemoryWriterCoordinator
+from py_agent.plugins.builtin.delegation import DelegationSession
 from py_agent.protocol import EVENT_STEERED, RunRequest, SteerRequest
 
 
@@ -431,3 +433,168 @@ async def test_local_panel_write_preserves_repl_state(tmp_path: Path) -> None:
         await runtime.catalog.session_panel("plan", "panel-t", "clear")
         assert runtime._bindings.tools.repl_store.has_state("panel-t")
         assert "55" in await _run_snippet(runtime, model, "panel-t", "kept")
+
+
+def _last_code_return(messages: list[ModelMessage]) -> str | None:
+    for msg in reversed(messages):
+        for part in reversed(msg.parts):
+            if isinstance(part, ToolReturnPart) and part.tool_name == "run_code":
+                return str(part.content)
+    return None
+
+
+class _SubagentReplModel(FunctionModel):
+    def __init__(self) -> None:
+        super().__init__(
+            stream_function=self.stream,
+            profile=ModelProfile(context_window=200_000),
+        )
+        self.parent_actions: list[tuple[str, dict[str, object]]] = []
+        self.child_snippets: list[str] = []
+        self.child_ids: list[str] = []
+        self.child_outputs: list[str] = []
+        self.top_outputs: list[str] = []
+        self.child_after_code: asyncio.Event | None = None
+        self.child_hold: asyncio.Event | None = None
+
+    async def stream(
+        self, messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        child_id = DelegationTasks.child_id()
+        if child_id is not None:
+            async for chunk in self._stream_child(child_id, messages):
+                yield chunk
+            return
+        async for chunk in self._stream_parent(messages, info):
+            yield chunk
+
+    async def _stream_child(
+        self, child_id: str, messages: list[ModelMessage]
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        if child_id not in self.child_ids:
+            self.child_ids.append(child_id)
+        last = _last_code_return(messages)
+        if (
+            last is not None
+            and len(messages) > 1
+            and any(
+                isinstance(part, ToolReturnPart) and part.tool_name == "run_code"
+                for part in messages[-1].parts
+            )
+        ):
+            self.child_outputs.append(last)
+            if self.child_after_code is not None:
+                self.child_after_code.set()
+            if self.child_hold is not None:
+                await self.child_hold.wait()
+            yield "child done"
+            return
+        if self.child_snippets:
+            code = self.child_snippets.pop(0)
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": code}))}
+            return
+        yield "child done"
+
+    async def _stream_parent(
+        self, messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        if any(
+            isinstance(part, ToolReturnPart) and part.tool_name == "run_code"
+            for part in messages[-1].parts
+        ):
+            last = _last_code_return(messages)
+            if last is not None:
+                self.top_outputs.append(last)
+        if self.parent_actions:
+            name, args = self.parent_actions[0]
+            if name == "delegate_task" and "delegate_task" not in {
+                t.name for t in info.function_tools
+            }:
+                yield {
+                    0: DeltaToolCall(
+                        name="load_capability", json_args=json.dumps({"id": "sub_agents"})
+                    )
+                }
+                return
+            self.parent_actions.pop(0)
+            yield {0: DeltaToolCall(name=name, json_args=json.dumps(args))}
+            return
+        yield "done"
+
+
+async def _run_subagent_turn(runtime: LocalRuntime, thread: str, prompt: str) -> None:
+    events = [ev async for ev in runtime.run_stream(RunRequest(thread_id=thread, prompt=prompt))]
+    assert events[-1].type == EventType.RUN_FINISHED, events[-1]
+
+
+@pytest.mark.integration
+async def test_delete_thread_with_running_background_child_purges_repl_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PY_HOME", str(tmp_path / "global"))
+    model = _SubagentReplModel()
+    model.child_after_code = asyncio.Event()
+    model.child_hold = asyncio.Event()
+    model.parent_actions.append(
+        ("delegate_task", {"agent_name": "self", "task": "run in bg", "background": True})
+    )
+    model.child_snippets.append("bg_secret = 42\nbg_secret")
+
+    async with LocalRuntime(_settings(tmp_path, plugins=("subagents",)), model=model) as runtime:
+        await _run_subagent_turn(runtime, "bg-parent", "launch background child")
+        await asyncio.wait_for(model.child_after_code.wait(), 5)
+        extension = runtime._bindings.extensions["subagents"]
+        assert isinstance(extension, DelegationSession)
+        owner = await extension.tasks()
+        assert len(model.child_ids) == 1
+        child_id = model.child_ids[0]
+        assert owner.records[child_id].status == "running"
+        assert "42" in model.child_outputs[0]
+
+        assert await runtime.catalog.delete_session("bg-parent")
+        assert len(runtime._bindings.tools.repl_store) == 0
+        assert not owner.records
+
+
+@pytest.mark.integration
+async def test_delegated_child_and_top_level_thread_with_same_id_stay_isolated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PY_HOME", str(tmp_path / "global"))
+    model = _SubagentReplModel()
+    model.parent_actions.append(("delegate_task", {"agent_name": "self", "task": "set secret"}))
+    model.child_snippets.append("child_secret = 'from-child'\nchild_secret")
+
+    async with LocalRuntime(_settings(tmp_path, plugins=("subagents",)), model=model) as runtime:
+        await _run_subagent_turn(runtime, "parent-ns", "delegate first")
+        assert len(model.child_ids) == 1
+        child_id = model.child_ids[0]
+        assert "from-child" in model.child_outputs[0]
+        store = runtime._bindings.tools.repl_store
+        assert len(store) == 1
+        assert not store.has_state(child_id)
+
+        model.parent_actions.append(("run_code", {"code": "child_secret"}))
+        await _run_subagent_turn(runtime, child_id, "probe child secret")
+        _assert_undefined(model.top_outputs[-1], "child_secret")
+
+        model.parent_actions.append(("run_code", {"code": "top_val = 777\ntop_val"}))
+        await _run_subagent_turn(runtime, child_id, "set own value")
+        assert "777" in model.top_outputs[-1]
+        assert store.has_state(child_id)
+
+        model.parent_actions.append(
+            ("delegate_task", {"agent_name": "self", "task": "check secret", "resume": child_id})
+        )
+        model.child_snippets.append("child_secret")
+        await _run_subagent_turn(runtime, "parent-ns", "resume child")
+        assert "from-child" in model.child_outputs[-1]
+        assert len(store) == 2
+
+        assert await runtime.catalog.delete_session("parent-ns")
+        assert store.has_state(child_id)
+        assert len(store) == 1
+
+        model.parent_actions.append(("run_code", {"code": "top_val"}))
+        await _run_subagent_turn(runtime, child_id, "read own value after parent delete")
+        assert "777" in model.top_outputs[-1]

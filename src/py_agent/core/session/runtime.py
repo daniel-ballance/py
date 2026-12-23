@@ -305,17 +305,19 @@ class LocalRuntime(LocalTurnControl):
             self._claim_env(), thread_id, kind="delete", clear_pending=True
         ):
             self._bindings.discard_thread(thread_id)
-            self._repl_tracker.discard(thread_id, self._bindings.tools.repl_store)
             self._thread_labels.pop(thread_id, None)
             await self._costs.discard(thread_id)
             self._override_models.observed.pop(thread_id, None)
-            return await store.delete_thread_and_state(
-                self._step_store,
-                thread_id,
-                work_log=self._work_log,
-                extensions=self._bindings.sessions,
-                delete_fn=delete_thread,
-            )
+            try:
+                return await store.delete_thread_and_state(
+                    self._step_store,
+                    thread_id,
+                    work_log=self._work_log,
+                    extensions=self._bindings.sessions,
+                    delete_fn=delete_thread,
+                )
+            finally:
+                self._repl_tracker.discard(thread_id, self._bindings.tools.repl_store)
 
     async def _reload_impl(self) -> protocol.ReloadSummary:
         if self._reloading or self._turns or self._compacting or self._active_permits:

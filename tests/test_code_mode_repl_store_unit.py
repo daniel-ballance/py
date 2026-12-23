@@ -8,6 +8,7 @@ import pytest
 from pydantic_ai import RunContext
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
+from pydantic_ai_harness.step_persistence import InMemoryStepStore
 from pydantic_ai_harness.sub_agents import DelegationTasks
 
 from py_agent.config import PySettings
@@ -17,7 +18,13 @@ from py_agent.core.agent.tools import (
     build_code_mode,
 )
 from py_agent.core.session.repl_lifecycle import ReplSessionTracker
+from py_agent.core.session.turn import (
+    ExclusiveClaimEnv,
+    claim_and_recover,
+    exclusive_write_scope,
+)
 from py_agent.core.session.writer_memory import MemoryWriterCoordinator
+from py_agent.core.session.writer_recovery import RecoveryContext, recover_if_abandoned
 from py_agent.core.session.writers import ClaimOutcome, PendingRecovery
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.contracts import AgentServices
@@ -123,16 +130,35 @@ async def test_store_delegated_child_isolation_and_parent_cleanup(
 
     _set_child(None)
     assert await store.load(_ctx("thread-a")) == b"parent-state"
-    assert store.discard("thread-a")
-    for dropped in ("thread-a", "thread-a\x00child:child-1", "leaf-task"):
-        assert not store.has_state(dropped)
-    for kept in ("child-1", "orphan-task", "cycle-a", "unknown-task"):
-        assert store.has_state(kept)
+    for colliding in ("child-1", "leaf-task", "orphan-task", "thread-a\x00child:child-1"):
+        assert not store.has_state(colliding)
+        assert await store.load(_ctx(colliding)) is None
+    await store.save(_ctx("leaf-task"), b"top-leaf-state")
+    assert store.has_state("leaf-task")
+    _set_child("leaf-task")
+    assert await store.load(_ctx("leaf-task")) == b"leaf-state"
 
+    _set_child(None)
+    assert store.discard("thread-a")
+    assert not store.has_state("thread-a")
+    assert store.has_state("leaf-task")
+    assert await store.load(_ctx("leaf-task")) == b"top-leaf-state"
+    _set_child("child-1")
+    assert await store.load(_ctx("thread-a")) is None
+    assert await store.load(_ctx("child-1")) == b"child-own-conv"
+    _set_child("leaf-task")
+    assert await store.load(_ctx("leaf-task")) is None
+
+    _set_child(None)
     assert store.discard("thread-b")
-    assert not store.has_state("orphan-task")
+    _set_child("orphan-task")
+    assert await store.load(_ctx("orphan-task")) is None
+    _set_child(None)
     assert store.discard("thread-c")
-    assert not store.has_state("cycle-a")
+    _set_child("cycle-a")
+    assert await store.load(_ctx("cycle-a")) is None
+    _set_child("unknown-task")
+    assert await store.load(_ctx("unknown-task")) == b"unknown-state"
 
 
 def test_build_code_mode_default_and_custom_store_wiring(tmp_path: Path) -> None:
@@ -196,3 +222,43 @@ async def test_repl_session_tracker_generation_fencing() -> None:
     await store.save(_ctx("t2"), b"state")
     tracker.clear(store)
     assert len(store) == 0
+
+
+async def test_on_claim_failure_releases_writer_leases() -> None:
+    raw = InMemoryStepStore()
+    coord = MemoryWriterCoordinator.for_store(raw)
+
+    def _boom(_outcome: ClaimOutcome) -> None:
+        msg = "on_claim boom"
+        raise RuntimeError(msg)
+
+    ctx = RecoveryContext(
+        fenced_store=raw,
+        raw_store=raw,
+        writers=coord,
+        instance_id="inst-a",
+        extensions=(),
+        on_claim=_boom,
+    )
+    env = ExclusiveClaimEnv(recovery=ctx, active_permits={})
+
+    with pytest.raises(RuntimeError, match="on_claim boom"):
+        await claim_and_recover(env, "t-claim", kind="turn")
+    assert "t-claim" not in env.active_permits
+    follow_claim = await coord.claim("t-claim", instance_id="inst-b", kind="turn")
+    await coord.release(follow_claim.permit)
+
+    with pytest.raises(RuntimeError, match="on_claim boom"):
+        async with exclusive_write_scope(env, "t-scope", kind="delete", clear_pending=True):
+            pytest.fail("scope should not enter when on_claim raises")
+    assert "t-scope" not in env.active_permits
+    follow_scope = await coord.claim("t-scope", instance_id="inst-b", kind="turn")
+    await coord.release(follow_scope.permit)
+
+    seed = await coord.claim("t-recover", instance_id="inst-seed", kind="turn")
+    await coord.mark_pending_recovery(seed.permit, kind="turn")
+    await coord.release(seed.permit, clear_pending=False)
+    with pytest.raises(RuntimeError, match="on_claim boom"):
+        await recover_if_abandoned(ctx, "t-recover")
+    follow_recover = await coord.claim("t-recover", instance_id="inst-b", kind="turn")
+    await coord.release(follow_recover.permit)

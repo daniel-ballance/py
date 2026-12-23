@@ -4,7 +4,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import TypedDict, Unpack
+from typing import Literal, TypedDict, Unpack
 
 from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability, WrapperCapability
@@ -24,11 +24,15 @@ MAX_REPL_THREADS = 64
 MAX_REPL_STATE_BYTES = 16 * 1024 * 1024
 MAX_REPL_TOTAL_BYTES = 64 * 1024 * 1024
 
+type _ThreadKey = tuple[Literal["thread"], str]
+type _ChildKey = tuple[Literal["child"], str, str]
+type _ReplKey = _ThreadKey | _ChildKey
 
-def _delegated_owner_thread(child_id: str, conv_id: str, key: str) -> str | None:
+
+def _delegated_owner_thread(child_id: str, conv_id: str) -> str | None:
     owner = DelegationTasks.current()
     if owner is None:
-        return conv_id if conv_id != key else None
+        return conv_id if conv_id != child_id else None
     task = owner.records.get(child_id)
     visited: set[str] = set()
     while task is not None:
@@ -39,9 +43,9 @@ def _delegated_owner_thread(child_id: str, conv_id: str, key: str) -> str | None
             or task.parent_id not in owner.records
         ):
             candidate = task.conversation_id
-            return candidate if len(candidate.strip()) > 0 and candidate != key else None
+            return candidate if len(candidate.strip()) > 0 else None
         task = owner.records[task.parent_id]
-    return conv_id if conv_id != key else None
+    return conv_id if conv_id != child_id else None
 
 
 class InMemoryCodeModeReplStore:
@@ -56,26 +60,25 @@ class InMemoryCodeModeReplStore:
         delegation: bool = False,
     ) -> None:
         self._lock = threading.Lock()
-        self._entries: OrderedDict[str, bytes] = OrderedDict()
-        self._child_owners: dict[str, str] = {}
+        self._entries: OrderedDict[_ReplKey, bytes] = OrderedDict()
+        self._child_owners: dict[_ReplKey, str] = {}
         self._total_bytes = 0
         self._max_threads = max_threads
         self._max_state_bytes = max_state_bytes
         self._max_total_bytes = max_total_bytes
         self.delegation = delegation
 
-    def _resolve_key(self, ctx: RunContext[None]) -> tuple[str, str | None] | None:
+    def _resolve_key(self, ctx: RunContext[None]) -> tuple[_ReplKey, str | None] | None:
         conv_id = ctx.conversation_id
         if conv_id is None or len(conv_id.strip()) == 0:
             return None
         if self.delegation:
             child_id = DelegationTasks.child_id()
             if child_id is not None:
-                key = child_id if conv_id == child_id else f"{conv_id}\x00child:{child_id}"
-                return key, _delegated_owner_thread(child_id, conv_id, key)
-        return conv_id, None
+                return ("child", conv_id, child_id), _delegated_owner_thread(child_id, conv_id)
+        return ("thread", conv_id), None
 
-    def _remove_locked(self, key: str) -> bool:
+    def _remove_locked(self, key: _ReplKey) -> bool:
         removed = self._entries.pop(key, None)
         self._child_owners.pop(key, None)
         if removed is None:
@@ -126,7 +129,7 @@ class InMemoryCodeModeReplStore:
     def discard(self, thread_id: str) -> bool:
         """Forget stored REPL state for `thread_id` and any delegated child entries."""
         with self._lock:
-            removed = self._remove_locked(thread_id)
+            removed = self._remove_locked(("thread", thread_id))
             child_keys = [key for key, owner in self._child_owners.items() if owner == thread_id]
             for child_key in child_keys:
                 removed = self._remove_locked(child_key) or removed
@@ -142,7 +145,7 @@ class InMemoryCodeModeReplStore:
     def has_state(self, thread_id: str) -> bool:
         """Return whether `thread_id` currently has a stored REPL snapshot."""
         with self._lock:
-            return thread_id in self._entries
+            return ("thread", thread_id) in self._entries
 
     def __len__(self) -> int:
         """Return the number of stored REPL snapshots."""
