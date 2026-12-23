@@ -1,12 +1,12 @@
 """Observe the Code Mode selector and model request without guessing plugin tool names."""
 
 import threading
-import weakref
 from collections import OrderedDict
 from collections.abc import Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Literal, TypedDict, Unpack
+from weakref import WeakSet, ref
 
 from pydantic_ai import AgentRunResult, RunContext
 from pydantic_ai.capabilities import AbstractCapability, WrapperCapability, WrapRunHandler
@@ -40,7 +40,7 @@ class _RunToken:
 type _ReplKey = tuple[Literal["thread"], str] | tuple[Literal["child"], str, str]
 type _ActiveFence = tuple[InMemoryCodeModeReplStore, _RunToken | None]
 
-_RUN_FENCE: ContextVar[_ActiveFence | None] = ContextVar("py_repl_run_fence", default=None)
+_RUN_FENCE: ContextVar[tuple[_ActiveFence, ...]] = ContextVar("py_repl_run_fence", default=())
 
 
 def _delegated_owner_thread(child_id: str, conv_id: str) -> str | None:
@@ -68,14 +68,14 @@ class InMemoryCodeModeReplStore:
         self._lock, self.delegation = threading.Lock(), delegation
         self._entries: OrderedDict[_ReplKey, bytes] = OrderedDict()
         self._child_owners: dict[_ReplKey, str] = {}
-        self._active_tokens: list[weakref.ref[_RunToken]] = []
+        self._active_tokens: list[ref[_RunToken]] = []
         self._total_bytes, self._max_total_bytes = 0, max_total_bytes
         self._max_threads, self._max_state_bytes = max_threads, max_state_bytes
 
     def _active_context(self) -> tuple[_RunToken | None, bool]:
-        active = _RUN_FENCE.get()
-        if active is not None and active[0] is self:
-            return active[1], active[1] is None
+        for store, fence in _RUN_FENCE.get():
+            if store is self:
+                return fence, fence is None
         return None, False
 
     def _resolve_key(self, ctx: RunContext[None]) -> tuple[_ReplKey, str | None] | None:
@@ -103,8 +103,8 @@ class InMemoryCodeModeReplStore:
             parent, owner = active, active.owner if owner is None else owner
         token = _RunToken(owner, parent=parent)
         with self._lock:
-            self._active_tokens = [ref for ref in self._active_tokens if ref() is not None]
-            self._active_tokens.append(weakref.ref(token))
+            self._active_tokens = [item for item in self._active_tokens if item() is not None]
+            self._active_tokens.append(ref(token))
         return token
 
     def _remove_locked(self, key: _ReplKey) -> bool:
@@ -148,25 +148,21 @@ class InMemoryCodeModeReplStore:
             if state is None or len(state) > min(self._max_state_bytes, self._max_total_bytes):
                 self._remove_locked(key)
                 return
-            self._total_bytes -= len(prev) if (prev := self._entries.get(key)) is not None else 0
+            self._total_bytes += len(state) - len(self._entries.get(key, b""))
             self._entries[key] = state
             self._entries.move_to_end(key)
-            self._total_bytes += len(state)
             if key[0] == "child" and owner is not None:
                 self._child_owners[key] = owner
             self._evict_locked()
 
     def discard(self, thread_id: str) -> bool:
         with self._lock:
-            alive: list[weakref.ref[_RunToken]] = []
-            for ref in self._active_tokens:
-                if (token := ref()) is None:
-                    continue
-                if token.owner == thread_id:
+            for item in self._active_tokens:
+                if (token := item()) is not None and token.owner == thread_id:
                     token.invalid = True
-                else:
-                    alive.append(ref)
-            self._active_tokens = alive
+            self._active_tokens = [
+                item for item in self._active_tokens if (t := item()) is not None and not t.invalid
+            ]
             removed = self._remove_locked(("thread", thread_id))
             for key in [k for k, o in self._child_owners.items() if o == thread_id]:
                 removed = self._remove_locked(key) or removed
@@ -174,8 +170,8 @@ class InMemoryCodeModeReplStore:
 
     def clear(self) -> None:
         with self._lock:
-            for ref in self._active_tokens:
-                if (token := ref()) is not None:
+            for item in self._active_tokens:
+                if (token := item()) is not None:
                     token.invalid = True
             self._active_tokens.clear()
             self._entries.clear()
@@ -247,7 +243,7 @@ def build_code_mode(
     )
     active_store = observer.repl_store if (opt := options.get("repl_store")) is None else opt
     if isinstance(active_store, InMemoryCodeModeReplStore):
-        observer.repl_store, active_store.delegation = active_store, observer.delegation
+        observer.bind_store(active_store)
     return CodeMode(
         speculate=speculative or None,
         eager=eager,
@@ -274,9 +270,8 @@ def initial_inventory(
 ) -> ToolInventory:
     """Preview the baseline until a concrete model request is available."""
     tools = ToolInventory(declared=["run_code"], nested=list(settings.filesystem_tools))
-    (tools.nested if settings.fold_shell_into_code_mode else tools.declared).extend(
-        settings.shell_tools
-    )
+    target = tools.nested if settings.fold_shell_into_code_mode else tools.declared
+    target.extend(settings.shell_tools)
     if "read_file" not in settings.filesystem_tools:
         tools.nested.extend(("read_tool_result", "grep_tool_result"))
     tools.deferred = [cap.id for cap in capabilities if cap.defer_loading and cap.id is not None]
@@ -294,11 +289,21 @@ class ObserveTools(AbstractCapability[None]):
     initial: ToolInventory = field(default_factory=ToolInventory)
     by_thread: dict[str, ToolInventory] = field(default_factory=dict)
     _pending: dict[str, set[str]] = field(default_factory=dict)
+    _bound_stores: WeakSet[InMemoryCodeModeReplStore] = field(default_factory=WeakSet)
+
+    def bind_store(self, store: InMemoryCodeModeReplStore) -> None:
+        store.delegation = store.delegation or self.delegation
+        self._bound_stores.update((self.repl_store, store))
+        self.repl_store = store
 
     async def wrap_run(
         self, ctx: RunContext[None], *, handler: WrapRunHandler
     ) -> AgentRunResult[object]:
-        token = _RUN_FENCE.set((self.repl_store, self.repl_store.capture_fence(ctx)))
+        stores = {self.repl_store, *self._bound_stores}
+        fences = tuple((s, s.capture_fence(ctx)) for s in stores) + tuple(
+            entry for entry in _RUN_FENCE.get() if entry[0] not in stores
+        )
+        token = _RUN_FENCE.set(fences)
         try:
             return await handler()
         finally:
@@ -328,12 +333,9 @@ class ObserveTools(AbstractCapability[None]):
         nested = sorted(self._pending.pop(key, ()))
         native = [t.unique_id for t in params.native_tools]
         notes = list(self.initial.notes)
+        used = {*native, *nested}
         for tool in requested:
-            if (
-                tool.restricting_settings
-                and tool.unique_id not in native
-                and tool.unique_id not in nested
-            ):
+            if tool.restricting_settings and tool.unique_id not in used:
                 settings = ", ".join(sorted(tool.restricting_settings))
                 notes.append(f"{tool.unique_id} unavailable with {settings} on this model.")
         self.by_thread[key] = ToolInventory(

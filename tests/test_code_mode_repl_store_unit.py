@@ -508,3 +508,70 @@ async def test_store_inherited_parent_fence_invalidates_child_entering_after_dis
     release_child.set()
     assert await child_task is child_done
     assert len(observer.repl_store) == 0
+
+
+async def test_build_code_mode_shared_store_and_reused_observer_multi_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = PySettings(workspace=tmp_path, enabled_plugins=(), reasoning_effort=False)
+    registry = PluginRegistry([])
+    host = AgentServices(TestModel(), lambda spec: spec)
+
+    shared_store = InMemoryCodeModeReplStore()
+    obs_delegated = ObserveTools(delegation=True)
+    obs_plain = ObserveTools(delegation=False)
+    build_code_mode(settings, registry, obs_delegated, (), host, repl_store=shared_store)
+    assert shared_store.delegation is True
+    build_code_mode(settings, registry, obs_plain, (), host, repl_store=shared_store)
+    assert shared_store.delegation is True
+
+    monkeypatch.setattr(DelegationTasks, "current", staticmethod(lambda: None))
+    monkeypatch.setattr(DelegationTasks, "child_id", staticmethod(lambda: "c-1"))
+    await shared_store.save(_ctx("shared-t"), b"child-bytes")
+    monkeypatch.setattr(DelegationTasks, "child_id", staticmethod(lambda: None))
+    await shared_store.save(_ctx("shared-t"), b"parent-bytes")
+    assert await shared_store.load(_ctx("shared-t")) == b"parent-bytes"
+    monkeypatch.setattr(DelegationTasks, "child_id", staticmethod(lambda: "c-1"))
+    assert await shared_store.load(_ctx("shared-t")) == b"child-bytes"
+    monkeypatch.setattr(DelegationTasks, "child_id", staticmethod(lambda: None))
+
+    reused_observer = ObserveTools(delegation=True)
+    store_a = InMemoryCodeModeReplStore()
+    store_b = InMemoryCodeModeReplStore()
+    unbound_store = InMemoryCodeModeReplStore()
+    cm_a = build_code_mode(settings, registry, reused_observer, (), host, repl_store=store_a)
+    cm_b = build_code_mode(settings, registry, reused_observer, (), host, repl_store=store_b)
+    assert cm_a.repl_store is store_a
+    assert cm_b.repl_store is store_b
+    assert reused_observer.repl_store is store_b
+    assert store_a.delegation is True
+    assert store_b.delegation is True
+
+    outer_observer = ObserveTools()
+    marker = object()
+
+    async def _multi_handler():
+        store_a.discard("t-multi")
+        await store_a.save(_ctx("t-multi"), b"stale-a")
+        assert not store_a.has_state("t-multi")
+
+        await store_b.save(_ctx("t-multi"), b"live-b")
+        assert await store_b.load(_ctx("t-multi")) == b"live-b"
+
+        store_b.discard("t-multi")
+        await store_b.save(_ctx("t-multi"), b"stale-b")
+        assert not store_b.has_state("t-multi")
+
+        unbound_store.discard("t-multi")
+        await unbound_store.save(_ctx("t-multi"), b"unbound-ok")
+        assert await unbound_store.load(_ctx("t-multi")) == b"unbound-ok"
+
+        outer_observer.repl_store.discard("t-multi")
+        await outer_observer.repl_store.save(_ctx("t-multi"), b"stale-outer")
+        assert not outer_observer.repl_store.has_state("t-multi")
+        return marker
+
+    async def _outer_handler():
+        return await reused_observer.wrap_run(_ctx("t-multi"), handler=_multi_handler)
+
+    assert await outer_observer.wrap_run(_ctx("t-multi"), handler=_outer_handler) is marker

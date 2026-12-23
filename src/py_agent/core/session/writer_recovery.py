@@ -138,13 +138,13 @@ async def recover_if_abandoned(ctx: RecoveryContext, thread_id: str) -> None:
     elif not await ctx.writers.has_pending_recovery(thread_id):
         return
     try:
-        outcome = await ctx.writers.claim(thread_id, instance_id=ctx.instance_id, kind="recovery")
+        outcome = await ctx.writers.claim(
+            thread_id, instance_id=ctx.instance_id, kind="recovery", on_claim=ctx.on_claim
+        )
     except ConcurrentRunError:
         return
     permit = outcome.permit
     try:
-        if ctx.on_claim is not None:
-            ctx.on_claim(outcome)
         if outcome.needs_recovery:
             with bind_write_permit(permit):
                 await reconcile_interrupted_thread(

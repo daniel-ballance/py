@@ -69,12 +69,11 @@ async def claim_and_recover(
         instance_id=ctx.instance_id,
         kind=kind,
         client_run_id=client_run_id,
+        on_claim=ctx.on_claim,
     )
     permit = outcome.permit
     env.active_permits[thread_id] = permit
     try:
-        if ctx.on_claim is not None:
-            ctx.on_claim(outcome)
         if outcome.needs_recovery:
             with bind_write_permit(permit):
                 await reconcile_interrupted_thread(
@@ -130,12 +129,12 @@ async def exclusive_write_scope(
 ) -> AsyncGenerator[WriterLease]:
     """Acquire and bind a short-lived exclusive writer permit (panel clear, delete)."""
     ctx = env.recovery
-    outcome = await ctx.writers.claim(thread_id, instance_id=ctx.instance_id, kind=kind)
+    outcome = await ctx.writers.claim(
+        thread_id, instance_id=ctx.instance_id, kind=kind, on_claim=ctx.on_claim
+    )
     permit = outcome.permit
     env.active_permits[thread_id] = permit
     try:
-        if ctx.on_claim is not None:
-            ctx.on_claim(outcome)
         with bind_write_permit(permit):
             yield permit
     finally:
