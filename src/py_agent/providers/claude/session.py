@@ -212,7 +212,7 @@ class ClaudeSession(ClaudePumpMixin, InterruptibleTurnMixin):
         effort, thinking = resolve_claude_settings(model_settings, profile=self._profile)
         native_tools = requested_claude_native_tools(model_request_parameters)
         active_tools = bridge_tool_definitions(model_request_parameters)
-        if not self._needs_reset(
+        if not self.bridge.adds_tools(active_tools) and not self._needs_reset(
             messages, instructions, effort=effort, thinking=thinking, native_tools=native_tools
         ):
             self.bridge.sync_tools(active_tools)

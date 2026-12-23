@@ -282,6 +282,26 @@ async def test_steer_while_a_tool_runs_interrupts_the_pending_call(
     await model.__aexit__()
 
 
+@pytest.mark.asyncio
+async def test_a_tool_added_mid_turn_restarts_claude_so_it_sees_the_schema(
+    claude: ClaudeProvider,
+) -> None:
+    model = ClaudeModel("claude-opus-4-7", provider=claude)
+    first = _ask("Load the extra tools.")
+    _FakeClaude.scripts += ["tool", "reply", "reply"]
+    called = await model.request([first], None, _TOOLS)
+    returned = ToolReturnPart(tool_name="shell", content="loaded", tool_call_id="toolu_1")
+    added = ToolDefinition(name="delegate_task", description="delegate")
+    more = replace(_TOOLS, function_tools=[*_TOOLS.function_tools, added])
+    history = [first, called, ModelRequest(parts=[returned])]
+    history.append(await model.request(history, None, more))
+    assert len(_FakeClaude.made) == 2
+    assert "loaded" in str(_FakeClaude.made[1].queries[0])
+    await model.request([*history, _ask("Go on.")], None, _TOOLS)
+    assert len(_FakeClaude.made) == 2
+    await model.__aexit__()
+
+
 async def _first_turn(provider: ClaudeProvider) -> tuple[ModelRequest, ModelResponse]:
     model = ClaudeModel("claude-opus-4-7", provider=provider)
     first = _ask("Remember PLUM-42.")
