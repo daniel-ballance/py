@@ -3,11 +3,12 @@
 import threading
 from collections import OrderedDict
 from collections.abc import Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Literal, TypedDict, Unpack
 
-from pydantic_ai import RunContext
-from pydantic_ai.capabilities import AbstractCapability, WrapperCapability
+from pydantic_ai import AgentRunResult, RunContext
+from pydantic_ai.capabilities import AbstractCapability, WrapperCapability, WrapRunHandler
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai_harness import CodeMode, Skills
@@ -24,27 +25,21 @@ MAX_REPL_THREADS = 64
 MAX_REPL_STATE_BYTES = 16 * 1024 * 1024
 MAX_REPL_TOTAL_BYTES = 64 * 1024 * 1024
 
-type _ThreadKey = tuple[Literal["thread"], str]
-type _ChildKey = tuple[Literal["child"], str, str]
-type _ReplKey = _ThreadKey | _ChildKey
+type _ReplKey = tuple[Literal["thread"], str] | tuple[Literal["child"], str, str]
+type _RunFence = tuple[str | None, int]
+type _ActiveFence = tuple[InMemoryCodeModeReplStore, _RunFence | None]
+
+_RUN_FENCE: ContextVar[_ActiveFence | None] = ContextVar("py_repl_run_fence", default=None)
 
 
 def _delegated_owner_thread(child_id: str, conv_id: str) -> str | None:
-    owner = DelegationTasks.current()
-    if owner is None:
-        return conv_id if conv_id != child_id else None
-    task = owner.records.get(child_id)
-    visited: set[str] = set()
+    records = owner.records if (owner := DelegationTasks.current()) is not None else {}
+    task, visited = records.get(child_id), set[str]()
     while task is not None:
         visited.add(task.id)
-        if (
-            task.parent_id is None
-            or task.parent_id in visited
-            or task.parent_id not in owner.records
-        ):
-            candidate = task.conversation_id
-            return candidate if len(candidate.strip()) > 0 else None
-        task = owner.records[task.parent_id]
+        if (parent := task.parent_id) is None or parent in visited or parent not in records:
+            return task.conversation_id if len(task.conversation_id.strip()) > 0 else ""
+        task = records[parent]
     return conv_id if conv_id != child_id else None
 
 
@@ -59,96 +54,128 @@ class InMemoryCodeModeReplStore:
         max_total_bytes: int = MAX_REPL_TOTAL_BYTES,
         delegation: bool = False,
     ) -> None:
-        self._lock = threading.Lock()
+        self._lock, self.delegation = threading.Lock(), delegation
         self._entries: OrderedDict[_ReplKey, bytes] = OrderedDict()
         self._child_owners: dict[_ReplKey, str] = {}
-        self._total_bytes = 0
-        self._max_threads = max_threads
-        self._max_state_bytes = max_state_bytes
-        self._max_total_bytes = max_total_bytes
-        self.delegation = delegation
+        self._thread_epochs: OrderedDict[str, int] = OrderedDict()
+        self._epoch = self._floor_epoch = self._total_bytes = 0
+        self._max_threads, self._max_state_bytes = max_threads, max_state_bytes
+        self._max_total_bytes, self._max_epoch_entries = max_total_bytes, max(max_threads * 4, 1)
 
     def _resolve_key(self, ctx: RunContext[None]) -> tuple[_ReplKey, str | None] | None:
         conv_id = ctx.conversation_id
         if conv_id is None or len(conv_id.strip()) == 0:
             return None
-        if self.delegation:
-            child_id = DelegationTasks.child_id()
-            if child_id is not None:
-                return ("child", conv_id, child_id), _delegated_owner_thread(child_id, conv_id)
+        if self.delegation and (child_id := DelegationTasks.child_id()) is not None:
+            owner = _delegated_owner_thread(child_id, conv_id)
+            return None if owner == "" else (("child", conv_id, child_id), owner)
         return ("thread", conv_id), None
 
+    def _is_stale_locked(self, fence: _RunFence) -> bool:
+        thread, started = fence
+        floor = self._floor_epoch
+        return (floor if thread is None else self._thread_epochs.get(thread, floor)) > started
+
+    def _active_fence(self, fence: _RunFence | None) -> _RunFence | None:
+        if fence is not None:
+            return fence
+        active = _RUN_FENCE.get()
+        return active[1] if active is not None and active[0] is self else None
+
+    def capture_fence(self, ctx: RunContext[None]) -> _RunFence | None:
+        if (resolved := self._resolve_key(ctx)) is None:
+            return None
+        key, child_owner = resolved
+        owner = key[1] if key[0] == "thread" else child_owner
+        with self._lock:
+            started = self._epoch
+        if (
+            key[0] == "child"
+            and (active := _RUN_FENCE.get()) is not None
+            and active[0] is self
+            and active[1] is not None
+            and active[1][0] == owner
+        ):
+            started = min(started, active[1][1])
+        return (owner, started)
+
     def _remove_locked(self, key: _ReplKey) -> bool:
-        removed = self._entries.pop(key, None)
         self._child_owners.pop(key, None)
-        if removed is None:
+        if (removed := self._entries.pop(key, None)) is None:
             return False
         self._total_bytes -= len(removed)
         return True
 
     def _evict_locked(self) -> None:
-        while len(self._entries) > self._max_threads or (
-            self._total_bytes > self._max_total_bytes and len(self._entries) > 1
+        while len(self._entries) > 0 and (
+            len(self._entries) > self._max_threads or self._total_bytes > self._max_total_bytes
         ):
             evicted_key, evicted = self._entries.popitem(last=False)
             self._total_bytes -= len(evicted)
             self._child_owners.pop(evicted_key, None)
 
-    async def load(self, ctx: RunContext[None]) -> bytes | None:
-        """Return the stored REPL snapshot for this conversation, or `None`."""
-        resolved = self._resolve_key(ctx)
-        if resolved is None:
+    async def load(self, ctx: RunContext[None], *, fence: _RunFence | None = None) -> bytes | None:
+        if (resolved := self._resolve_key(ctx)) is None:
             return None
-        key, _ = resolved
+        active_fence = self._active_fence(fence)
+        key = resolved[0]
         with self._lock:
-            state = self._entries.get(key)
-            if state is not None:
+            if active_fence is not None and self._is_stale_locked(active_fence):
+                return None
+            if (state := self._entries.get(key)) is not None:
                 self._entries.move_to_end(key)
             return state
 
-    async def save(self, ctx: RunContext[None], state: bytes | None) -> None:
-        """Persist `state` for this conversation, or forget it when `None` or oversized."""
-        resolved = self._resolve_key(ctx)
-        if resolved is None:
+    async def save(
+        self, ctx: RunContext[None], state: bytes | None, *, fence: _RunFence | None = None
+    ) -> None:
+        if (resolved := self._resolve_key(ctx)) is None:
             return
-        key, owner_thread = resolved
+        active_fence = self._active_fence(fence)
+        key, owner = resolved
+        owner = (
+            owner if owner is not None else (active_fence[0] if active_fence is not None else None)
+        )
         with self._lock:
-            if state is None or len(state) > self._max_state_bytes:
+            if active_fence is not None and self._is_stale_locked(active_fence):
+                return
+            if state is None or len(state) > min(self._max_state_bytes, self._max_total_bytes):
                 self._remove_locked(key)
                 return
-            previous = self._entries.get(key)
-            if previous is not None:
-                self._total_bytes -= len(previous)
+            self._total_bytes -= len(prev) if (prev := self._entries.get(key)) is not None else 0
             self._entries[key] = state
             self._entries.move_to_end(key)
             self._total_bytes += len(state)
-            if owner_thread is not None:
-                self._child_owners[key] = owner_thread
+            if key[0] == "child" and owner is not None:
+                self._child_owners[key] = owner
             self._evict_locked()
 
     def discard(self, thread_id: str) -> bool:
-        """Forget stored REPL state for `thread_id` and any delegated child entries."""
         with self._lock:
+            self._epoch += 1
+            self._thread_epochs[thread_id] = self._epoch
+            self._thread_epochs.move_to_end(thread_id)
+            if len(self._thread_epochs) > self._max_epoch_entries:
+                evicted_epoch = self._thread_epochs.popitem(last=False)[1]
+                self._floor_epoch = max(self._floor_epoch, evicted_epoch)
             removed = self._remove_locked(("thread", thread_id))
-            child_keys = [key for key, owner in self._child_owners.items() if owner == thread_id]
-            for child_key in child_keys:
-                removed = self._remove_locked(child_key) or removed
+            for key in [k for k, o in self._child_owners.items() if o == thread_id]:
+                removed = self._remove_locked(key) or removed
             return removed
 
     def clear(self) -> None:
-        """Drop every cached REPL snapshot in this store."""
         with self._lock:
+            self._epoch = self._floor_epoch = self._epoch + 1
+            self._thread_epochs.clear()
             self._entries.clear()
             self._child_owners.clear()
             self._total_bytes = 0
 
     def has_state(self, thread_id: str) -> bool:
-        """Return whether `thread_id` currently has a stored REPL snapshot."""
         with self._lock:
             return ("thread", thread_id) in self._entries
 
     def __len__(self) -> int:
-        """Return the number of stored REPL snapshots."""
         with self._lock:
             return len(self._entries)
 
@@ -158,16 +185,16 @@ class InteractiveCapability(WrapperCapability[None]):
 
 
 def _checked_read(policy: Permissions[None], tool: str) -> bool:
-    for rule in (*policy.rules, *policy.managed_rules):
-        if rule.verdict == "allow" or rule.command is not None:
-            continue
-        if (
+    return any(
+        rule.verdict != "allow"
+        and rule.command is None
+        and (
             not isinstance(rule.tools, (list, tuple))
             or tool in rule.tools
             or "run_code" in rule.tools
-        ):
-            return True
-    return False
+        )
+        for rule in (*policy.rules, *policy.managed_rules)
+    )
 
 
 def _restricted(policy: Permissions[None]) -> bool:
@@ -193,9 +220,8 @@ def build_code_mode(
 ) -> CodeMode[None]:
     """Configure CodeMode speculation, eager guard, and native capability exemptions."""
     eager = any(p.eager_code_mode for p in registry.plugins)
-    read_only = not settings.shell_tools and set(settings.filesystem_tools) <= set(
-        READ_ONLY_FILESYSTEM_TOOLS
-    )
+    fs = settings.filesystem_tools
+    read_only = not settings.shell_tools and set(fs) <= set(READ_ONLY_FILESYSTEM_TOOLS)
     if eager and (read_only or any(_restricted(policy) for policy in policies)):
         host.tool_notes.append(
             "Eager execution disabled · requires unrestricted tool access (YOLO)."
@@ -204,16 +230,13 @@ def build_code_mode(
     speculative = tuple(
         tool
         for tool in settings.speculative_tools
-        if tool in settings.filesystem_tools
+        if tool in fs
         and tool in READ_ONLY_FILESYSTEM_TOOLS
         and not any(_checked_read(policy, tool) for policy in policies)
     )
-    repl_store = options.get("repl_store")
-    if repl_store is None:
+    if (active_store := options.get("repl_store")) is None:
         observer.repl_store.delegation = observer.delegation
-        active_store: CodeModeReplStore[None] = observer.repl_store
-    else:
-        active_store = repl_store
+        active_store = observer.repl_store
     return CodeMode(
         speculate=speculative or None,
         eager=eager,
@@ -239,10 +262,7 @@ def initial_inventory(
     capabilities: list[AbstractCapability[None]], settings: PySettings
 ) -> ToolInventory:
     """Preview the baseline until a concrete model request is available."""
-    tools = ToolInventory(
-        declared=["run_code"],
-        nested=list(settings.filesystem_tools),
-    )
+    tools = ToolInventory(declared=["run_code"], nested=list(settings.filesystem_tools))
     (tools.nested if settings.fold_shell_into_code_mode else tools.declared).extend(
         settings.shell_tools
     )
@@ -263,6 +283,15 @@ class ObserveTools(AbstractCapability[None]):
     initial: ToolInventory = field(default_factory=ToolInventory)
     by_thread: dict[str, ToolInventory] = field(default_factory=dict)
     _pending: dict[str, set[str]] = field(default_factory=dict)
+
+    async def wrap_run(
+        self, ctx: RunContext[None], *, handler: WrapRunHandler
+    ) -> AgentRunResult[object]:
+        token = _RUN_FENCE.set((self.repl_store, self.repl_store.capture_fence(ctx)))
+        try:
+            return await handler()
+        finally:
+            _RUN_FENCE.reset(token)
 
     def select(self, ctx: RunContext[None], tool_def: ToolDefinition) -> bool:
         """Keep approvals and external tools native, like the default CodeMode selector."""
