@@ -9,6 +9,9 @@ from py_agent.config.state import plan_database
 from py_agent.plugins.builtin.plan_view import render_tasks
 from py_agent.plugins.contracts import CoreCapability, PluginContext, PyPlugin
 from py_agent.protocol import PanelSpec, PanelView
+lazy from py_agent._shims.pydantic_ai_harness.code_mode_typed_dict_lists import (
+    AcceptDictLists,
+)
 lazy from py_agent.plugins.builtin.plan_session import PlanSession, open_plan_store
 
 if TYPE_CHECKING:
@@ -28,7 +31,7 @@ class PlanPlugin(PyPlugin):
         def _resolve_store(run_ctx: RunContext[None]) -> PlanStore:
             return open_plan_store(db_path, run_ctx.conversation_id or "default")
 
-        return Planning(store_resolver=_resolve_store)
+        return AcceptDictLists(Planning(store_resolver=_resolve_store))
 
     def session_extension(self, ctx: PluginContext) -> PlanSession:
         return PlanSession(database=plan_database(ctx.settings))
