@@ -87,7 +87,7 @@ async def claim_and_recover(
     except BaseException:
         if env.active_permits.get(thread_id) is permit:
             env.active_permits.pop(thread_id, None)
-        await ctx.writers.release(permit, clear_pending=False)
+        await ctx.writers.release(permit, clear_pending=True)
         raise
     return permit
 

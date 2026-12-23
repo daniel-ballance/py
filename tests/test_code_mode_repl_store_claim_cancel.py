@@ -21,7 +21,8 @@ from py_agent.core.session.turn import (
 from py_agent.core.session.writer_memory import MemoryWriterCoordinator
 from py_agent.core.session.writer_recovery import RecoveryContext, recover_if_abandoned
 from py_agent.core.session.writer_sqlite import SqliteWriterCoordinator
-from py_agent.core.session.writers import ClaimOutcome
+from py_agent.core.session.writers import ClaimOutcome, PendingRecovery, WriterLease
+from py_agent.protocol import RunRequest
 from tests.repl_store_helpers import (
     ScriptedCodeModel,
     assert_undefined,
@@ -263,3 +264,107 @@ async def test_hard_cancel_during_claim_shielded_preserves_or_invalidates_repl_s
             await run_snippet(runtime_a, model_a, "t-claim-cancel", "kept"),
             "kept",
         )
+
+
+async def _drain_turn(runtime: LocalRuntime, thread_id: str) -> None:
+    async for _ in runtime.run_stream(RunRequest(thread_id=thread_id, prompt="cancelled turn")):
+        pass
+
+
+@pytest.mark.integration
+async def test_sqlite_cancel_during_mark_pending_recovery_preserves_repl_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedCodeModel()
+    async with LocalRuntime(repl_settings(tmp_path), model=model) as runtime:
+        coord = runtime._writers
+        assert isinstance(coord, SqliteWriterCoordinator)
+        assert "4242" in await run_snippet(runtime, model, "t-mark-cancel", "kept = 4242\nkept")
+        assert runtime._bindings.tools.repl_store.has_state("t-mark-cancel")
+
+        orig_update = coord._update_pending
+        committed = asyncio.Event()
+        allow_return = asyncio.Event()
+
+        async def _paused_update(permit: WriterLease, kind: str | None) -> None:
+            await orig_update(permit, kind)
+            if kind is not None:
+                committed.set()
+                await allow_return.wait()
+
+        monkeypatch.setattr(coord, "_update_pending", _paused_update)
+        task = asyncio.create_task(_drain_turn(runtime, "t-mark-cancel"))
+        try:
+            await asyncio.wait_for(committed.wait(), 5)
+            assert await coord.has_pending_recovery("t-mark-cancel")
+            monkeypatch.setattr(coord, "_update_pending", orig_update)
+            task.cancel()
+            await asyncio.sleep(0)
+        finally:
+            allow_return.set()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        owner = await coord.inspect_owner("t-mark-cancel")
+        assert owner is not None
+        assert not owner.is_active
+        assert not await coord.has_pending_recovery("t-mark-cancel")
+        assert runtime._bindings.tools.repl_store.has_state("t-mark-cancel")
+        assert "4242" in await run_snippet(runtime, model, "t-mark-cancel", "kept")
+
+
+@pytest.mark.integration
+async def test_sqlite_cancel_during_reconcile_keeps_inherited_pending_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedCodeModel()
+    async with LocalRuntime(repl_settings(tmp_path), model=model) as runtime:
+        coord = runtime._writers
+        assert isinstance(coord, SqliteWriterCoordinator)
+
+        seeded = await coord.claim("t-reconcile-cancel", instance_id="earlier-writer", kind="turn")
+        await coord.mark_pending_recovery(seeded.permit, kind="turn")
+        await coord.release(seeded.permit, clear_pending=False)
+        expected_pending = PendingRecovery(
+            thread_id="t-reconcile-cancel",
+            generation=seeded.permit.generation,
+            run_id=seeded.permit.run_id,
+            kind="turn",
+        )
+        assert await coord.has_pending_recovery("t-reconcile-cancel")
+
+        entered = asyncio.Event()
+
+        async def _paused_reconcile(*_args: object, **_kwargs: object) -> int:
+            entered.set()
+            await asyncio.Future()
+            return 0
+
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                "py_agent.core.session.turn.reconcile_interrupted_thread",
+                _paused_reconcile,
+            )
+            task = asyncio.create_task(_drain_turn(runtime, "t-reconcile-cancel"))
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+            finally:
+                task.cancel()
+
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        owner = await coord.inspect_owner("t-reconcile-cancel")
+        assert owner is not None
+        assert not owner.is_active
+        assert await coord.has_pending_recovery("t-reconcile-cancel")
+
+        follow = await coord.claim("t-reconcile-cancel", instance_id="verifier", kind="recovery")
+        try:
+            assert follow.pending_recovery == expected_pending
+        finally:
+            await coord.release(follow.permit, clear_pending=True)
+        assert await coord.has_pending_recovery("t-reconcile-cancel")
+
+        assert "2" in await run_snippet(runtime, model, "t-reconcile-cancel", "1 + 1")
+        assert not await coord.has_pending_recovery("t-reconcile-cancel")
