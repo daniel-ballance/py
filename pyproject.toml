@@ -336,7 +336,7 @@ profile_checks = { providers = ["live_provider_subscriptions"] }
 
 [[tool.slop-guard-verification.areas]]
 id = "compaction"
-paths = ["src/py_agent/plugins/builtin/background_compaction.py", "src/py_agent/plugins/builtin/background_compaction_runner.py", "src/py_agent/core/agent/context.py", "tests/test_background_compaction.py",
+paths = ["src/py_agent/plugins/builtin/background_compaction.py", "src/py_agent/plugins/builtin/background_compaction_runner.py", "src/py_agent/core/agent/context.py", "tests/test_background_compaction.py", "tests/test_background_compaction_prefix.py",
     "src/py_agent/plugins/builtin/recall.py", "src/py_agent/plugins/builtin/recall_capability.py", "src/py_agent/plugins/builtin/recall_store.py", "src/py_agent/plugins/recall_view.py",
     "tests/test_recall.py", "tests/test_recall_view.py", "tests/test_cache_health.py", "tests/test_session_diagnostics.py", "verification/live/compaction_driver.py", "verification/live/recall_driver.py"]
 tests = ["test_switching_models_invalidates_ready_candidate", "test_active_cutover_keeps_code_mode_pair", "test_two_portable_summaries_restore_the_original_messages", "test_prepare_again_after_a_dense_portable_summary", "test_steering_survives_successive_summaries_without_tool_output", "test_escape_during_adoption_preserves_prior_history",
