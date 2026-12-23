@@ -1,11 +1,19 @@
 """Compaction changes serving history only. Transcript archives must unwind in order."""
 
+from collections.abc import Sequence
+from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from ag_ui.core import ActivitySnapshotEvent
-from pydantic_ai import Agent, ModelAPIError
-from pydantic_ai.capabilities import CompactionResult
+from pydantic_ai import Agent, ModelAPIError, RunContext
+from pydantic_ai.capabilities import (
+    AbstractCapability,
+    CompactionModelRequest,
+    CompactionRequest,
+    CompactionResult,
+)
 from pydantic_ai.messages import (
     CompactionPart,
     ModelMessage,
@@ -16,18 +24,22 @@ from pydantic_ai.messages import (
     ToolReturnPart,
     UserPromptPart,
 )
+from pydantic_ai.models import ModelRequestContext, ModelRequestParameters
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.profiles import ModelProfile
-from pydantic_ai_harness.compaction import compact_now
-from pydantic_ai_harness.step_persistence import InMemoryStepStore
+from pydantic_ai.usage import RunUsage
+from pydantic_ai_harness.compaction import ClearToolResults, compact_now
+from pydantic_ai_harness.step_persistence import InMemoryStepStore, StepStore
 from textual.containers import VerticalScroll
 
+from py_agent._shims.pydantic_ai_harness.code_mode_output import PlainCodeOutput, plain_code_output
 from py_agent.config import PySettings
-from py_agent.core.agent.context import build_compaction_capability
+from py_agent.core.agent.context import SessionCompaction, build_compaction_capability
 from py_agent.core.agent.native_history import archive_prefix, restore_transcript
 from py_agent.core.session import LocalRuntime
 from py_agent.interfaces.tui import PyApp
 from py_agent.interfaces.tui.transcript.widgets import SystemNoticeCard
+from py_agent.plugins.session import SessionExtension
 
 
 async def test_two_portable_summaries_restore_the_original_messages() -> None:
@@ -288,4 +300,266 @@ async def test_portable_chains_preserve_excerpts_tool_pairs_and_replay(
     _assert_complete_tool_pairs(history2)
     assert [m.parts for m in await restore_transcript(store, history2)] == [
         m.parts for m in expected
+    ]
+
+
+def _code_returns(messages: Sequence[ModelMessage]) -> list[object]:
+    return [
+        part.content
+        for message in messages
+        for part in message.parts
+        if isinstance(part, ToolReturnPart) and part.tool_name == "run_code"
+    ]
+
+
+async def _archived_snapshots(store: StepStore) -> list[list[ModelMessage]]:
+    return [
+        snap.messages
+        for run in await store.list_runs()
+        if run.run_id.startswith("py-context-")
+        and (snap := await store.latest_snapshot(run_id=run.run_id)) is not None
+    ]
+
+
+@pytest.mark.parametrize("handler", ["summarizing", "sliding_window"])
+async def test_inline_portable_compaction_archives_original_run_code_envelopes(
+    handler: str,
+) -> None:
+    store = InMemoryStepStore()
+    summarizer_inputs: list[list[ModelMessage]] = []
+
+    def respond(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        summarizer_inputs.append(list(messages))
+        if handler == "sliding_window":
+            raise ModelAPIError(model_name="test", message="summary unavailable")
+        return ModelResponse(parts=[TextPart("short summary")])
+
+    model = FunctionModel(respond, profile=ModelProfile(context_window=8_000))
+    history: list[ModelMessage] = [
+        msg
+        for idx in range(1, 10)
+        for msg in (
+            ModelRequest(parts=[UserPromptPart(f"step-{idx}")], run_id=f"r-{idx}"),
+            ModelResponse(
+                parts=[
+                    ToolCallPart("run_code", {"code": f"print({idx})"}, tool_call_id=f"c-{idx}")
+                ],
+                run_id=f"r-{idx}",
+            ),
+            ModelRequest(
+                parts=[
+                    ToolReturnPart(
+                        "run_code",
+                        {"output": f"printed-{idx} " + "data " * 80},
+                        tool_call_id=f"c-{idx}",
+                    )
+                ],
+                run_id=f"r-{idx}",
+            ),
+            ModelResponse(parts=[TextPart(f"reply-{idx}")], run_id=f"r-{idx}"),
+        )
+    ]
+
+    expected_returns = _code_returns(history)
+    res = await Agent(
+        model, capabilities=[PlainCodeOutput(), build_compaction_capability(store)]
+    ).compact_history(list(history), reason="threshold")
+    assert res.compactions[-1].handler == handler
+    if handler == "summarizing":
+        assert len(summarizer_inputs) == 1
+        assert "printed-1" in str(summarizer_inputs[0])
+        assert '{"output":' not in str(summarizer_inputs[0])
+    archived = await _archived_snapshots(store)
+    assert len(archived) == 1
+    archived_returns = _code_returns(archived[0])
+    assert archived_returns
+    assert all(isinstance(item, dict) and set(item) == {"output"} for item in archived_returns)
+    restored = await restore_transcript(store, res.all_messages())
+    assert _code_returns(restored) == expected_returns
+    assert [m.parts for m in restored] == [m.parts for m in history]
+
+
+async def test_inline_clear_tool_results_archives_original_run_code_envelopes() -> None:
+    store = InMemoryStepStore()
+    clear = ClearToolResults(keep_pairs=1, min_clear_tokens=1, placeholder="[cleared]")
+    wrapped = SessionCompaction(wrapped=clear, extensions=(), store=store)
+    history: list[ModelMessage] = [
+        ModelRequest(parts=[UserPromptPart("u1")]),
+        ModelResponse(parts=[ToolCallPart("run_code", {"code": "print(1)"}, tool_call_id="c1")]),
+        ModelRequest(parts=[ToolReturnPart("run_code", {"output": "x" * 2000}, tool_call_id="c1")]),
+        ModelResponse(parts=[ToolCallPart("run_code", {"code": "print(2)"}, tool_call_id="c2")]),
+        ModelRequest(parts=[ToolReturnPart("run_code", {"output": "y" * 2000}, tool_call_id="c2")]),
+        ModelResponse(parts=[TextPart("done")]),
+    ]
+    model = FunctionModel(
+        lambda *_: ModelResponse(parts=[TextPart("ok")]),
+        profile=ModelProfile(context_window=10_000),
+    )
+    res = await Agent(model, capabilities=[PlainCodeOutput(), wrapped]).compact_history(
+        list(history), reason="threshold"
+    )
+    assert res.compactions[-1].handler == "clear_tool_results"
+    archived = await _archived_snapshots(store)
+    assert len(archived) == 1
+    assert _code_returns(archived[0]) == [{"output": "x" * 2000}]
+    restored = await restore_transcript(store, res.all_messages())
+    assert _code_returns(restored) == [{"output": "x" * 2000}, {"output": "y" * 2000}]
+
+
+class _FixedCompactor(AbstractCapability[None]):
+    def __init__(self, kept: int) -> None:
+        self.kept = kept
+
+    async def compact_history(
+        self, ctx: RunContext[None], request: CompactionRequest
+    ) -> CompactionResult:
+        _ = ctx
+        part = CompactionPart(content="summary", kind="summary")
+        tail = request.messages[len(request.messages) - self.kept :] if self.kept else []
+        return CompactionResult(
+            messages=[ModelRequest(parts=[part]), *tail],
+            kept_from=1,
+            part=part,
+            handler="summarizing",
+        )
+
+
+def _sample_persistent_history() -> list[ModelMessage]:
+    return [
+        ModelRequest(parts=[UserPromptPart("u0")]),
+        ModelResponse(parts=[ToolCallPart("run_code", {"code": "print(1)"}, tool_call_id="c1")]),
+        ModelRequest(parts=[ToolReturnPart("run_code", {"output": "1\n"}, tool_call_id="c1")]),
+        ModelResponse(parts=[TextPart("r1")]),
+        ModelRequest(parts=[UserPromptPart("u2")]),
+    ]
+
+
+async def _compact_and_archive(
+    ctx_messages: list[ModelMessage],
+    req_messages: list[ModelMessage],
+    *,
+    kept: int = 1,
+    extensions: tuple[SessionExtension, ...] = (),
+) -> tuple[InMemoryStepStore, CompactionResult, list[ModelMessage]]:
+    model = FunctionModel(lambda *_: ModelResponse(parts=[TextPart("ok")]))
+    store = InMemoryStepStore()
+    cap = SessionCompaction(wrapped=_FixedCompactor(kept), extensions=extensions, store=store)
+    ctx = RunContext(
+        deps=None, model=model, usage=RunUsage(), messages=ctx_messages, conversation_id="chat"
+    )
+    req = CompactionRequest(
+        reason="threshold",
+        messages=req_messages,
+        conversation_request=CompactionModelRequest(
+            model=model, settings=None, parameters=ModelRequestParameters()
+        ),
+    )
+    result = await cap.compact_history(ctx, req)
+    assert result is not None
+    return store, result, (await _archived_snapshots(store))[0]
+
+
+async def test_session_compaction_alignment_fallbacks() -> None:
+    persistent = _sample_persistent_history()
+    u0, tc1, tr1, _r1, u2 = persistent
+    rewritten = [plain_code_output(m) for m in persistent]
+
+    _, _, snap_empty = await _compact_and_archive([], rewritten)
+    assert _code_returns(snap_empty) == ["1\n"]
+
+    unrelated = [
+        ModelRequest(parts=[UserPromptPart("other")]),
+        ModelResponse(parts=[TextPart("x")]),
+    ]
+    _, _, snap_unrel = await _compact_and_archive(unrelated, rewritten)
+    assert _code_returns(snap_unrel) == ["1\n"]
+
+    inserted = ModelRequest(parts=[UserPromptPart("inserted")])
+    _, _, snap_ins = await _compact_and_archive(
+        [u0, tc1, tr1], [u0, tc1, rewritten[2], inserted, u2]
+    )
+    assert snap_ins == [u0, tc1, rewritten[2], inserted]
+
+    _, _, snap_copy = await _compact_and_archive(persistent, deepcopy(rewritten))
+    assert snap_copy == persistent[:4]
+    assert _code_returns(snap_copy) == [{"output": "1\n"}]
+
+    _, _, snap_none = await _compact_and_archive(persistent, rewritten, kept=len(rewritten))
+    assert snap_none == []
+
+    # Shared-part copy (print-only run_code + mid-turn steer in one request) keeps original.
+    steered = ModelRequest(
+        parts=[
+            ToolReturnPart("run_code", {"output": "2\n"}, tool_call_id="c2"),
+            UserPromptPart("steer"),
+        ]
+    )
+    steered_history = [u0, tc1, steered, u2]
+    _, _, snap_steered = await _compact_and_archive(
+        steered_history, [plain_code_output(m) for m in steered_history]
+    )
+    assert snap_steered == steered_history[:3]
+    assert _code_returns(snap_steered) == [{"output": "2\n"}]
+
+
+async def test_session_compaction_alignment_extensions_and_view_edits() -> None:
+    persistent = _sample_persistent_history()
+    u0, tc1, _tr1, _r1, u2 = persistent
+    rewritten = [plain_code_output(m) for m in persistent]
+
+    class _InsertReminder(SessionExtension):
+        async def after_compaction(
+            self, thread: str, messages: list[ModelMessage], kept_from: int
+        ) -> int:
+            _ = thread
+            messages.insert(kept_from, ModelRequest(parts=[UserPromptPart("plan reminder")]))
+            return kept_from + 1
+
+    store_ext, res_ext, snap_ext = await _compact_and_archive(
+        persistent, rewritten, extensions=(_InsertReminder(),)
+    )
+    assert res_ext.kept_from == 2
+    assert snap_ext == persistent[:4]
+    assert await restore_transcript(store_ext, res_ext.messages) == persistent
+
+    store_rem = InMemoryStepStore()
+    part_rem = CompactionPart(content="sum", kind="summary")
+    res_rem = CompactionResult(
+        messages=[ModelRequest(parts=[part_rem]), u2],
+        kept_from=1,
+        part=part_rem,
+        handler="summarizing",
+    )
+    await archive_prefix(store_rem, [u0, tc1, rewritten[2], u2], res_rem, persistent=persistent)
+    assert (await _archived_snapshots(store_rem))[0] == persistent[:4]
+    assert await restore_transcript(store_rem, [ModelRequest(parts=[part_rem]), u2]) == persistent
+
+    class _ReplaceTwo(AbstractCapability[None]):
+        async def prepare_model_request(
+            self, ctx: RunContext[None], request_context: ModelRequestContext
+        ) -> ModelRequestContext:
+            _ = ctx
+            msgs = list(request_context.messages)
+            msgs[1] = ModelResponse(parts=[TextPart("sub-1")])
+            msgs[2] = ModelRequest(parts=[UserPromptPart("sub-2")])
+            return replace(request_context, messages=msgs)
+
+    store_sub = InMemoryStepStore()
+    sub_msgs: list[ModelMessage] = [
+        ModelRequest(parts=[UserPromptPart("p0")]),
+        ModelResponse(parts=[TextPart("p1")]),
+        ModelRequest(parts=[UserPromptPart("p2")]),
+        ModelResponse(parts=[TextPart("p3")]),
+        ModelRequest(parts=[UserPromptPart("p4")]),
+    ]
+    model = FunctionModel(lambda *_: ModelResponse(parts=[TextPart("ok")]))
+    sub_res = await Agent(
+        model,
+        capabilities=[
+            _ReplaceTwo(),
+            SessionCompaction(wrapped=_FixedCompactor(3), extensions=(), store=store_sub),
+        ],
+    ).compact_history(list(sub_msgs), reason="threshold")
+    assert [m.parts for m in await restore_transcript(store_sub, sub_res.all_messages())] == [
+        m.parts for m in sub_msgs
     ]

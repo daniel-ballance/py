@@ -169,7 +169,7 @@ class SessionCompaction(WrapperCapability[None]):
                     ctx.conversation_id, result.messages, result.kept_from
                 )
         if result is not None and self.store is not None:
-            await archive_prefix(self.store, request.messages, result)
+            await archive_prefix(self.store, request.messages, result, persistent=ctx.messages)
         return result
 
 

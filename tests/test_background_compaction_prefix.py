@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,10 +20,11 @@ from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.usage import RequestUsage
+from pydantic_ai_harness.step_persistence import StepStore
 
 from py_agent.config import PySettings
 from py_agent.core.agent import context
-from py_agent.core.agent.native_history import restore_history
+from py_agent.core.agent.native_history import restore_history, restore_transcript
 from py_agent.core.session import LocalRuntime, create_step_store, load_thread_history
 from py_agent.protocol import BackgroundCompactionStats, RunRequest
 
@@ -114,6 +115,59 @@ async def _wait(runtime: LocalRuntime, state: str) -> BackgroundCompactionStats:
             await asyncio.sleep(0)
 
 
+def _run_code_returns(messages: Sequence[ModelMessage]) -> list[object]:
+    return [
+        part.content
+        for msg in messages
+        for part in msg.parts
+        if isinstance(part, ToolReturnPart) and part.tool_name == "run_code"
+    ]
+
+
+async def _archived_run_code_returns(store: StepStore) -> list[object]:
+    returns: list[object] = []
+    for run in await store.list_runs():
+        if not run.run_id.startswith("py-context-"):
+            continue
+        snapshot = await store.latest_snapshot(run_id=run.run_id)
+        if snapshot is not None:
+            returns.extend(_run_code_returns(snapshot.messages))
+    return returns
+
+
+async def _assert_adopted_history(
+    runtime: LocalRuntime,
+    store: StepStore,
+    expected_prompts: list[str],
+    *,
+    envelopes: list[object] | None = None,
+    cleared_first: bool = False,
+) -> list[ModelMessage]:
+    history = await load_thread_history(store, "chat")
+    assert history is not None
+    expanded = await restore_history(store, history, _Foreign(stream_function=_answer))
+    assert [
+        p.content for m in expanded for p in m.parts if isinstance(p, UserPromptPart)
+    ] == expected_prompts
+    if envelopes is not None:
+        restored = await restore_transcript(store, history)
+        assert _run_code_returns(restored) == envelopes
+        expected_expanded = (
+            ["[compacted tool result]", *envelopes[1:]] if cleared_first else envelopes
+        )
+        assert _run_code_returns(expanded) == expected_expanded
+    snapshot = await runtime.load_messages_snapshot("chat")
+    assert [m.content for m in snapshot.messages if m.role == "user"] == expected_prompts
+    return history
+
+
+def _clearing_envelopes(mode: str) -> list[object]:
+    return [
+        {"output": "x" * 12000 + "\n"},
+        *({"output": f"{n}\n"} for n in range(2, 7 if mode == "mid_run" else 6)),
+    ]
+
+
 @pytest.mark.parametrize("mode", ["between_turns", "mid_run"])
 async def test_print_only_run_code_adopts_prepared_summary(
     settings: PySettings, estimate: _Estimate, mode: str
@@ -158,28 +212,69 @@ async def test_print_only_run_code_adopts_prepared_summary(
         assert _stats(runtime).applied == 1
         assert _stats(runtime).discarded == 0
         assert model.calls == [None]
-        compacted_returns = [
-            part.content
-            for msg in model.compact_inputs[0]
-            for part in msg.parts
-            if isinstance(part, ToolReturnPart) and part.tool_name == "run_code"
-        ]
-        assert compacted_returns == ["77\n"]
-        history = await load_thread_history(store, "chat")
-        assert history is not None
+        assert _run_code_returns(model.compact_inputs[0]) == ["77\n"]
+        assert await _archived_run_code_returns(store) == [{"output": "77\n"}]
+        expected_returns: list[object] = [{"output": "77\n"}]
         if mode == "mid_run":
-            tail_returns = [
-                part.content
-                for msg in history
-                for part in msg.parts
-                if isinstance(part, ToolReturnPart) and part.tool_name == "run_code"
-            ]
-            assert tail_returns == [{"output": "88\n"}, {"output": "99\n"}, {"output": "100\n"}]
-        expanded = await restore_history(store, history, _Foreign(stream_function=_answer))
-        prompts = [p.content for m in expanded for p in m.parts if isinstance(p, UserPromptPart)]
-        assert prompts == expected_prompts
-        snapshot = await runtime.load_messages_snapshot("chat")
-        assert [m.content for m in snapshot.messages if m.role == "user"] == expected_prompts
+            expected_returns.extend([{"output": "88\n"}, {"output": "99\n"}, {"output": "100\n"}])
+        history = await _assert_adopted_history(
+            runtime, store, expected_prompts, envelopes=expected_returns
+        )
+        if mode == "mid_run":
+            assert _run_code_returns(history) == expected_returns[1:]
+
+
+def _run_code_returns(messages: Sequence[ModelMessage]) -> list[object]:
+    return [
+        part.content
+        for msg in messages
+        for part in msg.parts
+        if isinstance(part, ToolReturnPart) and part.tool_name == "run_code"
+    ]
+
+
+async def _archived_run_code_returns(store: StepStore) -> list[object]:
+    returns: list[object] = []
+    for run in await store.list_runs():
+        if not run.run_id.startswith("py-context-"):
+            continue
+        snapshot = await store.latest_snapshot(run_id=run.run_id)
+        if snapshot is not None:
+            returns.extend(_run_code_returns(snapshot.messages))
+    return returns
+
+
+async def _assert_adopted_history(
+    runtime: LocalRuntime,
+    store: StepStore,
+    expected_prompts: list[str],
+    *,
+    envelopes: list[object] | None = None,
+    cleared_first: bool = False,
+) -> list[ModelMessage]:
+    history = await load_thread_history(store, "chat")
+    assert history is not None
+    expanded = await restore_history(store, history, _Foreign(stream_function=_answer))
+    assert [
+        p.content for m in expanded for p in m.parts if isinstance(p, UserPromptPart)
+    ] == expected_prompts
+    if envelopes is not None:
+        restored = await restore_transcript(store, history)
+        assert _run_code_returns(restored) == envelopes
+        expected_expanded = (
+            ["[compacted tool result]", *envelopes[1:]] if cleared_first else envelopes
+        )
+        assert _run_code_returns(expanded) == expected_expanded
+    snapshot = await runtime.load_messages_snapshot("chat")
+    assert [m.content for m in snapshot.messages if m.role == "user"] == expected_prompts
+    return history
+
+
+def _clearing_envelopes(mode: str) -> list[object]:
+    return [
+        {"output": "x" * 12000 + "\n"},
+        *({"output": f"{n}\n"} for n in range(2, 7 if mode == "mid_run" else 6)),
+    ]
 
 
 @pytest.mark.parametrize("mode", ["between_turns", "mid_run"])
@@ -236,13 +331,13 @@ async def test_same_turn_tool_clearing_adopts_prepared_summary(
         assert _stats(runtime).applied == 1
         assert _stats(runtime).discarded == 0
         assert model.calls == [None]
-        history = await load_thread_history(store, "chat")
-        assert history is not None
-        expanded = await restore_history(store, history, _Foreign(stream_function=_answer))
-        prompts = [p.content for m in expanded for p in m.parts if isinstance(p, UserPromptPart)]
-        assert prompts == expected_prompts
-        snapshot = await runtime.load_messages_snapshot("chat")
-        assert [m.content for m in snapshot.messages if m.role == "user"] == expected_prompts
+        await _assert_adopted_history(
+            runtime,
+            store,
+            expected_prompts,
+            envelopes=_clearing_envelopes(mode) if print_only else None,
+            cleared_first=True,
+        )
 
 
 async def test_same_turn_tool_clearing_adopts_portable_summary_mid_run(
@@ -288,3 +383,99 @@ async def test_same_turn_tool_clearing_adopts_portable_summary_mid_run(
         assert _stats(runtime).applied == 1
         assert _stats(runtime).discarded == 0
         assert len(calls) == 1
+
+
+async def test_print_only_run_code_adopts_portable_summary_preserves_envelopes(
+    settings: PySettings, estimate: _Estimate
+) -> None:
+    summarizer_inputs: list[list[ModelMessage]] = []
+
+    def summarize(messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        summarizer_inputs.append(list(messages))
+        return ModelResponse(parts=[TextPart("portable summary")])
+
+    steps = 0
+
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        nonlocal steps
+        steps += 1
+        if steps == 1:
+            yield {
+                0: DeltaToolCall(
+                    name="run_code", json_args=json.dumps({"code": "print('a ' * 400)"})
+                )
+            }
+        elif steps == 2:
+            yield {
+                0: DeltaToolCall(
+                    name="run_code", json_args=json.dumps({"code": "print('b ' * 400)"})
+                )
+            }
+        elif steps == 3:
+            estimate.request = 800
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": "print(3)"}))}
+        elif steps == 4:
+            await _wait(runtime, "ready")
+            estimate.request = 900
+            yield {0: DeltaToolCall(name="run_code", json_args=json.dumps({"code": "print(4)"}))}
+        else:
+            yield "done"
+
+    store = create_step_store(settings)
+    model = FunctionModel(
+        summarize, stream_function=stream, profile=ModelProfile(context_window=1000)
+    )
+    async with LocalRuntime(settings, model=model, step_store=store) as runtime:
+        events = await _turn(runtime, "portable print turn")
+        assert events[-1] == {"status": "finished", "handler": "summarizing", "background": True}
+        assert _stats(runtime).applied == 1
+        assert _stats(runtime).discarded == 0
+        assert len(summarizer_inputs) == 1
+        assert "a a a" in str(summarizer_inputs[0])
+        assert '{"output":' not in str(summarizer_inputs[0])
+        archived = await _archived_run_code_returns(store)
+        assert archived
+        assert all(isinstance(item, dict) and set(item) == {"output"} for item in archived)
+        history = await load_thread_history(store, "chat")
+        assert history is not None
+        restored = await restore_transcript(store, history)
+        assert _run_code_returns(restored) == [
+            {"output": "a " * 400 + "\n"},
+            {"output": "b " * 400 + "\n"},
+            {"output": "3\n"},
+            {"output": "4\n"},
+        ]
+
+
+async def test_inline_native_compaction_archives_original_run_code_envelopes(
+    tmp_path: Path, estimate: _Estimate
+) -> None:
+    seen_requests: list[list[ModelMessage]] = []
+
+    async def stream(
+        messages: list[ModelMessage], _info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        seen_requests.append(list(messages))
+        if len(seen_requests) == 1:
+            yield {0: DeltaToolCall(name="run_code", json_args='{"code":"print(77)"}')}
+        else:
+            yield "reply"
+
+    settings = PySettings(workspace=tmp_path, enabled_plugins=())
+    store = create_step_store(settings)
+    model = _Native()
+    model.stream_function = stream
+    async with LocalRuntime(settings, model=model, step_store=store) as runtime:
+        assert not await _turn(runtime, "run print")
+        estimate.request = 851
+        events = await _turn(runtime, "compact now")
+        assert events[-1] == {"status": "finished", "handler": "native"}
+        assert _run_code_returns(seen_requests[1]) == ["77\n"]
+        assert len(model.compact_inputs) == 1
+        assert _run_code_returns(model.compact_inputs[0]) == ["77\n"]
+        assert await _archived_run_code_returns(store) == [{"output": "77\n"}]
+        await _assert_adopted_history(
+            runtime, store, ["run print", "compact now"], envelopes=[{"output": "77\n"}]
+        )
