@@ -42,7 +42,7 @@ def _prepare_archive(
     replacement: list[ModelMessage],
     part: CompactionPart,
     *,
-    retain_excerpts: bool,
+    excerpts: Sequence[ModelMessage] | None = None,
     surviving: Sequence[ModelMessage] = (),
 ) -> PrefixArchive:
     key = f"py-context-{uuid4().hex}"
@@ -51,25 +51,103 @@ def _prepare_archive(
         _ARCHIVE_KEY: key,
         "py_replaced_parts": sum(len(m.parts) for m in replacement),
     }
-    if retain_excerpts and isinstance(part.content, str):
-        _retain_excerpts(part, original, surviving)
+    if excerpts is not None and isinstance(part.content, str):
+        _retain_excerpts(part, excerpts, surviving)
     return PrefixArchive(run_id=key, messages=list(original))
 
 
+def _match_persistent(
+    persistent: Sequence[ModelMessage], view: Sequence[ModelMessage]
+) -> list[int | None]:
+    """Match each view message to an increasing persistent index by message or part identity."""
+    msg_index = {id(message): pos for pos, message in enumerate(persistent)}
+    part_index = {id(part): pos for pos, msg in enumerate(persistent) for part in msg.parts}
+    matched: list[int | None] = []
+    last = -1
+    for message in view:
+        if (pos := msg_index.get(id(message))) is not None:
+            found = pos if pos > last else None
+        else:
+            found = next(
+                (i for p in message.parts if (i := part_index.get(id(p))) is not None and i > last),
+                None,
+            )
+        matched.append(found)
+        if found is not None:
+            last = found
+    return matched
+
+
+def _unmatched_run_end(matched: Sequence[int | None], start: int) -> int:
+    end = start + 1
+    while end < len(matched) and matched[end] is None:
+        end += 1
+    return end
+
+
+def _align_origins(
+    persistent: Sequence[ModelMessage], view: Sequence[ModelMessage]
+) -> list[tuple[int, int]] | None:
+    """Map each view message to the `(start, end)` slice of `persistent` it stands for."""
+    matched = _match_persistent(persistent, view)
+    origins: list[tuple[int, int]] = []
+    previous, position, total = -1, 0, len(view)
+    while position < total:
+        if (pos := matched[position]) is not None:
+            origins.append((pos, pos + 1))
+            previous, position = pos, position + 1
+            continue
+        run_end = _unmatched_run_end(matched, position)
+        following = matched[run_end] if run_end < total else len(persistent)
+        if following is None or following <= previous + 1:
+            return None
+        origins.extend((previous + 1, following) for _ in range(position, run_end))
+        position = run_end
+    return origins
+
+
+def _replaced_prefix(
+    messages: Sequence[ModelMessage],
+    kept: int,
+    persistent: Sequence[ModelMessage] | None,
+) -> list[ModelMessage]:
+    """Resolve the persistent messages replaced before the kept tail of `messages`."""
+    first_kept = min(len(messages), len(messages) - kept)
+    if first_kept <= 0:
+        return []
+    if persistent is None or not persistent or persistent is messages:
+        return list(messages[:first_kept])
+    origins = _align_origins(persistent, messages)
+    if origins is None:
+        return list(messages[:first_kept])
+    start = origins[first_kept - 1][1]
+    if kept > 0:
+        start = min(start, origins[first_kept][0])
+    return list(persistent[:start])
+
+
 async def archive_prefix(
-    store: StepStore, messages: list[ModelMessage], result: CompactionResult
+    store: StepStore,
+    messages: Sequence[ModelMessage],
+    result: CompactionResult,
+    *,
+    persistent: Sequence[ModelMessage] | None = None,
 ) -> None:
     """Save only the replaced prefix and its exact splice boundary, including plan reminders."""
     if result.kept_from is None:
         return
     kept = len(result.messages) - result.kept_from
-    original = messages[: len(messages) - kept]
+    first_kept = max(0, min(len(messages), len(messages) - kept))
+    original = _replaced_prefix(messages, kept, persistent)
     replacement = result.messages[: result.kept_from]
+    excerpts = (
+        messages[:first_kept] if result.handler in ("summarizing", "sliding_window") else None
+    )
     archive = _prepare_archive(
         original,
         replacement,
         result.part,
-        retain_excerpts=result.handler in ("summarizing", "sliding_window"),
+        excerpts=excerpts,
         surviving=result.messages,
     )
     await archive.save(store)
@@ -111,7 +189,11 @@ def prepare_manual_archive(
         and isinstance(part.content, str)
     )
     return _prepare_archive(
-        original, replacement, part, retain_excerpts=retain_excerpts, surviving=candidate
+        original,
+        replacement,
+        part,
+        excerpts=original if retain_excerpts else None,
+        surviving=candidate,
     )
 
 
@@ -157,7 +239,7 @@ def _visible_prompts(messages: Sequence[ModelMessage]) -> set[str]:
 
 def _retain_excerpts(
     part: CompactionPart,
-    original: list[ModelMessage],
+    original: Sequence[ModelMessage],
     surviving: Sequence[ModelMessage] = (),
 ) -> None:
     """Keep bounded user corrections that summaries of tool batches can overlook."""
