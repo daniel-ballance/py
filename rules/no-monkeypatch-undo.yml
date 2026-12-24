@@ -1,0 +1,19 @@
+id: no-monkeypatch-undo
+language: python
+severity: error
+files:
+  - tests/**/*.py
+message: "monkeypatch.undo() also reverts the autouse isolation in tests/conftest.py."
+note: |
+  ### Why this is blocked
+  `undo()` rolls back every patch in the test, including the fixture that points
+  `PY_HOME`, `XDG_CONFIG_HOME` and `CODEX_HOME` at `tmp_path`. The rest of the
+  test then reads the developer's real configuration (PR #46).
+
+  ### How to fix
+  Scope the temporary patch: `with monkeypatch.context() as mp: mp.setattr(...)`.
+rule:
+  pattern: $PATCH.undo()
+constraints:
+  PATCH:
+    regex: "^(monkeypatch|mp|patch)$"

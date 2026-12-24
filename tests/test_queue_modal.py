@@ -178,9 +178,8 @@ async def test_queue_modal_multiline_brackets_blank_validation_and_f1_paste(tmp_
             await pilot.press(ch)
         await pilot.pause()
         await pilot.press("enter")
+        modal = await wait_for_screen(app, pilot, QueueModal)
         await pilot.pause()
-        assert isinstance(app.screen, QueueModal)
-        modal = app.screen
         assert (composer.text, composer._pastes) == (saved_draft, saved_pastes)
         assert _option_texts(modal) == ["1. [bold][brackets][/bold]"]
 
@@ -333,9 +332,8 @@ async def test_queue_modal_narrow_layout_remapped_keys_and_esc_keeps_run_active(
         composer = await _start_and_queue(app, pilot, started, ["one", "two"])
         composer.load_text("/queue")
         await pilot.press("f10", "enter")
+        modal = await wait_for_screen(app, pilot, QueueModal)
         await pilot.pause()
-        assert isinstance(app.screen, QueueModal)
-        modal = app.screen
 
         browse_hint = str(modal.query_one("#queue-hint", Static).content)
         assert "F11 edit" in browse_hint

@@ -1,0 +1,38 @@
+id: require-wait-between-key-and-text
+snapshots:
+  "def flow(session):\n    _press(session, \"F5\")\n    _type(session, \"HEAD\")\n":
+    labels:
+    - source: _type(session, "HEAD")
+      style: primary
+      start: 49
+      end: 71
+    - source: _type(session, "HEAD")
+      style: secondary
+      start: 49
+      end: 71
+    - source: _press(session, "F5")
+      style: secondary
+      start: 23
+      end: 44
+    - source: _press(session, "F5")
+      style: secondary
+      start: 23
+      end: 44
+  "def flow(session):\n    press(session, \"F5\")\n    subprocess.run([\"tmux\", \"send-keys\", \"-t\", session, \"-l\", \"HEAD\"], check=True)\n":
+    labels:
+    - source: subprocess.run(["tmux", "send-keys", "-t", session, "-l", "HEAD"], check=True)
+      style: primary
+      start: 48
+      end: 126
+    - source: subprocess.run(["tmux", "send-keys", "-t", session, "-l", "HEAD"], check=True)
+      style: secondary
+      start: 48
+      end: 126
+    - source: press(session, "F5")
+      style: secondary
+      start: 23
+      end: 43
+    - source: press(session, "F5")
+      style: secondary
+      start: 23
+      end: 43

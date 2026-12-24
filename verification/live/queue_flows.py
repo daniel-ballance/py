@@ -9,6 +9,7 @@ from verification.live.env import (
     loopback_server,
     send_tmux_line,
     tmux_py_session,
+    wait_for_cursor_column,
     wait_for_pane_text,
     wait_for_tmux_exit,
 )
@@ -132,6 +133,7 @@ def check_shortcuts(session, captures):
     subprocess.run(["tmux", "send-keys", "-t", session, "-l", "TAIL"], check=True)
     wait_for_pane_text(session, "\nTAIL\n")
     press(session, "F5")
+    wait_for_cursor_column(session, 0)
     subprocess.run(["tmux", "send-keys", "-t", session, "-l", "HEAD"], check=True)
     captures.append("=== REMAPPED EDITOR ===\n" + wait_for_pane_text(session, "HEADTAIL"))
     press(session, "C-c")

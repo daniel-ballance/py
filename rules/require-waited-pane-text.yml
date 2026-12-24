@@ -1,0 +1,45 @@
+id: require-waited-pane-text
+language: python
+severity: error
+files:
+  - verification/live/**/*.py
+message: "This assertion checks pane text that wait_for_pane_text(...) never waited for."
+note: |
+  ### Why this is blocked
+  tmux can return a half-painted frame. The wait succeeds on the text it was
+  given while the asserted text is still missing, so the flow fails at random
+  under load. PR #46 needed three rounds to find them all.
+
+  ### How to fix
+  Name every asserted text in the wait that produced the frame:
+  `pane = wait_for_pane_text(session, "header", "footer")`.
+
+  Keep `assert "secret" not in pane` as an assertion. Moving a leak check into
+  `absent=` would retry until the leak disappeared.
+utils:
+  pane-text:
+    any:
+      - pattern: $TEXT in $PANE
+      - pattern: $PANE.count($TEXT)
+      - pattern: $PANE.index($TEXT)
+rule:
+  all:
+    - matches: pane-text
+    - inside:
+        stopBy: end
+        kind: assert_statement
+        follows:
+          stopBy: end
+          all:
+            - kind: expression_statement
+            - has:
+                pattern: $PANE = wait_for_pane_text($$$)
+            - not:
+                has:
+                  stopBy: end
+                  pattern: $TEXT
+constraints:
+  TEXT:
+    any:
+      - kind: string
+      - kind: identifier

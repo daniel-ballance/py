@@ -19,6 +19,7 @@ from py_agent.interfaces.tui.transcript.replay import hydrate_snapshot_messages
 from py_agent.interfaces.tui.transcript.search import SearchInput
 from py_agent.interfaces.tui.transcript.widgets import UserMessageCard
 from py_agent.protocol import SessionSummary
+from tests.pilot_helpers import wait_for_screen
 
 
 @pytest.mark.tui
@@ -147,8 +148,8 @@ async def test_custom_alt_g_opens_model_picker(tmp_path: Path):
     async with app.run_test(size=(60, 18)) as pilot:
         assert shortcut("tui.altScreen.search") == "Ctrl+Shift+F"
         await pilot.press("alt+g")
+        await wait_for_screen(app, pilot, ModelPickerModal)
         await pilot.pause()
-        assert isinstance(app.screen, ModelPickerModal)
         await pilot.press("escape")
         await pilot.pause()
         await pilot.press("ctrl+shift+f")

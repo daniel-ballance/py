@@ -1,0 +1,27 @@
+id: require-atomic-driver-json
+language: python
+severity: error
+files:
+  - verification/live/*_driver.py
+message: "Live drivers must publish JSON with write_json_atomic(...)."
+note: |
+  ### Why this is blocked
+  The flow polls these files from another process. `write_text` creates the file
+  before filling it, so a reader can see it empty and hit JSONDecodeError (PR #46).
+
+  ### How to fix
+  Write to a sibling temporary file and `replace(...)` it into position. See
+  `_write_json_atomic` in `verification/live/loopback_driver.py`.
+rule:
+  all:
+    - any:
+        - pattern: $PATH.write_text(json.dumps($$$))
+        - pattern: $PATH.write_text(json.dumps($$$), $$$)
+        - pattern: asyncio.to_thread($PATH.write_text, json.dumps($$$), $$$)
+    - not:
+        inside:
+          stopBy: end
+          kind: function_definition
+          has:
+            stopBy: end
+            pattern: $TMP.replace($$$)

@@ -1,0 +1,15 @@
+id: no-open-ended-model-prefix
+valid:
+  - |
+    model_name == base or model_name.startswith((f"{base}-", f"{base}@"))
+  - |
+    slug.strip().startswith("claude-")
+  - |
+    model.startswith(f"{provider}:")
+  - |
+    entry.name.startswith(prefix)
+invalid:
+  - |
+    model_name.startswith("claude-opus-5-6")
+  - |
+    model_name.startswith(prefix)

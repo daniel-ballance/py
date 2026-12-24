@@ -371,6 +371,7 @@ def _check_resume_replay(env: BuiltWheelEnv, client_ws: Path, captures: list[str
             "DIFF_FOLLOWUP_OK",
             "Draft @real.txt KEEP_SELOK",
             "Note: check removed trap",
+            "Note: check added tail",
         )
         assert "Note: check added tail" in replay, replay
         for hidden in ("<referenced_file", "REAL_ATTACH_88", "TRAP_SECRET_77", "TUI client"):

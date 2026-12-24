@@ -29,6 +29,7 @@ from py_agent.interfaces.tui.session.selection import (
 )
 from py_agent.interfaces.tui.session.turn_choice import TurnChoice
 from py_agent.protocol import ModelCatalogEntry
+from tests.pilot_helpers import wait_for_screen
 
 
 def _catalog() -> list[ModelCatalogEntry]:
@@ -92,8 +93,8 @@ async def test_model_picker_ctrl_g_stages_once_without_changing_session_or_confi
         assert not strip.display
 
         await pilot.press("ctrl+l")
+        await wait_for_screen(app, pilot, ModelPickerModal)
         await pilot.pause()
-        assert isinstance(app.screen, ModelPickerModal)
         await pilot.press("down", "ctrl+f", "ctrl+g")
         await pilot.pause()
 
@@ -142,8 +143,8 @@ async def test_thinking_picker_and_reasoning_commands_preserve_or_clear_pending_
         app._refresh_status()
 
         await app._handle_slash_command("/thinking")
+        await wait_for_screen(app, pilot, ThinkingPickerModal)
         await pilot.pause()
-        assert isinstance(app.screen, ThinkingPickerModal)
         title = str(app.screen.query_one("#thinking-title", Static).content)
         assert title == "Once · (probe) review"
         await pilot.press("down", "ctrl+g")
@@ -201,8 +202,8 @@ async def test_reasoning_only_once_override_clears_on_same_model_updates(
         monkeypatch.setattr(app.runtime.catalog, "list_models", lambda: _return_async(models))
         app._state.apply_models_catalog(models, app._stream)
         await app._handle_slash_command("/thinking")
+        await wait_for_screen(app, pilot, ThinkingPickerModal)
         await pilot.pause()
-        assert isinstance(app.screen, ThinkingPickerModal)
         assert "Thinking Level" in str(app.screen.query_one("#thinking-title", Static).content)
         await pilot.press("down", "ctrl+g")
         await pilot.pause()

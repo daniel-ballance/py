@@ -136,13 +136,13 @@ async def test_ordinary_history_is_sent_without_estimating_a_part(
         msg = "the clamp estimated a part that could not be oversized"
         raise AssertionError(msg)
 
-    monkeypatch.setattr(ClampOversizedMessages, "_is_oversized", estimated)
     history = _history("😀" * (50_000 // 3), {"code": "print(1)\n" * 1_000})
-    sent, kept = await _clamped(capability, history, shared=True)
+    with monkeypatch.context() as mp:
+        mp.setattr(ClampOversizedMessages, "_is_oversized", estimated)
+        sent, kept = await _clamped(capability, history, shared=True)
     assert sent == kept == history
     assert all(new is old for new, old in zip(sent, kept, strict=True))
 
-    monkeypatch.undo()
     runaway = _history("😀" * (50_000 // 3 + 1), {})
     sent, kept = await _clamped(capability, runaway, shared=True)
     assert sent == kept != runaway, "a runaway part must still be clamped in the run's history"

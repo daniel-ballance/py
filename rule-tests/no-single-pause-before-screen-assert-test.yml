@@ -1,0 +1,14 @@
+id: no-single-pause-before-screen-assert
+valid:
+  - |
+    async def test(app, pilot):
+        review = await wait_for_screen(app, pilot, DiffReview)
+  - |
+    async def test(app, pilot):
+        await pilot.pause()
+        assert not isinstance(app.screen, DiffReview)
+invalid:
+  - |
+    async def test(app, pilot):
+        await pilot.pause()
+        assert isinstance(app.screen, DiffReview)

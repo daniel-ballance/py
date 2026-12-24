@@ -1,0 +1,17 @@
+id: require-atomic-driver-json
+valid:
+  - |
+    def _write_json_atomic(path, payload):
+        tmp = path.with_name("x.tmp")
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        tmp.replace(path)
+  - |
+    gate.write_text("go", encoding="utf-8")
+invalid:
+  - |
+    Path("requests.json").write_text(json.dumps(trace))
+  - |
+    Path("requests.json").write_text(json.dumps(trace), encoding="utf-8")
+  - |
+    async def main():
+        await asyncio.to_thread(ready_file.write_text, json.dumps({"url": url}), encoding="utf-8")

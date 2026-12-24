@@ -191,17 +191,16 @@ async def test_antigravity_levels_follow_the_selected_model(
         DiscoveredModel(id=name, efforts=() if levels is None else levels)
         for name, levels in conn.levels.items()
     ]
-    monkeypatch.setattr(conn, "_options", lambda _model: [])
-    assert await discovery.discover_google_ai_models(settings) == []
-    assert await discovery._acp_model_efforts(conn, "s1", "model", "gemini-4-neon") == ()
 
     async def _silent(**_kwargs: object) -> SimpleNamespace:
         return SimpleNamespace()
 
-    monkeypatch.setattr(conn, "set_config_option", _silent)
-    assert await discovery._acp_model_efforts(conn, "s1", "model", "gemini-4-neon") is None
-    monkeypatch.undo()
-    monkeypatch.setattr(acp_launch, "spawn_acp_agent_process", _spawn)
+    with monkeypatch.context() as mp:
+        mp.setattr(conn, "_options", lambda _model: [])
+        assert await discovery.discover_google_ai_models(settings) == []
+        assert await discovery._acp_model_efforts(conn, "s1", "model", "gemini-4-neon") == ()
+        mp.setattr(conn, "set_config_option", _silent)
+        assert await discovery._acp_model_efforts(conn, "s1", "model", "gemini-4-neon") is None
     for model, expected in (
         ("gemini-4-carbon", ("low", "medium", "high")),
         ("gemini-pro-orchestrator", None),
