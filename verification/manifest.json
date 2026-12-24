@@ -14,7 +14,7 @@
         "src/py_agent/interfaces/tui/transcript/widgets.py": "bec6f0cc7b8dfa39df902eb36281df9147aa5a7f78c7c6d6f03526ef27f3a77e",
         "src/py_agent/protocol/lifecycle.py": "f0ac69863c1fe8e81bfc34b64b5ead8fc672011f15e41572b6c05d22429ab780",
         "src/py_agent/interfaces/tui/chrome/indicators.py": "b27f1fc975199159c07eab454ad1af07cdbfd53ec6f32ed470be31c0d5bbec3c",
-        "scripts/check.py": "a206e4fa440617e8b2f33da7f31a6cd99366497f8089edc3eb8d903c7a547dbf",
+        "scripts/check.py": "d3b373c96671c595f676c6483924952fd97b0eb534cea32c1a76b2945dfd0f43",
         "scripts/guard.py": "f6bba5c433067554fe14b252821204afa4c63ce2dcba63680724fcd1e85eed34",
         "verification/run_tla.py": "259ee1b561dbeed0d1eaa0d2e78c04665581c9811eeda3749b125ae4b56bf9fa",
         "verification/check_sync.py": "a1d7847dcb38fcf3a108b8eb45b47ce9341e803d6c81ef227d9620683ef1ac95",
