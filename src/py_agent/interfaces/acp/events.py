@@ -31,7 +31,9 @@ from ag_ui.core import (
 from pydantic import ValidationError
 
 from py_agent.interfaces.acp import nested
+from py_agent.interfaces.acp.code_mode import run_code_result, run_code_title
 from py_agent.interfaces.acp.nested import KINDS, result
+from py_agent.interfaces.acp.web_search import WEB_TOOLS, web_search_result, web_title
 from py_agent.plugins.recall_view import RECALL_TOOLS, without_recall_echoes
 from py_agent.plugins.tool_activity import CODE_GROUP, CodeCall, CodeGroup
 from py_agent.plugins.tool_io import LiveCall
@@ -67,8 +69,12 @@ type Update = (
 
 def tool(name: str, call_id: str, args: object, root: Path) -> acp.ToolCallUpdate:
     title = name
-    locations = []
-    if isinstance(args, dict):
+    locations: list[acp.ToolCallLocation] = []
+    if name in WEB_TOOLS:
+        title = web_title(name, args)
+    elif name == "run_code":
+        title = run_code_title(args)
+    elif isinstance(args, dict):
         for key in ("command", "path", "pattern", "query"):
             value = args.get(key)
             if isinstance(value, str) and value.strip():
@@ -94,14 +100,13 @@ def _arguments(raw: str) -> object:
         return raw
 
 
-def _recalls(group: object) -> list[CodeCall]:
+def _code_calls(group: object) -> list[CodeCall]:
     if group is None:
         return []
     try:
-        rows = CodeGroup.model_validate(group).calls
+        return CodeGroup.model_validate(group).calls
     except ValidationError:
         return []
-    return [row for row in rows if row.tool_name in RECALL_TOOLS]
 
 
 def _plan(change: object) -> Iterator[Update]:
@@ -146,7 +151,9 @@ class Projection:
     root: Path
     pending: dict[str, str] = field(default_factory=dict)
     arguments: dict[str, list[str]] = field(default_factory=dict)
+    call_args: dict[str, object] = field(default_factory=dict)
     live: dict[str, LiveCall] = field(default_factory=dict)
+    shown_children: set[str] = field(default_factory=set)
     compaction_id: str | None = None
 
     def event(self, event: BaseEvent) -> Iterator[Update]:
@@ -173,6 +180,7 @@ class Projection:
             case ToolCallStartEvent(tool_call_id=key, tool_call_name=name):
                 self.pending[key] = name
                 self.arguments[key] = []
+                self.call_args.pop(key, None)
                 yield acp.SessionToolCallUpdate(
                     tool_call_id=key,
                     name=name,
@@ -184,14 +192,18 @@ class Projection:
                 self.arguments[key].append(delta)
             case ToolCallEndEvent(tool_call_id=key) if key in self.pending:
                 args = _arguments("".join(self.arguments.pop(key, [])))
+                self.call_args[key] = args
                 call = tool(self.pending[key], key, args, self.root)
                 yield acp.SessionToolCallUpdate.model_validate(
                     {**call.model_dump(exclude_none=True), "status": "in_progress"}
                 )
             case ToolCallResultEvent(tool_call_id=key):
-                self.pending.pop(key, None)
-                self.arguments.pop(key, None)
-                yield from self._completed(event)
+                name = self.pending.pop(key, None)
+                raw_args = self.arguments.pop(key, None)
+                args = self.call_args.pop(key, None)
+                if args is None and raw_args is not None:
+                    args = _arguments("".join(raw_args))
+                yield from self._completed(event, name=name, args=args)
 
     def activity(self, event: ActivitySnapshotEvent) -> Iterator[Update]:
         data = event.content
@@ -231,25 +243,57 @@ class Projection:
             yield nested.started(data, name, title, self.root, live)
         elif data.get("status") in ("finished", "failed"):
             self.pending.pop(key, None)
-            yield nested.finished(data, name, title, live)
+            update = nested.finished(data, name, title, live)
+            if update.raw_output is not None or bool(update.content):
+                self.shown_children.add(key)
+            yield update
 
-    def _completed(self, event: ToolMessage | ToolCallResultEvent) -> Iterator[Update]:
+    def _completed(
+        self,
+        event: ToolMessage | ToolCallResultEvent,
+        *,
+        name: str | None = None,
+        args: object = None,
+    ) -> Iterator[Update]:
         meta, content = event.metadata or {}, event.content
-        calls = _recalls(meta.get(CODE_GROUP))
+        group_calls = _code_calls(meta.get(CODE_GROUP))
+        recalls = [row for row in group_calls if row.tool_name in RECALL_TOOLS]
         if isinstance(event, ToolMessage):
-            for row in calls:
+            for row in recalls:
                 yield from self._nested(row.model_dump())
-        if isinstance(content, str):
-            content = without_recall_echoes(content, calls)
         error = event.error if isinstance(event, ToolMessage) else None
         recovery = meta.get(RECOVERY_METADATA_KEY)
         failed = recovery != "completed_unavailable" and (
             "py.tool_outcome" in meta or recovery in ("unknown", "failed")
         )
+        if name == "web_search":
+            yield web_search_result(event.tool_call_id, args, content, error, failed=failed)
+            return
+        if name == "run_code" or CODE_GROUP in meta:
+            dedupe_calls = [
+                row
+                for row in group_calls
+                if row.tool_name in RECALL_TOOLS or row.tool_call_id in self.shown_children
+            ]
+            for row in group_calls:
+                self.shown_children.discard(row.tool_call_id)
+            yield run_code_result(
+                event.tool_call_id,
+                content,
+                dedupe_calls,
+                error=error,
+                failed=failed,
+            )
+            return
+        if isinstance(content, str):
+            content = without_recall_echoes(content, recalls)
         yield result(event.tool_call_id, content, error, failed=failed)
 
     def finish(self, status: str) -> Iterator[Update]:
         self.live.clear()
+        self.arguments.clear()
+        self.call_args.clear()
+        self.shown_children.clear()
         for key in self.pending:
             yield acp.SessionToolCallUpdate(tool_call_id=key, status=status)
         if self.compaction_id is not None:
@@ -270,6 +314,7 @@ class Projection:
                     for call in message.tool_calls or ():
                         self.pending[call.id] = call.function.name
                         args = _arguments(call.function.arguments)
+                        self.call_args[call.id] = args
                         update = tool(call.function.name, call.id, args, self.root)
                         yield acp.SessionToolCallUpdate.model_validate(
                             {**update.model_dump(exclude_none=True), "status": "in_progress"}
@@ -279,8 +324,9 @@ class Projection:
                         message_id=message.id, content=[acp.TextContentBlock(text=message.content)]
                     )
                 case ToolMessage():
-                    self.pending.pop(message.tool_call_id, None)
-                    yield from self._completed(message)
+                    name = self.pending.pop(message.tool_call_id, None)
+                    args = self.call_args.pop(message.tool_call_id, None)
+                    yield from self._completed(message, name=name, args=args)
                     yield from _plan((message.metadata or {}).get(ACTIVITY_PANEL_CHANGE))
         yield from self.finish("cancelled")
         yield acp.SessionReplayComplete()

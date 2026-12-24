@@ -28,7 +28,8 @@ from pydantic_ai.messages import (
     CompactionStartEvent,
     FunctionToolResultEvent,
     ModelMessage,
-    ModelRequest,
+    NativeToolCallPart,
+    NativeToolReturnPart,
     PartEndEvent,
     PartStartEvent,
     TextPart,
@@ -40,17 +41,10 @@ from pydantic_ai_harness.compaction import ContextUsageMeasuredEvent
 lazy from pydantic_ai_harness.ask_user import AskUserRequest, AskUserRequestedEvent
 
 from py_agent.core.agent import CodeModeToolActivityEvent
-from py_agent.core.agent.activity import (
-    REPLAY_SUMMARIES,
-    summarize_tool_call,
-)
+from py_agent.core.agent.activity import REPLAY_SUMMARIES, summarize_tool_call
 from py_agent.core.agent.answer_policy import AnswerPolicyEvent
 from py_agent.core.agent.code_group import edit_pairs, missing_path
-from py_agent.core.session.answer_events import (
-    AnswerEventTracker,
-    collect_sources,
-    source_groups,
-)
+from py_agent.core.session.answer_events import AnswerEventTracker, collect_sources, source_groups
 from py_agent.core.session.prompt_replay import project_user_prompt
 from py_agent.core.session.questions import InteractiveTurn
 from py_agent.plugins.session import PanelChangeEvent
@@ -133,18 +127,32 @@ def _tool_annotations(part: ToolReturnPart) -> dict[str, object]:
     return annotations
 
 
+def _collect_tool_annotations(history: list[ModelMessage]) -> dict[str, deque[dict[str, object]]]:
+    changes: dict[str, deque[dict[str, object]]] = defaultdict(deque)
+    for message in history:
+        native = {p.tool_call_id: p for p in message.parts if isinstance(p, NativeToolReturnPart)}
+        for part in message.parts:
+            if isinstance(part, ToolReturnPart):
+                changes[part.tool_call_id].append(_tool_annotations(part))
+            elif (
+                isinstance(part, NativeToolCallPart)
+                and (ret := native.get(part.tool_call_id)) is not None
+                and ret.ui_visibility in (None, "public")
+            ):
+                key = f"pyd_ai_builtin|{part.provider_name or ''}|{part.tool_call_id}"
+                changes[key].append(
+                    {"py.tool_outcome": ret.outcome} if ret.outcome != "success" else {}
+                )
+    return changes
+
+
 def dump_snapshot(history: list[ModelMessage] | None) -> MessagesSnapshotEvent:
     """Preserve app-authored card annotations without exposing the rest of tool metadata."""
     if history is None or len(history) == 0:
         return MessagesSnapshotEvent(messages=[])
     dumped = PyAGUIAdapter.dump_messages(history, ag_ui_version=AG_UI_PROTOCOL_VERSION)
     groups = source_groups(history)
-    changes: dict[str, deque[dict[str, object]]] = defaultdict(deque)
-    for request in history:
-        if isinstance(request, ModelRequest):
-            for part in request.parts:
-                if isinstance(part, ToolReturnPart):
-                    changes[part.tool_call_id].append(_tool_annotations(part))
+    changes = _collect_tool_annotations(history)
     for message in dumped:
         if isinstance(message, UserMessage):
             project_user_prompt(message)
@@ -193,6 +201,16 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
     _sources: dict[str, WebSource] = field(default_factory=dict, init=False)
     _answers: AnswerEventTracker = field(default_factory=AnswerEventTracker, init=False)
 
+    def _activity(
+        self, activity_type: str, content: dict[str, object], *, timestamp: int | None = None
+    ) -> ActivitySnapshotEvent:
+        return ActivitySnapshotEvent(
+            message_id=self.new_message_id(),
+            activity_type=activity_type,
+            content=content,
+            timestamp=timestamp,
+        )
+
     def _compaction_event(
         self, event: CompactionStartEvent | CompactionEndEvent
     ) -> ActivitySnapshotEvent:
@@ -201,12 +219,7 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
             content = {"status": "finished", "handler": event.record.handler}
             if (event.record.metadata or {}).get("background"):
                 content["background"] = True
-        return ActivitySnapshotEvent(
-            message_id=self.new_message_id(),
-            activity_type="py.compaction",
-            content=content,
-            timestamp=self._get_timestamp(),
-        )
+        return self._activity("py.compaction", content, timestamp=self._get_timestamp())
 
     async def handle_event(self, event: NativeEvent) -> AsyncIterator[BaseEvent]:
         if isinstance(event, (CompactionStartEvent, CompactionEndEvent)):
@@ -224,6 +237,15 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
             if isinstance(item, TextMessageEndEvent) and self._sources:
                 item.metadata = {**(item.metadata or {}), SOURCES: list(self._sources.values())}
                 self._sources.clear()
+            yield item
+
+    async def handle_builtin_tool_return(
+        self, part: NativeToolReturnPart
+    ) -> AsyncIterator[BaseEvent]:
+        """Expose non-success outcomes on built-in tool results for live/replay parity."""
+        async for item in super().handle_builtin_tool_return(part):
+            if isinstance(item, ToolCallResultEvent) and part.outcome != "success":
+                item.metadata = {**(item.metadata or {}), "py.tool_outcome": part.outcome}
             yield item
 
     async def handle_function_tool_result(
@@ -248,31 +270,22 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
         """
         row = event.row
         if event.io is not None:
-            yield ActivitySnapshotEvent(
-                message_id=self.new_message_id(),
-                activity_type=ACTIVITY_CODE_MODE_TOOL_IO,
-                content={
-                    "toolCallId": row.tool_call_id,
-                    "status": row.status,
-                    **event.io.model_dump(mode="json", exclude_defaults=True),
-                },
-            )
-        path = row.card_args.get("path")
-        yield ActivitySnapshotEvent(
-            message_id=self.new_message_id(),
-            activity_type=ACTIVITY_CODE_MODE_TOOL,
-            content={
-                **row.model_dump(exclude_defaults=True),
+            io_content: dict[str, object] = {
+                "toolCallId": row.tool_call_id,
                 "status": row.status,
-                "parentCallId": row.parent,
-                **({"path": path} if path is not None else {}),
-            },
-        )
+                **event.io.model_dump(mode="json", exclude_defaults=True),
+            }
+            yield self._activity(ACTIVITY_CODE_MODE_TOOL_IO, io_content)
+        path = row.card_args.get("path")
+        row_content: dict[str, object] = {
+            **row.model_dump(exclude_defaults=True),
+            "status": row.status,
+            "parentCallId": row.parent,
+            **({"path": path} if path is not None else {}),
+        }
+        yield self._activity(ACTIVITY_CODE_MODE_TOOL, row_content)
 
-    async def handle_capability_event(
-        self,
-        event: CapabilityEvent,
-    ) -> AsyncIterator[BaseEvent]:
+    async def handle_capability_event(self, event: CapabilityEvent) -> AsyncIterator[BaseEvent]:
         """Forward context usage and nested CodeMode tool activity as AG-UI activities."""
         if isinstance(event, AnswerPolicyEvent):
             if (disposition := self._answers.on_policy(provisional=event.provisional)) is not None:
@@ -284,10 +297,9 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
             yield CustomEvent(name=EVENT_QUESTION, value=value)
             return
         if isinstance(event, ContextUsageMeasuredEvent):
-            yield ActivitySnapshotEvent(
-                message_id=self.new_message_id(),
-                activity_type=ACTIVITY_CONTEXT_USAGE,
-                content={
+            yield self._activity(
+                ACTIVITY_CONTEXT_USAGE,
+                {
                     "usedTokens": event.used_tokens,
                     "windowTokens": event.window_tokens,
                     "fraction": event.fraction,
@@ -300,22 +312,13 @@ class PyAGUIEventStream[AgentDepsT, OutputDataT](AGUIEventStream[AgentDepsT, Out
                 yield item
             return
         if isinstance(event, PanelChangeEvent):
-            yield ActivitySnapshotEvent(
-                message_id=self.new_message_id(),
-                activity_type=ACTIVITY_PANEL_CHANGE,
-                content={
-                    "toolCallId": event.outer_call_id,
-                    "change": event.change.model_dump(mode="json"),
-                },
+            yield self._activity(
+                ACTIVITY_PANEL_CHANGE,
+                {"toolCallId": event.outer_call_id, "change": event.change.model_dump(mode="json")},
             )
             return
-        if not event.kind.startswith(self.panel_events):
-            return
-        yield ActivitySnapshotEvent(
-            message_id=self.new_message_id(),
-            activity_type="py.capability",
-            content={"kind": event.kind},
-        )
+        if event.kind.startswith(self.panel_events):
+            yield self._activity("py.capability", {"kind": event.kind})
 
 
 @dataclass(kw_only=True)
