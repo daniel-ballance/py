@@ -430,6 +430,7 @@ scenarios = [
 [[tool.slop-guard-verification.areas]]
 id = "tui_composer"
 paths = [
+    "src/py_agent/interfaces/tui/input/clipboard.py", "tests/test_clipboard_images.py",
     "src/py_agent/interfaces/tui/input/composer.py",
     "src/py_agent/interfaces/tui/input/steering.py",
     "src/py_agent/interfaces/tui/keys/terminal_keys.py",
@@ -502,12 +503,15 @@ tests = ["test_late_bang_output_stays_with_originating_session",
     "test_handoff_withdraw_and_queue_notice_clear_race_safety",
     "test_once_keybindings_scopes_conflicts_and_hotkeys",
     "test_collapsed_paste_literal_routing_and_skill_paste",
+    "test_paste_image_as_attachment_and_clear", "test_image_followup_restore_and_edit",
+    "test_image_failed_admission_and_invalid_paste", "test_image_bytes_reach_connected_model",
     "test_next_prompt_compatible_prefix_merging_and_legacy_compat",
     "test_live_steer_leaves_pending_once_and_requeued_steers_inherit_active_choice",
     "test_alt_up_dequeue_restages_homogeneous_and_guards_mixed_or_draft",
     "test_esc_cancel_discards_once_and_cancelling_submission_captures_own_choice"]
-checks = ["tui_pty_composer_slash_and_at_files", "tui_pty_turn_stream_and_tools"]
+checks = ["tui_pty_composer_slash_and_at_files", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery"]
 scenarios = [
+    "At 60x18 reveal the trailing blank line on Shift+Enter before typing, attach an image without expanding binary, and clear the draft with Ctrl+C.",
     "Keep search through terminal blur and update the count for a streamed reply without navigation.",
     "With search open, click the transcript, then PgUp and wait for a streamed reply: the view stays put. Blur the terminal, click back into the composer, and check the search box has closed.",
     "Paste a whole search query at once in a long resumed session with tool output and tables above the match: the first match is centred on screen every time, also on a second search after Esc.",
@@ -585,7 +589,8 @@ paths = [
     "src/py_agent/_shims/textual/markdown_stream.py",
     "src/py_agent/_shims/textual/stream_layout.py",
     "src/py_agent/_shims/textual/osc8_links.py",
-    "tests/test_hardening_tui.py",
+    "tests/test_hardening_tui.py", "tests/tui_runtime.py", "tests/test_herdr.py",
+    "src/py_agent/plugins/builtin/herdr.py", "src/py_agent/plugins/builtin/plan_view.py",
     "tests/test_ux_polish.py",
     "src/py_agent/interfaces/tui/chrome/draft_override.py",
     "src/py_agent/interfaces/tui/session/picker_apply.py",
@@ -600,10 +605,11 @@ paths = [
     "tests/test_once_tui_runtime.py",
 ]
 needs = ["transport", "sessions"]
-tests = ["test_editable_picker_during_discovery_and_escape", "test_composer_ready_and_input_preserved_while_catalogs_blocked", "test_delayed_model_refresh_preserves_deliberate_user_choices", "test_reload_cancels_and_invalidates_stale_mount_hydration", "test_unmount_cancels_blocked_startup_tasks_before_runtime_exit", "test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context", "test_keyed_tool_echoes_keep_script_fields_and_errors", "test_pilot_remote_http_picker_tool_run_and_default_followup", "test_one_shot_context_usage_isolation_and_ordinary_update", "test_terminal_outcomes_never_leak_once_to_next_prompt_or_compact[success]", "test_terminal_outcomes_never_leak_once_to_next_prompt_or_compact[value_error]", "test_deferred_startup_preserves_early_submission_choice_and_preboot_clear_once"]
+tests = ["test_herdr_lifecycle_and_subscription_label", "test_double_ctrl_c_exits_tui_while_single_ctrl_c_stays_open", "test_composer_expands_on_shift_enter_without_overlapping_status_bar", "test_editable_picker_during_discovery_and_escape", "test_composer_ready_and_input_preserved_while_catalogs_blocked", "test_delayed_model_refresh_preserves_deliberate_user_choices", "test_reload_cancels_and_invalidates_stale_mount_hydration", "test_unmount_cancels_blocked_startup_tasks_before_runtime_exit", "test_late_bang_output_stays_with_originating_session", "test_resume_active_thread_keeps_turn_and_pending_context", "test_keyed_tool_echoes_keep_script_fields_and_errors", "test_pilot_remote_http_picker_tool_run_and_default_followup", "test_one_shot_context_usage_isolation_and_ordinary_update", "test_terminal_outcomes_never_leak_once_to_next_prompt_or_compact[success]", "test_terminal_outcomes_never_leak_once_to_next_prompt_or_compact[value_error]", "test_deferred_startup_preserves_early_submission_choice_and_preboot_clear_once"]
 checks = ["tui_pty_boot_resize_quit", "tui_pty_turn_stream_and_tools", "tui_svg_state_gallery", "tui_approvals_questions_and_cancel", "tui_session_writer_fork"]
 scenarios = [
     "Append text to bullets, numbered items and quotes. Check their final rows match a full render without duplicates.",
+    "Verify bracketed plan marks, inline feedback without toast overlays, chatgpt model notices, and Herdr state, model, local resume and pane release.",
     "Verify single-cell plan, model and running markers and hanging indents in /session at 60 columns.",
     "Open /session at 60x18 after compaction and speculative read_file to verify cache-drop attribution, speculative read counts, delegated separation and a quiet footer.",
     "After a priced turn the footer shows the session spend marked (sub); delegate a subagent and check `subagents ▸ N · ✓ N · $x` appears before the run state and its spend joins the total.",

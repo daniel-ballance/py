@@ -137,11 +137,17 @@ Speed settings are optional and independent of reasoning effort. [ChatGPT Fast](
 
 ### Selecting a model and speed
 
-Open `/model` and highlight a model to see its supported effort levels, context budget and provider options. On models advertising Fast, press `Ctrl+F` to switch between standard and Fast, then `Enter` to apply. `Esc` discards the change. `Ctrl+S` saves the model ID only. The speed choice applies to the selected model for turns and manual compaction, including over `--connect`. Changing models or starting a new session restores the configured speed for that selection. Use the TOML settings above to make a speed preference permanent.
+You can select a model and supported effort together, for example `/model chatgpt:gpt-6.3-astra:xhigh`. Open `/model` and highlight a model to see its supported effort levels, context budget and provider options. On models advertising Fast, press `Ctrl+F` to switch between standard and Fast, then `Enter` to apply. `Esc` discards the change. `Ctrl+S` saves the model ID only. The speed choice applies to the selected model for turns and manual compaction, including over `--connect`. Changing models or starting a new session restores the configured speed for that selection. Use the TOML settings above to make a speed preference permanent.
 
 The footer shows the session's estimated spend at public API rates, like Pi: `$0.234`, marked `(sub)` when a subscription serves the model. It counts every response the session has made, including ones compaction has dropped, plus subagent work. With subagents, the footer also counts running, waiting and finished tasks. The footer marks a premium request with `Fast*`. The provider ultimately decides whether to serve it at that speed. Use `/session` to check the selection. Switching models immediately updates the context budget and clears the old usage estimate. Native tools and Code Mode routing reflect actual requests and appear after the selected model runs.
 
 ChatGPT discovery distinguishes a model's default window from its maximum. Py uses the default unless you configure a budget. The picker offers reasoning levels Py can send. Catalog snapshots can be up to an hour old. Use `/reload` after changing accounts to refresh the server's catalog.
+
+### Pasting images
+
+Press **Ctrl+V** with an image on the system clipboard. Py inserts a marker such as `[image #1 PNG]`. Delete the marker to omit that image or press **Ctrl+C** to clear the draft. Py sends the image inline, including over `--connect`; it does not create a temporary file. Sent images can persist in session history. A busy session queues image prompts as follow-ups, since live steering is text-only.
+
+Py recognizes PNG, JPEG, WebP and GIF up to 16 MiB each when the clipboard helper supplies image bytes (`wl-paste` on Wayland or `xclip` on X11). Large text pastes still collapse; press **Ctrl+V** again to expand one.
 
 ### Steering a running turn
 
@@ -403,11 +409,15 @@ if "query" in schema["input_schema"]["properties"]:
 
 Py opens connections on demand and shares Pydantic AI's in-memory tool lists across conversations. Server change notifications invalidate cached lists. Use `/mcp` for status, `/mcp <server>` for schemas or `/mcp refresh [server]` to reconnect and rediscover. Reloading or quitting closes the connections. Harness can retain nested results as conversation metadata. Py never builds a separate on-disk tool catalog.
 
+### Herdr
+
+Run `py plugins enable herdr --global` on the TUI machine and start Py inside a Herdr pane. The plugin reports idle, working and blocked states, shows the active model, and releases the pane on exit. It does nothing outside Herdr. Local sessions advertise a resume command with the session ID, workspace, session model, reasoning effort and any selected agent. Connected sessions omit resume details. The plugin never sends prompts, replies or tool arguments.
+
 ### Planning
 
 Run `uv run py plugins enable plan` and start Py or use `/reload`. The agent gets Harness Planning's six standard tools inside Code Mode. Subtasks and dependencies stay off.
 
-The TUI shows up to ten tasks above the composer, with active work first, followed by pending, completed and cancelled tasks. Step numbers stay in plan order. The panel uses ▸ for active work and ∘ for pending steps. Both ✓ completed and ⊘ cancelled steps count toward progress. The panel disappears when everything is resolved. Use `/plan` for the full list in order or `/plan clear` to clear this conversation's plan.
+The TUI shows up to ten tasks above the composer in plan order. The panel uses `[>]` for active work, `[ ]` for pending and `[!]` for blocked steps. Both `[X]` completed and `[-]` cancelled steps count toward progress. The panel disappears when everything is resolved. Use `/plan` for the full list in order or `/plan clear` to clear this conversation's plan.
 
 Click a plan change in the transcript to see the checklist as it was then. Code that also runs other tools or prints output keeps its normal tool card. Plans persist in SQLite and work with both local and HTTP sessions. `/fork` copies the current plan. A fork from a specific checkpoint copies the plan recorded there, so older checkpoints saved before plan tracking start with an empty list. Branches update independently.
 

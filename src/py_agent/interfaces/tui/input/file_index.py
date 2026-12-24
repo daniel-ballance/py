@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from py_agent.interfaces.tui.input.clipboard import PastedImage
 from py_agent.interfaces.tui.review.format import strip_review_literal_lines
 from py_agent.plugins.workspace_files import complete_path_token, referenced_paths
 from py_agent.protocol import RuntimeCatalog, SessionWorkspace
@@ -16,6 +17,7 @@ DEFAULT_FUZZY_LIMIT = 8
 class FilePrompt:
     text: str
     references: tuple[str, ...]
+    images: tuple[PastedImage, ...] = ()
 
     def __str__(self) -> str:
         return self.text
@@ -24,9 +26,13 @@ class FilePrompt:
 type TurnPrompt = str | FilePrompt
 
 
-def attach_paths(typed: str, prompt: str) -> TurnPrompt:
+def prompt_images(prompt: TurnPrompt) -> tuple[PastedImage, ...]:
+    return prompt.images if isinstance(prompt, FilePrompt) else ()
+
+
+def attach_paths(typed: str, prompt: str, images: tuple[PastedImage, ...] = ()) -> TurnPrompt:
     paths = referenced_paths(strip_review_literal_lines(typed))
-    return FilePrompt(prompt, paths) if paths else prompt
+    return FilePrompt(prompt, paths, images) if paths or images else prompt
 
 
 async def runtime_paths(catalog: RuntimeCatalog, token: str | None = None) -> list[str]:

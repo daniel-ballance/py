@@ -55,6 +55,13 @@ def provider_label(prefix: str) -> str:
     return "chatgpt" if prefix == "openai-codex" else prefix
 
 
+def display_model_spec(spec: str) -> str:
+    """Show the public subscription name without changing the runtime lookup key."""
+    head, sep, model = spec.partition(":")
+    provider, at, profile = head.partition("@")
+    return f"{provider_label(provider)}{at}{profile}:{model}" if sep else spec
+
+
 def canonical_provider(prefix: str) -> str:
     return "openai-codex" if prefix == "chatgpt" else prefix
 

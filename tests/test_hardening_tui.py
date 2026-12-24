@@ -3,13 +3,11 @@
 import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Self
 
 import pytest
 from ag_ui.core import (
     ActivitySnapshotEvent,
     BaseEvent,
-    MessagesSnapshotEvent,
     RunFinishedEvent,
     RunStartedEvent,
     ToolCallArgsEvent,
@@ -33,149 +31,9 @@ from py_agent.interfaces.tui.transcript.widgets import (
 )
 from py_agent.protocol import (
     ACTIVITY_CODE_MODE_TOOL,
-    CompactionSummary,
-    ForkResult,
-    ModelCatalogEntry,
-    ReloadSummary,
-    RunRequest,
-    SessionInfo,
-    SessionSummary,
-    SkillSummary,
 )
 from tests.pilot_helpers import wait_for_screen
-
-
-async def _wait_until_idle(app: PyApp) -> None:
-    if app._active_task is not None:
-        await app._active_task
-
-
-class _FaultyRuntime:
-    """Runtime stub supporting controlled failures, slow turns, and cancel() return toggles."""
-
-    def __init__(
-        self,
-        *,
-        events: list[BaseEvent] | None = None,
-        raise_on_stream: Exception | None = None,
-        cancel_succeeds: bool = True,
-        gate: asyncio.Event | None = None,
-    ) -> None:
-        self._events = events if events is not None else []
-        self._raise_on_stream = raise_on_stream
-        self._cancel_succeeds = cancel_succeeds
-        self._gate = gate
-        self._model = "remote:gpt-6.3-astra"
-        self._workspace = "/remote/workspace"
-        self.started = asyncio.Event()
-        self.new_session_calls = 0
-        self.received_prompts: list[str] = []
-
-    async def __aenter__(self) -> Self:
-        return self
-
-    async def __aexit__(self, _exc_type, _exc_val, _exc_tb, /) -> None:
-        return None
-
-    def session_info(self, thread_id: str) -> SessionInfo:
-        return SessionInfo(
-            thread_id=thread_id,
-            model=self._model,
-            workspace=self._workspace,
-            skills_count=2,
-            tool_names=["run_code"],
-        )
-
-    async def run_stream(self, request: RunRequest, /) -> AsyncIterator[BaseEvent]:
-        self.received_prompts.append(request.prompt)
-        if self._raise_on_stream is not None:
-            self.started.set()
-            if self._gate is not None:
-                await self._gate.wait()
-            raise self._raise_on_stream
-        if len(self._events) > 0:
-            yield self._events[0]
-        self.started.set()
-        if self._gate is not None:
-            await self._gate.wait()
-        for ev in self._events[1:]:
-            yield ev
-
-    async def steer(self, thread_id: str, request: object) -> bool:
-        _ = thread_id, request
-        return False
-
-    def cancel(self, thread_id: str) -> bool:
-        _ = thread_id
-        return self._cancel_succeeds
-
-    async def list_sessions(self) -> list[SessionSummary]:
-        return [SessionSummary(thread_id="s-existing", run_count=1)]
-
-    async def new_session(self) -> str:
-        self.new_session_calls += 1
-        return f"s-new-{self.new_session_calls}"
-
-    async def load_messages_snapshot(self, thread_id: str) -> MessagesSnapshotEvent:
-        _ = thread_id
-        return MessagesSnapshotEvent(messages=[])
-
-    async def compact_session(
-        self,
-        thread_id: str,
-        *,
-        keep_recent_messages: int | None = None,
-        focus: str | None = None,
-        model_override: str | None = None,
-        fast_mode: bool | None = None,
-    ) -> CompactionSummary:
-        _ = keep_recent_messages, focus, model_override, fast_mode
-        return CompactionSummary(
-            thread_id=thread_id,
-            messages_before=0,
-            messages_after=0,
-            cleared_tool_returns=0,
-            compacted=False,
-        )
-
-    async def fork_session(
-        self,
-        thread_id: str,
-        *,
-        run_id: str | None = None,
-        label: str | None = None,
-    ) -> ForkResult:
-        _ = (run_id, label)
-        msg = f"No checkpoint for {thread_id}"
-        raise LookupError(msg)
-
-    def list_skills(self) -> list[str]:
-        return []
-
-    async def list_skill_summaries(self) -> list[SkillSummary]:
-        return []
-
-    async def render_skill_prompt(self, skill_name: str, arguments: str = "") -> str:
-        _ = arguments
-        msg = f"Unknown skill: {skill_name}"
-        raise LookupError(msg)
-
-    @property
-    def catalog(self) -> Self:
-        return self
-
-    async def list_models(self) -> list[ModelCatalogEntry]:
-        return []
-
-    async def rename_session(self, thread_id: str, label: str) -> SessionSummary:
-        return SessionSummary(thread_id=thread_id, run_count=0, label=label)
-
-    async def delete_session(self, thread_id: str) -> bool:
-        _ = thread_id
-        return True
-
-    async def reload(self) -> ReloadSummary:
-        return ReloadSummary(skills_count=0, agents_count=0, models_count=0, model="faulty:test")
+from tests.tui_runtime import ScriptedRuntime, finish_turn
 
 
 @pytest.mark.tui
@@ -207,14 +65,14 @@ async def test_tui_escapes_markup_in_tool_activity_and_session_tree(tmp_path: Pa
         RunFinishedEvent(thread_id="s1", run_id="r1"),
     ]
     settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "markup.db")
-    app = PyApp(_FaultyRuntime(events=events), settings)
+    app = PyApp(ScriptedRuntime(events=events), settings)
 
     async with app.run_test(size=(120, 36)) as pilot:
         composer = app.query_one("#composer", Composer)
         composer.load_text("Read evil file")
         await pilot.press("enter")
         await pilot.pause()
-        await _wait_until_idle(app)
+        await finish_turn(app)
         await pilot.pause()
 
         cards = list(app.query(ToolCallCard))
@@ -232,7 +90,7 @@ async def test_tui_escapes_markup_in_tool_activity_and_session_tree(tmp_path: Pa
         composer.load_text("Seed")
         await pilot.press("enter")
         await pilot.pause()
-        await _wait_until_idle(local_app)
+        await finish_turn(local_app)
         await pilot.pause()
 
         composer.load_text("/fork [/red] demo-branch")
@@ -249,7 +107,7 @@ async def test_tui_escapes_markup_in_tool_activity_and_session_tree(tmp_path: Pa
 
 @pytest.mark.tui
 async def test_tui_surfaces_runtime_errors_and_halts_queue_drain(tmp_path: Path) -> None:
-    runtime = _FaultyRuntime(raise_on_stream=RuntimeError("Remote server unreachable"))
+    runtime = ScriptedRuntime(raise_on_stream=RuntimeError("Remote server unreachable"))
     settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "err.db")
     app = PyApp(runtime, settings)
 
@@ -264,7 +122,7 @@ async def test_tui_surfaces_runtime_errors_and_halts_queue_drain(tmp_path: Path)
         composer.load_text("Trigger failure")
         await pilot.press("enter")
         await pilot.pause()
-        await _wait_until_idle(app)
+        await finish_turn(app)
         await pilot.pause()
 
         notices = [str(card.render()) for card in app.query(SystemNoticeCard)]
@@ -278,7 +136,7 @@ async def test_tui_guards_active_turn_commands_cancel_failure_and_resume_validat
     tmp_path: Path,
 ) -> None:
     gate = asyncio.Event()
-    runtime = _FaultyRuntime(
+    runtime = ScriptedRuntime(
         events=[
             RunStartedEvent(thread_id="s-new-1", run_id="r1"),
             RunFinishedEvent(thread_id="s-new-1", run_id="r1"),
@@ -327,9 +185,9 @@ async def test_tui_guards_active_turn_commands_cancel_failure_and_resume_validat
         assert len(list(app.query(UserMessageCard))) == 1
 
         gate.set()
-        await _wait_until_idle(app)
+        await finish_turn(app)
         await pilot.pause()
-        await _wait_until_idle(app)
+        await finish_turn(app)
         await pilot.pause()
         assert len(list(app.query(UserMessageCard))) == 2
 
@@ -338,7 +196,7 @@ async def test_tui_guards_active_turn_commands_cancel_failure_and_resume_validat
 async def test_composer_expands_on_shift_enter_without_overlapping_status_bar(
     tmp_path: Path,
 ) -> None:
-    runtime = _FaultyRuntime(
+    runtime = ScriptedRuntime(
         events=[
             RunStartedEvent(thread_id="s-new-1", run_id="r1"),
             RunFinishedEvent(thread_id="s-new-1", run_id="r1"),
@@ -370,6 +228,9 @@ async def test_composer_expands_on_shift_enter_without_overlapping_status_bar(
 
         for idx in range(7, 14):
             await pilot.press("shift+enter")
+            await pilot.pause()
+            assert composer.cursor_location == (idx - 1, 0)
+            assert composer.scroll_y <= idx - 1 < composer.scroll_y + composer.content_size.height
             composer.insert(f"line {idx}")
             await pilot.pause()
 
@@ -379,7 +240,7 @@ async def test_composer_expands_on_shift_enter_without_overlapping_status_bar(
 
         await pilot.press("enter")
         await pilot.pause()
-        await _wait_until_idle(app)
+        await finish_turn(app)
         await pilot.pause()
         assert composer.region.height == initial_height
         assert not composer.region.overlaps(status_bar.region)
@@ -387,7 +248,7 @@ async def test_composer_expands_on_shift_enter_without_overlapping_status_bar(
 
 @pytest.mark.tui
 async def test_double_ctrl_c_exits_tui_while_single_ctrl_c_stays_open(tmp_path: Path) -> None:
-    runtime = _FaultyRuntime()
+    runtime = ScriptedRuntime()
     settings = PySettings(workspace=tmp_path, session_db=tmp_path / ".py" / "ctrlc.db")
     app = PyApp(runtime, settings)
 
@@ -401,6 +262,10 @@ async def test_double_ctrl_c_exits_tui_while_single_ctrl_c_stays_open(tmp_path: 
         assert app.is_running
         assert app.clipboard == "selected text"
 
+        app.notify("Catalog unavailable", severity="warning")
+        await pilot.pause()
+        assert not list(app._notifications)
+        assert "Catalog unavailable" in str(app.query(SystemNoticeCard).last().render())
         composer.load_text("draft to clear")
         composer.move_cursor((0, len("draft to clear")))
         await pilot.press("ctrl+c")
@@ -417,7 +282,7 @@ async def test_double_ctrl_c_exits_tui_while_single_ctrl_c_stays_open(tmp_path: 
 async def test_composer_collapses_large_paste_and_expands_on_double_ctrl_v(
     tmp_path: Path,
 ) -> None:
-    runtime = _FaultyRuntime(
+    runtime = ScriptedRuntime(
         events=[
             RunStartedEvent(thread_id="s-new-1", run_id="r1"),
             RunFinishedEvent(thread_id="s-new-1", run_id="r1"),
@@ -451,7 +316,7 @@ async def test_composer_collapses_large_paste_and_expands_on_double_ctrl_v(
 
         await pilot.press("enter")
         await pilot.pause()
-        await _wait_until_idle(app)
+        await finish_turn(app)
         await pilot.pause()
 
         assert runtime.received_prompts == [f"Analyze: {multi_line}"]
@@ -462,7 +327,7 @@ async def test_composer_collapses_large_paste_and_expands_on_double_ctrl_v(
         composer.load_text(markdown_prompt)
         await pilot.press("enter")
         await pilot.pause()
-        await _wait_until_idle(app)
+        await finish_turn(app)
         await pilot.pause()
 
         latest_card = list(app.query(UserMessageCard))[-1]

@@ -11,7 +11,7 @@ from py_agent.interfaces.tui.chrome.chrome import (
     cycle_reasoning_label,
     reasoning_label_to_level,
 )
-from py_agent.interfaces.tui.input.file_index import FilePrompt, TurnPrompt
+from py_agent.interfaces.tui.input.file_index import FilePrompt, TurnPrompt, prompt_images
 from py_agent.interfaces.tui.input.pending import PendingPrompt
 from py_agent.interfaces.tui.modals.model_modal import ModelSelectionResult
 from py_agent.interfaces.tui.session.ops import clamp_reasoning_label
@@ -293,6 +293,7 @@ def build_run_request(state: TuiSessionState, prompt: SubmittedPrompt) -> RunReq
         thread_id=state.turn_state.session_id,
         prompt=final_prompt,
         file_references=refs,
+        images=tuple(image.source for image in prompt_images(unwrap_prompt(prompt))),
         model_override=model_override,
         reasoning_effort=reasoning_override,
         fast_mode=choice.fast_mode,

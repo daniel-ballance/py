@@ -7,6 +7,7 @@ from typing import ClassVar
 from textual import events, on
 from textual.app import ComposeResult, SystemCommand
 from textual.binding import BindingType
+from textual.notifications import Notify
 from textual.screen import Screen
 
 from py_agent._shims.textual.stream_layout import StreamingApp
@@ -122,7 +123,8 @@ class PyApp(StreamingApp, inherit_bindings=False):
             reload_extensions=self._reload_tui_extensions,
         )
 
-    def _reload_tui_extensions(self) -> PySettings:
+    async def _reload_tui_extensions(self) -> PySettings:
+        await self._extensions.close()
         if self._plugins is not None:
             self._settings = self._plugins.settings or self._settings
         self._startup.configure(self._settings)
@@ -189,6 +191,7 @@ class PyApp(StreamingApp, inherit_bindings=False):
         self.exit(None)
 
     async def on_mount(self) -> None:
+        self.screen_change_signal.subscribe(self, self._extensions.publish)
         await self._startup.mount()
 
     def _run_post_hydration_hooks(self) -> None:
@@ -207,6 +210,7 @@ class PyApp(StreamingApp, inherit_bindings=False):
         lifecycle.handle_mouse_release(self, event.widget)
 
     async def on_unmount(self) -> None:
+        await self._extensions.close()
         await self._startup.unmount(self._active_task)
 
     def action_ctrl_c(self) -> None:
@@ -239,13 +243,13 @@ class PyApp(StreamingApp, inherit_bindings=False):
         if message.display.startswith("/"):
             await self._handle_slash_command(prompt)
             return
-        submitted = attach_paths(prompt, self._bang.prepend_to_prompt(prompt))
+        submitted = attach_paths(prompt, self._bang.prepend_to_prompt(prompt), message.images)
         display = prompt if self._submission.is_busy_locally else message.display
         self._submission.remember_draft(prompt)
         await self._start_prompt_turn(
             submitted,
             display_text=display,
-            followup=message.followup,
+            followup=message.followup or bool(message.images),
             choice=choice,
         )
 
@@ -329,9 +333,16 @@ class PyApp(StreamingApp, inherit_bindings=False):
     async def _execute_turn(self, prompt: SubmittedPrompt) -> None:
         await self._submission.execute_direct(prompt)
 
+    @on(Notify)
+    def _inline_notification(self, event: Notify) -> None:
+        event.prevent_default()
+        note = event.notification
+        self._append_notice(note.message, is_error=note.severity == "error")
+
     def _append_notice(self, text: str, *, is_error: bool = False) -> None:
         transcript = self.query_one("#transcript", lifecycle.TranscriptScroll)
         self.call_later(transcript.mount, widgets.SystemNoticeCard(text, is_error=is_error))
 
     def _refresh_status(self) -> None:
         self._startup.refresh_chrome()
+        self._extensions.publish(self.screen)

@@ -11,7 +11,7 @@ from pathlib import Path
 from textual.app import App
 
 from py_agent.config import is_ssh_session, resolve_external_editor
-from py_agent.interfaces.tui.input.composer import write_system_clipboard
+from py_agent.interfaces.tui.input.clipboard import write_system_clipboard
 from py_agent.interfaces.tui.input.slash_menu import SlashCommandMenu
 from py_agent.protocol import (
     CompactionSummary,

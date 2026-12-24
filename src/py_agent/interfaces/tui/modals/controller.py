@@ -7,6 +7,7 @@ from textual.app import App
 from textual.containers import VerticalScroll
 
 from py_agent.config import PySettings, resolve_config_target, update_scoped_models
+from py_agent.config.providers import display_model_spec
 from py_agent.config.trust import project_resources
 from py_agent.interfaces.tui.boot.startup import TuiStartupHydrator
 from py_agent.interfaces.tui.boot.trust import manage_trust
@@ -74,7 +75,7 @@ class ModalHost:
     reset_session: Callable[[], None]
     on_session_selected: Callable[[str | None], None]
     start_turn: Callable[[SubmittedPrompt, str], Awaitable[None]]
-    reload_extensions: Callable[[], PySettings]
+    reload_extensions: Callable[[], Awaitable[PySettings]]
     client_inventory: Callable[[], PluginInventory | None]
     startup: TuiStartupHydrator
 
@@ -155,7 +156,7 @@ class TuiModalController:
             return
         clear_once(st)
         st.select(target.spec, self._host.stream)
-        self._host.append_notice(f"Switched model to: {target.spec}")
+        self._host.append_notice(f"Switched model to: {display_model_spec(target.spec)}")
         self._host.refresh_status()
 
     async def open_model_picker(self, initial_query: str = "") -> None:
@@ -233,7 +234,7 @@ class TuiModalController:
         before = self._host.client_inventory()
         try:
             summary = await self._host.runtime.catalog.reload()
-            self._host.settings = self._host.reload_extensions()
+            self._host.settings = await self._host.reload_extensions()
         except (RuntimeError, OSError, ValueError, ImportError, SyntaxError, TypeError) as exc:
             self._reload_error = str(exc)
             self._host.append_error(f"Reload failed: {exc}")

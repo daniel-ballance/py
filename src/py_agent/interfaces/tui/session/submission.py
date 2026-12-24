@@ -27,6 +27,7 @@ from py_agent.interfaces.tui.session.turn_choice import (
     SubmittedPrompt,
     TurnChoice,
     bind_prompt,
+    unwrap_prompt,
 )
 from py_agent.interfaces.tui.transcript import widgets
 from py_agent.interfaces.tui.transcript.lifecycle import TranscriptScroll
@@ -159,11 +160,15 @@ class PromptSubmissionController:
         if not self._host.boot.unmounting:
             await self._host.startup.extensions.panels.refresh_views("py.workspace")
 
-    def _restore_failed_admission(self, raw_draft: str, prior_queued: frozenset[str]) -> None:
+    def _restore_failed_admission(
+        self, prompt: SubmittedPrompt, raw_draft: str, prior_queued: frozenset[str]
+    ) -> None:
         h, s = self._host, self._host.startup
         if not h.boot.unmounting:
             queued = _pop_queued_since(s.state, prior_queued)
-            restore_pending_submission(s.app, s.state, raw_draft, queued=queued)
+            restore_pending_submission(
+                s.app, s.state, raw_draft, prompt=unwrap_prompt(prompt), queued=queued
+            )
             s.refresh_status()
 
     async def _open_admitted(
@@ -193,12 +198,12 @@ class PromptSubmissionController:
         except asyncio.CancelledError:
             self._submitting = False
             await close_event_stream(stream)
-            self._restore_failed_admission(raw_draft, prior_queued)
+            self._restore_failed_admission(prompt, raw_draft, prior_queued)
             raise
         except (RuntimeError, OSError, ValueError, LookupError) as exc:
             self._submitting = False
             await close_event_stream(stream)
-            self._restore_failed_admission(raw_draft, prior_queued)
+            self._restore_failed_admission(prompt, raw_draft, prior_queued)
             s.append_error(f"Run failed: {exc}")
             return None
         return AdmittedStream(request=request, first_event=first_event, stream=stream)
@@ -216,6 +221,7 @@ class PromptSubmissionController:
             await close_event_stream(admitted.stream)
             return
         s.state.turn_state = start_turn(s.state.turn_state)
+        s.state.active_choice = prompt.choice if isinstance(prompt, BoundPrompt) else None
         self._submitting = False
         await transcript.mount(widgets.UserMessageCard(display_text))
         transcript.snap_to_bottom()

@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 from py_agent.config import PySettings
 from py_agent.protocol import ModelCatalogEntry, PanelSpec, PanelView, ReloadRequest
@@ -106,23 +106,47 @@ class ToolRenderer:
         return self.render_header(name, args)
 
 
+@dataclass(frozen=True, slots=True)
+class TuiActivity:
+    """Public lifecycle metadata only. Never include prompts, replies or credentials."""
+
+    state: Literal["idle", "working", "blocked"]
+    model: str
+    session_id: str | None
+    session_model: str
+    effort: str
+
+
+class ActivitySink(Protocol):
+    """Receive the current TUI state without blocking the event loop."""
+
+    def update(self, activity: TuiActivity) -> None: ...
+    async def close(self) -> None: ...
+
+
 class TuiExtension:
     """Immutable Textual TUI extension accepting lists or tuples cleanly."""
 
-    __slots__ = ("_commands", "_prompt_hooks", "_status_items", "_tool_renderers")
+    __slots__ = ("_activity", "_commands", "_prompt_hooks", "_status_items", "_tool_renderers")
 
     def __init__(
         self,
         *,
+        activity: ActivitySink | None = None,
         commands: Sequence[SlashCommand] = (),
         status_items: Sequence[Callable[[], str]] = (),
         prompt_hooks: Sequence[PromptHook] = (),
         tool_renderers: Sequence[ToolRenderer] = (),
     ) -> None:
+        self._activity = activity
         self._commands = tuple(commands)
         self._status_items = tuple(status_items)
         self._prompt_hooks = tuple(prompt_hooks)
         self._tool_renderers = tuple(tool_renderers)
+
+    @property
+    def activity(self) -> ActivitySink | None:
+        return self._activity
 
     @property
     def commands(self) -> tuple[SlashCommand, ...]:
