@@ -1,6 +1,9 @@
 """Discover and invoke Py-managed MCP tools exclusively inside Code Mode."""
 
 import asyncio
+import copy
+import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 
@@ -12,6 +15,35 @@ from py_agent.plugins.session import SessionExtension
 
 PAGE_SIZE = 20
 SUMMARY_LENGTH = 200
+INLINE_SCHEMA_TOOL_LIMIT = 8
+SCHEMA_DESCRIPTION_LENGTH = 120
+MAX_INLINE_SCHEMA_CHARS = 4096
+MAX_SCHEMA_DEPTH = 12
+
+_STRIPPED_SCHEMA_KEYS = frozenset({"$comment", "title", "examples"})
+_SCHEMA_MAP_KEYS = frozenset(
+    {"properties", "$defs", "definitions", "patternProperties", "dependentSchemas"}
+)
+_SINGLE_SCHEMA_KEYS = frozenset(
+    {
+        "items",
+        "additionalProperties",
+        "additionalItems",
+        "contains",
+        "not",
+        "if",
+        "then",
+        "else",
+        "propertyNames",
+        "unevaluatedItems",
+        "unevaluatedProperties",
+    }
+)
+_SCHEMA_LIST_KEYS = frozenset({"anyOf", "oneOf", "allOf", "prefixItems"})
+
+
+class _SchemaTooDeepError(Exception):
+    """Internal guard against pathologically nested tool input schemas."""
 
 
 def _matches(query: str, name: str, description: str) -> bool:
@@ -19,8 +51,12 @@ def _matches(query: str, name: str, description: str) -> bool:
     return all(word in text for word in query.casefold().split())
 
 
+def _compact_text(text: str, limit: int) -> str:
+    return " ".join(text.split())[:limit]
+
+
 def _summary(description: str) -> str:
-    return " ".join(description.split())[:SUMMARY_LENGTH]
+    return _compact_text(description, SUMMARY_LENGTH)
 
 
 def _page(offset: int) -> slice:
@@ -28,6 +64,105 @@ def _page(offset: int) -> slice:
         msg = "Use a nonnegative offset."
         raise ValueError(msg)
     return slice(offset, offset + PAGE_SIZE)
+
+
+def _should_inline_schemas(server: Server, tool_count: int) -> bool:
+    if server.config.inline_schemas is not None:
+        return server.config.inline_schemas
+    return tool_count <= INLINE_SCHEMA_TOOL_LIMIT
+
+
+def _compact_description(value: object, *, include_descriptions: bool) -> str | None:
+    if not include_descriptions or not isinstance(value, str):
+        return None
+    summary = _compact_text(value, SCHEMA_DESCRIPTION_LENGTH)
+    return summary if len(summary) > 0 else None
+
+
+def _is_empty_required(key: str, value: object) -> bool:
+    return key == "required" and isinstance(value, list) and len(value) == 0
+
+
+def _compact_subschema(value: object, *, include_descriptions: bool, depth: int) -> object:
+    if isinstance(value, Mapping):
+        return _compact_schema_node(
+            value, include_descriptions=include_descriptions, depth=depth + 1
+        )
+    return copy.deepcopy(value)
+
+
+def _compact_keyword_value(
+    key: str, value: object, *, include_descriptions: bool, depth: int
+) -> object:
+    if key in _SCHEMA_MAP_KEYS and isinstance(value, Mapping):
+        return {
+            str(name): _compact_subschema(
+                sub, include_descriptions=include_descriptions, depth=depth
+            )
+            for name, sub in value.items()
+        }
+    if (key in _SCHEMA_LIST_KEYS or key == "items") and isinstance(value, list):
+        return [
+            _compact_subschema(sub, include_descriptions=include_descriptions, depth=depth)
+            for sub in value
+        ]
+    if key in _SINGLE_SCHEMA_KEYS:
+        return _compact_subschema(value, include_descriptions=include_descriptions, depth=depth)
+    return copy.deepcopy(value)
+
+
+def _compact_schema_node(
+    schema: Mapping[str, object], *, include_descriptions: bool, depth: int
+) -> dict[str, object]:
+    if depth > MAX_SCHEMA_DEPTH:
+        raise _SchemaTooDeepError
+    result: dict[str, object] = {}
+    for raw_key, value in schema.items():
+        key = str(raw_key)
+        if key in _STRIPPED_SCHEMA_KEYS or _is_empty_required(key, value):
+            continue
+        if key == "description":
+            summary = _compact_description(value, include_descriptions=include_descriptions)
+            if summary is not None:
+                result[key] = summary
+            continue
+        result[key] = _compact_keyword_value(
+            key, value, include_descriptions=include_descriptions, depth=depth
+        )
+    return result
+
+
+def _fits_budget(schema: dict[str, object]) -> bool:
+    try:
+        encoded = json.dumps(schema, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    except TypeError, ValueError:
+        return False
+    return len(encoded) <= MAX_INLINE_SCHEMA_CHARS
+
+
+def _compact_schema(schema: Mapping[str, object]) -> dict[str, object] | None:
+    """Return a compact copy of a tool input_schema, or None if it exceeds size/depth bounds."""
+    for include_descriptions in (True, False):
+        try:
+            compacted = _compact_schema_node(
+                schema, include_descriptions=include_descriptions, depth=0
+            )
+        except _SchemaTooDeepError:
+            return None
+        if _fits_budget(compacted):
+            return compacted
+    return None
+
+
+def _search_row(server: str, tool: Tool, *, inline: bool) -> dict[str, object]:
+    row: dict[str, object] = {
+        "server": server,
+        "tool": tool.name,
+        "description": _summary(tool.description or ""),
+    }
+    if inline and (schema := _compact_schema(tool.input_schema)) is not None:
+        row["input_schema"] = schema
+    return row
 
 
 @dataclass(kw_only=True)
@@ -85,21 +220,24 @@ class McpSession(SessionExtension):
     ) -> dict[str, object]:
         """Search tool names and descriptions on one or all servers.
 
-        Returns tools (up to 20 server/tool/description rows), total and errors by server.
-        Advance offset to page.
+        Returns tools (up to 20 server/tool/description rows, plus compact input_schema
+        for small or opted-in servers), total and errors by server. Advance offset to page.
         """
         page = _page(offset)
         listings, errors = await self.discover(server)
-        matches = [
-            {"server": name, "tool": tool.name, "description": _summary(tool.description or "")}
-            for name, tools in listings.items()
-            for tool in tools.values()
-            if _matches(query, tool.name, tool.description or "")
-        ]
-        return {"tools": matches[page], "total": len(matches), "errors": errors}
+        matches: list[tuple[str, Tool, bool]] = []
+        for name, tools in listings.items():
+            inline = _should_inline_schemas(self.servers[name], len(tools))
+            matches.extend(
+                (name, tool, inline)
+                for tool in tools.values()
+                if _matches(query, tool.name, tool.description or "")
+            )
+        rows = [_search_row(name, tool, inline=inline) for name, tool, inline in matches[page]]
+        return {"tools": rows, "total": len(matches), "errors": errors}
 
     async def mcp_describe(self, server: str, tool: str) -> dict[str, object]:
-        """Get one tool's description, input_schema and optional output_schema."""
+        """Get one tool's full description, input_schema and optional output_schema."""
         selected = (await self.server(server).discover()).get(tool)
         if selected is None:
             msg = f"Unknown or unavailable tool: {server}.{tool}"

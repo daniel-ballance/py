@@ -240,7 +240,9 @@ async def test_scoped_search_allowlist_and_partial_failures(tmp_path: Path) -> N
         result = await session.mcp_search(query="PAYMENT")
         assert result["total"] == 1
         assert "private" not in str(result)
-        assert "input_schema" not in str(result)
+        assert isinstance(result["tools"], list)
+        assert result["tools"][0]["input_schema"]["required"] == ["reference"]
+        assert result["tools"][0]["input_schema"]["properties"] == {"reference": {"type": "string"}}
         assert "missing in-process factory" in str(result["errors"])
         assert "broken" in str(result["errors"])
         with pytest.raises(LookupError, match="Unknown MCP server"):
@@ -318,7 +320,18 @@ async def test_bounded_discovery_and_paging(tmp_path: Path) -> None:
         assert len(result["tools"]) == 20
         assert peak == MAX_DISCOVERIES
         page = await session.mcp_search(offset=20)
-        assert page["tools"] == [{"server": "demo_20", "tool": "inspect_item", "description": ""}]
+        assert page["tools"] == [
+            {
+                "server": "demo_20",
+                "tool": "inspect_item",
+                "description": "",
+                "input_schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {},
+                },
+            }
+        ]
         with pytest.raises(ValueError, match="offset"):
             await session.mcp_servers(offset=-1)
     finally:
