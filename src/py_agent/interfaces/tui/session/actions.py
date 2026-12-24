@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from py_agent.config import PySettings, resolve_config_target, update_theme
-from py_agent.config.providers import canonical_model_spec
+from py_agent.config.providers import canonical_model_spec, display_model_spec
 from py_agent.interfaces.tui.input.steering import queue_notice
 from py_agent.interfaces.tui.modals.model_modal import resolve_model_query
 from py_agent.interfaces.tui.modals.queue_modal import QueueModal
@@ -94,20 +94,21 @@ async def _handle_model_action(cb: CommandCallbacks, query: str) -> None:
         return
     if len(st.models_cache) == 0:
         st.models_cache = await cb.ensure_models()
+    base, _, effort = canonical_model_spec(cleaned).rpartition(":")
+    with_effort = next(
+        (m for m in st.models_cache if m.spec == base and effort in m.reasoning_levels), None
+    )
     exact, matches = resolve_model_query(cleaned, st.models_cache)
-    if exact is not None:
-        clear_once(st)
-        st.select(exact.spec, cb.stream)
-        cb.append_notice(f"Switched model to: {exact.spec}")
-        cb.refresh_status()
+    if with_effort and not any(m.spec == canonical_model_spec(cleaned) for m in matches):
+        exact = with_effort
+        st.reasoning_label = effort
+    if exact is None and (":" not in cleaned or matches):
+        await cb.open_model_picker(cleaned)
         return
-    if ":" in cleaned and len(matches) == 0:
-        clear_once(st)
-        st.select(cleaned, cb.stream)
-        cb.append_notice(f"Switched model to: {cleaned}")
-        cb.refresh_status()
-        return
-    await cb.open_model_picker(cleaned)
+    clear_once(st)
+    st.select(exact.spec if exact else cleaned, cb.stream)
+    cb.append_notice(f"Switched model to: {display_model_spec(st.model)}")
+    cb.refresh_status()
 
 
 async def _emit_session_stats(cb: CommandCallbacks) -> None:

@@ -251,6 +251,7 @@ asyncio.run(run())
 
 _SVG_GALLERY_DRIVER = """
 import asyncio
+import os
 import json
 from pathlib import Path
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
@@ -307,7 +308,35 @@ async def run() -> None:
         stats = str(app_idle.query(SystemNoticeCard).last().render())
         database = stats.split("Database:  ",1)[1].split("Model:",1)[0]
         assert "\\n           " in database, database
-        assert _MARKS["in_progress"] == "▸" and _MARKS["pending"] == "∘"
+        assert _MARKS == {
+            "in_progress": ">", "pending": " ", "blocked": "!", "completed": "X", "cancelled": "-"
+        }
+        composer.load_text("/model openai-codex:gpt-6.3-astra")
+        await pilot.press("enter")
+        await pilot.pause()
+        switched = str(app_idle.query(SystemNoticeCard).last().render())
+        assert "Switched model to: chatgpt:gpt-6.3-astra" in switched, switched
+        app_idle.notify("Inline warning", severity="warning")
+        await pilot.pause()
+        assert not list(app_idle._notifications)
+        assert "Inline warning" in str(app_idle.query(SystemNoticeCard).last().render())
+        composer.load_text("row\\n" * 12 + "last")
+        composer.move_cursor(composer.document.end)
+        await pilot.pause()
+        await pilot.press("shift+enter")
+        await pilot.pause()
+        assert composer.cursor_location == (13, 0)
+        assert composer.scroll_y <= 13 < composer.scroll_y + composer.content_size.height
+        composer.clear_input()
+        app_idle.copy_to_clipboard("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        await pilot.press("ctrl+v")
+        await pilot.pause()
+        assert composer.text == "[image #1 PNG]" and len(composer.images) == 1
+        assert composer.images[0].source.mime_type == "image/png"
+        (out_dir / "tui_image.svg").write_text(app_idle.export_screenshot(title="Paste"))
+        results["image_paste"] = "tui_image.svg"
+        await pilot.press("ctrl+c")
+        assert not composer.text and not composer.images and not composer._pastes
 
     app_wide = make_app()
     async with app_wide.run_test(size=(120, 40)) as pilot:
@@ -347,6 +376,14 @@ async def run() -> None:
         await pilot.press("escape")
         await pilot.pause()
 
+    recorder = ws / "herdr"
+    recorder.write_text('#!/bin/sh\\necho "$@" >> "${0%/*}/reports"\\n')
+    recorder.chmod(0o700)
+    os.environ.update(
+        HERDR_ENV="1", HERDR_BIN_PATH=str(recorder), HERDR_PANE_ID="w1:p1",
+        HERDR_SOCKET_PATH=str(ws / "socket"),
+    )
+    settings = settings.model_copy(update={"enabled_plugins": (*settings.enabled_plugins, "herdr")})
     app_tiny = make_app()
     async with app_tiny.run_test(size=(60, 18)) as pilot:
         await pilot.pause()
@@ -359,6 +396,13 @@ async def run() -> None:
         )
         results["compact_60x18"] = "tui_compact_60x18.svg"
 
+        log = ws / "reports"
+        async with asyncio.timeout(3):
+            while not log.exists() or "--display-agent" not in log.read_text():
+                await pilot.pause(0.02)
+    reports = (ws / "reports").read_text()
+    assert "--state idle" in reports and "--agent-session-id" in reports, reports
+    assert "--display-agent Py: chatgpt:" in reports and "pane release-agent" in reports, reports
     print(json.dumps(results))
 
 asyncio.run(run())
@@ -407,6 +451,7 @@ def run_tui_svg_state_gallery(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
     mapping: dict[str, str] = json.loads(result.stdout)
     expected_markers = {
         "idle_compact": "interrupt",
+        "image_paste": "image",
         "stream_tools_wide": "codemode",
         "modal_model": "Select",
         "compact_60x18": "idle",

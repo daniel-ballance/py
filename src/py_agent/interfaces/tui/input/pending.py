@@ -3,7 +3,8 @@
 from dataclasses import dataclass, field
 from uuid import uuid4
 
-from py_agent.interfaces.tui.input.file_index import FilePrompt, TurnPrompt
+from py_agent.interfaces.tui.input.clipboard import selected_images
+from py_agent.interfaces.tui.input.file_index import FilePrompt, TurnPrompt, prompt_images
 from py_agent.interfaces.tui.session.turn_choice import (
     BoundPrompt,
     QueueItem,
@@ -58,6 +59,7 @@ class PendingPrompt:
         else:
             refs = new_inline
         new_text = prefix + cleaned
-        self.prompt = FilePrompt(new_text, refs) if refs else new_text
+        images = selected_images(cleaned, prompt_images(self.prompt))
+        self.prompt = FilePrompt(new_text, refs, images) if refs or images else new_text
         self.display = cleaned
         return True

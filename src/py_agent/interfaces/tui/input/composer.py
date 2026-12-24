@@ -1,7 +1,5 @@
 """Multi-line prompt composer with Readline bindings, completions, and Pi-style collapsed pastes."""
 
-import asyncio
-import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -12,6 +10,13 @@ from textual.message import Message
 from textual.widgets import TextArea
 
 from py_agent.config.keybindings import DEFAULTS
+from py_agent.interfaces.tui.input.clipboard import (
+    PastedImage,
+    clipboard_content,
+    format_paste_marker,
+    read_system_clipboard,
+    selected_images,
+)
 from py_agent.interfaces.tui.input.editor_area import EditorArea
 from py_agent.interfaces.tui.input.file_index import (
     complete_path_in_text,
@@ -23,23 +28,7 @@ from py_agent.interfaces.tui.input.slash_menu import SlashCommandMenu
 from py_agent.interfaces.tui.keys.hotkeys import composer_hint
 from py_agent.protocol import RuntimeCatalog
 
-PASTE_COLLAPSE_MIN_LINES = 3
-PASTE_COLLAPSE_MIN_CHARS = 500
 DOUBLE_TAP_WINDOW_SECONDS = 1.0
-CLIPBOARD_TIMEOUT_SECONDS = 1.0
-_ClipboardCmds = tuple[tuple[str, tuple[str, ...]], ...]
-_CLIPBOARD_READ: _ClipboardCmds = (
-    ("wl-paste", ("--no-newline",)),
-    ("xclip", ("-o", "-selection", "clipboard")),
-    ("xsel", ("--clipboard", "--output")),
-    ("pbpaste", ()),
-)
-_CLIPBOARD_WRITE: _ClipboardCmds = (
-    ("wl-copy", ("--type", "text/plain")),
-    ("xclip", ("-i", "-selection", "clipboard")),
-    ("xsel", ("--clipboard", "--input")),
-    ("pbcopy", ()),
-)
 
 
 @runtime_checkable
@@ -47,47 +36,20 @@ class _CtrlCHost(Protocol):
     def action_ctrl_c(self) -> None: ...
 
 
-def format_paste_marker(paste_id: int, text: str) -> str | None:
-    """Return a Pi-style compact paste marker for large pastes, or None for short text."""
-    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    if (line_count := normalized.count("\n") + 1) > PASTE_COLLAPSE_MIN_LINES:
-        return f"[paste #{paste_id} +{line_count} lines]"
-    if len(normalized) > PASTE_COLLAPSE_MIN_CHARS:
-        return f"[paste #{paste_id} {len(normalized)} chars]"
-    return None
-
-
-async def _run_clipboard(commands: _ClipboardCmds, payload: bytes | None) -> bytes | None:
-    stdin = asyncio.subprocess.PIPE if payload is not None else None
-    stdout = asyncio.subprocess.DEVNULL if payload is not None else asyncio.subprocess.PIPE
-    for binary, args in commands:
-        if (exe := shutil.which(binary)) is None:
-            continue
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                exe, *args, stdin=stdin, stdout=stdout, stderr=asyncio.subprocess.DEVNULL
-            )
-            out, _ = await asyncio.wait_for(proc.communicate(payload), CLIPBOARD_TIMEOUT_SECONDS)
-        except OSError, TimeoutError:
-            continue
-        if proc.returncode == 0:
-            return out if out is not None else b""
-    return None
-
-
-async def write_system_clipboard(text: str) -> bool:
-    """Write text to the local OS clipboard using wl-copy, xclip, xsel, or pbcopy."""
-    return await _run_clipboard(_CLIPBOARD_WRITE, text.encode("utf-8")) is not None
-
-
 class Composer(EditorArea):
     """Multi-line composer with Readline shortcuts, path/slash/@ completions, and pastes."""
 
     class Submitted(Message):
         def __init__(
-            self, value: str, display: str | None = None, *, followup: bool = False
+            self,
+            value: str,
+            display: str | None = None,
+            *,
+            followup: bool = False,
+            images: tuple[PastedImage, ...] = (),
         ) -> None:
             super().__init__()
+            self.images = images
             self.value, self.followup = value, followup
             self.display = display if display is not None else value
 
@@ -115,6 +77,8 @@ class Composer(EditorArea):
         self._paste_counter, self._suppress_next_filter = 0, False
         self._last_paste: tuple[str, str, float] | None = None
         self._history = PromptHistory()
+        self.images: list[PastedImage] = []
+        self._image_counter = self._generation = 0
 
     def on_resize(self) -> None:
         running = self.has_class("running")
@@ -135,6 +99,8 @@ class Composer(EditorArea):
         """Clear composer text, stored paste payloads, and slash menu; return True if non-empty."""
         had_text = bool(self.text)
         self.load_text("")
+        self._generation += 1
+        self.images.clear()
         self._pastes.clear()
         self._last_paste = None
         self.remove_class("bash-mode")
@@ -151,20 +117,43 @@ class Composer(EditorArea):
     async def _on_paste(self, event: events.Paste) -> None:
         event.prevent_default()
         event.stop()
-        self._handle_paste_text(event.text)
+        if "\x00" in event.text or event.text.startswith(("�PNG", "���", "\x89PNG")):
+            await self._paste_from_system_clipboard(self._generation, image_only=True)
+        else:
+            self._paste_bytes(event.text.encode())
 
     def action_paste(self) -> None:
         """Collapse large pastes on first Ctrl+V and expand in-place on quick double-tap Ctrl+V."""
         if not self.read_only and not self._try_expand_recent_paste():
-            if self.app.clipboard:
-                self._handle_paste_text(self.app.clipboard)
+            if self.app.is_headless and self.app.clipboard:
+                self._paste_bytes(self.app.clipboard.encode())
             else:
-                self.call_later(self._paste_from_system_clipboard)
+                self.call_later(self._paste_from_system_clipboard, self._generation)
 
-    async def _paste_from_system_clipboard(self) -> None:
-        raw = await _run_clipboard(_CLIPBOARD_READ, None)
-        if raw is not None and len(raw) > 0:
-            self._handle_paste_text(raw.decode("utf-8", errors="replace"))
+    async def _paste_from_system_clipboard(
+        self, generation: int, *, image_only: bool = False
+    ) -> None:
+        raw = await read_system_clipboard()
+        if generation == self._generation:
+            self._paste_bytes(raw or self.app.clipboard.encode(), image_only=image_only)
+
+    def _paste_bytes(self, raw: bytes, *, image_only: bool = False) -> None:
+        if self.read_only:
+            return
+        try:
+            value = clipboard_content(raw, self._image_counter + 1)
+        except ValueError:
+            value, image_only = "", True
+        if isinstance(value, PastedImage):
+            self._image_counter += 1
+            self.images.append(value)
+            self._handle_paste_text(value.marker)
+        elif image_only:
+            self.app.notify(
+                "Can't paste binary data. Use Ctrl+V with PNG, JPEG, GIF or WebP up to 16 MiB."
+            )
+        else:
+            self._handle_paste_text(value)
 
     def _try_expand_recent_paste(self, expected_text: str | None = None) -> bool:
         if self._last_paste is None:
@@ -286,17 +275,28 @@ class Composer(EditorArea):
 
     def _submit(self, *, followup: bool) -> None:
         raw = self.text.strip()
+        images = selected_images(raw, tuple(self.images))
+        if images and raw.startswith(("/", "!")):
+            self.app.notify("Send images in a chat prompt, not a command.")
+            return
         expanded = self.expand_text(raw)
         self.clear_input()
         if expanded:
-            self._history.record(expanded)
-            self.post_message(self.Submitted(expanded, display=raw, followup=followup))
+            if not images:
+                self._history.record(expanded)
+            self.post_message(
+                self.Submitted(expanded, display=raw, followup=followup, images=images)
+            )
 
     def _handle_ctrl_c(self) -> None:
         if self.selected_text:
             self.action_copy()
         elif isinstance(self.app, _CtrlCHost):
             self.app.action_ctrl_c()
+
+    def _insert_newline(self) -> None:
+        self._replace_via_keyboard("\n", *self.selection)
+        self.call_after_refresh(self.scroll_cursor_visible)
 
     def _dispatch_editor_key(self, key: str) -> bool:
         aliases = {"alt+left": "alt+b", "alt+right": "alt+f"}
@@ -321,7 +321,7 @@ class Composer(EditorArea):
             "ctrl+g": lambda: post(self.ExternalEditorRequested()),
             "alt+enter": lambda: self._submit(followup=True),
             "enter": lambda: self._submit(followup=False),
-            "shift+enter": lambda: self.insert("\n"),
+            "shift+enter": self._insert_newline,
             "tab": self._complete_workspace_path,
         }
         if handler := actions.get(norm):

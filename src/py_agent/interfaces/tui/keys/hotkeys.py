@@ -145,7 +145,7 @@ _HOTKEY_SECTIONS = (
             ("tui.editor.undo", "Undo an edit"),
             (COMPLETE, "Complete slash command or @file"),
             ("tui.input.copy", "Copy selection"),
-            ("app.clipboard.pasteImage", "Paste text (twice to expand a collapsed paste)"),
+            ("app.clipboard.pasteImage", "Paste image or text (twice to expand text)"),
             (EDITOR, "Edit the draft in $EDITOR"),
             ("app.message.copy", "Copy the last reply (no selection)"),
             ("!command", "Run a shell command yourself"),

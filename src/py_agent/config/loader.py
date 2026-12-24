@@ -19,6 +19,20 @@ def suppress_pydantic_ai_banner() -> None:
     os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
 
+def herdr_pane() -> tuple[str, str] | None:
+    """Return the owning CLI and pane only inside a complete Herdr environment."""
+    binary = os.environ.get("HERDR_BIN_PATH", "")
+    pane = os.environ.get("HERDR_PANE_ID", "")
+    if (
+        os.environ.get("HERDR_ENV") == "1"
+        and pane
+        and os.environ.get("HERDR_SOCKET_PATH", "")
+        and Path(binary).is_absolute()
+    ):
+        return binary, pane
+    return None
+
+
 def is_ssh_session() -> bool:
     """Return True when running inside a remote SSH terminal session."""
     return any(key in os.environ for key in ("SSH_CLIENT", "SSH_TTY", "SSH_CONNECTION"))
