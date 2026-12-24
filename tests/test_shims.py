@@ -238,6 +238,8 @@ def test_run_code_description_keeps_the_modules_and_skips_other_sandboxes():
     )
     brief = brief_run_code_description(default)
     assert "modules, imported before use: sys, os.path." in brief
+    assert "Variables, imports & functions persist across turns in memory" in brief
+    assert "reload/fork/`restart: true` resets." in brief
     assert len(brief) < len(default) * 4
     with_os = default.replace("No filesystem, environment, or clock", "Configured OS access")
     assert brief_run_code_description(with_os) == with_os

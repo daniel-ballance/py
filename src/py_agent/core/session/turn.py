@@ -20,11 +20,19 @@ from py_agent.core.session.steering import Steering
 from py_agent.core.session.store import load_thread_history
 from py_agent.core.session.turn_models import TurnModels
 from py_agent.core.session.writer_recovery import RecoveryContext, reconcile_interrupted_thread
-from py_agent.core.session.writers import WriterCoordinator, WriterLease
+from py_agent.core.session.writers import WriterLease
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.registry import panel_specs
 from py_agent.plugins.session_write import bind_write_permit
 from py_agent.protocol import ModelCatalogEntry, RunRequest
+
+
+@dataclass(frozen=True, slots=True)
+class ExclusiveClaimEnv:
+    """Shared stores and permit table for claiming exclusive thread ownership."""
+
+    recovery: RecoveryContext
+    active_permits: dict[str, WriterLease]
 
 
 @dataclass(slots=True)
@@ -35,28 +43,16 @@ class TurnContext:
     plugins: PluginRegistry
     bindings: AgentBindings
     agent: Agent[None, str]
-    fenced_store: StepStore
-    raw_store: StepStore
-    writers: WriterCoordinator
-    instance_id: str
+    claim_env: ExclusiveClaimEnv
     override_models: TurnModels
     reload_queue: SelfReloadQueue
     interactions: InteractiveTurns
     costs: SessionCosts
     turns: dict[str, Steering]
-    active_permits: dict[str, WriterLease]
     catalog_entries: Mapping[str, ModelCatalogEntry]
     load_history: Callable[[StepStore, str], Awaitable[list[ModelMessage] | None]] = (
         load_thread_history
     )
-
-
-@dataclass(frozen=True, slots=True)
-class ExclusiveClaimEnv:
-    """Shared stores and permit table for claiming exclusive thread ownership."""
-
-    recovery: RecoveryContext
-    active_permits: dict[str, WriterLease]
 
 
 async def claim_and_recover(
@@ -73,6 +69,7 @@ async def claim_and_recover(
         instance_id=ctx.instance_id,
         kind=kind,
         client_run_id=client_run_id,
+        on_claim=ctx.on_claim,
     )
     permit = outcome.permit
     env.active_permits[thread_id] = permit
@@ -90,7 +87,7 @@ async def claim_and_recover(
     except BaseException:
         if env.active_permits.get(thread_id) is permit:
             env.active_permits.pop(thread_id, None)
-        await ctx.writers.release(permit, clear_pending=False)
+        await ctx.writers.release(permit, clear_pending=True)
         raise
     return permit
 
@@ -132,7 +129,9 @@ async def exclusive_write_scope(
 ) -> AsyncGenerator[WriterLease]:
     """Acquire and bind a short-lived exclusive writer permit (panel clear, delete)."""
     ctx = env.recovery
-    outcome = await ctx.writers.claim(thread_id, instance_id=ctx.instance_id, kind=kind)
+    outcome = await ctx.writers.claim(
+        thread_id, instance_id=ctx.instance_id, kind=kind, on_claim=ctx.on_claim
+    )
     permit = outcome.permit
     env.active_permits[thread_id] = permit
     try:
@@ -214,7 +213,7 @@ async def _finish_turn(
         if steering.token.cancelled:
             with bind_write_permit(permit):
                 await partial.save(
-                    ctx.fenced_store,
+                    ctx.claim_env.recovery.fenced_store,
                     thread,
                     request.prompt,
                     run_id=ctx.bindings.owners.run_id(thread) or permit.last_recorded_run_id,
@@ -224,7 +223,7 @@ async def _finish_turn(
         ctx.reload_queue.discard(thread)
         ctx.turns.pop(thread, None)
         with bind_write_permit(permit):
-            await ctx.costs.refresh(ctx.raw_store, thread, turn_ended=True)
+            await ctx.costs.refresh(ctx.claim_env.recovery.raw_store, thread, turn_ended=True)
 
 
 async def _record_delivered_steer(
@@ -232,7 +231,7 @@ async def _record_delivered_steer(
 ) -> None:
     with bind_write_permit(permit):
         await index_steer(
-            ctx.fenced_store,
+            ctx.claim_env.recovery.fenced_store,
             thread,
             prompt,
             run_id=ctx.bindings.owners.run_id(thread) or permit.last_recorded_run_id,
@@ -251,7 +250,7 @@ async def _stream_turn_events(
         resources.enter_context(ctx.bindings.owners.turn(thread))
         try:
             async with ctx.bindings.wal.initial_read():
-                history = await ctx.load_history(ctx.raw_store, thread)
+                history = await ctx.load_history(ctx.claim_env.recovery.raw_store, thread)
             await resources.enter_async_context(ctx.bindings.wal.hold())
             raw_stream = await _build_raw_stream(ctx, request, steering, history or [])
             bound = await resources.enter_async_context(
@@ -278,12 +277,7 @@ async def execute_turn(
 ) -> AsyncGenerator[BaseEvent]:
     """Claim ownership, reconcile crashes, stream turn events, and release cleanly."""
     thread = request.thread_id
-    env = ExclusiveClaimEnv(
-        RecoveryContext(
-            ctx.fenced_store, ctx.raw_store, ctx.writers, ctx.instance_id, ctx.bindings.sessions
-        ),
-        ctx.active_permits,
-    )
+    env = ctx.claim_env
     permit: WriterLease | None = None
     try:
         permit = await claim_and_recover(env, thread, kind="turn", client_run_id=request.run_id)
@@ -293,8 +287,8 @@ async def execute_turn(
     finally:
         try:
             if permit is not None:
-                if ctx.active_permits.get(thread) is permit:
-                    ctx.active_permits.pop(thread, None)
-                await ctx.writers.release(permit, clear_pending=True)
+                if env.active_permits.get(thread) is permit:
+                    env.active_permits.pop(thread, None)
+                await env.recovery.writers.release(permit, clear_pending=True)
         finally:
             ctx.turns.pop(thread, None)

@@ -98,10 +98,13 @@ class SqliteWriterCoordinator:
         instance_id: str,
         kind: str,
         client_run_id: str | None = None,
+        on_claim: Callable[[ClaimOutcome], None] | None = None,
     ) -> ClaimOutcome:
         """Acquire exclusive durable ownership, superseding only confirmed dead/abandoned owners."""
         return await claim_shielded(
-            self, self._claim_inner(thread_id, instance_id, kind, client_run_id)
+            self,
+            self._claim_inner(thread_id, instance_id, kind, client_run_id),
+            on_claim=on_claim,
         )
 
     async def _claim_inner(

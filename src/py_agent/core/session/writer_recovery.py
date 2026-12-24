@@ -1,6 +1,7 @@
 """Idempotent crash reconciliation for abandoned session runs without re-executing tools."""
 
 import copy
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -16,6 +17,7 @@ from pydantic_ai_harness.step_persistence.recovery import RecoveryInspection, in
 from py_agent.core.session.checkpoints import META_RUN_KINDS
 from py_agent.core.session.writers import (
     AbandonedOwner,
+    ClaimOutcome,
     PendingRecovery,
     WriterCoordinator,
     is_owner_live,
@@ -38,6 +40,7 @@ class RecoveryContext:
     writers: WriterCoordinator
     instance_id: str
     extensions: tuple[SessionExtension, ...] = ()
+    on_claim: Callable[[ClaimOutcome], None] | None = None
 
 
 def _aware_utc(ts: datetime) -> datetime:
@@ -135,7 +138,9 @@ async def recover_if_abandoned(ctx: RecoveryContext, thread_id: str) -> None:
     elif not await ctx.writers.has_pending_recovery(thread_id):
         return
     try:
-        outcome = await ctx.writers.claim(thread_id, instance_id=ctx.instance_id, kind="recovery")
+        outcome = await ctx.writers.claim(
+            thread_id, instance_id=ctx.instance_id, kind="recovery", on_claim=ctx.on_claim
+        )
     except ConcurrentRunError:
         return
     permit = outcome.permit
