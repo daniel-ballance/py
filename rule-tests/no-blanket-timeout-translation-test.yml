@@ -1,0 +1,20 @@
+id: no-blanket-timeout-translation
+valid:
+  - |
+    async def wait():
+        deadline = asyncio.timeout(5)
+        try:
+            async with deadline:
+                await work()
+        except TimeoutError as exc:
+            if deadline.expired():
+                raise AssertionError("late") from exc
+            raise
+invalid:
+  - |
+    async def wait():
+        try:
+            async with asyncio.timeout(5):
+                await work()
+        except TimeoutError as exc:
+            raise AssertionError("late") from exc

@@ -42,6 +42,7 @@ from py_agent.protocol import (
     SessionSummary,
     SkillSummary,
 )
+from tests.pilot_helpers import wait_for_screen
 
 
 async def _wait_until_idle(app: PyApp) -> None:
@@ -240,8 +241,8 @@ async def test_tui_escapes_markup_in_tool_activity_and_session_tree(tmp_path: Pa
 
         composer.load_text("/tree")
         await pilot.press("enter")
+        await wait_for_screen(local_app, pilot, SessionTreeModal)
         await pilot.pause()
-        assert isinstance(local_app.screen, SessionTreeModal)
         await pilot.press("escape")
         await pilot.pause()
 

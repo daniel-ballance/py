@@ -18,7 +18,7 @@ from py_agent.interfaces.tui.input.pending import PendingPrompt
 from py_agent.interfaces.tui.input.steering import queue_notice
 from py_agent.interfaces.tui.modals.queue_modal import QueueModal
 from py_agent.interfaces.tui.transcript.widgets import SystemNoticeCard
-from tests.pilot_helpers import wait_for_screen, wait_until_idle
+from tests.pilot_helpers import wait_for_screen, wait_until, wait_until_idle
 
 
 def _gated_app(
@@ -193,9 +193,8 @@ async def test_non_claimed_disappearance_via_queue_clear(tmp_path: Path) -> None
         app._state.enqueue_prompt("will-clear-2", "will-clear-2")
         app._refresh_status()
         app.run_palette_command("/queue")
+        modal = await wait_for_screen(app, pilot, QueueModal)
         await pilot.pause()
-        assert isinstance(app.screen, QueueModal)
-        modal = app.screen
         composer.load_text("Keep me")
         await pilot.press("enter")
         await pilot.pause()
@@ -205,9 +204,8 @@ async def test_non_claimed_disappearance_via_queue_clear(tmp_path: Path) -> None
         await pilot.pause()
 
         await pilot.press("enter")
-        await pilot.pause()
+        await wait_until(pilot, lambda: not modal.editing, description="queue edit to close")
         assert isinstance(app.screen, QueueModal)
-        assert modal.editing is False
         assert composer.text == "Keep me"
         assert "no longer queued; no changes were saved." in str(
             modal.query_one("#queue-status", Static).content
@@ -270,9 +268,8 @@ async def test_non_editable_generated_prompt_and_defensive_noops(tmp_path: Path)
 
         composer.load_text("/queue")
         await pilot.press("enter")
+        modal = await wait_for_screen(app, pilot, QueueModal)
         await pilot.pause()
-        assert isinstance(app.screen, QueueModal)
-        modal = app.screen
 
         await pilot.press("shift+enter", "enter")
         await pilot.pause()

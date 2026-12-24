@@ -1,0 +1,56 @@
+id: require-waited-pane-text
+snapshots:
+  "def flow(session):\n    pane = wait_for_pane_text(session, \"idle\")\n    assert \"DONE\" in pane, pane\n":
+    labels:
+    - source: "\"DONE\" in pane"
+      style: primary
+      start: 77
+      end: 91
+    - source: pane = wait_for_pane_text(session, "idle")
+      style: secondary
+      start: 23
+      end: 65
+    - source: pane = wait_for_pane_text(session, "idle")
+      style: secondary
+      start: 23
+      end: 65
+    - source: assert "DONE" in pane, pane
+      style: secondary
+      start: 70
+      end: 97
+  "def flow(session):\n    pane = wait_for_pane_text(session, \"idle\")\n    assert pane.index(MARKER) < 10, pane\n":
+    labels:
+    - source: pane.index(MARKER)
+      style: primary
+      start: 77
+      end: 95
+    - source: pane = wait_for_pane_text(session, "idle")
+      style: secondary
+      start: 23
+      end: 65
+    - source: pane = wait_for_pane_text(session, "idle")
+      style: secondary
+      start: 23
+      end: 65
+    - source: assert pane.index(MARKER) < 10, pane
+      style: secondary
+      start: 70
+      end: 106
+  "def flow(session):\n    wait_for_pane_text(session, \"DONE\", occurrences=2)\n    pane = wait_for_pane_text(session, \"idle\")\n    assert pane.count(\"DONE\") == 2, pane\n":
+    labels:
+    - source: pane.count("DONE")
+      style: primary
+      start: 132
+      end: 150
+    - source: pane = wait_for_pane_text(session, "idle")
+      style: secondary
+      start: 78
+      end: 120
+    - source: pane = wait_for_pane_text(session, "idle")
+      style: secondary
+      start: 78
+      end: 120
+    - source: assert pane.count("DONE") == 2, pane
+      style: secondary
+      start: 125
+      end: 161

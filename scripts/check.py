@@ -126,6 +126,7 @@ def run_tier_2(folder: Path, *, branches: bool = False, live: bool = True) -> No
             str(POLICY["min_tests"]),
         ]
     )
+    _run([*UV, "python", "scripts/check_floors.py"])
     if live:
         run_live()
 

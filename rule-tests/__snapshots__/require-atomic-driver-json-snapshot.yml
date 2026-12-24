@@ -1,0 +1,20 @@
+id: require-atomic-driver-json
+snapshots:
+  "Path(\"requests.json\").write_text(json.dumps(trace))\n":
+    labels:
+    - source: Path("requests.json").write_text(json.dumps(trace))
+      style: primary
+      start: 0
+      end: 51
+  "Path(\"requests.json\").write_text(json.dumps(trace), encoding=\"utf-8\")\n":
+    labels:
+    - source: Path("requests.json").write_text(json.dumps(trace), encoding="utf-8")
+      style: primary
+      start: 0
+      end: 69
+  "async def main():\n    await asyncio.to_thread(ready_file.write_text, json.dumps({\"url\": url}), encoding=\"utf-8\")\n":
+    labels:
+    - source: "asyncio.to_thread(ready_file.write_text, json.dumps({\"url\": url}), encoding=\"utf-8\")"
+      style: primary
+      start: 28
+      end: 112

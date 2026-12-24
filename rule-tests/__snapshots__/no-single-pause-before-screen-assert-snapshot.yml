@@ -1,0 +1,20 @@
+id: no-single-pause-before-screen-assert
+snapshots:
+  "async def test(app, pilot):\n    await pilot.pause()\n    assert isinstance(app.screen, DiffReview)\n":
+    labels:
+    - source: assert isinstance(app.screen, DiffReview)
+      style: primary
+      start: 56
+      end: 97
+    - source: isinstance(app.screen, DiffReview)
+      style: secondary
+      start: 63
+      end: 97
+    - source: await pilot.pause()
+      style: secondary
+      start: 32
+      end: 51
+    - source: await pilot.pause()
+      style: secondary
+      start: 32
+      end: 51
