@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Mapping, Sequence
+from hashlib import sha256
 
 from acp.experimental.v2 import schema as acp
 
@@ -11,6 +12,9 @@ from py_agent.plugins.tool_activity import CodeCall, output_digest
 
 _MAX_TITLE_ARG = 160
 _MIN_SUBBLOCK_ECHO_CHARS = 24
+_HEAD_MARKER = "\n… later output omitted"
+_TAIL_MARKER = "… earlier output omitted\n"
+_MAX_DIGEST_PROBES = 2048
 
 
 def run_code_title(args: object) -> str:
@@ -40,17 +44,79 @@ def _is_harness_envelope(parsed: object) -> bool:
     keys = set(parsed)
     if not keys:
         return True
-    if keys == {"output"}:
-        return isinstance(parsed.get("output"), str)
-    if keys == {"output", "result"}:
-        return isinstance(parsed.get("output"), str) and parsed.get("result") is not None
-    return False
+    output = parsed.get("output")
+    if not isinstance(output, str) or not output:
+        return False
+    return keys == {"output"} or (keys == {"output", "result"} and parsed.get("result") is not None)
 
 
-def _strip_child_prints(text: str, results: Sequence[str]) -> str:
-    for item in results:
+def _cut_span(text: str, start: int, end: int) -> str:
+    if text[end : end + 1] == "\n":
+        end += 1
+    return text[:start] + text[end:]
+
+
+def _match_head_clipped(text: str, prefix: str, digest: str) -> tuple[int, int] | None:
+    search_from = 0
+    while (start := text.find(prefix, search_from)) != -1:
+        search_from = start + 1
+        if start > 0 and text[start - 1] != "\n":
+            continue
+        cursor = start + len(prefix)
+        hasher = sha256(text[start:cursor].encode("utf-8", errors="replace"))
+        while (nl := text.find("\n", cursor)) != -1:
+            hasher.update(text[cursor:nl].encode("utf-8", errors="replace"))
+            if hasher.hexdigest() == digest:
+                return start, nl
+            hasher.update(b"\n")
+            if hasher.hexdigest() == digest:
+                return start, nl + 1
+            cursor = nl + 1
+        hasher.update(text[cursor:].encode("utf-8", errors="replace"))
+        if hasher.hexdigest() == digest:
+            return start, len(text)
+    return None
+
+
+def _match_tail_clipped(text: str, suffix: str, digest: str) -> tuple[int, int] | None:
+    search_from = 0
+    while (pos := text.find(suffix, search_from)) != -1:
+        search_from = pos + 1
+        end = pos + len(suffix)
+        if not suffix.endswith("\n") and end < len(text) and text[end] != "\n":
+            continue
+        start = 0
+        for _ in range(_MAX_DIGEST_PROBES):
+            if output_digest(text[start:end]) == digest:
+                return start, end
+            nl = text.find("\n", start, pos)
+            if nl == -1:
+                break
+            start = nl + 1
+    return None
+
+
+def _strip_clipped_echo(text: str, row: CodeCall) -> str:
+    card = row.card_output
+    if card.endswith(_HEAD_MARKER):
+        prefix = card.removesuffix(_HEAD_MARKER)
+        if prefix and (span := _match_head_clipped(text, prefix, row.clipped_digest)) is not None:
+            return _cut_span(text, *span)
+    elif card.startswith(_TAIL_MARKER):
+        suffix = card.removeprefix(_TAIL_MARKER)
+        if suffix and (span := _match_tail_clipped(text, suffix, row.clipped_digest)) is not None:
+            return _cut_span(text, *span)
+    return text
+
+
+def _strip_child_prints(text: str, calls: Sequence[CodeCall]) -> str:
+    for row in calls:
+        if row.clipped_digest:
+            text = _strip_clipped_echo(text, row)
+            continue
+        item = row.card_output
         block = item.rstrip("\n")
-        if "\n" not in block and len(block) < _MIN_SUBBLOCK_ECHO_CHARS:
+        if not block or ("\n" not in block and len(block) < _MIN_SUBBLOCK_ECHO_CHARS):
             continue
         padded = "\n" + text + "\n"
         fallback = "\n" + block + "\n"
@@ -90,7 +156,7 @@ def _format_field(value: object) -> str:
 
 def _unwrap_envelope(
     parsed: Mapping[str, object],
-    results: Sequence[str],
+    child_calls: Sequence[CodeCall],
     echoes: set[str],
     clipped: set[str],
 ) -> str:
@@ -102,7 +168,7 @@ def _unwrap_envelope(
         if key == "output" and isinstance(value, str):
             if _is_child_echo(value, echoes, clipped, strip_nl=True):
                 continue
-            value = _strip_child_prints(value, results)
+            value = _strip_child_prints(value, child_calls)
             if _is_child_echo(value, echoes, clipped, strip_nl=True):
                 continue
         elif key == "result" and isinstance(value, (list, dict)):
@@ -141,7 +207,7 @@ def _unwrap_text(raw: str, calls: Sequence[CodeCall]) -> str:
         return ""
     is_json, parsed = _parse_json(cleaned)
     if was_envelope and is_json and isinstance(parsed, Mapping):
-        return _unwrap_envelope(parsed, results, echoes, clipped) if parsed else ""
+        return _unwrap_envelope(parsed, child_calls, echoes, clipped) if parsed else ""
     if is_json and isinstance(parsed, (list, dict)) and (echoes or clipped):
         filtered = _drop_container_echoes(parsed, echoes, clipped)
         if not filtered and parsed:

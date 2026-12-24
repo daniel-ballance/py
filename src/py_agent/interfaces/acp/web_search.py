@@ -216,13 +216,15 @@ def _dict_result(
         or parsed.get("type") == "web_search_tool_result_error"
         or bool(error_code)
     )
+    effective_status = (
+        (provider_status if provider_status in _FAILED_STATUSES else "failed")
+        if is_failed
+        else (provider_status or "completed")
+    )
     results = _normalize_items(parsed.get("results"))
     sources = _normalize_items(parsed.get("sources"))
     extra: dict[str, JsonValue] = {k: v for k, v in parsed.items() if k not in _STATUS_KEYS}
-    out: dict[str, JsonValue] = {
-        "status": provider_status or ("failed" if is_failed else "completed"),
-        **meta,
-    }
+    out: dict[str, JsonValue] = {"status": effective_status, **meta}
     if error_code:
         summary = _summary(meta, failed=True, error_code=error_code)
         out.update({"error": error_code, "summary": summary})
@@ -248,7 +250,7 @@ def _dict_result(
     if empty_results:
         out["results"] = []
     summary = _summary(
-        meta, failed=is_failed, provider_status=provider_status, empty_results=empty_results
+        meta, failed=is_failed, provider_status=effective_status, empty_results=empty_results
     )
     out["summary"] = summary
     return _update(call_id, failed=is_failed, raw_output=out, text=summary)

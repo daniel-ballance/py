@@ -210,6 +210,21 @@ async def test_run_code_large_printed_file_deduplicates_on_live_and_preserves_on
     assert "0123456789abcdef" in _text(replayed[1])
     assert '{"output"' not in _text(replayed[1])
 
+    # Large clipped file printed alongside a summary: live keeps only summary, replay keeps both.
+    mixed_live, mixed_replay = await _run_script(
+        tmp_path,
+        'text = await read_file(path="big.txt")\nprint(text)\nprint("summary: ok")',
+        thread_id="t-big-summary",
+    )
+    mixed_parent = [u for u in mixed_live if "__" not in u.tool_call_id]
+    assert mixed_parent[2].status == "completed"
+    assert mixed_parent[2].raw_output == "summary: ok"
+    assert _text(mixed_parent[2]) == "summary: ok"
+    assert mixed_replay[1].status == "completed"
+    assert "0123456789abcdef" in _text(mixed_replay[1])
+    assert "summary: ok" in _text(mixed_replay[1])
+    assert '{"output"' not in _text(mixed_replay[1])
+
 
 @pytest.mark.integration
 async def test_run_code_arbitrary_dicts_never_trigger_false_failure_or_unwrap(
@@ -219,6 +234,9 @@ async def test_run_code_arbitrary_dicts_never_trigger_false_failure_or_unwrap(
         ('{"error": "no matching rows"}', {"error": "no matching rows"}),
         ('{"error": 3, "result": 10}', {"error": 3, "result": 10}),
         ('{"result": None}', {"result": None}),
+        ('{"output": ""}', {"output": ""}),
+        ('{"output": "", "result": 42}', {"output": "", "result": 42}),
+        ('{"output": "x", "result": None}', {"output": "x", "result": None}),
     )
     for idx, (expr, expected) in enumerate(cases):
         live, replayed = await _run_script(tmp_path, expr, thread_id=f"t-dict-{idx}")
@@ -378,6 +396,16 @@ def test_run_code_live_child_echoes_short_lines_and_recall_parity(tmp_path: Path
     )
     assert (live[-1].raw_output, live[-1].content) == (None, None)
 
+    # Short child echo followed by multi-line sub-block: sub-block strips first, then
+    # the remaining exact short child echo is also removed.
+    live, _ = _project_pair(
+        tmp_path,
+        json.dumps({"output": f"1\n{long_file}\n"}),
+        calls=[child_calls[0], short_child[0].model_copy(update={"tool_call_id": "c1__2"})],
+        emit_live_children=True,
+    )
+    assert (live[-1].raw_output, live[-1].content) == (None, None)
+
     # Single-newline boundary (elif branch) + scalar result echo stripped; distinct print kept.
     live, _ = _project_pair(
         tmp_path,
@@ -442,3 +470,93 @@ def test_run_code_live_child_echoes_short_lines_and_recall_parity(tmp_path: Path
     assert [u.tool_call_id for u in replay] == ["c1", "c1__1", "c1"]
     assert (replay[1].kind, replay[1].title) == ("search", 'recall "osprey" · 1 match')
     assert _text(replay[-1]) == "my answer"
+
+
+def test_run_code_clipped_head_and_tail_subblock_stripping(tmp_path: Path) -> None:
+    # Head-clipped output without trailing newline: mid-line decoy, followed by summary, and at EOF.
+    head_body = "head-line-1\nhead-line-2\nhead-tail-end"
+    head_prefix = "head-line-1\nhead"
+    head_row = [
+        CodeCall(
+            tool_call_id="c1__1",
+            tool_name="read_file",
+            summary="read_file(h.txt)",
+            card_output=f"{head_prefix}\n… later output omitted",
+            clipped_digest=output_digest(head_body),
+            status="finished",
+        )
+    ]
+    live, replay = _project_pair(
+        tmp_path,
+        json.dumps({"output": f"note:{head_prefix}\n{head_body}\nsummary: ok\n"}),
+        calls=head_row,
+        emit_live_children=True,
+    )
+    assert _text(live[-1]) == f"note:{head_prefix}\nsummary: ok"
+    assert head_body in _text(replay[-1])
+
+    live, _ = _project_pair(
+        tmp_path,
+        json.dumps({"output": f"header\n{head_body}"}),
+        calls=head_row,
+        emit_live_children=True,
+    )
+    assert _text(live[-1]) == "header"
+
+    live, _ = _project_pair(
+        tmp_path,
+        json.dumps({"output": f"{head_prefix}\ndifferent-tail\n"}),
+        calls=head_row,
+        emit_live_children=True,
+    )
+    assert _text(live[-1]) == f"{head_prefix}\ndifferent-tail"
+
+    # Tail-clipped shell output: mid-line suffix decoy, real match with leading/trailing lines,
+    # and digest mismatch leaving text intact.
+    shell_body = "early-line\nshell-mid\nshell-final"
+    shell_suffix = "shell-mid\nshell-final"
+    tail_row = [
+        CodeCall(
+            tool_call_id="c1__1",
+            tool_name="shell",
+            summary="shell(run)",
+            card_output=f"… earlier output omitted\n{shell_suffix}",
+            clipped_digest=output_digest(shell_body),
+            status="finished",
+        )
+    ]
+    live, replay = _project_pair(
+        tmp_path,
+        json.dumps({"output": f"prefix\n{shell_suffix}extra\n{shell_body}\ndone\n"}),
+        calls=tail_row,
+        emit_live_children=True,
+    )
+    assert _text(live[-1]) == f"prefix\n{shell_suffix}extra\ndone"
+    assert shell_body in _text(replay[-1])
+
+    live, _ = _project_pair(
+        tmp_path,
+        json.dumps({"output": f"other-start\n{shell_suffix}\nkeep\n"}),
+        calls=tail_row,
+        emit_live_children=True,
+    )
+    assert _text(live[-1]) == f"other-start\n{shell_suffix}\nkeep"
+
+    # Budget-exhausted clipped row without head/tail marker leaves text intact.
+    limit_row = [
+        CodeCall(
+            tool_call_id="c1__1",
+            tool_name="read_file",
+            summary="read_file(z.txt)",
+            card_output="… output limit reached",
+            clipped_digest=output_digest("some big text"),
+            status="finished",
+        )
+    ]
+    live, _ = _project_pair(
+        tmp_path,
+        json.dumps({"output": "some big text\nsummary\n"}),
+        calls=limit_row,
+        emit_live_children=True,
+    )
+    assert _text(live[-1]) == "some big text\nsummary"

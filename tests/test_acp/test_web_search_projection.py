@@ -443,6 +443,8 @@ async def test_interrupted_native_web_search_without_return_provider_replays_as_
     live = _tool_updates([u for e in events for u in live_view.event(e)])
     replayed = _tool_updates(list(Projection(tmp_path).replay(snapshot)))
     assert live[2].status == "failed"
+    assert _raw_dict(live[2])["status"] == "failed"
+    assert _text(live[2]) == "Web search failed: interrupted query"
     assert replayed == live[1:]
 
     direct = dump_snapshot(
@@ -462,12 +464,88 @@ async def test_interrupted_native_web_search_without_return_provider_replays_as_
                         outcome="interrupted",
                         provider_name=None,
                     ),
+                    NativeToolCallPart(
+                        "web_search",
+                        {"type": "open_page", "url": "https://example.org/p"},
+                        "ws_open",
+                        provider_name="openai",
+                    ),
+                    NativeToolReturnPart(
+                        "web_search",
+                        {"status": "completed"},
+                        "ws_open",
+                        outcome="interrupted",
+                        provider_name="openai",
+                    ),
+                    NativeToolCallPart(
+                        "web_search",
+                        {
+                            "type": "find_in_page",
+                            "pattern": "async",
+                            "url": "https://example.org/p",
+                        },
+                        "ws_find",
+                        provider_name="openai",
+                    ),
+                    NativeToolReturnPart(
+                        "web_search",
+                        {"status": "completed"},
+                        "ws_find",
+                        outcome="interrupted",
+                        provider_name="openai",
+                    ),
                 ]
             )
         ]
     )
     direct_updates = _tool_updates(list(Projection(tmp_path).replay(direct)))
-    assert direct_updates[-1].status == "failed"
+    done_updates = [u for u in direct_updates if u.status == "failed"]
+    assert len(done_updates) == 3
+    assert [_raw_dict(u)["status"] for u in done_updates] == ["failed", "failed", "failed"]
+    assert [_text(u) for u in done_updates] == [
+        "Web search failed: interrupted query",
+        "Web page open failed: https://example.org/p",
+        'Page search failed for "async" in https://example.org/p',
+    ]
+
+
+@pytest.mark.integration
+async def test_interrupted_open_page_live_and_replay_parity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def emit(self):
+        parts = [
+            NativeToolCallPart(
+                "web_search",
+                {"type": "open_page", "url": "https://example.org/p"},
+                "ws_open_live",
+                provider_name="openai",
+            ),
+            NativeToolReturnPart(
+                "web_search",
+                {"status": "completed"},
+                "ws_open_live",
+                outcome="interrupted",
+                provider_name="openai",
+            ),
+            TextPart("Stopped."),
+        ]
+        for idx, part in enumerate(parts):
+            yield self._parts_manager.handle_part(vendor_part_id=idx, part=part)
+
+    monkeypatch.setattr(FunctionStreamedResponse, "_get_event_iterator", emit)
+    settings = PySettings(workspace=tmp_path, enabled_plugins=("web",))
+    async with LocalRuntime(settings, model=_SearchModel(stream_function=_answer)) as runtime:
+        events = [e async for e in runtime.run_stream(RunRequest(thread_id="t", prompt="open"))]
+        snapshot = await runtime.load_messages_snapshot("t")
+
+    live_view = Projection(tmp_path)
+    live = _tool_updates([u for e in events for u in live_view.event(e)])
+    replayed = _tool_updates(list(Projection(tmp_path).replay(snapshot)))
+    assert live[2].status == "failed"
+    assert _raw_dict(live[2])["status"] == "failed"
+    assert _text(live[2]) == "Web page open failed: https://example.org/p"
+    assert replayed == live[1:]
 
 
 def test_workspace_grep_list_files_and_shell_projection_unchanged(tmp_path: Path) -> None:
