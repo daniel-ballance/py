@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 MAX_VISIBLE_TASKS = 10
 BAR_WIDTH = 12
-_MARKS = {"in_progress": "▸", "pending": "∘", "blocked": "!", "completed": "✓", "cancelled": "⊘"}
+_MARKS = {"in_progress": ">", "pending": " ", "blocked": "!", "completed": "X", "cancelled": "-"}
 _STYLES: dict[str, Literal["active", "normal", "done", "cancelled"]] = {
     "in_progress": "active",
     "completed": "done",
@@ -22,7 +22,7 @@ _STYLES: dict[str, Literal["active", "normal", "done", "cancelled"]] = {
 def _row(number: int, item: PlanItem, width: int, *, live: bool) -> str:
     label = item.active_form if live and item.status == "in_progress" else ""
     text = " ".join((label or item.content).split())
-    return f"  {_MARKS[item.status]} {number:>{width}}. {text}"
+    return f"  [{_MARKS[item.status]}] {number:>{width}}. {text}"
 
 
 def _resolved(counts: Counter[str]) -> int:

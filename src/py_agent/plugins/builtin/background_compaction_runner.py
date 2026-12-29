@@ -87,6 +87,7 @@ class BackgroundCompaction:
     ) -> None:
         self.options = options
         self._strategy = strategy
+        self.request_hooks: Sequence[AbstractCapability[None]] = ()
         self._jobs: dict[str, _Job] = {}
         self._draining: dict[str, asyncio.Task[_Prepared | None]] = {}
         self._stats: dict[str, BackgroundCompactionStats] = {}
@@ -141,7 +142,10 @@ class BackgroundCompaction:
                 else nullcontext(model)
             )
             async with session as serving:
-                agent = Agent(serving, capabilities=[PlainCodeOutput(), self._strategy])
+                agent = Agent(
+                    serving,
+                    capabilities=[*self.request_hooks, PlainCodeOutput(), self._strategy],
+                )
                 result = await agent.compact_history(
                     deepcopy(snapshot), reason="threshold", conversation_id=thread, usage=usage
                 )

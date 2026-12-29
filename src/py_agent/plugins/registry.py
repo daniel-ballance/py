@@ -146,11 +146,13 @@ class PluginRegistry:
     def agent_capabilities(
         self, settings: PySettings, *, agent: AgentServices | None = None
     ) -> list[CoreCapability]:
-        return [
-            cap
-            for plugin in self._plugins
-            for cap in plugin.agent_capabilities(self.context_for(plugin, settings, agent=agent))
-        ]
+        found: list[CoreCapability] = []
+        for plugin in self._plugins:
+            caps = plugin.agent_capabilities(self.context_for(plugin, settings, agent=agent))
+            found.extend(caps)
+            if agent is not None and not plugin.turn_only_hooks:
+                agent.request_capabilities.extend(caps)
+        return found
 
     def interface_extensions(self, interface: str, settings: PySettings) -> list[object]:
         """Collect non-None extensions targeting `interface` across registered plugins."""

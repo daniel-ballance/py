@@ -41,6 +41,7 @@ from py_agent.protocol import (
     SessionSummary,
     SkillSummary,
 )
+from tests.pilot_helpers import wait_for_screen
 
 
 def _model(
@@ -382,8 +383,8 @@ async def test_model_picker_coalesces_in_flight_discovery_and_errors_keep_cache(
         assert runtime.catalog.model_calls == 1
         runtime.catalog.models_gate.set()
         await asyncio.wait_for(picker_task, timeout=2)
+        await wait_for_screen(app, pilot, ModelPickerModal)
         await pilot.pause()
-        assert isinstance(app.screen, ModelPickerModal)
         await pilot.press("escape")
         await pilot.pause()
         # A second /model open after mount discovery finishes fetches a fresh catalog.
@@ -420,8 +421,8 @@ async def test_editable_picker_during_discovery_and_escape(tmp_path: Path) -> No
     async with app.run_test(size=(100, 30)) as pilot:
         await asyncio.wait_for(runtime.catalog.models_started.wait(), timeout=2)
         await pilot.press("ctrl+l")
+        await wait_for_screen(app, pilot, ModelPickerModal)
         await pilot.pause()
-        assert isinstance(app.screen, ModelPickerModal)
         options = app.screen.query_one("#model-list", OptionList)
         assert "Loading models" in str(options.get_option_at_index(0).prompt)
         await pilot.press("escape")
@@ -497,8 +498,8 @@ async def test_picker_can_retry_after_failure_and_survive_invalidation(tmp_path:
         await pilot.press("escape")
         runtime.catalog.fail_models = False
         await pilot.press("ctrl+l")
+        await wait_for_screen(app, pilot, ModelPickerModal)
         await pilot.pause()
-        assert isinstance(app.screen, ModelPickerModal)
         assert [m.spec for m in app.screen._visible] == ["claude:a", "claude:c"]
 
 

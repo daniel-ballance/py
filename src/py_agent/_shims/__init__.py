@@ -1,1 +1,1 @@
-"""Quarantined upstream library shims tracked by slop-guard."""
+"""Workarounds for other libraries, one per module, each with a review date."""

@@ -1,0 +1,28 @@
+id: require-waited-pane-text
+valid:
+  - |
+    def flow(session):
+        pane = wait_for_pane_text(session, "idle", "DONE")
+        assert "DONE" in pane, pane
+  - |
+    def leak_checks_stay_assertions(session):
+        pane = wait_for_pane_text(session, "idle")
+        assert "SECRET" not in pane, pane
+  - |
+    def other_text(session):
+        reply = read_reply()
+        assert "DONE" in reply
+invalid:
+  - |
+    def flow(session):
+        pane = wait_for_pane_text(session, "idle")
+        assert "DONE" in pane, pane
+  - |
+    def flow(session):
+        wait_for_pane_text(session, "DONE", occurrences=2)
+        pane = wait_for_pane_text(session, "idle")
+        assert pane.count("DONE") == 2, pane
+  - |
+    def flow(session):
+        pane = wait_for_pane_text(session, "idle")
+        assert pane.index(MARKER) < 10, pane

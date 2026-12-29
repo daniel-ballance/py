@@ -7,7 +7,7 @@ from textual.containers import VerticalScroll
 
 from py_agent.config import PySettings
 from py_agent.interfaces.tui.input.composer import Composer
-from py_agent.interfaces.tui.input.file_index import FilePrompt, TurnPrompt
+from py_agent.interfaces.tui.input.file_index import FilePrompt, TurnPrompt, prompt_images
 from py_agent.interfaces.tui.input.pending import PendingPrompt
 from py_agent.interfaces.tui.input.slash_menu import apply_queue_command
 from py_agent.interfaces.tui.session.selection import (
@@ -116,7 +116,8 @@ def next_prompt(state: TuiSessionState, settings: PySettings) -> QueueItem:
             for path in record.prompt.references
         )
     )
-    merged: TurnPrompt = FilePrompt(text, paths) if paths else text
+    images = tuple(image for record in items for image in prompt_images(record.prompt))
+    merged: TurnPrompt = FilePrompt(text, paths, images) if paths or images else text
     first_choice = items[0].choice
     result_prompt: SubmittedPrompt = (
         BoundPrompt(merged, first_choice) if first_choice is not None else merged
@@ -177,7 +178,9 @@ def _restore_once_group(
     key = first_choice.compatibility_key()
     popped: list[str] = []
     while state.queued_prompts and choice_compatibility_key(state.queued_prompts[0].choice) == key:
-        popped.append(state.queued_prompts.popleft().display)
+        item = state.queued_prompts.popleft()
+        composer.images.extend(prompt_images(item.prompt))
+        popped.append(item.display)
     state.missed_steers = max(0, state.missed_steers - len(popped))
     state.pending_once = first_choice
     replace_composer_text(composer, "\n\n".join(popped))
@@ -201,7 +204,9 @@ def _restore_ordinary_group(
         return 0
     popped: list[str] = []
     while state.queued_prompts and not is_use_once_choice(state.queued_prompts[0].choice):
-        popped.append(state.queued_prompts.popleft().display)
+        item = state.queued_prompts.popleft()
+        composer.images.extend(prompt_images(item.prompt))
+        popped.append(item.display)
     state.missed_steers = max(0, state.missed_steers - len(popped))
     existing = composer.text
     replace_composer_text(composer, "\n\n".join([*popped, existing] if existing else popped))
@@ -225,6 +230,9 @@ def restore_queue_to_composer(
     composer = app.query_one("#composer", Composer)
     if discard_once:
         items = [item.display for item in state.queued_prompts]
+        composer.images.extend(
+            image for item in state.queued_prompts for image in prompt_images(item.prompt)
+        )
         state.queued_prompts.clear()
         state.missed_steers = 0
         existing = composer.text

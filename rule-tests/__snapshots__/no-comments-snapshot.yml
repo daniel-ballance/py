@@ -1,0 +1,14 @@
+id: no-comments
+snapshots:
+  "import os  # noqa: F401\n":
+    labels:
+    - source: "# noqa: F401"
+      style: primary
+      start: 11
+      end: 23
+  "limit = 3  # keep it low\n":
+    labels:
+    - source: "# keep it low"
+      style: primary
+      start: 11
+      end: 24

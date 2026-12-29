@@ -1,0 +1,8 @@
+id: no-monkeypatch-undo
+snapshots:
+  "monkeypatch.undo()\n":
+    labels:
+    - source: monkeypatch.undo()
+      style: primary
+      start: 0
+      end: 18

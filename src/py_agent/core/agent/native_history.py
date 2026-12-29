@@ -154,9 +154,13 @@ async def archive_prefix(
 
 
 def prepare_manual_archive(
-    history: list[ModelMessage], candidate: list[ModelMessage]
+    history: list[ModelMessage],
+    candidate: list[ModelMessage],
+    shown: Sequence[ModelMessage] | None = None,
 ) -> PrefixArchive | None:
     """Stage archive metadata and retained excerpts for a completed manual candidate.
+
+    Excerpts are quoted from ``shown``, the history as the model saw it, when it is given.
 
     Uses the latest ``CompactionPart`` because Harness strategies decline when an earlier
     compaction falls inside the kept tail, so the newest part is the one this pass created.
@@ -188,11 +192,12 @@ def prepare_manual_archive(
         and part.provider_name is None
         and isinstance(part.content, str)
     )
+    quoted = original if shown is None else shown[: len(original)]
     return _prepare_archive(
         original,
         replacement,
         part,
-        excerpts=original if retain_excerpts else None,
+        excerpts=quoted if retain_excerpts else None,
         surviving=candidate,
     )
 

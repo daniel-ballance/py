@@ -459,15 +459,15 @@ def test_claude_binary_resolution_prefers_configured_then_bundled_then_system(
         path.chmod(0o755)
 
     monkeypatch.setenv("PATH", str(system_dir))
-    monkeypatch.setattr("py_agent.providers.claude.auth.find_bundled_claude_cli", lambda: bundled)
+    with monkeypatch.context() as mp:
+        mp.setattr("py_agent.providers.claude.auth.find_bundled_claude_cli", lambda: bundled)
+        assert resolve_claude_binary(cli_path=configured).source == "configured"
+        resolved_bundled = resolve_claude_binary()
+        assert resolved_bundled.path == bundled
+        assert resolved_bundled.source == "bundled"
 
-    assert resolve_claude_binary(cli_path=configured).source == "configured"
-    resolved_bundled = resolve_claude_binary()
-    assert resolved_bundled.path == bundled
-    assert resolved_bundled.source == "bundled"
-
-    monkeypatch.setattr("py_agent.providers.claude.auth.find_bundled_claude_cli", lambda: None)
-    resolved_system = resolve_claude_binary()
+        mp.setattr("py_agent.providers.claude.auth.find_bundled_claude_cli", lambda: None)
+        resolved_system = resolve_claude_binary()
     assert resolved_system.path == system_bin
     assert resolved_system.source == "system"
 
@@ -477,8 +477,6 @@ def test_claude_binary_resolution_prefers_configured_then_bundled_then_system(
     bad_bundle.parent.mkdir(parents=True)
     bad_bundle.write_text("#!/bin/sh\n", encoding="utf-8")
     bad_bundle.chmod(0o644)
-    monkeypatch.undo()
-    monkeypatch.setenv("PATH", str(system_dir))
     monkeypatch.setattr(
         "py_agent._shims.claude_agent_sdk.cli.find_spec",
         lambda _name: SimpleNamespace(submodule_search_locations=[str(sdk_root)]),

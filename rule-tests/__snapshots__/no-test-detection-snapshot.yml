@@ -1,0 +1,14 @@
+id: no-test-detection
+snapshots:
+  "import pytest\n":
+    labels:
+    - source: import pytest
+      style: primary
+      start: 0
+      end: 13
+  "os.environ.get(\"PYTEST_CURRENT_TEST\")\n":
+    labels:
+    - source: "\"PYTEST_CURRENT_TEST\""
+      style: primary
+      start: 15
+      end: 36

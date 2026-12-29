@@ -15,7 +15,8 @@ from py_agent.config.keybindings import DEQUEUE, INTERRUPT
 from py_agent.interfaces.tui.chrome.draft_override import DraftOverrideStrip
 from py_agent.interfaces.tui.chrome.indicators import PendingQueueStrip, WorkingIndicator
 from py_agent.interfaces.tui.chrome.panels import DiffNotice
-from py_agent.interfaces.tui.input.composer import Composer, write_system_clipboard
+from py_agent.interfaces.tui.input.clipboard import write_system_clipboard
+from py_agent.interfaces.tui.input.composer import Composer
 from py_agent.interfaces.tui.input.slash_menu import SlashCommandMenu, build_slash_command_specs
 from py_agent.interfaces.tui.input.steering import replace_composer_text
 from py_agent.interfaces.tui.keys.hotkeys import composer_hint, label

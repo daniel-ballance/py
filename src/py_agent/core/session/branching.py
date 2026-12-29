@@ -38,6 +38,7 @@ class ForkContext:
     extensions: tuple[SessionExtension, ...]
     work_log: Log | None
     local_busy: Callable[[str], bool]
+    discard_repl: Callable[[str], object] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +92,8 @@ async def _owner_changed(ctx: ForkContext, thread_id: str, expected_generation: 
 
 
 async def _cleanup_child(ctx: ForkContext, child_id: str) -> None:
+    if ctx.discard_repl is not None:
+        ctx.discard_repl(child_id)
     if ctx.work_log is not None:
         try:
             await discard_log(ctx.work_log, child_id)
@@ -179,6 +182,8 @@ async def fork_session_checkpoint(
     outcome = await ctx.coordinator.claim(child_id, instance_id=ctx.instance_id, kind="fork")
     permit = outcome.permit
     try:
+        if ctx.discard_repl is not None:
+            ctx.discard_repl(child_id)
         with bind_write_permit(permit):
             messages = await _initialize_child_extensions(
                 ctx, thread_id, child_id, snapshot, (use_current, gen_before)

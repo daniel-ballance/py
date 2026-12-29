@@ -1,0 +1,20 @@
+id: no-validation-bypass
+snapshots:
+  "Settings.model_construct(name=name)\n":
+    labels:
+    - source: Settings.model_construct(name=name)
+      style: primary
+      start: 0
+      end: 35
+  "item.__dict__.update(values)\n":
+    labels:
+    - source: item.__dict__
+      style: primary
+      start: 0
+      end: 13
+  "object.__setattr__(item, \"name\", name)\n":
+    labels:
+    - source: object.__setattr__(item, "name", name)
+      style: primary
+      start: 0
+      end: 38

@@ -1,0 +1,11 @@
+id: no-dynamic-import
+valid:
+  - |
+    import json
+invalid:
+  - |
+    importlib.import_module(name)
+  - |
+    module = import_module(name)
+  - |
+    __import__(name)
