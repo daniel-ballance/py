@@ -42,7 +42,7 @@ def _prepare_archive(
     replacement: list[ModelMessage],
     part: CompactionPart,
     *,
-    retain_excerpts: bool,
+    excerpts: Sequence[ModelMessage] | None = None,
     surviving: Sequence[ModelMessage] = (),
 ) -> PrefixArchive:
     key = f"py-context-{uuid4().hex}"
@@ -51,8 +51,8 @@ def _prepare_archive(
         _ARCHIVE_KEY: key,
         "py_replaced_parts": sum(len(m.parts) for m in replacement),
     }
-    if retain_excerpts and isinstance(part.content, str):
-        _retain_excerpts(part, original, surviving)
+    if excerpts is not None and isinstance(part.content, str):
+        _retain_excerpts(part, excerpts, surviving)
     return PrefixArchive(run_id=key, messages=list(original))
 
 
@@ -69,16 +69,20 @@ async def archive_prefix(
         original,
         replacement,
         result.part,
-        retain_excerpts=result.handler in ("summarizing", "sliding_window"),
+        excerpts=original if result.handler in ("summarizing", "sliding_window") else None,
         surviving=result.messages,
     )
     await archive.save(store)
 
 
 def prepare_manual_archive(
-    history: list[ModelMessage], candidate: list[ModelMessage]
+    history: list[ModelMessage],
+    candidate: list[ModelMessage],
+    shown: Sequence[ModelMessage] | None = None,
 ) -> PrefixArchive | None:
     """Stage archive metadata and retained excerpts for a completed manual candidate.
+
+    Excerpts are quoted from ``shown``, the history as the model saw it, when it is given.
 
     Uses the latest ``CompactionPart`` because Harness strategies decline when an earlier
     compaction falls inside the kept tail, so the newest part is the one this pass created.
@@ -110,8 +114,13 @@ def prepare_manual_archive(
         and part.provider_name is None
         and isinstance(part.content, str)
     )
+    quoted = original if shown is None else shown[: len(original)]
     return _prepare_archive(
-        original, replacement, part, retain_excerpts=retain_excerpts, surviving=candidate
+        original,
+        replacement,
+        part,
+        excerpts=quoted if retain_excerpts else None,
+        surviving=candidate,
     )
 
 
@@ -157,7 +166,7 @@ def _visible_prompts(messages: Sequence[ModelMessage]) -> set[str]:
 
 def _retain_excerpts(
     part: CompactionPart,
-    original: list[ModelMessage],
+    original: Sequence[ModelMessage],
     surviving: Sequence[ModelMessage] = (),
 ) -> None:
     """Keep bounded user corrections that summaries of tool batches can overlook."""
