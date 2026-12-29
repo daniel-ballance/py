@@ -163,6 +163,7 @@ async def _run_cross_process_local_fork(ws: Path, db: Path) -> dict[str, object]
                 lambda: "child reply ok" in " ".join(_assistant_texts(app)),
                 pilot,
             )
+            await _wait_for(lambda: not composer.has_class("running"), pilot)
             fork_notices = [n for n in _notices(app) if n.startswith(f"Forked {thread_id} -> ")]
             assert len(fork_notices) == 1
             assert _user_prompts(app) == ["seed prompt", "cross-process draft"]
