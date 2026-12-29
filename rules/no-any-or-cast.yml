@@ -1,0 +1,27 @@
+id: no-any-or-cast
+language: python
+severity: error
+files:
+  - src/**/*.py
+  - examples/**/*.py
+ignores:
+  - src/py_agent/_shims/**
+message: "Any and cast turn off type checking for everything they touch."
+note: |
+  ### Why this is blocked
+  A mistake behind them passes the type checker.
+
+  ### How to fix
+  Use a real type, a Protocol, a type parameter or `object`, and narrow with `isinstance` or Pydantic.
+rule:
+  any:
+    - pattern: typing.Any
+    - pattern: typing.cast
+    - kind: dotted_name
+      regex: ^(Any|cast)$
+      inside:
+        kind: import_from_statement
+        stopBy: end
+        has:
+          field: module_name
+          regex: ^typing(_extensions)?$

@@ -1,0 +1,15 @@
+id: no-comments
+language: python
+severity: error
+files:
+  - src/**/*.py
+  - examples/**/*.py
+message: "Source files have no # comments, including noqa and type: ignore."
+note: |
+  ### Why this is blocked
+  A comment is an easy way to excuse a hack or silence a check, and agents copy the habit.
+
+  ### How to fix
+  Say it with a name, a type or a docstring. Put workarounds for other libraries in `_shims/`.
+rule:
+  kind: comment

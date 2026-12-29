@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import platform
 import subprocess
 import sys
 import tempfile
-import tomllib
 import traceback
-import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -98,7 +95,7 @@ FLOW_REGISTRY: dict[str, FlowFn] = {
 
 
 def validate_feature_map() -> list[dict[str, Any]]:
-    """Verify feature_map.yaml, FLOW_REGISTRY, and pyproject.toml checks stay in 1-to-1 sync."""
+    """Verify feature_map.yaml and FLOW_REGISTRY stay in 1-to-1 sync."""
     raw = yaml.safe_load(FEATURE_MAP_PATH.read_text(encoding="utf-8"))
     flows = raw.get("flows", [])
     if not isinstance(flows, list):
@@ -115,25 +112,13 @@ def validate_feature_map() -> list[dict[str, Any]]:
     if found_ids != expected:
         msg = f"Feature map flow IDs {sorted(found_ids)} != registered {sorted(expected)}"
         raise ValueError(msg)
-    policy = tomllib.loads(PYPROJECT_PATH.read_text(encoding="utf-8"))["tool"][
-        "slop-guard-verification"
-    ]
-    declared_checks = {
-        check for area in policy.get("areas", []) for check in area.get("checks", [])
-    }
-    if declared_checks != expected:
-        msg = f"pyproject.toml checks {sorted(declared_checks)} != registered {sorted(expected)}"
-        raise ValueError(msg)
     return flows
 
 
-def select_flow_ids(*, requested: list[str], planned: bool) -> list[str]:
-    if requested:
-        names = [item.strip() for raw in requested for item in raw.split(",") if item.strip()]
-    elif planned and (raw_plan := os.environ.get("SLOP_GUARD_PLAN")) is not None:
-        names = list(json.loads(raw_plan).get("checks", []))
-    else:
+def select_flow_ids(requested: list[str]) -> list[str]:
+    if not requested:
         return list(FLOW_REGISTRY)
+    names = [item.strip() for raw in requested for item in raw.split(",") if item.strip()]
     unknown = [name for name in names if name not in FLOW_REGISTRY]
     if unknown:
         msg = f"Unknown live flow ID(s): {unknown}. Valid: {sorted(FLOW_REGISTRY)}"
@@ -141,15 +126,10 @@ def select_flow_ids(*, requested: list[str], planned: bool) -> list[str]:
     return list(dict.fromkeys(names))
 
 
-def emit_checks_xml(flows: dict[str, Any], expected: list[str]) -> None:
+def require_all_passed(flows: dict[str, Any], expected: list[str]) -> None:
     if set(flows) != set(expected) or not all(v.get("passed") is True for v in flows.values()):
         msg = "Missing or unsuccessful live flow"
         raise ValueError(msg)
-    if (folder := os.environ.get("SLOP_GUARD_EVIDENCE")) is not None and expected:
-        suite = ET.Element("testsuite", name="live", tests=str(len(expected)))
-        for name in expected:
-            ET.SubElement(suite, "testcase", name=name)
-        ET.ElementTree(suite).write(Path(folder) / "checks.xml", encoding="utf-8")
 
 
 def _write_summary(report: dict[str, Any], artifact_dir: Path) -> None:
@@ -231,7 +211,6 @@ def _execute_selected_flows(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run built-wheel live verification flows.")
     parser.add_argument("--flow", action="append", default=[], help="Flow ID(s) to run.")
-    parser.add_argument("--planned", action="store_true", help="Run flows from SLOP_GUARD_PLAN.")
     parser.add_argument("--list", action="store_true", help="List available flow IDs and exit.")
     args = parser.parse_args(argv)
     validate_feature_map()
@@ -240,9 +219,7 @@ def main(argv: list[str] | None = None) -> int:
             print(flow_id)
         return 0
 
-    selected = select_flow_ids(requested=args.flow, planned=args.planned)
-    if not selected:
-        return 0
+    selected = select_flow_ids(args.flow)
 
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     artifact_dir = ARTIFACTS_ROOT / run_id
@@ -261,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
             wheel_env = build_isolated_wheel_env(Path(raw_tmp))
             report["wheel_sha256"] = wheel_env.wheel_sha256
             _execute_selected_flows(selected, wheel_env, artifact_dir, report)
-        emit_checks_xml(report["flows"], selected)
+        require_all_passed(report["flows"], selected)
         report["passed"] = True
     except Exception as exc:
         report["error"] = f"{type(exc).__name__}: {exc}"

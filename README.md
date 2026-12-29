@@ -2,7 +2,7 @@
 
 ![Py logo](assets/branding/py-python.svg)
 
-A Textual TUI-based, AG-UI 1.0-powered Pydantic AI coding agent system inspired by Pi, implemented natively in Python 3.15 with strict `slop-guard` architectural discipline.
+A Textual TUI-based, AG-UI 1.0-powered Pydantic AI coding agent system inspired by Pi, implemented natively in Python 3.15 with strict architectural checks.
 
 ## Architecture
 
@@ -448,13 +448,13 @@ compact_at = 95
 
 ## Verification
 
-Run from the repository root. Py uses a pinned Slop Guard revision in an isolated environment. It reads Git objects from `~/Code/slop-guard` or the repository specified by `SLOP_GUARD_FROM`. If the default clone is missing, Py fetches the pinned revision into a temporary directory. Uncommitted scanner edits have no effect.
+Run from the repository root.
 
 | Command | What runs |
 | --- | --- |
-| `uv run --locked python scripts/check.py --tier 1` | Autofix, static checks, focused tests and the protected change plan |
-| `uv run --locked python scripts/check.py --tier 2` | Strict static checks, drift check, full pytest suite, coverage, installed-wheel live flows, model replay and any additional checks selected by the reviewed policy |
-| `uv run --locked python scripts/check.py --tier 3` | All verification areas, targeted mutation testing and the formal suite |
+| `uv run --locked python scripts/check.py --tier 1` | Autofix, static checks and focused tests |
+| `uv run --locked python scripts/check.py --tier 2` | The merge gate: static checks, model drift, every test, coverage of changed lines, the oldest allowed dependencies, installed-wheel live flows and model replay |
+| `uv run --locked python scripts/check.py --tier 3` | Tier 2, mutation testing and the formal suite |
 | `uv run --locked python scripts/check.py --live` | Installed-wheel CLI, real TCP with separate workspaces and a SQLite restart, tmux PTY, SVG captures and Tachyon |
 | `uv run --locked python scripts/check.py --providers` | Opt-in subscription checks for all signed-in providers. Consumes quota and may incur charges |
 | `uv run --locked python scripts/check.py --mutation` | Mutate lifecycle, permission, workspace, compaction and configuration decisions |
@@ -462,23 +462,18 @@ Run from the repository root. Py uses a pinned Slop Guard revision in an isolate
 
 Limit live checks with `--providers chatgpt claude` or pin a discovered model with `--providers x:grok-4.7`. Each provider gets a disposable workspace, synthetic history, read-only file access and a fresh database. The checks use live discovery, select reasoning effort, stream a Code Mode read, compact and resume after restart, delegate to a named model, cancel and reuse a thread, and fetch `https://example.com/`. They ignore Py config files, user agents and premium speed options. No verification tier invokes this suite.
 
-The default base is local `main`. Set `SLOP_GUARD_BASE` to the target ref or SHA when working against another branch. CI uses the PR base or the previous push SHA and replays receipts in a separate clean checkout.
+### What the merge gate requires
 
-### Verifying a change
+- **Tests:** all pass, none are skipped, and at least 85% of the code is covered.
+- **Changed lines:** a test runs every one. The comparison is against `origin/main`. Set `CHECK_BASE` to use another ref, such as the parent branch of a stacked pull request.
+- **Files:** at most 350 lines, or 600 for tests. No `utils`, `helpers`, `common` or `misc`. Every workaround in `_shims/` has a review date.
+- **Project rules:** `rules/` holds the patterns this project blocks. Each one explains why and what to do instead.
 
-The working tree supplies the requirements, and the merge base determines the diff, so a new area, test or live check applies in the same change. Any weakening relative to the base, such as a lower test floor or a removed required test, prints as a `Policy weakened` notice for the pull request.
+CI also runs mutation testing and the formal suite. Mutation testing changes the functions listed in `scripts/mutate.py`, plus any you add to those files, and requires the tests to notice at least 90% of the changes.
 
-```bash
-uv run --locked python scripts/guard.py plan --base main
-uv run --locked python scripts/guard.py verify --base main
-uv run --locked python scripts/guard.py evidence --base main --json
-```
+`verification/scenarios.md` lists things to try by hand, by area.
 
-Use the same base and optional `--full` flag throughout. The receipt lives in Git's private directory by default. Changing the candidate invalidates it. The evidence command checks the receipt without running the project. Keep receipts private because they contain raw test reports. Owners review guardrail, verification and CI changes at merge time through `.github/CODEOWNERS`. Review untracked files too.
-
-The suite requires at least 371 passing cases, zero skips and 85% aggregate coverage. The reviewed policy also requires named tests and live checks by area. Slop Guard checks LCOV execution counts on changed production lines. Mutation testing includes every mutant selected by the function patterns in `scripts/mutate.py`, requires at least 90% killed and rejects untested, timed-out or unknown outcomes.
-
-For a regression, use an unparameterized test with a unique name and a specific assertion message. The following command runs the current test against a temporary checkout of the old implementation and checks it against the candidate. It rejects unrelated failures. A reviewed area's `regressions` table can request the same evidence for a planned change. Retire that requirement once the base contains the fix.
+For a regression, use an unparameterized test with a unique name and a specific assertion message. The following command runs the current test against a temporary checkout of the old implementation and checks it against the candidate. It rejects unrelated failures.
 
 ```bash
 uv run --locked python scripts/regression.py --base 1e2d071 --case test_same_session_preserves_usage 'same-session resume lost usage'

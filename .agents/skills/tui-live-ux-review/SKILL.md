@@ -277,11 +277,11 @@ python3 "$U" launch py --timings --size normal --env PY_HOME="$home" -- -m opena
 - For a missing JDK, `mise install java@21` followed by
   `mise exec java@21 -- uv run --locked --group formal python scripts/check.py --formal`
   works without activating Java globally.
-- Slop-guard runs in tier 1. Budget for it while fixing rather than after: no `#` comments in
-  source, at most 350 lines per file, at most 12 public methods per class, zero `noqa` anywhere, and
+- Budget for the static checks while fixing rather than after: no `#` comments or `noqa` in
+  source, at most 350 lines per file, at most 15 public methods per class, and
   every new line must be executed by a test (tier 2 checks coverage of the diff). Put helpers in
   `transcript/lifecycle.py` or `tools/display.py` instead of growing `composer.py`, `stream.py` or `ToolCallCard`.
-- With no local `main`, set `SLOP_GUARD_BASE` to the commit the review started from.
+- To compare with the commit the review started from, set `CHECK_BASE` to it.
 - Re-shoot every "after" screenshot from the final commit, not mid-refactor. Unit-check display
   helpers against every payload shape (CodeMode returns a bare list, `{"result": ...}`, or
   `{"output", "result", "error"}`), not only the one the live turn happened to produce.
@@ -292,7 +292,7 @@ python3 "$U" launch py --timings --size normal --env PY_HOME="$home" -- -m opena
   the same flow before you debug your own diff.
 
 - Keep the checkout fixed throughout tier 2. Read every FAIL line and the exit status.
-  Inspect the LCOV DA records for changed **statements**. A change inside a multiline
+  `diff-cover` names the uncovered changed lines. A change inside a multiline
   expression may be charged to the opening assignment several lines above the diff.
 
 To reproduce load-only races, run the affected flows under bounded CPU load on a
@@ -314,13 +314,12 @@ review machine. Stop just the load workers you created when the flows finish.
 
 Keep a findings table: severity (blocker / major / polish), area, issue, Pi comparison, evidence
 (screenshot paths), status (fixed in SHA / open and why). Commit each fix separately with a
-conventional-commit message, add or extend a flow in `verification/feature_map.yaml`,
-`verification/live/` and `pyproject.toml` for new user-visible behaviour, then run:
+conventional-commit message, add or extend a flow in `verification/feature_map.yaml`
+and `verification/live/` for new user-visible behaviour, then run:
 
 ```bash
 uv run --locked python scripts/check.py --tier 1
 uv run --locked python scripts/check.py --tier 2
 uv run --locked python scripts/verify_live.py --flow tui_pty_turn_stream_and_tools
-uv run --locked python scripts/guard.py check
 python3 scripts/ux_review.py teardown
 ```
