@@ -9,6 +9,7 @@ from pydantic import (
     ConfigDict,
     Field,
     HttpUrl,
+    StrictBool,
     StringConstraints,
     field_validator,
     model_validator,
@@ -72,6 +73,7 @@ class McpServerConfig(BaseModel):
     args: list[str] = Field(default_factory=list, repr=False)
     env: dict[str, str] = Field(default_factory=dict, repr=False)
     allowed_tools: list[str] | None = None
+    inline_schemas: StrictBool | None = None
 
     @model_validator(mode="after")
     def validate_transport(self) -> Self:
