@@ -131,6 +131,14 @@ def _interrupted_text(snapshot: ContinuableSnapshot | None) -> str | None:
     return "".join(part.content for part in last.parts if isinstance(part, TextPart)).strip()
 
 
+def _holds_finished_reply(snapshot: ContinuableSnapshot, text: str) -> bool:
+    """Tell whether cancellation arrived after the run had already stored its whole reply."""
+    last = snapshot.messages[-1] if snapshot.messages else None
+    return isinstance(last, ModelResponse) and text == "".join(
+        part.content for part in last.parts if isinstance(part, TextPart)
+    )
+
+
 async def save_interrupted_reply(
     store: StepStore,
     thread_id: str,
@@ -150,6 +158,8 @@ async def save_interrupted_reply(
         else None
     )
     if snapshot is not None and snapshot.state == "interrupted":
+        return False
+    if run_id is not None and snapshot is not None and _holds_finished_reply(snapshot, text):
         return False
     persisted = _interrupted_text(snapshot)
     if persisted == stripped:
