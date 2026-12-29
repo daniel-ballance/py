@@ -184,38 +184,89 @@ async def test_pure_script_and_malformed_activity_keep_the_ordinary_result() -> 
         assert not list(card.query(NestedCard))
 
 
+def _file(i: int) -> CodeCall:
+    return _read(i).model_copy(update={"card_output": f"first {i}\nlast {i}"})
+
+
 def test_program_output_omits_whole_echoes_and_preserves_distinct_values() -> None:
-    rows = [_read(1), _read(2)]
+    rows = [_file(1), _file(2)]
     values = [r.card_output for r in rows]
     for text in [
         values[0],
         json.dumps(values),
         json.dumps({"result": values}),
         json.dumps({"output": str(values) + "\n"}),
-        json.dumps({"output": "read 1\nread 2\n"}),
+        json.dumps({"output": f"{values[0]}\n{values[1]}\n"}),
     ]:
         assert script_output(text, rows) == ""
-    mixed = json.dumps(
-        {"output": "    header\nread 1\n    footer\n", "result": [*values, "unique"]}
-    )
-    assert script_output(mixed, rows) == "    header\n    footer\nunique"
-    assert script_output(json.dumps({"output": "read 1\n", "result": 42}), rows) == "42"
-    assert script_output('{"error":"read 1"}', rows) == "Error: read 1"
+    printed = {"output": f"    header\n{values[0]}\n    footer\n"}
+    assert script_output(json.dumps(printed), rows) == "    header\n    footer"
+    mixed = script_output(json.dumps({**printed, "result": [*values, "unique"]}), rows)
+    assert mixed.startswith("    header\n    footer\n")
+    assert mixed.count("(shown above)") == 2
+    assert mixed.endswith("unique")
+    assert script_output(json.dumps({"output": f"{values[0]}\n", "result": 42}), rows) == "42"
+    assert script_output(json.dumps({"error": values[0]}), rows) == f"Error: {values[0]}"
     assert script_output("keep this", rows) == "keep this"
     assert script_output("[]", rows) == "[]"
     assert script_output('{"result":{"a":"b"}}', rows) == '{\n  "a": "b"\n}'
 
 
-def test_keyed_tool_echoes_keep_script_fields_and_errors():
-    rows = [_read(1), _read(2)]
-    mapped = {"a.py": "read 1", "b.py": "read 2"}
+def test_keyed_tool_echoes_keep_every_script_field_and_error() -> None:
+    rows = [_file(1), _file(2)]
+    one, two = (row.card_output for row in rows)
+    mapped = {"a.py": one, "b.py": two}
     assert not script_output(json.dumps(mapped), rows)
     assert script_output(json.dumps({"output": "header\n", "result": mapped}), rows) == "header"
-    mixed = {**mapped, "bytes": 8, "derived": "read 1 plus a note", "notes": ["read 2"]}
-    result = script_output(json.dumps({"result": mixed}), rows)
-    assert json.loads(result) == {"bytes": 8, "derived": "read 1 plus a note", "notes": ["read 2"]}
-    assert script_output(json.dumps({"result": mapped, "error": "read 1"}), rows) == "Error: read 1"
-    assert json.loads(script_output(json.dumps(["read 1", 42]), rows)) == [42]
+    own = {"bytes": 8, "derived": f"{one} plus a note", "notes": [two]}
+    result = script_output(json.dumps({"result": {**mapped, **own}}), rows)
+    assert json.loads(result) == {"a.py": "(shown above)", "b.py": "(shown above)", **own}
+    failed = script_output(json.dumps({"result": mapped, "error": one}), rows)
+    assert failed == f"Error: {one}"
+    assert json.loads(script_output(json.dumps([one, 42]), rows)) == ["(shown above)", 42]
+
+
+def _short(key: int, output: str) -> CodeCall:
+    return CodeCall(
+        tool_call_id=f"code__{key}",
+        tool_name="shell",
+        summary="shell(run)",
+        card_output=output,
+        status="finished",
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"tests": "ok", "failures": "3", "seconds": 12},
+        {"passed": "ok"},
+        ["ok", 3, "bad"],
+        {"3": ["ok"]},
+    ],
+)
+def test_returned_values_that_resemble_short_tool_output_are_kept(value: object) -> None:
+    rows = [_short(1, "ok"), _short(2, "3")]
+    assert json.loads(script_output(json.dumps(value), rows)) == value
+    assert json.loads(script_output(json.dumps({"result": value}), rows)) == value
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ({"output": "total:\n3\nok\n"}, "total:\n3\nok"),
+        ({"output": "3\n", "result": 12}, "3\n12"),
+        ({"output": "checked\n", "result": "ok"}, "checked\nok"),
+        ({"output": "ok\n"}, ""),
+        ({"result": "3"}, ""),
+        ({"output": "ok\n3\n"}, ""),
+        ({"result": ["ok", "3"]}, ""),
+    ],
+)
+def test_short_output_is_hidden_only_when_it_is_all_the_script_produced(
+    raw: dict[str, object], expected: str
+) -> None:
+    assert script_output(json.dumps(raw), [_short(1, "ok"), _short(2, "3")]) == expected
 
 
 def test_numbered_hunks_use_the_file_position_and_cap_collapsed_diffs() -> None:
