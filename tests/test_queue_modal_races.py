@@ -141,6 +141,7 @@ async def test_stale_unchanged_save_and_esc_discard_leave_composer_untouched(
         assert composer.text == "Untouched draft"
         assert "no changes were saved" in str(modal.query_one("#queue-status", Static).content)
 
+        await _drain_all(app, pilot)
         second_record = app._state.enqueue_prompt("orig-2", "orig-2")
         app._refresh_status()
         await pilot.pause()
