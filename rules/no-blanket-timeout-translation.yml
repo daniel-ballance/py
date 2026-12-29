@@ -1,0 +1,33 @@
+id: no-blanket-timeout-translation
+language: python
+severity: error
+files:
+  - tests/**/*.py
+  - verification/**/*.py
+message: "Check deadline.expired() before reporting a TimeoutError as an expired wait."
+note: |
+  ### Why this is blocked
+  A TimeoutError raised by the code under test is caught by the same handler and
+  reported as "Timed out waiting for ...", which hides the real failure (PR #46).
+
+  ### How to fix
+  `deadline = asyncio.timeout(...)`, then in the handler raise the AssertionError
+  only `if deadline.expired():` and otherwise re-raise.
+rule:
+  kind: except_clause
+  all:
+    - has:
+        stopBy: end
+        kind: raise_statement
+    - regex: "^except TimeoutError"
+    - not:
+        has:
+          stopBy: end
+          pattern: $DEADLINE.expired()
+    - inside:
+        kind: try_statement
+        has:
+          field: body
+          has:
+            stopBy: end
+            pattern: asyncio.timeout($$$)

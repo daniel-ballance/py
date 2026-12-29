@@ -30,7 +30,8 @@ they are the only way to reach files and commands.
 - Importable standard library modules, imported before use: {modules}. No third-party \
 packages and no `import *`.
 - `pathlib`/`os` file I/O, `os.environ`, `datetime.now()` and `time.time()` are unavailable.
-- Variables persist between calls; `restart: true` resets them.
+- Variables, imports & functions persist across turns in memory; reload/fork/`restart: true` \
+resets.
 - A final bare expression is returned as the result; a final assignment returns nothing. \
 Text from `print()` is returned too."""
 

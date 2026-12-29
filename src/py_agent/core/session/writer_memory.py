@@ -123,10 +123,13 @@ class MemoryWriterCoordinator:
         instance_id: str,
         kind: str,
         client_run_id: str | None = None,
+        on_claim: Callable[[writers.ClaimOutcome], None] | None = None,
     ) -> writers.ClaimOutcome:
         """Claim exclusive ownership on `thread_id` within this process."""
         return await writers.claim_shielded(
-            self, self._claim_inner(thread_id, instance_id, kind, client_run_id)
+            self,
+            self._claim_inner(thread_id, instance_id, kind, client_run_id),
+            on_claim=on_claim,
         )
 
     async def _claim_inner(

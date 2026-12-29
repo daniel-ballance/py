@@ -267,6 +267,18 @@ def wait_for_pane_text(
     )
 
 
+def wait_for_cursor_column(session: str, column: int) -> None:
+    """Wait until the terminal cursor, which the focused editor positions, reaches `column`."""
+    query = ["tmux", "display-message", "-p", "-t", session, "#{cursor_x}"]
+    deadline = time.monotonic() + TMUX_POLL_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if subprocess.check_output(query, text=True).strip() == str(column):
+            return
+        time.sleep(TMUX_POLL_INTERVAL_SECONDS)
+    msg = f"Timed out waiting for cursor column {column}:\n{capture_pane(session)}"
+    raise TimeoutError(msg)
+
+
 def send_tmux_line(session: str, text: str) -> None:
     subprocess.run(["tmux", "send-keys", "-t", session, "-l", text], check=True)
     time.sleep(0.1)

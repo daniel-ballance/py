@@ -1,0 +1,21 @@
+id: no-unlisted-model-route
+valid:
+  - |
+    agent = build_agent(settings)
+  - |
+    return await super().compact_messages(request_context)
+  - |
+    host = SubAgent(child, name="reviewer")
+invalid:
+  - |
+    agent = Agent(model, capabilities=[strategy])
+  - |
+    agent = Agent[None, str](model)
+  - |
+    child = Agent.from_spec(spec, model=model)
+  - |
+    history = await compact_now(strategy, messages, model=model)
+  - |
+    response = await model_request(model, messages)
+  - |
+    response = await model.compact_messages(request_context)

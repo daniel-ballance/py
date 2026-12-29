@@ -62,20 +62,41 @@ async def drain_shielded[T](coro: Coroutine[object, object, T]) -> T:
         raise
 
 
+async def _finalize_claim(
+    coordinator: WriterCoordinator,
+    outcome: ClaimOutcome,
+    on_claim: Callable[[ClaimOutcome], None] | None,
+    *,
+    release: bool,
+) -> ClaimOutcome:
+    try:
+        if on_claim is not None:
+            on_claim(outcome)
+    except BaseException:
+        await coordinator.release(outcome.permit, clear_pending=False)
+        raise
+    if release:
+        await coordinator.release(outcome.permit, clear_pending=False)
+    return outcome
+
+
 async def claim_shielded(
     coordinator: WriterCoordinator,
     coro: Coroutine[object, object, ClaimOutcome],
+    *,
+    on_claim: Callable[[ClaimOutcome], None] | None = None,
 ) -> ClaimOutcome:
-    """Run a claim in a shielded task and release it if cancelled right as it commits."""
+    """Run a claim in a shielded task, notifying `on_claim` even if cancelled as it commits."""
     check_not_nested_gate()
     task: asyncio.Task[ClaimOutcome] = asyncio.create_task(coro)
     try:
-        return await asyncio.shield(task)
+        outcome = await asyncio.shield(task)
     except asyncio.CancelledError:
         await _drain_uninterruptible(task)
         if not task.cancelled() and task.exception() is None:
-            await coordinator.release(task.result().permit, clear_pending=False)
+            await _finalize_claim(coordinator, task.result(), on_claim, release=True)
         raise
+    return await _finalize_claim(coordinator, outcome, on_claim, release=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +162,7 @@ class WriterCoordinator(Protocol):
         instance_id: str,
         kind: str,
         client_run_id: str | None = None,
+        on_claim: Callable[[ClaimOutcome], None] | None = None,
     ) -> ClaimOutcome: ...
 
     async def mark_pending_recovery(self, permit: WriterLease, *, kind: str) -> None: ...

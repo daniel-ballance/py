@@ -11,7 +11,6 @@ from py_agent.interfaces.tui.chrome.indicators import WorkingIndicator
 from py_agent.interfaces.tui.chrome.panels import PluginPanels
 from py_agent.interfaces.tui.input import steering
 from py_agent.interfaces.tui.input.composer import Composer
-from py_agent.interfaces.tui.keys.hotkeys import shortcut
 from py_agent.interfaces.tui.session.selection import TuiSessionState, clear_once
 from py_agent.interfaces.tui.tools.shell_exec import BangShellBuffer
 from py_agent.interfaces.tui.transcript.lifecycle import (
@@ -125,9 +124,6 @@ def handle_ctrl_c(
     target.app.query_one("#composer", Composer).clear_input()
     if clear_once(target.state):
         refresh_status()
-    target.app.notify(
-        f"Press {shortcut('app.clear')} again to quit", timeout=CTRL_C_EXIT_WINDOW_SECONDS
-    )
     return now
 
 

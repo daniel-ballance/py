@@ -42,7 +42,7 @@ def _sha256_file(path: Path) -> str:
 def _resolve_tlc_jar() -> Path:
     cache_base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
     candidates = [
-        cache_base / "slop-guard-tla" / f"tla2tools-{TLC_VERSION}.jar",
+        cache_base / "py-tla" / f"tla2tools-{TLC_VERSION}.jar",
         cache_base / "ara-tla" / f"tla2tools-{TLC_VERSION}.jar",
     ]
     for existing in candidates:

@@ -1,0 +1,9 @@
+id: no-test-detection
+valid:
+  - |
+    import json
+invalid:
+  - |
+    os.environ.get("PYTEST_CURRENT_TEST")
+  - |
+    import pytest

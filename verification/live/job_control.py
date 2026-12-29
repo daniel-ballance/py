@@ -29,7 +29,7 @@ def check_latest_prompt(session: str, captures: list[str]) -> None:
     send_tmux_line(session, "/resume")
     wait_for_pane_text(session, "Sessions · sort")
     subprocess.run(["tmux", "send-keys", "-t", session, "C-p"], check=True)
-    paths = wait_for_pane_text(session, "Runtime workspace:")
+    paths = wait_for_pane_text(session, "Runtime workspace:", "prompts, names")
     rows = [line for line in paths.splitlines() if "│" in line and "srv-modals/workspace" in line]
     assert len(rows) == 1, paths
     assert "Runtime workspace:" in rows[0], paths
@@ -38,7 +38,7 @@ def check_latest_prompt(session: str, captures: list[str]) -> None:
     subprocess.run(["tmux", "send-keys", "-t", session, "F7"], check=True)
     captures.append(wait_for_pane_text(session, "Cannot delete the active session"))
     subprocess.run(["tmux", "send-keys", "-t", session, "-l", "alignment"], check=True)
-    latest = wait_for_pane_text(session, "· Resolve alignment")
+    latest = wait_for_pane_text(session, "· Resolve alignment", "Seed session for modals")
     assert "Seed session for modals" in latest, latest
     captures.append("=== LATEST PROMPT ===\n" + latest)
     subprocess.run(["tmux", "send-keys", "-t", session, "Escape"], check=True)
