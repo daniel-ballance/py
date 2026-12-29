@@ -222,9 +222,10 @@ class DeferredStartup:
         if not self.pending:
             return 0
         h = self._host
-        items = [item.message.value for item in self.pending]
-        self.pending.clear()
         composer = h.app.query_one("#composer", Composer)
+        items = [item.message.value for item in self.pending]
+        composer.images.extend(image for item in self.pending for image in item.message.images)
+        self.pending.clear()
         existing = composer.text
         parts = [*items, existing] if existing.strip() else items
         steering.replace_composer_text(composer, "\n\n".join(parts))
@@ -308,7 +309,7 @@ class DeferredStartup:
         reset_session: Callable[[], None],
         on_session_selected: Callable[[str | None], None],
         start_turn: Callable[[SubmittedPrompt, str], Awaitable[None]],
-        reload_extensions: Callable[[], PySettings],
+        reload_extensions: Callable[[], Awaitable[PySettings]],
     ) -> None:
         h = self._host
         rt = self.require(h.runtime)

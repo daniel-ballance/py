@@ -1,0 +1,22 @@
+id: no-open-ended-model-prefix
+language: python
+severity: error
+files:
+  - src/**/*.py
+message: "Matching a model by bare prefix also matches later models."
+note: |
+  ### Why this is blocked
+  `model_name.startswith("claude-opus-5-6")` is also true for `claude-opus-5-60`,
+  which would silently get the wrong profile and price (PR #39).
+
+  ### How to fix
+  Compare the exact id or a delimited suffix:
+  `name == base or name.startswith((f"{base}-", f"{base}@"))`.
+rule:
+  pattern: $MODEL.startswith($PREFIX)
+constraints:
+  MODEL:
+    regex: "(^|[._])(model|model_name|model_id|slug)$"
+  PREFIX:
+    not:
+      regex: "[-:@/][\"'}]+$|^\\("

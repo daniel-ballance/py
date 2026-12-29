@@ -29,6 +29,7 @@ from py_agent.providers.metadata import (
     parse_claude_models_payload,
     parse_codex_models_payload,
 )
+from tests.pilot_helpers import wait_for_screen
 
 
 @pytest.fixture
@@ -163,8 +164,8 @@ async def test_picker_stages_fast_until_confirmed(settings: PySettings) -> None:
         assert state.reasoning_label == "medium"
         assert app._stream.context_window_tokens == 80000
         await app._handle_slash_command("/model")
+        await wait_for_screen(app, pilot, ModelPickerModal)
         await pilot.pause()
-        assert isinstance(app.screen, ModelPickerModal)
         details = app.screen.query_one("#model-details", Static)
         assert "medium / high" in str(details.content)
         assert "Daybreak offered" in str(details.content)

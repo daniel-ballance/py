@@ -64,10 +64,10 @@ def test_resolved_progress_and_original_numbering() -> None:
     header, *rows = view.text.splitlines()
     assert "━━━━━━──────  2/4 · 1 in progress" in header
     assert rows == [
-        "  ✓ 1. Read the design",
-        "  ∘ 2. Run tests",
-        "  ▸ 3. Fixing renderer",
-        "  ⊘ 4. Publish",
+        "  [X] 1. Read the design",
+        "  [ ] 2. Run tests",
+        "  [>] 3. Fixing renderer",
+        "  [-] 4. Publish",
     ]
     assert view.row_styles == ["heading", "done", "normal", "active", "cancelled"]
     assert view.notice.index("Read the design") < view.notice.index("Fix renderer")
@@ -101,9 +101,9 @@ def test_long_list_scrolls_to_first_open_step() -> None:
     items[10].status = items[11].status = TaskStatus.pending
     rows = render_tasks(items).text.splitlines()[1:]
     assert rows[0] == "  … 2 earlier steps · /plan"
-    assert rows[1] == "  ✓  3. Step 3"
-    assert rows[8] == "  ▸ 10. Step 10"
-    assert rows[-1] == "  ∘ 12. Step 12"
+    assert rows[1] == "  [X]  3. Step 3"
+    assert rows[8] == "  [>] 10. Step 10"
+    assert rows[-1] == "  [ ] 12. Step 12"
 
 
 class _Model(FunctionModel):
@@ -268,10 +268,10 @@ async def test_http_snapshots_keep_each_change_and_mixed_calls(settings: PySetti
             assert len(changes) == 3
             assert changes[0]["compact"]
             assert changes[0]["summary"] == "Plan created · 2/4 resolved"
-            assert "▸ 3. Fix renderer" in changes[0]["detail"]
+            assert "[>] 3. Fix renderer" in changes[0]["detail"]
             assert not changes[1]["compact"]
             assert changes[1]["summary"] == "Step 3 completed · 3/4 resolved"
-            assert "✓ 3. Fix renderer" in changes[1]["detail"]
+            assert "[X] 3. Fix renderer" in changes[1]["detail"]
             assert not changes[2]["compact"]
             assert changes[2]["summary"] == "Step 2 completed · 4/4 resolved"
             assert not (await remote.catalog.session_panel("plan", "main")).text
@@ -329,7 +329,7 @@ async def test_live_and_resumed_tool_cards_expand_in_original_order(settings: Py
             await pilot.pause()
             panel = app.query_one(PluginPanels)
             assert panel.badges() == "plan:2/4"
-            assert "▸ 3. Fixing renderer" in str(panel.render())
+            assert "[>] 3. Fixing renderer" in str(panel.render())
             group, card = app.query(ToolCallCard)
             assert "codemode · 1 call" in str(group._header_view.render())
             assert not group._result_view.display
@@ -350,7 +350,7 @@ async def test_live_and_resumed_tool_cards_expand_in_original_order(settings: Py
             await pilot.resize_terminal(94, 32)
             await pilot.pause()
             assert "… /plan" not in str(panel.render())
-            assert "⊘ 4. Publish" in str(panel.render())
+            assert "[-] 4. Publish" in str(panel.render())
             await pilot.resize_terminal(36, 30)
             await pilot.pause()
             assert "…" in str(panel.render())

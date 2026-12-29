@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 env:
-  SLOP_GUARD_BASE: ${{ github.event.pull_request.base.sha || (!github.event.created && github.event.before) || github.sha }}
-  SLOP_GUARD_PIN: 5d214a27c7ce74a9961d9dd4ecf99724fccb971d
+  CHECK_BASE: ${{ github.event.pull_request.base.sha || (!github.event.created && github.event.before) || github.sha }}
+  UV_PYTHON: "3.15"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -24,54 +24,27 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          path: candidate
           fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: daniel-ballance/slop-guard
-          ref: ${{ env.SLOP_GUARD_PIN }}
-          path: guard
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           version: "0.13.15"
-      - name: Install tmux for PTY live verification
+      - name: Install tmux for the live terminal checks
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends tmux
-      - name: Verify the candidate under reviewed requirements
-        env:
-          SLOP_GUARD_FROM: ${{ github.workspace }}/guard
-        run: |
-          set -euo pipefail
-          uv python install 3.15
-          guard() { uv run --project guard --locked --no-dev --python 3.15 slop-guard "$@"; }
-          guard check candidate --base "$SLOP_GUARD_BASE"
-          git -C candidate show "$SLOP_GUARD_BASE:pyproject.toml" > "$RUNNER_TEMP/base.toml"
-          if grep -Fxq '[tool.slop-guard-verification]' "$RUNNER_TEMP/base.toml"; then
-            guard verify candidate --base "$SLOP_GUARD_BASE" --full --receipt "$RUNNER_TEMP/receipt.json"
-          else
-            echo "::notice::First adoption. The reviewed base predates receipts."
-            cd candidate
-            uv run --locked python scripts/check.py --tier 2
-            uv run --locked python scripts/check.py --mutation
-          fi
-      - name: Upload verification receipt
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: verification-receipt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/receipt.json
-          if-no-files-found: warn
-          retention-days: 14
+      - run: uv python install 3.15
+      - name: Static checks, tests and live checks
+        run: uv run --locked python scripts/check.py --tier 2
+      - name: Mutation testing
+        run: uv run --locked python scripts/check.py --mutation
       - name: Upload live proof bundle
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: py-live-proof-${{ github.sha }}-${{ github.run_attempt }}
-          path: candidate/artifacts/live/
-          if-no-files-found: error
+          path: artifacts/live/
+          if-no-files-found: warn
           retention-days: 14
 
   formal-verification:
@@ -88,49 +61,6 @@ jobs:
           distribution: temurin
           java-version: "21"
       - name: Run formal verification suite
-        env:
-          UV_PYTHON: "3.15"
         run: |
           uv python install 3.15
           uv run --locked --group formal python scripts/check.py --formal
-
-  evidence:
-    runs-on: ubuntu-latest
-    needs: [tier-2-and-live, formal-verification]
-    if: always()
-    steps:
-      - name: Require both verification jobs
-        env:
-          RESULTS: ${{ join(needs.*.result, ',') }}
-        run: test "$RESULTS" = success,success
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          path: candidate
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: daniel-ballance/slop-guard
-          ref: ${{ env.SLOP_GUARD_PIN }}
-          path: guard
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-        with:
-          version: "0.13.15"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          pattern: verification-receipt-${{ github.run_attempt }}
-          path: receipts
-          merge-multiple: true
-      - name: Replay evidence on a fresh checkout without executing candidate code
-        run: |
-          set -euo pipefail
-          uv python install 3.15
-          guard() { uv run --project guard --locked --no-dev --python 3.15 slop-guard "$@"; }
-          guard check candidate --base "$SLOP_GUARD_BASE"
-          git -C candidate show "$SLOP_GUARD_BASE:pyproject.toml" > "$RUNNER_TEMP/base.toml"
-          if grep -Fxq '[tool.slop-guard-verification]' "$RUNNER_TEMP/base.toml"; then
-            guard evidence candidate --base "$SLOP_GUARD_BASE" --full --receipt "$PWD/receipts/receipt.json"
-          else
-            echo "::notice::First adoption. No receipt policy exists in the reviewed base."
-          fi

@@ -1,0 +1,33 @@
+id: no-unlisted-model-route
+language: python
+severity: error
+files:
+  - src/**/*.py
+ignores:
+  - src/py_agent/core/agent/builder.py
+  - src/py_agent/core/session/manual_compaction.py
+  - src/py_agent/plugins/builtin/background_compaction_runner.py
+  - src/py_agent/plugins/builtin/subagents.py
+message: "This sends messages to a model without the request hooks that plugins contribute."
+note: |
+  ### Why this is blocked
+  Plugins can redact secrets from what a model receives. An agent built apart from the main
+  one doesn't run those hooks, so the original text goes to the provider (#63).
+
+  ### How to fix
+  Use the main agent if you can. Otherwise add `AgentBindings.request_hooks` to the new agent's
+  capabilities, add the route to `ROUTES` in `tests/test_model_routes.py`, see it pass, and only
+  then list the file under `ignores` in this rule.
+rule:
+  any:
+    - pattern: Agent($$$)
+    - pattern: Agent[$$$]($$$)
+    - pattern: Agent.from_spec($$$)
+    - pattern: compact_now($$$)
+    - pattern: model_request($$$)
+    - pattern: model_request_stream($$$)
+    - pattern: $MODEL.compact_messages($$$)
+constraints:
+  MODEL:
+    not:
+      regex: ^super\(\)$

@@ -18,6 +18,7 @@ from py_agent.interfaces.tui.boot.trust import TrustApp, TrustModal
 from py_agent.interfaces.tui.session.ops import encode_restart_handoff
 from py_agent.plugins import PluginRegistry
 from py_agent.plugins.builtin.subagents import _build_subagent_capabilities
+from tests.pilot_helpers import wait_for_screen
 
 
 @pytest.mark.tui
@@ -54,8 +55,8 @@ async def test_slash_trust_changes_future_launches_only(tmp_path) -> None:
         path.parent.mkdir(exist_ok=True)
         path.write_text('model = "local:test"')
         await app._handle_slash_command("/trust")
+        await wait_for_screen(app, pilot, TrustModal)
         await pilot.pause()
-        assert isinstance(app.screen, TrustModal)
         await pilot.press("home", "enter")
         await pilot.pause()
         assert saved_trust(tmp_path) == (tmp_path, True)

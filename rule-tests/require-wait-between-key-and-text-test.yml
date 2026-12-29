@@ -1,0 +1,20 @@
+id: require-wait-between-key-and-text
+valid:
+  - |
+    def flow(session):
+        press(session, "F5")
+        wait_for_cursor_column(session, 0)
+        subprocess.run(["tmux", "send-keys", "-t", session, "-l", "HEAD"], check=True)
+  - |
+    def flow(session):
+        press(session, "Down")
+        press(session, "C-g")
+invalid:
+  - |
+    def flow(session):
+        press(session, "F5")
+        subprocess.run(["tmux", "send-keys", "-t", session, "-l", "HEAD"], check=True)
+  - |
+    def flow(session):
+        _press(session, "F5")
+        _type(session, "HEAD")

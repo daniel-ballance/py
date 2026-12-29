@@ -2,6 +2,7 @@
 
 from py_agent.config.loader import (
     configured_api_providers,
+    herdr_pane,
     is_offline_models_mode,
     is_ssh_session,
     load_settings,
@@ -47,6 +48,7 @@ __all__ = [
     "bundled_skills_dir",
     "configured_api_providers",
     "format_toml_document",
+    "herdr_pane",
     "is_offline_models_mode",
     "is_ssh_session",
     "label_to_reasoning_level",

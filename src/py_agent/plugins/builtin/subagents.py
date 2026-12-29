@@ -85,6 +85,7 @@ def _delegate_header(_name: str, args: Mapping[str, object]) -> str | None:
 
 class SubagentsPlugin(PyPlugin):
     name = "subagents"
+    turn_only_hooks = True
     description = "Delegate to a fresh Py context or a YAML specialist."
     panel = PanelSpec(
         command="subagents",

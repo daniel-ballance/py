@@ -1,0 +1,18 @@
+id: no-test-detection
+language: python
+severity: error
+files:
+  - src/**/*.py
+  - examples/**/*.py
+message: "Production code must not know that it is being tested."
+note: |
+  ### Why this is blocked
+  The tests would then check different code from the code you ship.
+
+  ### How to fix
+  Pass the difference in through settings or a constructor argument.
+rule:
+  any:
+    - kind: string
+      regex: PYTEST_CURRENT_TEST
+    - pattern: import pytest

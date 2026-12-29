@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 from py_agent.config import PySettings
 from py_agent.protocol import ModelCatalogEntry, PanelSpec, PanelView, ReloadRequest
@@ -64,6 +64,7 @@ class AgentServices:
     tool_summaries: dict[str, ToolHeaderRenderer] = field(default_factory=dict)
     reasoning_levels: Callable[[str], tuple[str, ...]] | None = None
     child_capabilities: list[CoreCapability] = field(default_factory=list)
+    request_capabilities: list[CoreCapability] = field(default_factory=list)
 
 
 @dataclass(slots=True, frozen=True)
@@ -106,23 +107,47 @@ class ToolRenderer:
         return self.render_header(name, args)
 
 
+@dataclass(frozen=True, slots=True)
+class TuiActivity:
+    """Public lifecycle metadata only. Never include prompts, replies or credentials."""
+
+    state: Literal["idle", "working", "blocked"]
+    model: str
+    session_id: str | None
+    session_model: str
+    effort: str
+
+
+class ActivitySink(Protocol):
+    """Receive the current TUI state without blocking the event loop."""
+
+    def update(self, activity: TuiActivity) -> None: ...
+    async def close(self) -> None: ...
+
+
 class TuiExtension:
     """Immutable Textual TUI extension accepting lists or tuples cleanly."""
 
-    __slots__ = ("_commands", "_prompt_hooks", "_status_items", "_tool_renderers")
+    __slots__ = ("_activity", "_commands", "_prompt_hooks", "_status_items", "_tool_renderers")
 
     def __init__(
         self,
         *,
+        activity: ActivitySink | None = None,
         commands: Sequence[SlashCommand] = (),
         status_items: Sequence[Callable[[], str]] = (),
         prompt_hooks: Sequence[PromptHook] = (),
         tool_renderers: Sequence[ToolRenderer] = (),
     ) -> None:
+        self._activity = activity
         self._commands = tuple(commands)
         self._status_items = tuple(status_items)
         self._prompt_hooks = tuple(prompt_hooks)
         self._tool_renderers = tuple(tool_renderers)
+
+    @property
+    def activity(self) -> ActivitySink | None:
+        return self._activity
 
     @property
     def commands(self) -> tuple[SlashCommand, ...]:
@@ -155,6 +180,8 @@ class PyPlugin:
     - `interface_extension(interface, ctx)` for custom interfaces beyond `"tui"`
     - `resource_root` for bundled `skills/` and `agents/` directories
     - `skill_dirs` / `agent_dirs` for additional or nonstandard resource locations
+    - `turn_only_hooks = True` when request hooks only add to a turn, such as listing skills.
+      Otherwise they also run for compaction and specialist subagents, so redaction can't be skipped
     - `mcp_servers` to supply named, lazy FastMCP factories for the MCP plugin
     """
 
@@ -162,6 +189,7 @@ class PyPlugin:
     description: str = ""
     panel: PanelSpec | None = None
     eager_code_mode: bool = False
+    turn_only_hooks: bool = False
     resource_root: Path | None = None
     skill_dirs: Sequence[Path] = ()
     agent_dirs: Sequence[Path] = ()

@@ -13,7 +13,7 @@ from pydantic_ai.messages import (
     repair_messages,
 )
 
-from py_agent.config import PySettings
+from py_agent.config import PySettings, herdr_pane
 from py_agent.config.loader import _merge_config_layers
 from py_agent.plugins import PluginContext
 from py_agent.plugins.builtin.background_compaction import _Prepared
@@ -112,6 +112,29 @@ def test_workspace_resolution(tmp_path: Path):
     assert _resolve_workspace_file(root, "x!") == (root / "x", "x")
     (root / "file.").touch()
     assert _resolve_workspace_file(root, "file.") == (root / "file.", "file.")
+
+
+def test_herdr_requires_a_complete_local_pane(monkeypatch: pytest.MonkeyPatch) -> None:
+    env = {
+        "HERDR_ENV": "1",
+        "HERDR_BIN_PATH": "/usr/bin/herdr",
+        "HERDR_SOCKET_PATH": "/run/herdr.sock",
+        "HERDR_PANE_ID": "w1:p1",
+    }
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    assert herdr_pane() == ("/usr/bin/herdr", "w1:p1")
+    for name, value in env.items():
+        monkeypatch.delenv(name)
+        assert herdr_pane() is None
+        monkeypatch.setenv(name, "")
+        assert herdr_pane() is None
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("HERDR_BIN_PATH", "herdr")
+    assert herdr_pane() is None
+    monkeypatch.setenv("HERDR_BIN_PATH", env["HERDR_BIN_PATH"])
+    monkeypatch.setenv("HERDR_ENV", "0")
+    assert herdr_pane() is None
 
 
 def test_configuration_precedence():

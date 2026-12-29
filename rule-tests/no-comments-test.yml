@@ -1,0 +1,9 @@
+id: no-comments
+valid:
+  - |
+    TOPIC = "#general"
+invalid:
+  - |
+    limit = 3  # keep it low
+  - |
+    import os  # noqa: F401

@@ -1,0 +1,14 @@
+id: no-open-ended-model-prefix
+snapshots:
+  "model_name.startswith(\"claude-opus-5-6\")\n":
+    labels:
+    - source: model_name.startswith("claude-opus-5-6")
+      style: primary
+      start: 0
+      end: 40
+  "model_name.startswith(prefix)\n":
+    labels:
+    - source: model_name.startswith(prefix)
+      style: primary
+      start: 0
+      end: 29

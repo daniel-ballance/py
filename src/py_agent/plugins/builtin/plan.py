@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 class PlanPlugin(PyPlugin):
     name = "plan"
+    turn_only_hooks = True
     description = "Conversation-scoped Harness Planning with a live to-do list."
     panel = PanelSpec(
         command="plan", description="Show the active plan or /plan clear.", events="planning."

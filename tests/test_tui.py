@@ -382,7 +382,7 @@ async def test_tui_slash_commands_and_plugin_commands(tmp_path: Path) -> None:
 
         notices = [str(card.render()) for card in app.query(SystemNoticeCard)]
         assert any("Hello, Dan!" in text for text in notices)
-        assert any("Switched model to: openai-codex:gpt-6.3-astra" in text for text in notices)
+        assert any("Switched model to: chatgpt:gpt-6.3-astra" in text for text in notices)
         assert any("/greet" in text for text in notices)
         assert any("/compact" in text for text in notices)
         assert any("/skill:" in text for text in notices)

@@ -1,0 +1,21 @@
+id: no-single-pause-before-screen-assert
+language: python
+severity: error
+files:
+  - tests/**/*.py
+message: "One pilot.pause() does not guarantee the screen has mounted."
+note: |
+  ### Why this is blocked
+  `pilot.pause()` pumps one round of messages. Under CPU load the modal mounts
+  later and the assertion fails at random (PR #46).
+
+  ### How to fix
+  `modal = await wait_for_screen(app, pilot, ModalType)` from `tests.pilot_helpers`.
+rule:
+  kind: assert_statement
+  has:
+    pattern: isinstance($APP.screen, $TYPE)
+  follows:
+    kind: expression_statement
+    has:
+      pattern: await $PILOT.pause()

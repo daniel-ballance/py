@@ -7,7 +7,7 @@ import os
 import signal
 import sqlite3
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -316,8 +316,9 @@ async def test_recovery_edge_branches_multistep_validation_and_claim_race(
             instance_id: str,
             kind: str,
             client_run_id: str | None = None,
+            on_claim: Callable[[ClaimOutcome], None] | None = None,
         ) -> ClaimOutcome:
-            _ = (thread_id, instance_id, kind, client_run_id)
+            _ = (thread_id, instance_id, kind, client_run_id, on_claim)
             busy_msg = "beat you"
             raise ConcurrentRunError(busy_msg)
 
