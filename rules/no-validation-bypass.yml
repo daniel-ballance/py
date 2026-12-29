@@ -1,0 +1,21 @@
+id: no-validation-bypass
+language: python
+severity: error
+files:
+  - src/**/*.py
+  - examples/**/*.py
+ignores:
+  - src/py_agent/_shims/**
+message: "This changes an object without running its checks."
+note: |
+  ### Why this is blocked
+  Frozen and validated models promise that bad values can't exist. These calls break the promise.
+
+  ### How to fix
+  Build the object normally, or copy it with `model_copy` or `dataclasses.replace`.
+rule:
+  any:
+    - pattern: $MODEL.model_construct($$$)
+    - pattern: object.__setattr__($$$)
+    - kind: attribute
+      regex: \.__dict__$

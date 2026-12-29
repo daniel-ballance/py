@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from textual.app import App
 
 from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.input.file_index import prompt_images
 from py_agent.interfaces.tui.input.pending import PendingPrompt as QueuedPrompt
 from py_agent.interfaces.tui.input.steering import replace_composer_text
 from py_agent.interfaces.tui.modals.busy_modal import BusyDecision, BusySessionModal
@@ -16,7 +17,7 @@ from py_agent.interfaces.tui.session.history_commands import (
     format_fork_notice,
 )
 from py_agent.interfaces.tui.session.selection import TuiSessionState
-from py_agent.interfaces.tui.session.turn_choice import BoundPrompt, SubmittedPrompt
+from py_agent.interfaces.tui.session.turn_choice import BoundPrompt, SubmittedPrompt, unwrap_prompt
 from py_agent.protocol import (
     AgentRuntime,
     CheckpointRef,
@@ -92,6 +93,9 @@ def restore_pending_submission(
     ]
     if len(restored_parts) > 0:
         merged = "\n\n".join((*restored_parts, existing) if len(existing) > 0 else restored_parts)
+        if prompt is not None:
+            composer.images.extend(prompt_images(unwrap_prompt(prompt)))
+        composer.images.extend(image for item in queued for image in prompt_images(item.prompt))
         replace_composer_text(composer, merged)
     if (
         len(existing) == 0

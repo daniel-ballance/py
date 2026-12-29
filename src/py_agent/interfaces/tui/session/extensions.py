@@ -3,7 +3,10 @@
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
+from textual.screen import Screen
+
 from py_agent.config import PySettings
+from py_agent.config.providers import display_model_spec
 from py_agent.interfaces.tui.chrome.banner import WelcomeBanner
 from py_agent.interfaces.tui.chrome.panels import PluginPanels
 from py_agent.interfaces.tui.input.composer import Composer
@@ -14,8 +17,11 @@ from py_agent.interfaces.tui.input.slash_menu import (
     collect_tool_renderers,
 )
 from py_agent.interfaces.tui.keys.hotkeys import format_hotkeys_reference
+from py_agent.interfaces.tui.modals.busy_modal import BusySessionModal
+from py_agent.interfaces.tui.prompts.approvals import ApprovalDialog
+from py_agent.interfaces.tui.prompts.questions import QuestionDialog
 from py_agent.interfaces.tui.transcript.widgets import StatusBar
-from py_agent.plugins import PluginRegistry, SlashCommand, TuiExtension
+from py_agent.plugins import ActivitySink, PluginRegistry, SlashCommand, TuiActivity, TuiExtension
 from py_agent.plugins.builtin import resolve_registry
 from py_agent.plugins.inventory import PluginInventory
 from py_agent.plugins.registry import panel_specs
@@ -60,6 +66,7 @@ class TuiExtensions:
         self._stream = stream
         self._commands = commands
         self.contributions: list[TuiExtension] = []
+        self._sinks: tuple[ActivitySink, ...] = ()
         self.panels = PluginPanels(runtime, lambda: state.turn_state.session_id, refresh)
         stream.on_activity = self.panels.refresh_views
 
@@ -105,9 +112,31 @@ class TuiExtensions:
             self._commands.client_inventory = registry.inventory
         self.panels.configure(info.panels)
         self.contributions[:] = exts
+        self._sinks = tuple(ext.activity for ext in exts if ext.activity is not None)
         self._stream.default_thinking_collapsed = settings.hide_thinking
         self._stream.set_tool_renderers(collect_tool_renderers(exts))
         self._state.prompt_hooks = collect_prompt_hooks(exts)
+
+    def publish(self, screen: Screen) -> None:
+        if not self._sinks or self._runtime is None:
+            return
+        st = self._state
+        blocked = isinstance(screen, (QuestionDialog, ApprovalDialog, BusySessionModal))
+        local = not isinstance(self._runtime.catalog, CachedSessionInfo)
+        activity = TuiActivity(
+            state="blocked" if blocked else "working" if st.turn_state.is_active else "idle",
+            model=display_model_spec(st.active_choice.spec if st.active_choice else st.model),
+            session_id=st.turn_state.session_id if local else None,
+            session_model=display_model_spec(st.model),
+            effort=st.reasoning_label,
+        )
+        for sink in self._sinks:
+            sink.update(activity)
+
+    async def close(self) -> None:
+        sinks, self._sinks = self._sinks, ()
+        for sink in sinks:
+            await sink.close()
 
     def status_bar(self) -> StatusBar:
         """Footer fed by plugin badges, plugin footer status and plugin-run spend."""

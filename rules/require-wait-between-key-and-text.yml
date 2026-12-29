@@ -1,0 +1,36 @@
+id: require-wait-between-key-and-text
+language: python
+severity: error
+files:
+  - verification/live/**/*.py
+message: "Wait for the key press to take effect before typing text."
+note: |
+  ### Why this is blocked
+  The app handles a key binding asynchronously, so text sent straight after it
+  can arrive first. `F5` then `HEAD` produced `TAILHEAD` under load (PR #46).
+
+  ### How to fix
+  Wait for something the key changes: `wait_for_pane_text(...)` for a screen
+  change or `wait_for_cursor_column(session, 0)` for a cursor move.
+utils:
+  sends-key:
+    any:
+      - pattern: press($$$)
+      - pattern: _press($$$)
+      - all:
+          - pattern: subprocess.run(["tmux", "send-keys", "-t", $SESSION, $KEY], $$$)
+  types-text:
+    any:
+      - pattern: _type($$$)
+      - pattern: send($$$)
+      - pattern: _send($$$)
+      - pattern: send_tmux_line($$$)
+      - pattern: subprocess.run(["tmux", "send-keys", "-t", $SESSION, "-l", $TEXT], $$$)
+rule:
+  kind: expression_statement
+  has:
+    matches: types-text
+  follows:
+    kind: expression_statement
+    has:
+      matches: sends-key

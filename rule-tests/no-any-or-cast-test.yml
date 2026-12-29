@@ -1,0 +1,13 @@
+id: no-any-or-cast
+valid:
+  - |
+    from typing import Protocol
+  - |
+    any(values)
+invalid:
+  - |
+    from typing import Any
+  - |
+    from typing import Literal, cast
+  - |
+    value: typing.Any = 1

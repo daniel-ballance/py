@@ -1,0 +1,31 @@
+id: no-blanket-timeout-translation
+snapshots:
+  "async def wait():\n    try:\n        async with asyncio.timeout(5):\n            await work()\n    except TimeoutError as exc:\n        raise AssertionError(\"late\") from exc\n":
+    labels:
+    - source: |-
+        except TimeoutError as exc:
+                raise AssertionError("late") from exc
+      style: primary
+      start: 95
+      end: 168
+    - source: raise AssertionError("late") from exc
+      style: secondary
+      start: 131
+      end: 168
+    - source: asyncio.timeout(5)
+      style: secondary
+      start: 46
+      end: 64
+    - source: asyncio.timeout(5)
+      style: secondary
+      start: 46
+      end: 64
+    - source: |-
+        try:
+                async with asyncio.timeout(5):
+                    await work()
+            except TimeoutError as exc:
+                raise AssertionError("late") from exc
+      style: secondary
+      start: 22
+      end: 168

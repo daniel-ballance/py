@@ -121,7 +121,7 @@ def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
         wait_for_pane_text(session, "Select Model")
         subprocess.run(["tmux", "send-keys", "-t", session, "-l", "earlyfilter"], check=True)
         filtered = wait_for_pane_text(
-            session, "earlyfilter", "No matches", absent=("Loading models",)
+            session, "Select Model", "earlyfilter", "No matches", absent=("Loading models",)
         )
         assert "Select Model" in filtered, filtered
         captures.append("=== EARLY FILTER ===\n" + filtered)
@@ -133,13 +133,13 @@ def run_tmux_boot_resize_quit(env: BuiltWheelEnv, artifact_dir: Path) -> dict[st
             capture_output=True,
         )
         time.sleep(0.25)
-        narrow = wait_for_pane_text(session, "ctrl+c twice quit")
+        narrow = wait_for_pane_text(session, "ctrl+c twice quit", "early draft")
         _assert_emblem_whole(narrow)
         assert "early draft" in narrow, narrow
         captures.append("=== NARROW (44x30) ===\n" + narrow)
         subprocess.run(["tmux", "resize-window", "-t", session, "-x", "60", "-y", "18"], check=True)
         time.sleep(0.25)
-        compact = wait_for_pane_text(session, "f1 palette")
+        compact = wait_for_pane_text(session, "f1 palette", "! shell", "early draft")
         _assert_emblem_whole(compact)
         assert "! shell" in compact, compact
         assert "early draft" in compact, compact
@@ -180,7 +180,11 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             captures.append("=== TURN 1 (TOOL + STREAM) ===\n" + pane_turn1)
             send_tmux_line(session, "Follow up question")
             pane_turn2 = wait_for_pane_text(
-                session, "final quote", "idle", absent=("esc to cancel", "Responding ·")
+                session,
+                "ECHO_OK:",
+                "final quote",
+                "idle",
+                absent=("esc to cancel", "Responding ·"),
             )
             assert "ECHO_OK:" in pane_turn2, pane_turn2
             for rendered in ("• first row", "• last row", "final quote"):
@@ -188,7 +192,15 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             captures.append("=== TURN 2 (FOLLOW UP) ===\n" + pane_turn2)
             send_tmux_line(session, "EDIT_CHECK")
             wait_for_pane_text(session, "    next_row\n")
-            edited = wait_for_pane_text(session, "1 +print(43)")
+            edited = wait_for_pane_text(
+                session,
+                "1 +print(43)",
+                "-print(42)",
+                "codemode · 2 calls",
+                "✓ read hello.py",
+                "✓ edit hello.py",
+                "Script output",
+            )
             first = next(line for line in edited.splitlines() if line.strip() == "top_row")
             second = next(line for line in edited.splitlines() if line.strip() == "next_row")
             assert first.index("top_row") == second.index("next_row") >= 4, edited
@@ -215,8 +227,9 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             env, "replay", ["--connect", reopened.url, "-w", str(client_ws), "-s", "live-turn-1"]
         ) as session,
     ):
-        saved = wait_for_pane_text(session, "✗ read missing.txt")
-        for fragment in (
+        saved = wait_for_pane_text(
+            session,
+            "✗ read missing.txt",
             "codemode · 2 calls",
             "✓ read hello.py",
             "✓ edit hello.py",
@@ -225,8 +238,7 @@ def run_tmux_turn_stream_and_tools(env: BuiltWheelEnv, artifact_dir: Path) -> di
             "Script output",
             "top_row",
             "next_row",
-        ):
-            assert fragment in saved, saved
+        )
         assert "file_echo" not in saved, saved
         assert "edit_echo" not in saved, saved
         captures.append("=== SPLIT CARDS AFTER RESTART ===\n" + saved)
@@ -273,8 +285,8 @@ def run_tmux_composer_slash_and_at_files(env: BuiltWheelEnv, artifact_dir: Path)
         subprocess.run(["tmux", "send-keys", "-t", session, "Tab"], check=True)
         wait_for_pane_text(session, "ATTACH_CHECK @alpha.txt")
         subprocess.run(["tmux", "send-keys", "-t", session, "Enter"], check=True)
-        live = wait_for_pane_text(session, "SEEN_ATTACHMENT: alpha.txt verified.")
         prompt = "ATTACH_CHECK @alpha.txt"
+        live = wait_for_pane_text(session, "SEEN_ATTACHMENT: alpha.txt verified.", prompt)
         assert prompt in live, live
         assert "referenced_file" not in live, live
         assert "MARKER_ALPHA_99" not in live, live
@@ -289,7 +301,7 @@ def run_tmux_composer_slash_and_at_files(env: BuiltWheelEnv, artifact_dir: Path)
             ["--connect", restarted.url, "-w", str(client_ws), "--resume", "attached"],
         ) as session,
     ):
-        replay = wait_for_pane_text(session, "SEEN_ATTACHMENT: alpha.txt verified.")
+        replay = wait_for_pane_text(session, "SEEN_ATTACHMENT: alpha.txt verified.", prompt)
         assert replay.count(prompt) == 1, replay
         for hidden in ("MARKER_ALPHA_99", "referenced_file", "TUI client"):
             assert hidden not in replay, replay
@@ -304,7 +316,7 @@ def run_tmux_composer_slash_and_at_files(env: BuiltWheelEnv, artifact_dir: Path)
 
 def _check_tree(session: str, captures: list[str]) -> None:
     send_tmux_line(session, "/tree")
-    tree = wait_for_pane_text(session, "· Resol")
+    tree = wait_for_pane_text(session, "· Resol", "Session Tree", "Seed session for modals")
     assert "Session Tree" in tree, tree
     assert "Seed session for modals" in tree, tree
     captures.append("=== /tree ===\n" + tree)
@@ -358,7 +370,7 @@ def run_tmux_modals_model_session_tree(env: BuiltWheelEnv, artifact_dir: Path) -
         send_tmux_line(session, "/resume")
         subprocess.run(["tmux", "resize-window", "-t", session, "-x", "60", "-y", "18"], check=True)
         time.sleep(0.3)
-        picker = wait_for_pane_text(session, "Sessions")
+        picker = wait_for_pane_text(session, "Sessions", "Seed session for modals", "1 run")
         assert "Seed session for modals" in picker, picker
         assert "1 run" in picker, picker
         captures.append("=== /resume 60x18 ===\n" + picker)

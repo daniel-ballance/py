@@ -1,0 +1,10 @@
+id: no-monkeypatch-undo
+valid:
+  - |
+    with monkeypatch.context() as mp:
+        mp.setattr("module.TIMEOUT", 0.5)
+  - |
+    editor.undo()
+invalid:
+  - |
+    monkeypatch.undo()

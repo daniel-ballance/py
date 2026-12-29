@@ -13,7 +13,9 @@ from textual.widgets import OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
 from py_agent.config.keybindings import NEWLINE
+from py_agent.interfaces.tui.input.clipboard import selected_images
 from py_agent.interfaces.tui.input.composer import Composer
+from py_agent.interfaces.tui.input.file_index import prompt_images
 from py_agent.interfaces.tui.input.pending import PendingPrompt
 from py_agent.interfaces.tui.keys.hotkeys import picker_hint, shortcut
 from py_agent.interfaces.tui.session.selection import TuiSessionState
@@ -314,6 +316,7 @@ class QueueModal(ModalScreen[None]):
             self._set_status(_stale_unchanged_status(record))
             return
         composer = self._stash_in_composer(cleaned)
+        composer.images.extend(selected_images(cleaned, prompt_images(record.prompt)))
         self._append_notice(_stale_saved_notice(record))
         self._editing_record = None
         self._original_display = ""

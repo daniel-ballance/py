@@ -1,0 +1,38 @@
+id: no-unlisted-model-route
+snapshots:
+  "agent = Agent(model, capabilities=[strategy])\n":
+    labels:
+    - source: Agent(model, capabilities=[strategy])
+      style: primary
+      start: 8
+      end: 45
+  "agent = Agent[None, str](model)\n":
+    labels:
+    - source: Agent[None, str](model)
+      style: primary
+      start: 8
+      end: 31
+  "child = Agent.from_spec(spec, model=model)\n":
+    labels:
+    - source: Agent.from_spec(spec, model=model)
+      style: primary
+      start: 8
+      end: 42
+  "history = await compact_now(strategy, messages, model=model)\n":
+    labels:
+    - source: compact_now(strategy, messages, model=model)
+      style: primary
+      start: 16
+      end: 60
+  "response = await model.compact_messages(request_context)\n":
+    labels:
+    - source: model.compact_messages(request_context)
+      style: primary
+      start: 17
+      end: 56
+  "response = await model_request(model, messages)\n":
+    labels:
+    - source: model_request(model, messages)
+      style: primary
+      start: 17
+      end: 47

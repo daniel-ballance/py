@@ -7,6 +7,7 @@ from py_agent.plugins.builtin import (
     register_builtin_plugins,
 )
 from py_agent.plugins.contracts import (
+    ActivitySink,
     CoreCapability,
     IndependentSessions,
     PluginContext,
@@ -18,6 +19,7 @@ from py_agent.plugins.contracts import (
     SlashCommandResult,
     ToolHeaderRenderer,
     ToolRenderer,
+    TuiActivity,
     TuiExtension,
 )
 from py_agent.plugins.registry import PLUGIN_ENTRY_POINT_GROUP, PluginRegistry, PluginReloadHook
@@ -25,6 +27,7 @@ from py_agent.plugins.registry import PLUGIN_ENTRY_POINT_GROUP, PluginRegistry, 
 __all__ = [
     "BUILTIN_PLUGIN_FACTORIES",
     "PLUGIN_ENTRY_POINT_GROUP",
+    "ActivitySink",
     "CoreCapability",
     "GitPlugin",
     "IndependentSessions",
@@ -40,6 +43,7 @@ __all__ = [
     "SlashCommandResult",
     "ToolHeaderRenderer",
     "ToolRenderer",
+    "TuiActivity",
     "TuiExtension",
     "register_builtin_plugins",
 ]

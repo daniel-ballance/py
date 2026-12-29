@@ -18,6 +18,7 @@ from py_agent.plugins.builtin.tools import (
 from py_agent.plugins.contracts import PyPlugin
 from py_agent.plugins.registry import PluginRegistry
 lazy from py_agent.plugins.builtin.background_compaction import BackgroundCompactionPlugin
+lazy from py_agent.plugins.builtin.herdr import HerdrPlugin
 lazy from py_agent.plugins.builtin.permissions import PermissionsPlugin
 lazy from py_agent.plugins.builtin.recall import RecallPlugin
 lazy from py_agent.plugins.builtin.self_reload import SelfReloadPlugin
@@ -41,6 +42,10 @@ def _recall() -> PyPlugin:
     return RecallPlugin()
 
 
+def _herdr() -> PyPlugin:
+    return HerdrPlugin()
+
+
 def _permissions() -> PyPlugin:
     return PermissionsPlugin()
 
@@ -59,6 +64,7 @@ BUILTIN_PLUGIN_FACTORIES: dict[str, Callable[[], PyPlugin]] = {
     "x": partial(SubscriptionPlugin, "x"),
     "google-ai": partial(SubscriptionPlugin, "google-ai"),
     "git": GitPlugin,
+    "herdr": _herdr,
     "plan": PlanPlugin,
     "recall": _recall,
     "permissions": _permissions,

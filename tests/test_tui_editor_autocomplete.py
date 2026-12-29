@@ -7,8 +7,9 @@ from textual import events
 from textual.app import App, ComposeResult
 from textual.widgets import Button
 
-from py_agent.interfaces.tui.input import composer as composer_mod
-from py_agent.interfaces.tui.input.composer import Composer, write_system_clipboard
+from py_agent.interfaces.tui.input import clipboard as composer_mod
+from py_agent.interfaces.tui.input.clipboard import write_system_clipboard
+from py_agent.interfaces.tui.input.composer import Composer
 from py_agent.interfaces.tui.input.file_index import extract_at_token, fuzzy_filter_paths
 from py_agent.interfaces.tui.input.slash_menu import BUILTIN_SLASH_SPECS, SlashCommandMenu
 from py_agent.interfaces.tui.transcript.lifecycle import replace_composer_text
