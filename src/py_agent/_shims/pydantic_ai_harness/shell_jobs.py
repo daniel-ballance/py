@@ -1,12 +1,14 @@
 """SHIM(pydantic-ai-harness): Keep Shell job files in a separate local workspace.
 
-Shell hardcodes its jobs directory under the command's working directory. Override only the
-job location, preserving the harness's directory and symlink checks. Each toolset owns its
-own state workspace so concurrent sessions never swap a module-level path.
+Shell hardcodes its jobs directory under the command's working directory. Override the job
+location, preserving the harness's directory and symlink checks, and the refusal of ssh and sudo
+(see `shell_interactive`). Each toolset owns its own state workspace so concurrent sessions never
+swap a module-level path.
 
 Remove when: review-by: 2027-06-01
 """
 
+import re
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -16,16 +18,34 @@ from pydantic_ai.workspaces import LocalWorkspaceBackend, Workspace
 from pydantic_ai_harness._workspace import metadata_dir, restrict_metadata_dir
 from pydantic_ai_harness.shell import Shell, ShellToolset
 
+from py_agent._shims.pydantic_ai_harness.shell_interactive import (
+    NON_INTERACTIVE_HINT,
+    cannot_prompt,
+)
 from py_agent._shims.pydantic_ai_harness.shell_local_launch import (
     FastLocalJobWorkspace,
     is_local_posix_workspace,
 )
 
+_ASKS_FOR_LOGIN = re.compile(r"(?:ssh|sudo)\s")
 _JOB_TOOLS = frozenset({"shell", "start_command", "check_command", "stop_command"})
 
 
 class _JobToolset(ShellToolset[None]):
     state: Workspace
+
+    def _check_command(self, command: str) -> None:
+        """Lift only the interactive refusal, so every other upstream check still applies."""
+        opted_in = self._allow_interactive
+        lifted = opted_in or cannot_prompt(command)
+        if not lifted and _ASKS_FOR_LOGIN.match(command.strip()):
+            msg = f"This could wait for input, so it was not run. {NON_INTERACTIVE_HINT}"
+            raise PermissionError(msg)
+        self._allow_interactive = lifted
+        try:
+            super()._check_command(command)
+        finally:
+            self._allow_interactive = opted_in
 
     async def call_tool(
         self,
