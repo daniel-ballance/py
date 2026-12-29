@@ -15,6 +15,7 @@ from py_agent.protocol import SkillSummary
 
 class SkillsPlugin(PyPlugin):
     name = "skills"
+    turn_only_hooks = True
     description = "Project, user, plugin and bundled skills."
 
     def agent_capability(self, ctx: PluginContext) -> Skills:

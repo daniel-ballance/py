@@ -64,6 +64,7 @@ class AgentServices:
     tool_summaries: dict[str, ToolHeaderRenderer] = field(default_factory=dict)
     reasoning_levels: Callable[[str], tuple[str, ...]] | None = None
     child_capabilities: list[CoreCapability] = field(default_factory=list)
+    request_capabilities: list[CoreCapability] = field(default_factory=list)
 
 
 @dataclass(slots=True, frozen=True)
@@ -179,6 +180,8 @@ class PyPlugin:
     - `interface_extension(interface, ctx)` for custom interfaces beyond `"tui"`
     - `resource_root` for bundled `skills/` and `agents/` directories
     - `skill_dirs` / `agent_dirs` for additional or nonstandard resource locations
+    - `turn_only_hooks = True` when request hooks only add to a turn, such as listing skills.
+      Otherwise they also run for compaction and specialist subagents, so redaction can't be skipped
     - `mcp_servers` to supply named, lazy FastMCP factories for the MCP plugin
     """
 
@@ -186,6 +189,7 @@ class PyPlugin:
     description: str = ""
     panel: PanelSpec | None = None
     eager_code_mode: bool = False
+    turn_only_hooks: bool = False
     resource_root: Path | None = None
     skill_dirs: Sequence[Path] = ()
     agent_dirs: Sequence[Path] = ()

@@ -56,6 +56,7 @@ from py_agent.plugins.builtin.recall import RecallPlugin
 from py_agent.plugins.builtin.recall_store import Log
 from py_agent.plugins.builtin.skills import skills_enabled
 from py_agent.plugins.contracts import AgentServices, ReloadHandler
+from py_agent.plugins.request_hooks import RequestHooks, request_hooks
 from py_agent.plugins.session import SessionExtension
 from py_agent.plugins.specs import resolve_agent_spec
 from py_agent.plugins.workspace import host_file_system, host_shell, local_workspace
@@ -92,6 +93,7 @@ class AgentBindings:
     )
     request_reload: ReloadHandler | None = None
     background: BackgroundCompaction | None = None
+    request_hooks: tuple[RequestHooks, ...] = ()
     interactive_approvals: bool = False
     built_reasoning_label: str = "off"
     work_log: Log = field(default_factory=InMemoryWorkLogStore)
@@ -130,11 +132,15 @@ class AgentBindings:
         self, caps: list[AbstractCapability[None]], host: AgentServices
     ) -> list[Permissions[None]]:
         """Wire shared child policy and the optional approval channel once per composition."""
+        self.request_hooks = request_hooks(host.request_capabilities)
+        if self.background is not None:
+            self.background.request_hooks = self.request_hooks
         child_diag = agent_diagnostics.SessionDiagnosticsCapability(store=self.diagnostics)
         for cap in caps:
             if isinstance(cap, SubAgents):
                 cap.shared_capabilities = [
                     *cap.shared_capabilities,
+                    *self.request_hooks,
                     *host.child_capabilities,
                     child_diag,
                 ]

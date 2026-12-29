@@ -125,4 +125,5 @@ async def run_fenced_compaction(
             keep_recent_messages=options.keep_recent_messages,
             focus=options.focus,
             extensions=env.bindings.sessions,
+            request_hooks=env.bindings.request_hooks,
         )
