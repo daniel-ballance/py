@@ -27,6 +27,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 
 from py_agent.config import PySettings
 from py_agent.core.session import LocalRuntime
+from py_agent.interfaces.acp.code_mode import run_code_result
 from py_agent.interfaces.acp.events import Projection, tool
 from py_agent.interfaces.acp.v1 import LegacyClient
 from py_agent.plugins.recall_view import HISTORY
@@ -158,18 +159,16 @@ async def test_run_code_live_child_dedupe_and_replay_preserves_visible_output(
     assert "alpha" in _text(echo_replay[1])
     assert '{"output"' not in _text(echo_replay[1])
 
-    # 2) Child echo + distinct summary: live keeps only summary; replay unwraps both cleanly.
+    # 2) Child echo + distinct summary: the script's own output is kept whole, live and on replay.
     mixed_live, mixed_replay = await _run_script(
         tmp_path,
         'text = await read_file(path="note.txt")\nprint(text)\nprint("summary: ok")',
         thread_id="t-mixed",
     )
     mixed_parent = [u for u in mixed_live if "__" not in u.tool_call_id]
-    assert mixed_parent[2].raw_output == "summary: ok"
-    assert _text(mixed_parent[2]) == "summary: ok"
-    assert mixed_replay[0] == mixed_parent[1]
-    assert "alpha" in _text(mixed_replay[1])
-    assert "summary: ok" in _text(mixed_replay[1])
+    assert "alpha" in _text(mixed_parent[2])
+    assert "summary: ok" in _text(mixed_parent[2])
+    assert mixed_replay == mixed_parent[1:]
     assert '{"output"' not in _text(mixed_replay[1])
 
     # 3) Script returning None (CodeMode returns "{}"): no "{}" or blank block live or on replay.
@@ -209,21 +208,6 @@ async def test_run_code_large_printed_file_deduplicates_on_live_and_preserves_on
     assert replayed[1].status == "completed"
     assert "0123456789abcdef" in _text(replayed[1])
     assert '{"output"' not in _text(replayed[1])
-
-    # Large clipped file printed alongside a summary: live keeps only summary, replay keeps both.
-    mixed_live, mixed_replay = await _run_script(
-        tmp_path,
-        'text = await read_file(path="big.txt")\nprint(text)\nprint("summary: ok")',
-        thread_id="t-big-summary",
-    )
-    mixed_parent = [u for u in mixed_live if "__" not in u.tool_call_id]
-    assert mixed_parent[2].status == "completed"
-    assert mixed_parent[2].raw_output == "summary: ok"
-    assert _text(mixed_parent[2]) == "summary: ok"
-    assert mixed_replay[1].status == "completed"
-    assert "0123456789abcdef" in _text(mixed_replay[1])
-    assert "summary: ok" in _text(mixed_replay[1])
-    assert '{"output"' not in _text(mixed_replay[1])
 
 
 @pytest.mark.integration
@@ -336,120 +320,69 @@ def test_run_code_envelope_variants_and_multimodal_parity(tmp_path: Path) -> Non
     assert live[1:] == replay
 
 
-def test_run_code_live_child_echoes_short_lines_and_recall_parity(tmp_path: Path) -> None:
-    # Short child result ("1\n") does NOT corrupt unrelated lines like "count:\n1\n2\n",
-    # but still deduplicates when the entire printed output is that child echo.
-    short_child = [
-        CodeCall(
-            tool_call_id="c1__1",
-            tool_name="shell",
-            summary="shell(echo 1)",
-            card_output="1\n",
-            status="finished",
-        )
-    ]
-    live, replay = _project_pair(
-        tmp_path, '{"output":"count:\\n1\\n2\\n"}', calls=short_child, emit_live_children=True
+def _child(output: str, *, whole: str = "", key: str = "c1__1") -> CodeCall:
+    return CodeCall(
+        tool_call_id=key,
+        tool_name="shell",
+        summary="shell(run)",
+        card_output=output,
+        clipped_digest=output_digest(whole) if whole else "",
+        status="finished",
     )
-    assert _text(live[-1]) == "count:\n1\n2"
-    assert _text(replay[-1]) == "count:\n1\n2"
 
-    live, _ = _project_pair(
-        tmp_path, '{"output":"1\\n\\n"}', calls=short_child, emit_live_children=True
-    )
-    assert (live[-1].raw_output, live[-1].content) == (None, None)
 
-    long_file = "[a.txt | 2 lines | hash:abc123]\n     1\tline one\n     2\tline two\n"
-    clipped_text = ("x" * 12_020) + "\n"
-    child_calls = [
-        CodeCall(
-            tool_call_id="c1__1",
-            tool_name="read_file",
-            summary="read_file(a.txt)",
-            card_output=long_file,
-            status="finished",
-        ),
-        CodeCall(
-            tool_call_id="c1__2",
-            tool_name="shell",
-            summary="shell(big)",
-            card_output="x" * 100 + "\n… later output omitted",
-            clipped_digest=output_digest(clipped_text),
-            status="finished",
-        ),
-    ]
-    # Live with emitted children strips clipped newline-terminated print + container echoes.
-    live, _ = _project_pair(
-        tmp_path,
-        json.dumps({"output": f"{clipped_text}\n", "result": [clipped_text]}),
-        calls=child_calls,
-        emit_live_children=True,
-    )
-    assert (live[-1].raw_output, live[-1].content) == (None, None)
+@pytest.mark.parametrize(
+    ("content", "child"),
+    [
+        (json.dumps({"output": "1\n\n"}), _child("1\n")),
+        (json.dumps({"output": "1\n"}), _child("1\n")),
+        ("1\n", _child("1\n")),
+        (json.dumps({"output": "a\nb\nc\n"}), _child("a\n… later output omitted", whole="a\nb\nc")),
+    ],
+)
+def test_run_code_hides_output_only_when_one_child_shows_all_of_it(
+    tmp_path: Path, content: str, child: CodeCall
+) -> None:
+    live, replay = _project_pair(tmp_path, content, calls=[child], emit_live_children=True)
+    assert (live[-1].status, live[-1].raw_output, live[-1].content) == ("completed", None, None)
+    assert _text(replay[-1])
 
-    # Multi-line sub-block followed by clipped output removes both cleanly.
-    live, _ = _project_pair(
-        tmp_path,
-        json.dumps({"output": f"{long_file}\n{clipped_text}"}),
-        calls=child_calls,
-        emit_live_children=True,
-    )
-    assert (live[-1].raw_output, live[-1].content) == (None, None)
 
-    # Short child echo followed by multi-line sub-block: sub-block strips first, then
-    # the remaining exact short child echo is also removed.
-    live, _ = _project_pair(
-        tmp_path,
-        json.dumps({"output": f"1\n{long_file}\n"}),
-        calls=[child_calls[0], short_child[0].model_copy(update={"tool_call_id": "c1__2"})],
-        emit_live_children=True,
-    )
-    assert (live[-1].raw_output, live[-1].content) == (None, None)
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ('{"tests": "ok", "seconds": 12}', '{"tests": "ok", "seconds": 12}'),
+        ('{"passed": "ok"}', '{"passed": "ok"}'),
+        ('["ok", "ok", "bad"]', '["ok", "ok", "bad"]'),
+        ('{"output": "ok\\n", "result": "ok"}', "ok\nok"),
+        ('{"output": "count:\\nok\\n2\\n"}', "count:\nok\n2"),
+        ('{"output": "x", "result": {"lint": "ok"}}', 'x\n{\n  "lint": "ok"\n}'),
+    ],
+)
+def test_run_code_never_edits_results_that_resemble_a_child(
+    tmp_path: Path, content: str, expected: str
+) -> None:
+    calls = [_child("ok"), _child("bad", key="c1__2")]
+    live, replay = _project_pair(tmp_path, content, calls=calls, emit_live_children=True)
+    assert _text(live[-1]) == expected
+    assert _text(replay[-1]) == expected
 
-    # Single-newline boundary (elif branch) + scalar result echo stripped; distinct print kept.
-    live, _ = _project_pair(
-        tmp_path,
-        json.dumps({"output": f"before\n{long_file}after\n", "result": long_file}),
-        calls=child_calls,
-        emit_live_children=True,
-    )
-    assert _text(live[-1]) == "before\nafter"
 
-    # Container echoes in envelope and direct list/dict/string results.
-    live, _ = _project_pair(
-        tmp_path,
-        json.dumps({"output": f"before\n{long_file}\nafter\n", "result": [long_file, "kept", ""]}),
-        calls=child_calls,
-        emit_live_children=True,
-    )
-    assert _text(live[-1]) == 'before\nafter\n[\n  "kept",\n  ""\n]'
+def test_run_code_failure_is_shown_even_when_a_child_shows_the_same_text() -> None:
+    done = run_code_result("c1", "boom", [_child("boom")], failed=True)
+    assert (done.status, _text(done)) == ("failed", "boom")
 
-    raw_nested = json.dumps({"result": {"echo": clipped_text, "note": "kept"}})
-    live, _ = _project_pair(tmp_path, raw_nested, calls=child_calls, emit_live_children=True)
-    assert _text(live[-1]) == raw_nested
 
-    live, _ = _project_pair(
-        tmp_path,
-        json.dumps({"output": "ok\n", "result": {"echo": clipped_text, "note": "kept"}}),
-        calls=child_calls,
-        emit_live_children=True,
-    )
-    assert _text(live[-1]) == 'ok\n{\n  "note": "kept"\n}'
+@pytest.mark.timeout(10)
+@pytest.mark.parametrize("card", ["{}\n… later output omitted", "… earlier output omitted\n{}"])
+def test_run_code_repetitive_clipped_output_does_not_stall(card: str) -> None:
+    text = "x\n" * 50_000
+    child = _child(card.format("x\n" * 1_000), whole="something else")
+    done = run_code_result("c1", json.dumps({"output": text}), [child])
+    assert _text(done) == text.rstrip()
 
-    live, _ = _project_pair(
-        tmp_path, json.dumps([clipped_text, "direct"]), calls=child_calls, emit_live_children=True
-    )
-    assert _text(live[-1]) == '[\n  "direct"\n]'
 
-    live, _ = _project_pair(
-        tmp_path, json.dumps([clipped_text]), calls=child_calls, emit_live_children=True
-    )
-    assert (live[-1].raw_output, live[-1].content) == (None, None)
-
-    live, _ = _project_pair(tmp_path, clipped_text, calls=child_calls, emit_live_children=True)
-    assert (live[-1].raw_output, live[-1].content) == (None, None)
-
-    # Recall echoes strip in BOTH live and replay, and remaining envelope fields unwrap cleanly.
+def test_run_code_recall_echoes_strip_live_and_on_replay(tmp_path: Path) -> None:
     recall_raw = "Found 1 match(es)\n\n[run: r1]\n[0] User: OSPREY"
     recall_row = CodeCall(
         tool_call_id="c1__1",
@@ -470,93 +403,3 @@ def test_run_code_live_child_echoes_short_lines_and_recall_parity(tmp_path: Path
     assert [u.tool_call_id for u in replay] == ["c1", "c1__1", "c1"]
     assert (replay[1].kind, replay[1].title) == ("search", 'recall "osprey" · 1 match')
     assert _text(replay[-1]) == "my answer"
-
-
-def test_run_code_clipped_head_and_tail_subblock_stripping(tmp_path: Path) -> None:
-    # Head-clipped output without trailing newline: mid-line decoy, followed by summary, and at EOF.
-    head_body = "head-line-1\nhead-line-2\nhead-tail-end"
-    head_prefix = "head-line-1\nhead"
-    head_row = [
-        CodeCall(
-            tool_call_id="c1__1",
-            tool_name="read_file",
-            summary="read_file(h.txt)",
-            card_output=f"{head_prefix}\n… later output omitted",
-            clipped_digest=output_digest(head_body),
-            status="finished",
-        )
-    ]
-    live, replay = _project_pair(
-        tmp_path,
-        json.dumps({"output": f"note:{head_prefix}\n{head_body}\nsummary: ok\n"}),
-        calls=head_row,
-        emit_live_children=True,
-    )
-    assert _text(live[-1]) == f"note:{head_prefix}\nsummary: ok"
-    assert head_body in _text(replay[-1])
-
-    live, _ = _project_pair(
-        tmp_path,
-        json.dumps({"output": f"header\n{head_body}"}),
-        calls=head_row,
-        emit_live_children=True,
-    )
-    assert _text(live[-1]) == "header"
-
-    live, _ = _project_pair(
-        tmp_path,
-        json.dumps({"output": f"{head_prefix}\ndifferent-tail\n"}),
-        calls=head_row,
-        emit_live_children=True,
-    )
-    assert _text(live[-1]) == f"{head_prefix}\ndifferent-tail"
-
-    # Tail-clipped shell output: mid-line suffix decoy, real match with leading/trailing lines,
-    # and digest mismatch leaving text intact.
-    shell_body = "early-line\nshell-mid\nshell-final"
-    shell_suffix = "shell-mid\nshell-final"
-    tail_row = [
-        CodeCall(
-            tool_call_id="c1__1",
-            tool_name="shell",
-            summary="shell(run)",
-            card_output=f"… earlier output omitted\n{shell_suffix}",
-            clipped_digest=output_digest(shell_body),
-            status="finished",
-        )
-    ]
-    live, replay = _project_pair(
-        tmp_path,
-        json.dumps({"output": f"prefix\n{shell_suffix}extra\n{shell_body}\ndone\n"}),
-        calls=tail_row,
-        emit_live_children=True,
-    )
-    assert _text(live[-1]) == f"prefix\n{shell_suffix}extra\ndone"
-    assert shell_body in _text(replay[-1])
-
-    live, _ = _project_pair(
-        tmp_path,
-        json.dumps({"output": f"other-start\n{shell_suffix}\nkeep\n"}),
-        calls=tail_row,
-        emit_live_children=True,
-    )
-    assert _text(live[-1]) == f"other-start\n{shell_suffix}\nkeep"
-
-    # Budget-exhausted clipped row without head/tail marker leaves text intact.
-    limit_row = [
-        CodeCall(
-            tool_call_id="c1__1",
-            tool_name="read_file",
-            summary="read_file(z.txt)",
-            card_output="… output limit reached",
-            clipped_digest=output_digest("some big text"),
-            status="finished",
-        )
-    ]
-    live, _ = _project_pair(
-        tmp_path,
-        json.dumps({"output": "some big text\nsummary\n"}),
-        calls=limit_row,
-        emit_live_children=True,
-    )
-    assert _text(live[-1]) == "some big text\nsummary"
