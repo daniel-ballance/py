@@ -1,0 +1,13 @@
+id: no-validation-bypass
+valid:
+  - |
+    Settings.model_validate(raw)
+  - |
+    replace(item, name=name)
+invalid:
+  - |
+    Settings.model_construct(name=name)
+  - |
+    object.__setattr__(item, "name", name)
+  - |
+    item.__dict__.update(values)

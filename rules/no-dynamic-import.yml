@@ -1,0 +1,21 @@
+id: no-dynamic-import
+language: python
+severity: error
+files:
+  - src/**/*.py
+  - examples/**/*.py
+ignores:
+  - src/py_agent/_shims/**
+  - src/py_agent/bootstrap/**
+message: "This import is invisible to the import boundary checks."
+note: |
+  ### Why this is blocked
+  Tach reads import statements, so a module loaded by name can cross any boundary.
+
+  ### How to fix
+  Use a normal or `lazy` import. Load plugins by name only in `bootstrap/`.
+rule:
+  any:
+    - pattern: importlib.import_module($$$)
+    - pattern: import_module($$$)
+    - pattern: __import__($$$)

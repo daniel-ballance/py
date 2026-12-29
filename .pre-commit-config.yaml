@@ -39,8 +39,8 @@ repos:
         language: system
         types: [markdown]
         pass_filenames: false
-      - id: slop-guard
-        name: slop-guard isolated structural checks
-        entry: uv run --locked python scripts/guard.py check
+      - id: files
+        name: file sizes, names and overdue shims
+        entry: uv run --locked python scripts/check_files.py
         language: system
         pass_filenames: false
